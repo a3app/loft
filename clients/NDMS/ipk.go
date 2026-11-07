@@ -5,9 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"fmt"
-	"io"
 	"os"
-	"strings"
 )
 
 // IPKMeta is one Entware package. Arch is the opkg architecture
@@ -22,7 +20,10 @@ type IPKMeta struct {
 	Postinst []byte
 }
 
-// WriteIPK writes a SysV ar of debian-binary, control.tar.gz and data.tar.gz.
+// WriteIPK writes one Entware package. The outer file is a gzip tar of
+// ./debian-binary, ./data.tar.gz and ./control.tar.gz, the same shape as
+// the packages on bin.entware.net. Entware opkg on KeeneticOS 5.1 rejects
+// a Debian ar with "Malformed package file".
 func WriteIPK(path string, m IPKMeta) error {
 	if m.Version == "" || m.Arch == "" || len(m.Bin) == 0 {
 		return fmt.Errorf("ipk: version, arch and binary")
@@ -53,15 +54,12 @@ func WriteIPK(path string, m IPKMeta) error {
 		// The sample stays as a plain, readable reference copy.
 		{Name: "opt/etc/loft/client.yaml.sample", Mode: 0o644, Body: m.Sample},
 	})
-	var buf bytes.Buffer
-	if err := writeAR(&buf, []arFile{
-		{Name: "debian-binary", Body: []byte("2.0\n")},
-		{Name: "control.tar.gz", Body: ctrl},
-		{Name: "data.tar.gz", Body: data},
-	}); err != nil {
-		return err
-	}
-	return os.WriteFile(path, buf.Bytes(), 0o644)
+	outer := tarGzip([]tarFile{
+		{Name: "./debian-binary", Mode: 0o644, Body: []byte("2.0\n")},
+		{Name: "./data.tar.gz", Mode: 0o644, Body: data},
+		{Name: "./control.tar.gz", Mode: 0o644, Body: ctrl},
+	})
+	return os.WriteFile(path, outer, 0o644)
 }
 
 // controlText is the opkg control file. The description's second line
@@ -115,75 +113,4 @@ func tarGzip(files []tarFile) []byte {
 	_ = tw.Close()
 	_ = gz.Close()
 	return buf.Bytes()
-}
-
-// arFile is one System V ar member. Name is without the trailing slash
-// that writeAR appends to mark a System V name.
-type arFile struct {
-	Name string
-	Body []byte
-}
-
-// writeAR writes a System V archive, magic "!<arch>\n" and a 60-byte header
-// per member. The size field is the unpadded body length. An odd-sized
-// member is followed by a newline that is not part of the member; opkg
-// skips that byte because size%2 == 1. Counting the pad inside the size
-// makes the next gzip reader treat the newline as a second member and fail.
-func writeAR(w io.Writer, files []arFile) error {
-	if _, err := io.WriteString(w, "!<arch>\n"); err != nil {
-		return err
-	}
-	for _, f := range files {
-		name := f.Name + "/"
-		if len(name) > 16 {
-			return fmt.Errorf("ar name %s", f.Name)
-		}
-		size := len(f.Body)
-		hdr := fmt.Sprintf("%-16s%-12d%-6d%-6d%-8s%-10d`\n", name, 0, 0, 0, "100644", size)
-		if len(hdr) != 60 {
-			return fmt.Errorf("ar header %d", len(hdr))
-		}
-		if _, err := io.WriteString(w, hdr); err != nil {
-			return err
-		}
-		if _, err := w.Write(f.Body); err != nil {
-			return err
-		}
-		if size%2 == 1 {
-			if _, err := w.Write([]byte{'\n'}); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// ReadARNames returns member names in order. Used by the package test.
-func ReadARNames(b []byte) ([]string, error) {
-	if !strings.HasPrefix(string(b), "!<arch>\n") {
-		return nil, fmt.Errorf("ar magic")
-	}
-	rest := b[len("!<arch>\n"):]
-	var names []string
-	for len(rest) > 0 {
-		if len(rest) < 60 {
-			return nil, fmt.Errorf("ar short")
-		}
-		hdr := rest[:60]
-		rest = rest[60:]
-		name := strings.TrimRight(strings.TrimSpace(string(hdr[0:16])), "/")
-		var size int
-		if _, err := fmt.Sscanf(string(hdr[48:58]), "%d", &size); err != nil {
-			return nil, err
-		}
-		if size < 0 || size > len(rest) {
-			return nil, fmt.Errorf("ar size")
-		}
-		rest = rest[size:]
-		if size%2 == 1 && len(rest) > 0 && rest[0] == '\n' {
-			rest = rest[1:]
-		}
-		names = append(names, name)
-	}
-	return names, nil
 }

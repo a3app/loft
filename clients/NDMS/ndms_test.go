@@ -711,8 +711,8 @@ func TestTabTitle(t *testing.T) {
 	}
 }
 
-// TestIPK writes a package whose binary is an odd number of bytes, so the
-// ar pad newline is outside the member size, and reads the three member names.
+// TestIPK checks the outer Entware shape: a gzip tar whose members are
+// ./debian-binary, ./data.tar.gz, ./control.tar.gz, in that order.
 func TestIPK(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "t.ipk")
@@ -728,15 +728,15 @@ func TestIPK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(string(b), "!<arch>\n") {
-		t.Fatal("magic")
+	if len(b) < 2 || b[0] != 0x1f || b[1] != 0x8b {
+		t.Fatal("gzip magic")
 	}
-	names, err := ReadARNames(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(names, ",") != "debian-binary,control.tar.gz,data.tar.gz" {
+	names := outerNames(t, b)
+	if strings.Join(names, ",") != "./debian-binary,./data.tar.gz,./control.tar.gz" {
 		t.Fatal(names)
+	}
+	if string(outerMember(t, b, "./debian-binary")) != "2.0\n" {
+		t.Fatal("debian-binary")
 	}
 }
 
@@ -759,12 +759,12 @@ func TestIPKConffiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	// control.tar.gz lists /opt/etc/loft/client.yaml in conffiles.
-	ctrl := tarMembers(t, arMember(t, b, "control.tar.gz"))
+	ctrl := tarMembers(t, outerMember(t, b, "./control.tar.gz"))
 	if got := strings.TrimSpace(string(ctrl["conffiles"])); got != "/opt/etc/loft/client.yaml" {
 		t.Fatalf("conffiles = %q", got)
 	}
 	// data.tar.gz ships the tracked config, with the sample's content.
-	data := tarMembers(t, arMember(t, b, "data.tar.gz"))
+	data := tarMembers(t, outerMember(t, b, "./data.tar.gz"))
 	if _, ok := data["opt/etc/loft/client.yaml"]; !ok {
 		t.Fatal("client.yaml not shipped")
 	}
@@ -773,27 +773,52 @@ func TestIPKConffiles(t *testing.T) {
 	}
 }
 
-// arMember returns one System V ar member's body by name.
-func arMember(t *testing.T, ar []byte, want string) []byte {
+// outerNames is the member order of an Entware gzip-tar package.
+func outerNames(t *testing.T, ipk []byte) []string {
 	t.Helper()
-	rest := ar[len("!<arch>\n"):]
-	for len(rest) >= 60 {
-		hdr := rest[:60]
-		rest = rest[60:]
-		name := strings.TrimRight(strings.TrimSpace(string(hdr[0:16])), "/")
-		var size int
-		_, _ = fmtSscan(string(hdr[48:58]), &size)
-		body := rest[:size]
-		rest = rest[size:]
-		if size%2 == 1 && len(rest) > 0 && rest[0] == '\n' {
-			rest = rest[1:]
+	tr := outerTar(t, ipk)
+	var names []string
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return names
 		}
-		if name == want {
-			return body
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, h.Name)
+	}
+}
+
+// outerMember returns one outer gzip-tar member by the name opkg sees.
+func outerMember(t *testing.T, ipk []byte, want string) []byte {
+	t.Helper()
+	tr := outerTar(t, ipk)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			t.Fatalf("member %s not found", want)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.Name == want {
+			b, err := io.ReadAll(tr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return b
 		}
 	}
-	t.Fatalf("ar member %s not found", want)
-	return nil
+}
+
+func outerTar(t *testing.T, ipk []byte) *tar.Reader {
+	t.Helper()
+	gz, err := gzip.NewReader(bytes.NewReader(ipk))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tar.NewReader(gz)
 }
 
 // tarMembers gunzips a .tar.gz and returns every regular file's body by name.
@@ -820,10 +845,6 @@ func tarMembers(t *testing.T, gzBody []byte) map[string][]byte {
 	}
 	return out
 }
-
-// fmtSscan is fmt.Sscanf for one decimal, split out so the test needs no
-// extra import at the call site.
-func fmtSscan(s string, n *int) (int, error) { return fmt.Sscanf(s, "%d", n) }
 
 // TestRedact hides a member key, a UUID, a trojan userinfo secret, and user:password.
 func TestRedact(t *testing.T) {
