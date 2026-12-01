@@ -149,10 +149,10 @@ dependencies {
     // QR codes (drawing and decoding).
     implementation("com.google.zxing:core:3.5.4")
     // Camera for scanning QR codes: phone build only.
-    add("phoneImplementation", "androidx.camera:camera-core:1.4.1")
-    add("phoneImplementation", "androidx.camera:camera-camera2:1.4.1")
-    add("phoneImplementation", "androidx.camera:camera-lifecycle:1.4.1")
-    add("phoneImplementation", "androidx.camera:camera-view:1.4.1")
+    add("phoneImplementation", "androidx.camera:camera-core:1.7.0")
+    add("phoneImplementation", "androidx.camera:camera-camera2:1.7.0")
+    add("phoneImplementation", "androidx.camera:camera-lifecycle:1.7.0")
+    add("phoneImplementation", "androidx.camera:camera-view:1.7.0")
     // TV-style UI widgets: tv build only.
     add("tvImplementation", "androidx.leanback:leanback:1.2.0")
     testImplementation("junit:junit:4.13.2")
