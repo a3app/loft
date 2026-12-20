@@ -477,74 +477,19 @@ final class SessionController {
         queue.async {
             if ticket != s.generation { return }
             s.helper.stop()
-            do {
-                if p.kind.isEmpty { p.kind = Self.kindForURL(p.url) }
-                if p.isSSTP {
-                    LoftLog.shared.add("loft", "open \(p.name) sstp \(p.url)")
-                } else if p.isVLESS {
-                    LoftLog.shared.add("loft", "open \(p.name) vless \(p.url)")
-                } else if p.isTrojan {
-                    LoftLog.shared.add("loft", "open \(p.name) trojan \(p.url)")
-                } else {
-                    let hello = p.helloFrontsCSV()
-                    let frontsLog = hello.isEmpty ? "" : " fronts=\(hello)"
-                    LoftLog.shared.add("loft", "open \(p.name) \(p.spawnType())\(frontsLog) \(p.url) path=\(p.path)")
-                }
-                // loft-front output: track the live front name, show connect stages, and
-                // note when the mux (the shared stream channel) drops or recovers.
-                s.helper.onLine = { [weak self] line in
-                    guard let self = self else { return }
-                    if line.hasPrefix("STATUS ") {
-                        let st = FrontExplain.parseStatus(line)
-                        if !st.front.isEmpty {
-                            self.queue.async {
-                                guard s.frontName != st.front else { return }
-                                s.frontName = st.front
-                                DispatchQueue.main.async {
-                                    NotificationCenter.default.post(name: .loftState, object: self)
-                                }
-                            }
-                        }
-                    }
-                    if s.state == .connecting, let tok = FrontExplain.stageToken(from: line) {
-                        DispatchQueue.main.async {
-                            guard s.state == .connecting else { return }
-                            self.appendStage(s, tok)
-                            NotificationCenter.default.post(name: .loftState, object: self)
-                        }
-                        return
-                    }
-                    if s.state == .on {
-                        if FrontExplain.isMuxDown(line) {
-                            self.queue.async { self.noteMuxDown(s) }
-                        } else if FrontExplain.isMuxUp(line) {
-                            self.queue.async { self.noteMuxUp(s) }
-                        }
-                    }
-                }
-                // loft-front quit on its own: show the error and plan a reconnect.
-                s.helper.onExit = { [weak self] code in
-                    guard let self = self else { return }
-                    let raw = s.helper.lastError
-                    DispatchQueue.main.async {
-                        if s.state == .on || s.state == .connecting {
-                            let shown = FrontExplain.exitMessage(lastError: raw, code: code)
-                            LoftLog.shared.add("loft", "front died \(code) id=\(p.id) err=\(shown)")
-                            self.queue.async {
-                                self.tearDown(s, died: true)
-                                DispatchQueue.main.async {
-                                    self.set(p.id, .error, err: shown, ip: "")
-                                    self.scheduleReconnect(s)
-                                }
-                            }
-                        }
-                    }
-                }
-                // Pick the local SOCKS address and pin the front's route, then launch.
-                let advertised = self.store.socksBind(for: p, taken: self.takenSocks(except: p.id))
-                let socksAddr = advertised.isEmpty ? self.internalSocks(taken: self.takenSocks(except: p.id)) : advertised
-                Priv.pinFront(url: p.url, extra: self.edgeExtra(p.id))
-                try s.helper.start(profile: p, socksBind: socksAddr, instanceFile: self.store.instanceFile(for: p.id))
+            func failed(_ error: Error) {
+                if ticket != s.generation { return }
+                let raw = error.localizedDescription
+                if raw == "cancelled" { return }
+                s.helper.stop()
+                s.probeSocks = ""
+                LoftLog.shared.add("loft", "error \(raw)")
+                let shown = FrontExplain.display(raw)
+                self.set(p.id, .error, err: shown, ip: "")
+                self.rebuildPins()
+                self.scheduleReconnect(s)
+            }
+            func connected(_ advertised: String, _ socksAddr: String) {
                 // 5. Up: store what loft-front reported and remember learned fronts and keys.
                 if ticket != s.generation { return }
                 s.frontName = s.helper.overlayFront.isEmpty ? p.kind : s.helper.overlayFront
@@ -625,18 +570,86 @@ final class SessionController {
                     self.set(p.id, .on, err: "", ip: ip)
                 }
                 self.probeExtIP(s)
-            // Start failed: show the error and plan a reconnect (unless cancelled).
-            } catch {
-                if ticket != s.generation { return }
-                let raw = error.localizedDescription
-                if raw == "cancelled" { return }
-                s.helper.stop()
-                LoftLog.shared.add("loft", "error \(raw)")
-                let shown = FrontExplain.display(raw)
-                self.set(p.id, .error, err: shown, ip: "")
-                self.rebuildPins()
-                self.scheduleReconnect(s)
             }
+            if p.kind.isEmpty { p.kind = Self.kindForURL(p.url) }
+            if p.isSSTP {
+                LoftLog.shared.add("loft", "open \(p.name) sstp \(p.url)")
+            } else if p.isVLESS {
+                LoftLog.shared.add("loft", "open \(p.name) vless \(p.url)")
+            } else if p.isTrojan {
+                LoftLog.shared.add("loft", "open \(p.name) trojan \(p.url)")
+            } else {
+                let hello = p.helloFrontsCSV()
+                let frontsLog = hello.isEmpty ? "" : " fronts=\(hello)"
+                LoftLog.shared.add("loft", "open \(p.name) \(p.spawnType())\(frontsLog) \(p.url) path=\(p.path)")
+            }
+            // loft-front output: track the live front name, show connect stages, and
+            // note when the mux (the shared stream channel) drops or recovers.
+            s.helper.onLine = { [weak self] line in
+                guard let self = self, ticket == s.generation else { return }
+                if line.hasPrefix("STATUS ") {
+                    let st = FrontExplain.parseStatus(line)
+                    if !st.front.isEmpty {
+                        self.queue.async {
+                            guard s.frontName != st.front else { return }
+                            s.frontName = st.front
+                            DispatchQueue.main.async {
+                                NotificationCenter.default.post(name: .loftState, object: self)
+                            }
+                        }
+                    }
+                }
+                if s.state == .connecting, let tok = FrontExplain.stageToken(from: line) {
+                    DispatchQueue.main.async {
+                        guard s.state == .connecting else { return }
+                        self.appendStage(s, tok)
+                        NotificationCenter.default.post(name: .loftState, object: self)
+                    }
+                    return
+                }
+                if s.state == .on {
+                    if FrontExplain.isMuxDown(line) {
+                        self.queue.async { self.noteMuxDown(s) }
+                    } else if FrontExplain.isMuxUp(line) {
+                        self.queue.async { self.noteMuxUp(s) }
+                    }
+                }
+            }
+            // loft-front quit on its own: show the error and plan a reconnect.
+            s.helper.onExit = { [weak self] code in
+                guard let self = self else { return }
+                let raw = s.helper.lastError
+                DispatchQueue.main.async {
+                    if ticket == s.generation && (s.state == .on || s.state == .connecting) {
+                        let shown = FrontExplain.exitMessage(lastError: raw, code: code)
+                        LoftLog.shared.add("loft", "front died \(code) id=\(p.id) err=\(shown)")
+                        self.queue.async {
+                            guard ticket == s.generation else { return }
+                            self.tearDown(s, died: true)
+                            DispatchQueue.main.async {
+                                self.set(p.id, .error, err: shown, ip: "")
+                                self.scheduleReconnect(s)
+                            }
+                        }
+                    }
+                }
+            }
+            // Pick the local SOCKS address and pin the front's route, then launch.
+            let advertised = self.store.socksBind(for: p, taken: self.takenSocks(except: p.id))
+            let socksAddr = advertised.isEmpty ? self.internalSocks(taken: self.takenSocks(except: p.id)) : advertised
+            Priv.pinFront(url: p.url, extra: self.edgeExtra(p.id))
+            // Reserve the port before another profile can choose its bind.
+            s.probeSocks = socksAddr
+            do {
+                let pending = try s.helper.launch(profile: p, socksBind: socksAddr, instanceFile: self.store.instanceFile(for: p.id))
+                pending.waitAsync(on: self.queue) { expired in
+                    guard ticket == s.generation else { return }
+                    do {
+                        try pending.finish(expired)
+                        connected(advertised, socksAddr)
+                    } catch { failed(error) }
+                }
+            } catch { failed(error) }
         }
     }
 
@@ -1085,6 +1098,7 @@ final class SessionController {
         s.tunLive = false
         s.tunName = ""
         s.socksDisplay = ""
+        s.probeSocks = ""
         rebuildPins(except: s.id)
         syncSystemDNS()
         applySplitRoutes()

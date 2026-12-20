@@ -53,7 +53,7 @@ all: app
 # Each `make app` / `make macos` raises the patch, then stamps Info.plist.
 # run / shot / front-probe do not bump. CI: `make dmg BUMP=0`.
 # Sign: ad-hoc unless CODESIGN_IDENTITY is a Developer ID (see pack/identity.sh).
-app: test-crypto $(APP)/Contents/MacOS/loft
+app: test-crypto test-handshake $(APP)/Contents/MacOS/loft
 	@if [ "$(BUMP)" = "0" ]; then \
 		v=$$(tr -d ' \n' < $(MACVER_FILE)); \
 	else \
@@ -79,6 +79,12 @@ dmgs:
 	$(MAKE) dmg ARCH=arm64 BUMP=$(BUMP)
 	rm -rf $(APP)
 	$(MAKE) dmg ARCH=x86_64 BUMP=0
+
+.PHONY: test-handshake
+test-handshake:
+	mkdir -p $(HOSTOBJ)
+	$(SWIFTC) -swift-version 5 Sources/Engine/Handshake.swift tests/test_handshake.swift -o $(HOSTOBJ)/test_handshake
+	$(HOSTOBJ)/test_handshake
 
 # RFC 8439 on the host slice so a cross `ARCH=` still runs the test.
 test-crypto: $(HOSTOBJ)/chacha.o

@@ -36,6 +36,7 @@ final class FrontHelper {
     var onLine: ((String) -> Void)?
     var onExit: ((Int32) -> Void)?
     private var stopping = false
+    private var handshake = Handshake()
     private var waitSem: DispatchSemaphore?
     private var tunSem = DispatchSemaphore(value: 0)
     private var socksSem = DispatchSemaphore(value: 0)
@@ -125,8 +126,17 @@ final class FrontHelper {
 
     /// Launches loft-front for `profile`. `socksBind` is `host:port` or empty (off). `probe` skips TUN.
     func start(profile: LoftProfile, socksBind: String, probe: Bool = false, instanceFile: String = "") throws {
+        let pending = try launch(profile: profile, socksBind: socksBind, probe: probe, instanceFile: instanceFile)
+        do { try pending.finish(pending.wait()) } catch { stop(); throw error }
+    }
+
+    /// Launch and finish on the session queue. Only the semaphore wait runs
+    /// elsewhere, so cancellation and route changes stay serialized.
+    func launch(profile: LoftProfile, socksBind: String, probe: Bool = false,
+                instanceFile: String) throws -> PendingHandshake {
         stop()
         lock.lock()
+        handshake = Handshake()
         stopping = false
         outRest = ""
         errRest = ""
@@ -242,6 +252,7 @@ final class FrontHelper {
         self.socksBind = ""
         self.socksEpoch = 0
         let sem = DispatchSemaphore(value: 0)
+        lock.lock(); waitSem = sem; lock.unlock()
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
             self?.eat(h, err: false, sem: sem)
         }
@@ -254,24 +265,26 @@ final class FrontHelper {
             self?.flush(err: false)
             self?.flush(err: true)
             let code = proc.terminationStatus
-            self?.lock.lock()
-            let stop = self?.stopping ?? true
-            self?.lock.unlock()
-            if code != 0 {
-                if self?.lastError.isEmpty != false {
-                    self?.lastError = "front \(code)"
-                }
+            guard let helper = self else { sem.signal(); return }
+            helper.lock.lock()
+            let stop = helper.stopping
+            let starting = helper.waitSem === sem
+            if code != 0 && helper.lastError.isEmpty {
+                helper.lastError = starting && !helper.handshake.reply.isEmpty ? helper.handshake.reply : "front \(code)"
             }
+            helper.lock.unlock()
             LoftLog.shared.add("front", stop ? "stop \(code)" : "exit \(code)")
-            if !stop {
-                self?.onExit?(code)
+            if !stop && !starting {
+                helper.onExit?(code)
             }
             sem.signal()
         }
-        try p.start(at: bin)
+        do { try p.start(at: bin) } catch {
+            lock.lock(); waitSem = nil; lock.unlock()
+            throw error
+        }
         lock.lock()
         proc = p
-        waitSem = sem
         let stopNow = stopping
         lock.unlock()
         if stopNow {
@@ -279,37 +292,24 @@ final class FrontHelper {
             lock.lock(); waitSem = nil; lock.unlock()
             throw NSError(domain: "loft", code: 24, userInfo: [NSLocalizedDescriptionKey: "cancelled"])
         }
-        let deadline = Date().addingTimeInterval(25)
-        while overlayIP.isEmpty && lastError.isEmpty {
-            lock.lock(); let stop = stopping; lock.unlock()
-            if stop { break }
-            if !p.isRunning { break }
-            let left = deadline.timeIntervalSinceNow
-            if left <= 0 { break }
-            _ = sem.wait(timeout: .now() + left)
-        }
-        lock.lock()
-        waitSem = nil
-        let cancelled = stopping
-        lock.unlock()
-        if cancelled {
-            stop()
-            throw NSError(domain: "loft", code: 24, userInfo: [NSLocalizedDescriptionKey: "cancelled"])
-        }
-        if overlayIP.isEmpty && p.isRunning {
-            LoftLog.shared.add("front", "timeout 25s")
-        }
-        if overlayIP.isEmpty {
+        return PendingHandshake(signal: sem, deadline: .now() + 25) { expired in
+            self.lock.lock()
+            let cancelled = self.stopping || self.proc !== p || self.waitSem !== sem
+            if self.waitSem === sem { self.waitSem = nil }
+            let ready = !self.overlayIP.isEmpty
+            let error = self.lastError
+            let diagnostics = self.handshake
+            self.lock.unlock()
+            if cancelled {
+                throw NSError(domain: "loft", code: 24, userInfo: [NSLocalizedDescriptionKey: "cancelled"])
+            }
             let running = p.isRunning
-            let err = lastError
-            stop()
-            if !err.isEmpty {
-                throw NSError(domain: "loft", code: 21, userInfo: [NSLocalizedDescriptionKey: err])
+            if ready && error.isEmpty && (running || probe) { return }
+            let reason = diagnostics.failure(error: error, running: running, expired: expired) ?? "front"
+            if expired && running && error.isEmpty && !ready {
+                LoftLog.shared.add("front", "timeout 25s")
             }
-            if !running {
-                throw NSError(domain: "loft", code: 22, userInfo: [NSLocalizedDescriptionKey: "front"])
-            }
-            throw NSError(domain: "loft", code: 23, userInfo: [NSLocalizedDescriptionKey: "front timeout"])
+            throw NSError(domain: "loft", code: running ? 23 : 22, userInfo: [NSLocalizedDescriptionKey: reason])
         }
     }
 
@@ -338,8 +338,10 @@ final class FrontHelper {
         stopping = true
         let p = proc
         proc = nil
+        let pending = waitSem
+        waitSem = nil
         lock.unlock()
-        waitSem?.signal()
+        pending?.signal()
         tunSem.signal()
         socksSem.signal()
         if let p = p, p.isRunning {
@@ -391,7 +393,7 @@ final class FrontHelper {
         if data.isEmpty { return }
         let s = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) ?? ""
         if s.isEmpty { return }
-        if err { fputs(s, stderr) }
+
         lock.lock()
         if err { errRest += s } else { outRest += s }
         let blob = err ? errRest : outRest
@@ -430,7 +432,15 @@ final class FrontHelper {
 
     /// Logs a loft-front line, updates STATUS fields, and signals handshake waiters.
     private func ingest(_ raw: String, err: Bool, sem: DispatchSemaphore?) {
-        let line = peelPBK(raw)
+        var line = peelPBK(raw)
+        if err {
+            lock.lock()
+            let filtered = handshake.consume(line)
+            lock.unlock()
+            guard let clean = filtered else { return }
+            line = clean
+            fputs(line + "\n", stderr)
+        }
         if line.hasPrefix("tun up") || line.hasPrefix("tun fd ") {
             tunLive = true
             tunSem.signal()
@@ -446,28 +456,19 @@ final class FrontHelper {
         }
         if !err && line.hasPrefix("STATUS ") {
             let first = overlayIP.isEmpty
-            handle(line)
+            handle(line, sem: sem)
             onLine?(line)
             if first || line.contains("state=error") || line.contains("state=connecting") {
                 LoftLog.shared.add("front", line)
-            }
-            if line.contains("state=on") || line.contains("state=error") {
-                sem?.signal()
             }
             return
         }
         LoftLog.shared.add("front", line)
         onLine?(line)
-        if !err {
-            handle(line)
-            if line.contains("state=on") || line.contains("state=error") {
-                sem?.signal()
-            }
-        }
     }
 
     /// Parses a `STATUS ` line into overlay IP, TUN, and error fields.
-    private func handle(_ line: String) {
+    private func handle(_ line: String, sem: DispatchSemaphore?) {
         guard line.hasPrefix("STATUS ") else { return }
         let st = FrontExplain.parseStatus(line)
         lock.lock()
@@ -491,7 +492,7 @@ final class FrontHelper {
         let gotTun = tunLive
         lock.unlock()
         if gotTun { tunSem.signal() }
-        if gotIP || gotErr { waitSem?.signal() }
+        if gotIP || gotErr { sem?.signal() }
     }
 
     /// Latest (up, down) byte counters from STATUS.
@@ -679,6 +680,7 @@ enum FrontExplain {
             }
         }
         let low = s.lowercased()
+        if let status = Handshake.httpReply(s) { return status }
         if isHTTP2Mask(s, low: low) {
             return L10n.t("err_h2_mask")
         }
