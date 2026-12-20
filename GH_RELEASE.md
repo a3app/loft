@@ -1,4 +1,4 @@
-# loft 1.0.48
+# loft 1.0.49
 
 **English** · [Русский](#русский) · [中文](#中文)
 
@@ -10,19 +10,19 @@ Typical use is operator access: a lab LAN from outside, a server fleet, site-to-
 
 | | Apple Silicon / arm64 | Intel / amd64 |
 |--|--|--|
-| macOS app (10.13+, ad-hoc signed) | `loft-macos-1.0.48-arm64.dmg` | `loft-macos-1.0.48-amd64.dmg` |
-| macOS CLI | `loft-clients-1.0.48-darwin-arm64.tar.gz` | `loft-clients-1.0.48-darwin-amd64.tar.gz` |
-| Linux CLI | `loft-clients-1.0.48-linux-arm64.tar.gz` | `loft-clients-1.0.48-linux-amd64.tar.gz` |
-| Node | `loft-node-1.0.48-linux-arm64.tar.gz` · `loft-node_1.0.48_arm64.deb` | `loft-node-1.0.48-linux-amd64.tar.gz` · `loft-node_1.0.48_amd64.deb` |
-| Panel | `loft-panel-1.0.48-linux-arm64.tar.gz` · `loft-panel_1.0.48_arm64.deb` | `loft-panel-1.0.48-linux-amd64.tar.gz` · `loft-panel_1.0.48_amd64.deb` |
-| Android (sideload, GitHub channel) | `loft-android-1.0.48.apk` · `loft-androidtv-1.0.48.apk` | same fat APKs |
-| Windows portable (GitHub) | `loft-windows-1.0.48-arm64.zip` | `loft-windows-1.0.48-amd64.zip` · `loft-windows-1.0.48-386.zip` |
-| MikroTik container | `loft-mikrotik-1.0.48-arm64.tar` · `loft-mikrotik-1.0.48-armv7.tar` | `loft-mikrotik-1.0.48-amd64.tar` |
-| Keenetic Entware | `loft-ndms-1.0.48-aarch64.ipk` · `loft-ndms-1.0.48-armv7.ipk` | `loft-ndms-1.0.48-mipsel.ipk` |
+| macOS app (10.13+, ad-hoc signed) | `loft-macos-1.0.49-arm64.dmg` | `loft-macos-1.0.49-amd64.dmg` |
+| macOS CLI | `loft-clients-1.0.49-darwin-arm64.tar.gz` | `loft-clients-1.0.49-darwin-amd64.tar.gz` |
+| Linux CLI | `loft-clients-1.0.49-linux-arm64.tar.gz` | `loft-clients-1.0.49-linux-amd64.tar.gz` |
+| Node | `loft-node-1.0.49-linux-arm64.tar.gz` · `loft-node_1.0.49_arm64.deb` | `loft-node-1.0.49-linux-amd64.tar.gz` · `loft-node_1.0.49_amd64.deb` |
+| Panel | `loft-panel-1.0.49-linux-arm64.tar.gz` · `loft-panel_1.0.49_arm64.deb` | `loft-panel-1.0.49-linux-amd64.tar.gz` · `loft-panel_1.0.49_amd64.deb` |
+| Android (sideload, GitHub channel) | `loft-android-1.0.49.apk` · `loft-androidtv-1.0.49.apk` | same fat APKs |
+| Windows portable (GitHub) | `loft-windows-1.0.49-arm64.zip` | `loft-windows-1.0.49-amd64.zip` · `loft-windows-1.0.49-386.zip` |
+| MikroTik container | `loft-mikrotik-1.0.49-arm64.tar` · `loft-mikrotik-1.0.49-armv7.tar` | `loft-mikrotik-1.0.49-amd64.tar` |
+| Keenetic Entware | `loft-ndms-1.0.49-aarch64.ipk` · `loft-ndms-1.0.49-armv7.ipk` | `loft-ndms-1.0.49-mipsel.ipk` |
 
-Checksums: `loft-clients-1.0.48-SHA256SUMS.txt`, `loft-node-1.0.48-SHA256SUMS.txt`, `loft-panel-1.0.48-SHA256SUMS.txt`, `loft-android-1.0.48-SHA256SUMS.txt`, `loft-windows-1.0.48-SHA256SUMS.txt`, `loft-mikrotik-1.0.48-SHA256SUMS.txt`, `loft-ndms-1.0.48-SHA256SUMS.txt`.
+Checksums: `loft-clients-1.0.49-SHA256SUMS.txt`, `loft-node-1.0.49-SHA256SUMS.txt`, `loft-panel-1.0.49-SHA256SUMS.txt`, `loft-android-1.0.49-SHA256SUMS.txt`, `loft-windows-1.0.49-SHA256SUMS.txt`, `loft-mikrotik-1.0.49-SHA256SUMS.txt`, `loft-ndms-1.0.49-SHA256SUMS.txt`.
 
-CLI archives contain `loft`, `loft-front`, `loft-probe`, `loft-bench`. Windows amd64 and 386 are Win7 SP1+; arm64 is Win10/11 ARM. MikroTik image is also `ghcr.io/a3app/loft-mikrotik:1.0.48`. Keenetic ipk arches are Entware aarch64-3.10, armv7-3.2 soft-float, and mipsel-3.4 soft-float. Each ipk has a `.sha256` sidecar of the same name.
+CLI archives contain `loft`, `loft-front`, `loft-probe`, `loft-bench`. Windows amd64 and 386 are Win7 SP1+; arm64 is Win10/11 ARM. MikroTik image is also `ghcr.io/a3app/loft-mikrotik:1.0.49`. Keenetic ipk arches are Entware aarch64-3.10, armv7-3.2 soft-float, and mipsel-3.4 soft-float. Each ipk has a `.sha256` sidecar of the same name.
 
 Not in Dist: iOS / Sailfish clients (catalog and mocks).
 
@@ -44,6 +44,17 @@ Not in Dist: iOS / Sailfish clients (catalog and mocks).
 - **loft-node** — controller or relay. Debian package or POSIX tarball. Decoy splice, borrowed-cert mask, signed roster and address lists, member keys.
 - **loft-panel** — web admin on the node: wizard, members, packages, domains, release updates.
 - **loft-probe / loft-bench** — overlay ICMP/TCP/HTTP checks and GET/WS throughput.
+
+## 1.0.49
+
+### macOS
+
+- In multi-profile mode, a slow handshake no longer holds up the next profile.
+- Failed GET and WebSocket handshakes retain HTTP status codes such as 504 and 403.
+- An early failure no longer generates a spurious 25-second timeout entry.
+- The journal drops HTML markup from gateway error pages.
+
+Protocol remains **loft/1.0**.
 
 ## 1.0.48
 
@@ -504,6 +515,8 @@ macOS:
 
 В Dist: приложение macOS (DMG `macos-arm` и `macos-intel`), CLI Linux/macOS (`loft`, `loft-front`, `loft-probe`, `loft-bench`), нода (tar.gz и .deb amd64/arm64), панель (tar.gz и .deb), Android sideload APK (телефон и TV), Windows portable (`windows-x86-64`, `windows-x86`, `windows-arm64`), контейнер MikroTik, пакет Entware Keenetic (`loft-ndms` aarch64, armv7, mipsel, у каждого `.sha256`). Сборка GitHub заменяет свой каталог из zip следующего релиза. iOS и Sailfish в этот Dist не входят.
 
+**1.0.49 для macOS** — В режиме нескольких профилей можно запускать подключения параллельно. При ошибках GET и WebSocket виден код HTTP. Журнал больше не сообщает о тайм-ауте при досрочном сбое и отбрасывает HTML-разметку страниц ошибок шлюза.
+
 1.0.48: macOS — бандл Loft.app, SetFile -a B. Журнал: Копировать/Экспорт сверху, Очистить/Назад снизу. loft-front пишет по-английски, окно показывает язык интерфейса (`GET seq=… · фронт сбросил соединение`). GET — ClampGetDown/ClampPadMax с int, без wrap uint32/byte. Протокол loft/1.0.
 
 1.0.47: macOS — журнал: Clear и отрисовка больше не роняют приложение (дыры NSLayoutManager → NSException → SIGILL). Кнопка «Экспорт» пишет журнал в .txt. Протокол loft/1.0.
@@ -553,6 +566,8 @@ macOS:
 loft 是跑在 TLS 1.3 里面的覆盖网。应用走本机 SOCKS5 或 TUN。流复用，ChaCha20-Poly1305，外面是普通 HTTPS：GET、WebSocket、HTTP/2、QUIC、HTTP/3。节点前面可以接 CDN。协议 **loft/1.0**。分享 URI `loft://`。
 
 本 Dist：macOS 应用（`macos-arm` / `macos-intel` DMG）、Linux/macOS CLI（`loft`、`loft-front`、`loft-probe`、`loft-bench`）、节点（tar.gz 和 .deb）、面板（tar.gz 和 .deb）、Android 旁路 APK（手机和电视）、Windows portable（`windows-x86-64`、`windows-x86`、`windows-arm64`）、MikroTik 容器、Keenetic Entware 包（`loft-ndms` aarch64、armv7、mipsel，各带 `.sha256`）。GitHub 版本用下一份发布里的 zip 替换自己的目录。iOS / Sailfish 不在这次包里。
+
+**macOS 1.0.49** 支持多个配置并行等待连接。GET 和 WebSocket 握手失败时会保留 HTTP 状态码。日志不再将提前失败误报为 25 秒超时，并过滤网关错误页中的 HTML 标记。
 
 1.0.48：macOS — 包名为 Loft.app，SetFile -a B。日志：上方复制/导出，下方清除/返回。loft-front 写英文，窗口按界面语言显示（`GET seq=… · 前置重置了连接`）。GET — ClampGetDown/ClampPadMax 收 int，不再经 uint32/byte 回绕。协议仍是 loft/1.0。
 
