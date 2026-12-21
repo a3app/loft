@@ -1,0 +1,41 @@
+<!doctype html><meta charset="utf-8">
+<select name="DISK"><option value="storage" selected>Встроенное хранилище</option></select>
+<label>Сценарий initrc<input value="/opt/etc/init.d/rc.unslung"></label>
+<div aria-label="Создать папку в выделенной папке."><button onclick="createFolder()">+</button></div>
+<div aria-label="Загрузить файл в выбранную папку"><button onclick="document.querySelector('[type=file]').click()">Загрузить</button></div>
+<input type="file" hidden onchange="sent(this.files[0])">
+<div id="tree"></div>
+<script>
+let uploaded=false, commands=[];
+function add(name) {
+    const row=document.createElement('div');
+    row.innerHTML='<div class="ndw-fs-tree-node"><span>'+name+'</span></div>';
+    row.onclick=()=>{ for(const child of tree.children) child.className=''; row.className='ndw-fs-tree-node--active'; };
+    tree.appendChild(row);
+}
+['storage:','bin','etc'].forEach(add);
+function createFolder(){
+    const field=document.createElement('input'), save=document.createElement('button');
+    save.innerText='Сохранить';
+    save.onclick=()=>setTimeout(()=>add(field.value),1200);
+    document.body.append(field,save);
+    field.focus();
+}
+function sent(file){
+    if (!file || file.size<1000000 || !file.name.endsWith('-mipsel.tar.gz')) return;
+    if(document.querySelector('.ndw-fs-tree-node--active').innerText.trim()!=='install') return;
+    uploaded=true;
+    add(file.name);
+}
+window.fetch=async (url,options)=>{
+    let data;
+    if(url==='/rci/show/version') data={release:'5.1.10',device:'NC-1913'};
+    else if(url==='/rci/' && uploaded) {
+        commands.push(JSON.parse(options.body).parse);
+        data={status:[{status:'message',message:'ok'}]};
+    } else if(url==='/apps/loft/api/status' && commands.join('|')==='no opkg disk|opkg disk storage:/')
+        data={version:'loft VERSION_TAG (LOFT/1.0)',arch:'mipsel'};
+    else return {ok:false,status:404};
+    return {ok:true,json:async()=>data};
+};
+</script>

@@ -12,6 +12,7 @@ UPDATE_BASE ?=
 LDFLAGS := -s -w -X github.com/a3app/loft/internal/version.Version=$(VERSION) -X github.com/a3app/loft/internal/version.Channel=$(CHANNEL) -X github.com/a3app/loft/internal/version.UpdateBase=$(UPDATE_BASE)
 ROOT := $(abspath ../..)
 PACK := $(ROOT)/clients/NDMS/pack
+OUTPUT ?= $(PACK)
 DIST := $(ROOT)/dist/ndms
 # sha256sum on Ubuntu CI; shasum on macOS. Both print "hex  name".
 SHA256 := $(shell command -v sha256sum >/dev/null 2>&1 && echo sha256sum || echo shasum -a 256)
@@ -44,17 +45,17 @@ one:
 	echo "build loft-ndms $$GOARCH $(VERSION)"; \
 	cd $(ROOT) && CGO_ENABLED=0 GOOS=linux GOARCH=$$GOARCH GOARM=$$GOARM GOMIPS=$$GOMIPS \
 	  go build -trimpath -ldflags "$(LDFLAGS)" \
-	  -o clients/NDMS/pack/loft-ndms ./clients/NDMS/cmd/loft-ndms; \
+	  -o "$(OUTPUT)/loft-ndms" ./clients/NDMS/cmd/loft-ndms; \
 	cd $(ROOT) && go run ./clients/NDMS/pack/mkipk \
-	  -bin clients/NDMS/pack/loft-ndms \
-	  -out clients/NDMS/pack/loft-ndms-$(VERSION)-$(ARCH).ipk \
+	  -bin "$(OUTPUT)/loft-ndms" \
+	  -out "$(OUTPUT)/loft-ndms-$(VERSION)-$(ARCH).ipk" \
 	  -version $(VERSION) -arch $$ENT \
 	  -init clients/NDMS/pack/S99loft \
 	  -prerm clients/NDMS/pack/prerm \
 	  -postinst clients/NDMS/pack/postinst \
 	  -sample clients/NDMS/pack/client.yaml.sample; \
-	cd $(PACK) && $(SHA256) loft-ndms-$(VERSION)-$(ARCH).ipk > loft-ndms-$(VERSION)-$(ARCH).ipk.sha256; \
-	echo $(PACK)/loft-ndms-$(VERSION)-$(ARCH).ipk
+	cd "$(OUTPUT)" && $(SHA256) loft-ndms-$(VERSION)-$(ARCH).ipk > loft-ndms-$(VERSION)-$(ARCH).ipk.sha256; \
+	echo $(OUTPUT)/loft-ndms-$(VERSION)-$(ARCH).ipk
 
 # dist is what the Release uploads. The panel matches each ipk to the
 # sidecar named "<ipk>.sha256". SHA256SUMS is the same digests in one

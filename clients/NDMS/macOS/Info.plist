@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Loft Keenetic</string>
+<key>CFBundleExecutable</key><string>Wizard</string>
+<key>CFBundleIconFile</key><string>loft.icns</string>
+<key>CFBundleIdentifier</key><string>app.loft.ndms.wizard</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>__VERSION__</string>
+<key>CFBundleVersion</key><string>__VERSION__</string>
+<key>LSMinimumSystemVersion</key><string>10.13</string>
+<key>NSLocalNetworkUsageDescription</key><string>Loft ищет роутеры Keenetic в вашей локальной сети для установки клиента.</string>
+<key>NSBonjourServices</key><array><string>_http._tcp</string><string>_https._tcp</string><string>_ssh._tcp</string></array>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>
