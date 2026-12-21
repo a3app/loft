@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/a3app/loft/internal/wire"
@@ -621,87 +622,84 @@ func TestWriteDgramDropsWhenFull(t *testing.T) {
 	}
 }
 
-// TestPushParksThenResets Resets a hog stream once park is full, without blocking Push.
-func TestPushParksThenResets(t *testing.T) {
-	s := NewServer()
-	defer s.Close()
-	s.Push([]wire.Frame{{Cmd: wire.CmdOpen, StreamID: 2, Payload: EncodeTarget("a.example", 443)}})
+// Fill the park FIFO without a reader. In synctest only blocking advances
+// the clock, so copying 8 MiB under -race cannot look like a stalled Push.
+func fillStreamPark(t *testing.T, s *Session, host string) *Stream {
+	t.Helper()
+	s.Push([]wire.Frame{{Cmd: wire.CmdOpen, StreamID: 2, Payload: EncodeTarget(host, 1)}})
 	st, err := s.Accept()
 	if err != nil {
 		t.Fatal(err)
 	}
-	chunk := make([]byte, 4096)
-	for i := 0; i < cap(st.in); i++ {
-		s.handle(wire.Frame{Cmd: wire.CmdData, StreamID: 2, Payload: chunk})
+	if st.isHub() != (host == wire.HubHost) {
+		t.Fatalf("unexpected stream type for %q", st.target)
 	}
-	n := 0
-	t0 := time.Now()
-	for n <= streamParkMax {
-		s.Push([]wire.Frame{{Cmd: wire.CmdData, StreamID: 2, Payload: chunk}})
-		n += len(chunk)
+	data := []wire.Frame{{Cmd: wire.CmdData, StreamID: 2, Payload: make([]byte, 4096)}}
+	if !st.isHub() {
+		for range cap(st.in) {
+			s.Push(data)
+		}
 	}
-	if time.Since(t0) > 200*time.Millisecond {
-		t.Fatalf("Push blocked %s", time.Since(t0))
+	for n := 0; n < streamParkMax; n += len(data[0].Payload) {
+		s.Push(data)
 	}
-	if !st.dead.Load() {
-		t.Fatal("hog stream still live")
+	if st.dead.Load() || st.parkN != streamParkMax {
+		t.Fatalf("at park limit: dead=%v parked=%d", st.dead.Load(), st.parkN)
 	}
+	return st
 }
 
-// TestPushHubNeverBlocksIngest: a full hub:* stream must not Reset and must
-// not block Push (that stalled ctl:1 on the relay trunk).
-func TestPushHubNeverBlocksIngest(t *testing.T) {
-	s := NewServer()
-	defer s.Close()
-	s.Push([]wire.Frame{{Cmd: wire.CmdOpen, StreamID: 2, Payload: EncodeTarget(wire.HubHost, 1)}})
-	st, err := s.Accept()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !st.isHub() {
-		t.Fatalf("target %q", st.target)
-	}
-	chunk := make([]byte, 4096)
-	for i := 0; i < cap(st.in); i++ {
-		s.handle(wire.Frame{Cmd: wire.CmdData, StreamID: 2, Payload: chunk})
-	}
-	n := 0
-	t0 := time.Now()
-	for n <= streamParkMax {
-		s.Push([]wire.Frame{{Cmd: wire.CmdData, StreamID: 2, Payload: chunk}})
-		n += len(chunk)
-	}
-	if d := time.Since(t0); d > 200*time.Millisecond {
-		t.Fatalf("Push blocked %s", d)
-	}
-	if st.dead.Load() {
-		t.Fatal("hub stream Reset")
-	}
-	t0 = time.Now()
-	s.Push([]wire.Frame{
-		{Cmd: wire.CmdData, StreamID: 2, Payload: chunk},
-		{Cmd: wire.CmdOpen, StreamID: 4, Payload: EncodeTarget(wire.CtlHost, 1)},
-	})
-	if d := time.Since(t0); d > 200*time.Millisecond {
-		t.Fatalf("Push+ctl blocked %s", d)
-	}
-	ctl, err := s.Accept()
-	if err != nil {
-		t.Fatal(err)
-	}
-	host, _, err := net.SplitHostPort(ctl.Target())
-	if err != nil || host != wire.CtlHost {
-		t.Fatalf("ctl target %q", ctl.Target())
-	}
-	got := 0
-	buf := make([]byte, 4096)
-	for got < n {
-		k, err := st.Read(buf)
-		if err != nil {
-			t.Fatalf("drain: %v after %d", err, got)
+func TestPushParksThenResets(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := NewServer()
+		defer s.Close()
+		start := time.Now()
+		st := fillStreamPark(t, s, "a.example")
+		s.Push([]wire.Frame{{Cmd: wire.CmdData, StreamID: 2, Payload: []byte{1}}})
+		if d := time.Since(start); d != 0 {
+			t.Fatalf("Push blocked %s", d)
 		}
-		got += k
-	}
+		if !st.dead.Load() {
+			t.Fatal("ordinary stream still live beyond park limit")
+		}
+	})
+}
+
+// A full hub:* stream must keep accepting data and let ctl:1 through on
+// the same trunk before any of the parked bytes are read.
+func TestPushHubNeverBlocksIngest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := NewServer()
+		defer s.Close()
+		start := time.Now()
+		st := fillStreamPark(t, s, wire.HubHost)
+		s.Push([]wire.Frame{{Cmd: wire.CmdData, StreamID: 2, Payload: []byte("a")}})
+		s.Push([]wire.Frame{
+			{Cmd: wire.CmdData, StreamID: 2, Payload: []byte("b")},
+			{Cmd: wire.CmdOpen, StreamID: 4, Payload: EncodeTarget(wire.CtlHost, 1)},
+		})
+		ctl, err := s.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := time.Since(start); d != 0 {
+			t.Fatalf("Push+ctl blocked %s", d)
+		}
+		if st.dead.Load() {
+			t.Fatal("hub stream Reset")
+		}
+		host, _, err := net.SplitHostPort(ctl.Target())
+		if err != nil || host != wire.CtlHost {
+			t.Fatalf("ctl target %q", ctl.Target())
+		}
+		if n, err := io.CopyN(io.Discard, st, streamParkMax); err != nil {
+			t.Fatalf("drain: %v after %d", err, n)
+		}
+		var tail [2]byte
+		if _, err := io.ReadFull(st, tail[:]); err != nil || string(tail[:]) != "ab" {
+			t.Fatalf("hub data beyond park limit: %q, err=%v", tail, err)
+		}
+	})
 }
 
 // TestHubParkPreservesOrder: park overflow plus a concurrent reader must

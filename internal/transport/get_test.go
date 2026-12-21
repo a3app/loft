@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1803,22 +1804,8 @@ func TestGETUploadStalledH2(t *testing.T) {
 }
 
 func testGETThroughput(t *testing.T, window int, rtt time.Duration) {
-	src, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer src.Close()
+	isolateTestMux(t)
 	const nbyte = 2 << 20
-	go func() {
-		c, err := src.Accept()
-		if err != nil {
-			return
-		}
-		defer c.Close()
-		_, _ = c.Write(make([]byte, nbyte))
-		_, _ = io.Copy(io.Discard, c)
-	}()
-
 	const token = "test-token-please-change"
 
 	// Both endpoints must agree on the same direct GET window.
@@ -1826,6 +1813,8 @@ func testGETThroughput(t *testing.T, window int, rtt time.Duration) {
 	prof.Inflight = window
 	gs := NewGETServerProfile(token, "/static/v3/build", prof)
 	var gets, peak, oversize, active, maxActive atomic.Int64
+	var uploading atomic.Int64
+	var parallelUpload atomic.Bool
 	ts := startH2GET(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gets.Add(1)
 		now := active.Add(1)
@@ -1833,6 +1822,13 @@ func testGETThroughput(t *testing.T, window int, rtt time.Duration) {
 		for prev := maxActive.Load(); now > prev && !maxActive.CompareAndSwap(prev, now); prev = maxActive.Load() {
 		}
 		n := int64(len(r.Header.Get("Cookie")))
+		// Concurrent download polls alone don't prove that uploads overlap.
+		if n >= padBulkUp {
+			if uploading.Add(1) > 1 {
+				parallelUpload.Store(true)
+			}
+			defer uploading.Add(-1)
+		}
 		if n > 16<<10 {
 			oversize.Add(1)
 		}
@@ -1856,105 +1852,61 @@ func testGETThroughput(t *testing.T, window int, rtt time.Duration) {
 	}
 	defer g.Close()
 
-	down, err := g.Open(src.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer down.Close()
-	_ = down.SetDeadline(time.Now().Add(30 * time.Second))
-	got := make([]byte, nbyte)
-	t0 := time.Now()
-	if _, err := io.ReadFull(down, got); err != nil {
-		t.Fatal(err)
-	}
-	downDT := time.Since(t0)
+	downDT := measureDownload(t, g, nbyte, 30*time.Second)
 	downM := float64(nbyte) / downDT.Seconds() * 8 / 1e6
-
-	sink, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sink.Close()
-	payload := make([]byte, nbyte)
-	if _, err := rand.Read(payload); err != nil {
-		t.Fatal(err)
-	}
-	gotn := make(chan int64, 1)
-	go func() {
-		c, err := sink.Accept()
-		if err != nil {
-			gotn <- -1
-			return
-		}
-		defer c.Close()
-		buf, err := io.ReadAll(io.LimitReader(c, nbyte+1))
-		if err != nil || !bytes.Equal(buf, payload) {
-			gotn <- -2
-			return
-		}
-		n := int64(len(buf))
-		gotn <- n
-	}()
-	up, err := g.Open(sink.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = up.SetDeadline(time.Now().Add(30 * time.Second))
-
-	t1 := time.Now()
-	if _, err := up.Write(payload); err != nil {
-		t.Fatal(err)
-	}
-	_ = up.Close()
-	nup := <-gotn
-	upDT := time.Since(t1)
-	if nup != int64(nbyte) {
-		t.Fatalf("origin got %d of %d", nup, nbyte)
-	}
+	upDT := measureUpload(t, g, nbyte, 30*time.Second)
 	upM := float64(nbyte) / upDT.Seconds() * 8 / 1e6
 	t.Logf("%s RTT window=%d 2MiB down %.2f Mbit/s in %s; up %.2f Mbit/s in %s; GETs=%d",
 		rtt, window, downM, downDT, upM, upDT, gets.Load())
 	t.Logf("peak Cookie=%d oversize=%d active=%d", peak.Load(), oversize.Load(), maxActive.Load())
-	if maxActive.Load() > int64(window) {
-		t.Errorf("exceeded window %d", window)
+	if !parallelUpload.Load() {
+		t.Error("no concurrent bulk uploads")
+	}
+	if n := maxActive.Load(); n > int64(window) {
+		t.Errorf("peak concurrent GETs %d exceeded window %d", n, window)
 	}
 	if oversize.Load() != 0 {
 		t.Errorf("Cookie exceeded 16 KiB")
 	}
-	if downM < 25 {
-		t.Fatalf("download %.2f Mbit/s < 25 (ZeroTier live ~34)", downM)
-	}
-	if upM < 20 {
-		t.Fatalf("upload %.2f Mbit/s < 20 (ZeroTier live ~32)", upM)
-	}
+	requireThroughput(t, "GET download", downM, 25)
+	requireThroughput(t, "GET upload", upM, 20)
 }
 
 // TestGETH2UploadNotPullerQueued: HTTP/2 Data GETs must not wait 5s to
 // become exclusive Puller. That queue made CDN Cookie TTFB ~1s.
 func TestGETH2UploadNotPullerQueued(t *testing.T) {
-	sink, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sink.Close()
-	gotn := make(chan int64, 1)
-	go func() {
-		c, err := sink.Accept()
-		if err != nil {
-			gotn <- -1
-			return
-		}
-		defer c.Close()
-		n, _ := io.Copy(io.Discard, c)
-		gotn <- n
-	}()
-
+	isolateTestMux(t)
 	const token = "test-token-please-change"
 	const nbyte = 256 << 10
 	gs := NewGETServer(token, "/static/v3/build")
+	// Withhold one Data GET. A higher sequence must finish while that
+	// gap still prevents it from taking the exclusive Puller turn.
+	var held atomic.Uint64
+	later := make(chan struct{})
+	signal := sync.OnceFunc(func() { close(later) })
+	var bypassed atomic.Bool
 	ts := startH2GET(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(40 * time.Millisecond)
+		if len(r.Header.Get("Cookie")) < padBulkUp || cookieHandshake(r) {
+			gs.ServeHTTP(w, r)
+			return
+		}
+		_, seqStr := parseGETPath(gs.Path, r.URL.Path)
+		seq, _ := strconv.ParseUint(seqStr, 10, 64)
+		if seq != 0 && held.CompareAndSwap(0, seq) {
+			select {
+			case <-later:
+				bypassed.Store(true)
+			case <-r.Context().Done():
+				return
+			case <-time.After(gs.h2Turn()):
+				t.Errorf("no later Data GET finished while holding seq %d", seq)
+			}
+		}
 		gs.ServeHTTP(w, r)
+		if r.ProtoMajor == 2 && seq > held.Load() {
+			signal()
+		}
 	}))
 
 	g, err := NewGET(token, config.Outbound{
@@ -1971,29 +1923,16 @@ func TestGETH2UploadNotPullerQueued(t *testing.T) {
 	}
 	defer g.Close()
 
-	up, err := g.Open(sink.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = up.SetDeadline(time.Now().Add(15 * time.Second))
-	t0 := time.Now()
-	if _, err := up.Write(make([]byte, nbyte)); err != nil {
-		t.Fatal(err)
-	}
-	_ = up.Close()
-	nup := <-gotn
-	dt := time.Since(t0)
-	if nup != int64(nbyte) {
-		t.Fatalf("origin got %d of %d", nup, nbyte)
+	dt := measureUpload(t, g, nbyte, 15*time.Second)
+	if !bypassed.Load() {
+		t.Errorf("HTTP/2 Data GETs did not bypass held seq %d", held.Load())
 	}
 	mbits := float64(nbyte) / dt.Seconds() * 8 / 1e6
 	t.Logf("h2 upload 256KiB + 40ms/GET: %.2f Mbit/s in %s ttfb_max=%.0fms %s",
 		mbits, dt, float64(g.trips.maxTTFBNs.Load())/1e6, g.TripSummary())
 	// Serialized Puller queue: ~32 GETs × 40ms ≈ 1.3s (~1.6 Mbit).
 	// Pipelined inflight 16: a few 40ms RTTs (>8 Mbit).
-	if mbits < 8 {
-		t.Fatalf("h2 upload %.2f Mbit/s < 8 (Puller still serializing Data GETs)", mbits)
-	}
+	requireThroughput(t, "h2 upload", mbits, 8)
 }
 
 func TestRetryableGET(t *testing.T) {

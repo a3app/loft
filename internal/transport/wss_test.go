@@ -85,22 +85,8 @@ func TestStartUnknown(t *testing.T) {
 // uses -type ws; GET inflight does not apply. Localhost should be far above
 // the Yandex ZeroTier bar (~34 Mbit).
 func TestWSSThroughput(t *testing.T) {
-	src, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer src.Close()
+	isolateTestMux(t)
 	const nbyte = 2 << 20
-	go func() {
-		c, err := src.Accept()
-		if err != nil {
-			return
-		}
-		defer c.Close()
-		_, _ = c.Write(make([]byte, nbyte))
-		_, _ = io.Copy(io.Discard, c)
-	}()
-
 	const token = "test-token-please-change"
 	hs := httptest.NewServer(&WSSServer{Token: []byte(token)})
 	defer hs.Close()
@@ -119,59 +105,13 @@ func TestWSSThroughput(t *testing.T) {
 	}
 	defer w.Close()
 
-	down, err := w.Open(src.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer down.Close()
-	_ = down.SetDeadline(time.Now().Add(20 * time.Second))
-	got := make([]byte, nbyte)
-	t0 := time.Now()
-	if _, err := io.ReadFull(down, got); err != nil {
-		t.Fatal(err)
-	}
-	downDT := time.Since(t0)
+	downDT := measureDownload(t, w, nbyte, 20*time.Second)
 	downM := float64(nbyte) / downDT.Seconds() * 8 / 1e6
-
-	sink, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sink.Close()
-	gotn := make(chan int64, 1)
-	go func() {
-		c, err := sink.Accept()
-		if err != nil {
-			gotn <- -1
-			return
-		}
-		defer c.Close()
-		n, _ := io.Copy(io.Discard, c)
-		gotn <- n
-	}()
-	up, err := w.Open(sink.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = up.SetDeadline(time.Now().Add(20 * time.Second))
-	t1 := time.Now()
-	if _, err := up.Write(make([]byte, nbyte)); err != nil {
-		t.Fatal(err)
-	}
-	_ = up.Close()
-	nup := <-gotn
-	upDT := time.Since(t1)
-	if nup != int64(nbyte) {
-		t.Fatalf("origin got %d of %d", nup, nbyte)
-	}
+	upDT := measureUpload(t, w, nbyte, 20*time.Second)
 	upM := float64(nbyte) / upDT.Seconds() * 8 / 1e6
 	t.Logf("ws 2MiB down %.2f Mbit/s in %s; up %.2f Mbit/s in %s", downM, downDT, upM, upDT)
-	if downM < 80 {
-		t.Fatalf("ws download %.2f Mbit/s < 80", downM)
-	}
-	if upM < 80 {
-		t.Fatalf("ws upload %.2f Mbit/s < 80", upM)
-	}
+	requireThroughput(t, "ws download", downM, 80)
+	requireThroughput(t, "ws upload", upM, 80)
 }
 
 func TestWsPullMaxRelayCaps(t *testing.T) {
