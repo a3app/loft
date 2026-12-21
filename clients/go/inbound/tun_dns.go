@@ -1,7 +1,10 @@
 package inbound
 
-// tun_dns.go answers overlay gateway:53 on the phone TUN. GET holds CmdDgram
-// 80ms (DoH is slower), so browser lookups die while ICMP still works.
+// tun_dns.go answers overlay gateway:53 in-process.
+// With a session the upstream dial is not protected: split routes send that
+// datagram into the TUN and the node exits it. The node's own resolver on
+// gateway:53 answers SERVFAIL, so the stub does not address the query there.
+// With no session the upstream dial stays pinned off the TUN.
 
 import (
 	"encoding/binary"
@@ -21,11 +24,21 @@ const (
 	dnsMax      = 4096
 )
 
-// dnsStubAddr is the UDP resolver used off-TUN (protected on Android).
+// dnsStubAddr is the UDP resolver the stub dials (1.1.1.1 through the
+// session when one is up, the same address pinned off the TUN when not).
 var dnsStubAddr = "1.1.1.1:53"
 
 // dnsStubSync answers on the caller goroutine (tests).
 var dnsStubSync bool
+
+// dnsDial reaches dnsStubAddr. viaTunnel skips the off-TUN pin so the
+// kernel's split default carries the datagram on the mux.
+var dnsDial = func(viaTunnel bool, addr string, timeout time.Duration) (net.Conn, error) {
+	if viaTunnel {
+		return net.DialTimeout("udp", addr, timeout)
+	}
+	return protect.Timeout("udp", addr, timeout)
+}
 
 var dnsStubSeen atomic.Uint32
 
@@ -48,7 +61,7 @@ func overlayDNS(ip net.IP) bool {
 
 // answerDNS resolves q off-TUN and rebuilds a UDP reply onto the remembered flow.
 func (t *tunStack) answerDNS(addr string, q []byte) {
-	ans := stubDNS(q)
+	ans := stubDNS(q, t.sessionUp())
 	if len(ans) == 0 {
 		return
 	}
@@ -61,14 +74,15 @@ func (t *tunStack) answerDNS(addr string, q []byte) {
 
 // stubDNS answers a wire query via dnsStubAddr. AAAA is NODATA while overlay
 // IPv6 is off so Happy Eyeballs does not leave the tunnel.
-func stubDNS(q []byte) []byte {
+// viaTunnel selects the unprotected dial; see dnsDial.
+func stubDNS(q []byte, viaTunnel bool) []byte {
 	if len(q) < 12 || len(q) > dnsMax {
 		return dnsFail(q)
 	}
 	if dnsQType(q) == dnsTypeAAAA && transport.OverlayIPv6() == "" {
 		return dnsNoData(q)
 	}
-	c, err := protect.Timeout("udp", dnsStubAddr, 3*time.Second)
+	c, err := dnsDial(viaTunnel, dnsStubAddr, 3*time.Second)
 	if err != nil {
 		return dnsFail(q)
 	}
@@ -86,7 +100,7 @@ func stubDNS(q []byte) []byte {
 }
 
 // serveLocalDNSTCP answers length-prefixed DNS on a gVisor TCP Open to gateway:53.
-func serveLocalDNSTCP(c net.Conn) {
+func (t *tunStack) serveLocalDNSTCP(c net.Conn) {
 	defer c.Close()
 	for {
 		var hdr [2]byte
@@ -101,7 +115,7 @@ func serveLocalDNSTCP(c net.Conn) {
 		if _, err := io.ReadFull(c, q); err != nil {
 			return
 		}
-		ans := stubDNS(q)
+		ans := stubDNS(q, t.sessionUp())
 		if len(ans) == 0 {
 			return
 		}

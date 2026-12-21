@@ -62,6 +62,10 @@ func (t *tunStack) handleUDP(raw []byte) bool {
 	if n <= 8 {
 		fmt.Fprintf(os.Stderr, "tun udp dest=%s src=%s:%d n=%d\n", dest, net.IP(s4[:]), sport, len(payload))
 	}
+	// Gateway :53 is answered in-process. With a session the stub's upstream
+	// dial is not pinned off the TUN, so this same packet path carries it.
+	// The node's gateway resolver answers SERVFAIL, so the query is not
+	// sent to gateway:53 on the mux.
 	if dport == 53 && overlayDNS(dst4) {
 		if dnsStubSync {
 			t.answerDNS(dest, payload)
@@ -123,6 +127,11 @@ func (t *tunStack) rememberUDP(dest string, f udpFlow) {
 		}
 	}
 	t.udpNat[dest] = out
+}
+
+// sessionUp is true when the front session can carry a datagram.
+func (t *tunStack) sessionUp() bool {
+	return t != nil && t.d != nil && t.d.Session() != nil
 }
 
 // canonHostPort maps IPv4-mapped IPv6 hosts to IPv4 in host:port.

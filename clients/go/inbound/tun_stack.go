@@ -97,8 +97,9 @@ func newStack(ifc tunIO, d transport.Dialer, our net.IP, ipnet *net.IPNet) (*tun
 	}
 
 	// TCP: every new connection the stack accepts is spliced to a stream.
-	// DNS to the overlay gateway is answered locally; otherwise the routing
-	// rules pick drop, direct dial, or a mux stream through d.
+	// DNS to the overlay gateway is answered here (the upstream dial rides
+	// the session when one is up). Other targets follow routing: drop,
+	// direct dial, or a mux stream through d.
 	tcpFwd := tcp.NewForwarder(s, 0, 1024, func(r *tcp.ForwarderRequest) {
 		id := r.ID()
 		dest := net.JoinHostPort(id.LocalAddress.String(), strconv.Itoa(int(id.LocalPort)))
@@ -120,7 +121,7 @@ func newStack(ifc tunIO, d transport.Dialer, our net.IP, ipnet *net.IPNet) (*tun
 			defer local.Close()
 			ip := net.ParseIP(id.LocalAddress.String())
 			if id.LocalPort == 53 && overlayDNS(ip) {
-				serveLocalDNSTCP(local)
+				ts.serveLocalDNSTCP(local)
 				return
 			}
 			var remote net.Conn
