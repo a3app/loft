@@ -9,6 +9,28 @@ import (
 	"github.com/a3app/loft/internal/wire"
 )
 
+// isolateTestMux gives each test its own client installation. Fronts within
+// the test can still hand off a live or parked mux to one another. Clearing
+// only the client side would let a new server adopt a previous test's mux.
+func isolateTestMux(t *testing.T) {
+	t.Helper()
+	resetInstance(t)
+	clearClientHold()
+	t.Cleanup(func() {
+		clearClientHold()
+		inst := ClientInstance()
+		serverLive.Range(func(k, v any) bool {
+			lf := v.(liveFront)
+			if lf.sess != nil && lf.sess.Instance() == inst {
+				serverLive.Delete(k)
+				lf.sess.Close()
+			}
+			return true
+		})
+		clearServerPark()
+	})
+}
+
 func TestParkOrCloseDeadMuxCloses(t *testing.T) {
 	ms := mux.NewClient()
 	ms.Close()
@@ -276,7 +298,13 @@ func TestForgetGETSidKeepsMux(t *testing.T) {
 	t.Cleanup(clearClientHold)
 	a := clientHoldMux()
 	parkClient(a, "sid", []byte("k"), 7)
-	forgetGETSid()
+	other := mux.NewClient()
+	defer other.Close()
+	forgetGETSid(other)
+	if sid, _, seq := clientHoldGET(); sid != "sid" || seq != 7 {
+		t.Fatal("late 404 cleared a different session")
+	}
+	forgetGETSid(a)
 	sid, key, seq := clientHoldGET()
 	if sid != "" || key != nil || seq != 0 {
 		t.Fatalf("held %s %q %d", sid, key, seq)

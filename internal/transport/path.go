@@ -24,12 +24,6 @@ import (
 	"github.com/a3app/loft/internal/protect"
 )
 
-// pathProbe is the local IPv4 used as the egress key. Tests replace it.
-var pathProbe = physicalAddr
-
-// pathTick is how often WatchPath samples egress. Tests shorten it.
-var pathTick = 250 * time.Millisecond
-
 // hostOnly is the IP of host:port; addr without a port is returned as-is.
 func hostOnly(addr string) string {
 	host, _, err := net.SplitHostPort(addr)
@@ -154,7 +148,7 @@ func (p PathInfo) Key() string {
 
 // SamplePath reads the current physical IPv4 path (iface, IP, gateway).
 func SamplePath() PathInfo {
-	ip := pathProbe()
+	ip := physicalAddr()
 	name := protect.BoundName()
 	if name == "" {
 		name = ifaceByIP(ip)
@@ -230,17 +224,21 @@ func MergePath(ctx context.Context, a, b <-chan struct{}) <-chan struct{} {
 // Empty and overlay samples are skipped, so losing the network for a moment
 // (no address) is not reported; only a move to a different address is.
 func WatchPath(ctx context.Context) <-chan struct{} {
+	return watchPath(ctx, physicalAddr, 250*time.Millisecond)
+}
+
+func watchPath(ctx context.Context, probe func() string, interval time.Duration) <-chan struct{} {
 	ch := make(chan struct{}, 1)
 	go func() {
-		last := pathProbe()
-		t := time.NewTicker(pathTick)
+		last := probe()
+		t := time.NewTicker(interval)
 		defer t.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				now := pathProbe()
+				now := probe()
 				if now == "" || overlaySrc(now) {
 					continue
 				}

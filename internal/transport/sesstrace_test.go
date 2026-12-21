@@ -75,12 +75,10 @@ func TestOpenSessTraceFile(t *testing.T) {
 }
 
 func TestSessTraceHandshakeAndGET(t *testing.T) {
-	clearClientHold()
-	clearServerPark()
-	t.Cleanup(clearClientHold)
-	t.Cleanup(clearServerPark)
+	isolateTestMux(t)
 	var buf bytes.Buffer
-	SetSessTrace(NewSessTrace(&buf))
+	tr := NewSessTrace(&buf)
+	SetSessTrace(tr)
 	t.Cleanup(func() { SetSessTrace(nil) })
 
 	echo := echoListener(t)
@@ -120,7 +118,9 @@ func TestSessTraceHandshakeAndGET(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 
+	tr.mu.Lock()
 	log := buf.String()
+	tr.mu.Unlock()
 	if !strings.Contains(log, " HS ") {
 		t.Fatalf("no HS: %s", log)
 	}
@@ -156,7 +156,8 @@ func TestSessTraceHandshakeAndGET(t *testing.T) {
 
 func TestSessTraceMissNosid(t *testing.T) {
 	var buf bytes.Buffer
-	SetSessTrace(NewSessTrace(&buf))
+	tr := NewSessTrace(&buf)
+	SetSessTrace(tr)
 	t.Cleanup(func() { SetSessTrace(nil) })
 
 	gs := NewGETServer("test-token-please-change", "/static/v3/build")
@@ -171,7 +172,9 @@ func TestSessTraceMissNosid(t *testing.T) {
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
+	tr.mu.Lock()
 	s := buf.String()
+	tr.mu.Unlock()
 	if !strings.Contains(s, " MISS ") || !strings.Contains(s, "reason=nosid") || !strings.Contains(s, "seq=9") {
 		t.Fatal(s)
 	}

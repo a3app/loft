@@ -79,8 +79,9 @@ type GET struct {
 	host         string
 	sess         *mux.Session
 	holdGen      uint64
-	key          []byte
+	key          []byte // key and sid are immutable once the workers start
 	sid          string
+	sidLost      atomic.Bool
 	seq          atomic.Uint64
 	started      atomic.Bool
 	stop         context.CancelFunc
@@ -519,17 +520,19 @@ func (g *GET) nextGETSeq() uint64 {
 // Mux closes so parkOrClose takes Close (fresh 0x02) instead of Park of
 // the dead sid, which 404-loops forever while 0/1 stays on a dead utun.
 func (g *GET) dropLostSid() {
-	g.mu.Lock()
-	g.sid = ""
-	g.key = nil
-	g.mu.Unlock()
-	forgetGETSid()
+	// Several workers may exhaust their retries together. Only the first
+	// retires this session. In-flight requests still need the same sid/key.
+	if !g.sidLost.CompareAndSwap(false, true) {
+		return
+	}
+	forgetGETSid(g.sess)
 	if g.sess != nil {
 		g.sess.Close()
 	}
 	if g.stop != nil {
 		g.stop()
 	}
+	g.die()
 }
 
 // Rebind replaces GET HTTP/2 sockets after an egress change.
@@ -538,7 +541,7 @@ func (g *GET) dropLostSid() {
 // on the old pool dies; mux Open does not. The node keys the session
 // on sid, not the client address.
 func (g *GET) Rebind() error {
-	if !g.started.Load() || len(g.key) == 0 || g.sid == "" || g.sid == "new" {
+	if !g.started.Load() || g.sidLost.Load() || len(g.key) == 0 || g.sid == "" || g.sid == "new" {
 		return fmt.Errorf("get rebind: not live")
 	}
 	select {
@@ -604,7 +607,7 @@ func (g *GET) Park() error {
 		}
 	}
 	g.dropIdleFront()
-	if g.sess != nil && !g.sess.Closed() && g.sid != "" && g.sid != "new" {
+	if g.sess != nil && !g.sess.Closed() && !g.sidLost.Load() && g.sid != "" && g.sid != "new" {
 		parkClient(g.sess, g.sid, g.key, g.seq.Load())
 	}
 	g.die()
@@ -632,7 +635,7 @@ func (g *GET) Close() error {
 // Independent of the loop ctx so SIGTERM can still deliver it (GUI SIGKILL is 1.5s).
 // started is not required: Start may Leave after Status OK and before the pump.
 func (g *GET) sendLeave() {
-	if g.key == nil || g.sid == "" || g.sid == "new" {
+	if g.sidLost.Load() || g.key == nil || g.sid == "" || g.sid == "new" {
 		return
 	}
 	raw, err := encodeLeave()
@@ -911,7 +914,6 @@ func (g *GET) worker(ctx context.Context, jobs <-chan getJob, completed chan<- s
 					} else if sameSeqLost(tries) {
 						fmt.Fprintf(os.Stderr, "get front sid lost seq=%d\n", j.seq)
 						g.dropLostSid()
-						g.die()
 						return
 					}
 					fmt.Fprintf(os.Stderr, "get front 404 seq=%d retry\n", j.seq)
@@ -1856,10 +1858,12 @@ func (g *GET) roundTripLimited(ctx context.Context, auth, uplink []byte, seq uin
 		return nil, resp.Header, seq, err
 	}
 	g.noteTrip(ttfb, total, len(blob), len(body), nil)
-	if sid := resp.Header.Get("X-Session"); sid != "" {
-		g.sid = sid
-	}
 	if len(auth) > 0 {
+		// Only the handshake assigns a session ID. Later responses can
+		// arrive concurrently, even after the session has been retired.
+		if sid := resp.Header.Get("X-Session"); sid != "" {
+			g.sid = sid
+		}
 		return body, resp.Header, seq, nil
 	}
 	var frames []wire.Frame

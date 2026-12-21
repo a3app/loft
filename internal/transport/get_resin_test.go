@@ -202,6 +202,12 @@ func TestGET404MissForgetsSid(t *testing.T) {
 	if !g.sess.Closed() {
 		t.Fatal("mux still open")
 	}
+	if !g.sidLost.Load() || g.sid != sid {
+		t.Fatal("lost session was not retired with a stable ID")
+	}
+	if err := g.Rebind(); err == nil {
+		t.Fatal("rebound a retired GET session")
+	}
 	if held, _, _ := clientHoldGET(); held != "" {
 		t.Fatalf("held sid %q", held)
 	}
@@ -265,8 +271,7 @@ func echoListener(t *testing.T) net.Listener {
 
 func startGET(t *testing.T, url string, inflight int) *GET {
 	t.Helper()
-	clearClientHold()
-	t.Cleanup(clearClientHold)
+	isolateTestMux(t)
 	g, err := NewGET("test-token-please-change", config.Outbound{
 		Type: "get", URL: url, Path: "/static/v3/build",
 		Fingerprint: "go", HeaderBudget: 4096, Inflight: inflight, Insecure: true,

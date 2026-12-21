@@ -221,9 +221,12 @@ func clientHoldGET() (sid string, key []byte, seq uint64) {
 
 // forgetGETSid drops a parked GET HTTP sid the origin already 404'd.
 // Mux stays until Close; the next Start must 0x02 instead of replaying the sid.
-func forgetGETSid() {
+func forgetGETSid(sess *mux.Session) {
 	clientHoldMu.Lock()
 	defer clientHoldMu.Unlock()
+	if clientHold.sess != sess {
+		return // a late 404 must not clear a different session
+	}
 	clientHold.sid, clientHold.key, clientHold.seq = "", nil, 0
 }
 

@@ -35,11 +35,8 @@ func (d hubSess) Close() error                         { d.s.Close(); return nil
 
 func hubTestCleanup(t *testing.T) {
 	t.Helper()
-	t.Cleanup(func() {
-		Hub = nil
-		clearClientHold()
-		clearServerPark()
-	})
+	isolateTestMux(t)
+	t.Cleanup(func() { Hub = nil })
 }
 
 func pumpTrunk(a, b *mux.Session) {

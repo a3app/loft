@@ -425,6 +425,7 @@ func TestGETWrongTokenIsAuthBadKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer g.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	err = g.Start(ctx)
@@ -444,6 +445,7 @@ func TestGETHandshake404IsAuthBadKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer g.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	err = g.Start(ctx)

@@ -544,7 +544,7 @@ func TestGETIdleDropsSession(t *testing.T) {
 // TestGETCloseAfterHandoverSkipsLeave: Holder.Set closes the old front
 // after the next Start. Leave must not drop the server session.
 func TestGETCloseAfterHandoverSkipsLeave(t *testing.T) {
-	t.Cleanup(clearClientHold)
+	isolateTestMux(t)
 	const token = "test-token-please-change"
 	gs := NewGETServer(token, "/static/v3/build")
 	gs.Info.Caps = wire.CapHold
@@ -588,7 +588,7 @@ func TestGETCloseAfterHandoverSkipsLeave(t *testing.T) {
 // TestGETXAuthAdoptsHeldMux reuses the server mux on a hold-gap handshake
 // (new GET HTTP sid) so inner TCP survives a hold gap.
 func TestGETXAuthAdoptsHeldMux(t *testing.T) {
-	t.Cleanup(clearClientHold)
+	isolateTestMux(t)
 	echo, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -913,6 +913,7 @@ func TestGETBulkThroughput(t *testing.T) {
 
 // TestGETBulkUpload uploads a large body through GET.
 func TestGETBulkUpload(t *testing.T) {
+	isolateTestMux(t)
 	sink, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -1446,6 +1447,7 @@ func TestGETFrontRTT(t *testing.T) {
 
 // TestGETBulkEchoH1RTT echoes a large payload over HTTP/1.1 with injected RTT.
 func TestGETBulkEchoH1RTT(t *testing.T) {
+	isolateTestMux(t)
 	echo := echoFast(t)
 	const token = "test-token-please-change"
 	const rtt = 80 * time.Millisecond
@@ -1721,8 +1723,7 @@ func TestGETUploadWideWindow(t *testing.T) { testGETThroughput(t, 96, 100*time.M
 // The other two can keep working up to the peer's reorder limit, then the
 // entire stream must resume in order when the missing requests arrive.
 func TestGETUploadStalledH2(t *testing.T) {
-	clearClientHold()
-	t.Cleanup(clearClientHold)
+	isolateTestMux(t)
 	const token = "test-token-please-change"
 	const window = 48
 	prof := cdn.GenericGET()

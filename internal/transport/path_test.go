@@ -81,13 +81,7 @@ func TestHostOnlyStripsPort(t *testing.T) {
 // TestWatchPathFiresOnIPChange ignores a stable IP and signals a new one.
 func TestWatchPathFiresOnIPChange(t *testing.T) {
 	var n atomic.Int32
-	oldProbe, oldTick := pathProbe, pathTick
-	t.Cleanup(func() {
-		pathProbe = oldProbe
-		pathTick = oldTick
-	})
-	pathTick = 15 * time.Millisecond
-	pathProbe = func() string {
+	probe := func() string {
 		if n.Load() >= 6 {
 			return "10.9.0.2"
 		}
@@ -96,7 +90,7 @@ func TestWatchPathFiresOnIPChange(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	ch := WatchPath(ctx)
+	ch := watchPath(ctx, probe, 15*time.Millisecond)
 	select {
 	case <-ch:
 	case <-ctx.Done():
@@ -112,13 +106,7 @@ func TestWatchPathFiresOnIPChange(t *testing.T) {
 // TestWatchPathIgnoresOverlaySrc: TUN 0/1 makes egress 10.8/24; that is not a path change.
 func TestWatchPathIgnoresOverlaySrc(t *testing.T) {
 	var n atomic.Int32
-	oldProbe, oldTick := pathProbe, pathTick
-	t.Cleanup(func() {
-		pathProbe = oldProbe
-		pathTick = oldTick
-	})
-	pathTick = 15 * time.Millisecond
-	pathProbe = func() string {
+	probe := func() string {
 		if n.Add(1) >= 4 {
 			return "10.8.0.2"
 		}
@@ -126,7 +114,7 @@ func TestWatchPathIgnoresOverlaySrc(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
 	defer cancel()
-	ch := WatchPath(ctx)
+	ch := watchPath(ctx, probe, 15*time.Millisecond)
 	select {
 	case <-ch:
 		t.Fatal("overlay src must not fire")

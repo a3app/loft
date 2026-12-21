@@ -70,25 +70,21 @@ func TestServeDgramsDropsLoopback(t *testing.T) {
 	t.Cleanup(func() { Egress.Store(old) })
 
 	cli, srv := mux.NewClient(), mux.NewServer()
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		for {
-			select {
-			case <-done:
-				return
-			default:
-			}
-			if fs := cli.Pull(64*1024, 20*time.Millisecond); len(fs) > 0 {
-				srv.Push(fs)
-			}
-		}
-	}()
-	go serveDgrams(srv)
-	time.Sleep(30 * time.Millisecond)
+	defer cli.Close()
 	if err := cli.WriteDgram(ln.LocalAddr().String(), []byte("x")); err != nil {
 		t.Fatal(err)
 	}
+	srv.Push(cli.Pull(64*1024, 20*time.Millisecond))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		serveDgrams(srv)
+	}()
+	// Join the relay before cleanup restores LoopbackOpen.
+	defer func() {
+		srv.Close()
+		<-done
+	}()
 	_ = ln.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
 	buf := make([]byte, 32)
 	if n, _, err := ln.ReadFrom(buf); err == nil {

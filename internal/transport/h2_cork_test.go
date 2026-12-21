@@ -3,6 +3,7 @@ package transport
 import (
 	"bytes"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -33,34 +34,38 @@ func TestQuicCfgWindows(t *testing.T) {
 }
 
 func TestCorkWriterCloseFlushes(t *testing.T) {
-	var buf bytes.Buffer
-	c := newCorkWriter(&buf)
-	if _, err := c.Write([]byte("hello")); err != nil {
-		t.Fatal(err)
-	}
-	if buf.Len() != 0 {
-		t.Fatalf("unflushed %q", buf.Bytes())
-	}
-	if err := c.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if buf.String() != "hello" {
-		t.Fatalf("got %q", buf.String())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var buf bytes.Buffer
+		c := newCorkWriter(&buf)
+		if _, err := c.Write([]byte("hello")); err != nil {
+			t.Fatal(err)
+		}
+		if buf.Len() != 0 {
+			t.Fatalf("unflushed %q", buf.Bytes())
+		}
+		if err := c.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if buf.String() != "hello" {
+			t.Fatalf("got %q", buf.String())
+		}
+	})
 }
 
 func TestCorkWriterTicker(t *testing.T) {
-	var buf bytes.Buffer
-	c := newCorkWriter(&buf)
-	defer c.Close()
-	if _, err := c.Write([]byte("hi")); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(80 * time.Millisecond)
-	for buf.Len() == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if buf.String() != "hi" {
-		t.Fatalf("ticker did not flush: %q", buf.String())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var buf bytes.Buffer
+		c := newCorkWriter(&buf)
+		defer c.Close()
+		if _, err := c.Write([]byte("hi")); err != nil {
+			t.Fatal(err)
+		}
+		// The ticker starts before virtual time advances. Wait for the
+		// flush to finish before looking at the underlying buffer.
+		time.Sleep(corkWait)
+		synctest.Wait()
+		if buf.String() != "hi" {
+			t.Fatalf("ticker did not flush: %q", buf.String())
+		}
+	})
 }

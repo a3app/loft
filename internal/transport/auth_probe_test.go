@@ -109,6 +109,7 @@ func TestWSWrongKeyIsAuthBadKey(t *testing.T) {
 	w := NewWSS("revoked-key", config.Outbound{
 		Type: "ws", URL: "ws" + strings.TrimPrefix(hs.URL, "http"), Fingerprint: "go", Insecure: true,
 	})
+	defer w.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	wantRefused(t, w.Start(ctx))
@@ -121,6 +122,7 @@ func TestH2WrongKeyIsAuthBadKey(t *testing.T) {
 	h := NewH2("revoked-key", config.Outbound{
 		Type: "h2", URL: url, Path: "/api/v1/tunnel", Fingerprint: "go", Insecure: true,
 	}, wire.MemberCaps)
+	defer h.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	wantRefused(t, h.Start(ctx))

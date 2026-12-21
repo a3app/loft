@@ -47,14 +47,23 @@ func quicCertFiles(t *testing.T) (certFile, keyFile string) {
 }
 
 // firstInitial dials a silent UDP socket and returns the first datagram.
-func firstInitial(t *testing.T, dial func(addr string)) []byte {
+func firstInitial(t *testing.T, dial func(context.Context, string)) []byte {
 	t.Helper()
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer pc.Close()
-	go dial(pc.LocalAddr().String())
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		dial(ctx, pc.LocalAddr().String())
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
 	_ = pc.SetReadDeadline(time.Now().Add(5 * time.Second))
 	b := make([]byte, 2048)
 	n, _, err := pc.ReadFrom(b)
@@ -64,9 +73,9 @@ func firstInitial(t *testing.T, dial func(addr string)) []byte {
 	return b[:n]
 }
 
-func markedDial(token []byte) func(string) {
-	return func(addr string) {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+func markedDial(token []byte) func(context.Context, string) {
+	return func(ctx context.Context, addr string) {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		c, err := dialQUIC(ctx, addr, token, &tls.Config{ServerName: "node.test", NextProtos: []string{quicALPN}, InsecureSkipVerify: true}, quicCfg())
 		if err == nil {
@@ -75,8 +84,8 @@ func markedDial(token []byte) func(string) {
 	}
 }
 
-func plainDial(addr string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+func plainDial(ctx context.Context, addr string) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	c, err := quic.DialAddr(ctx, addr, &tls.Config{ServerName: "node.test", NextProtos: []string{"h3"}, InsecureSkipVerify: true}, nil)
 	if err == nil {
@@ -89,10 +98,10 @@ func plainDial(addr string) {
 func TestQUICMarkInRealInitial(t *testing.T) {
 	node := []byte("node-token")
 	var addr string
-	pkt := firstInitial(t, func(a string) {
+	pkt := firstInitial(t, func(ctx context.Context, a string) {
 		addr = a
 		RememberMaskPub(a, NodeMaskPub(node))
-		markedDial([]byte("someone-else"))(a)
+		markedDial([]byte("someone-else"))(ctx, a)
 	})
 	t.Cleanup(func() { views.Delete(addr) })
 	scid, random, err := initialHello(pkt)
@@ -165,10 +174,10 @@ func TestMaskPubQUICMarkIsV3(t *testing.T) {
 func TestQUICSameAddressReplayStaysLoft(t *testing.T) {
 	node := []byte("node-token")
 	var addr string
-	pkt := firstInitial(t, func(a string) {
+	pkt := firstInitial(t, func(ctx context.Context, a string) {
 		addr = a
 		RememberMaskPub(a, NodeMaskPub(node))
-		markedDial(node)(a)
+		markedDial(node)(ctx, a)
 	})
 	t.Cleanup(func() { views.Delete(addr) })
 	d := &udpDemux{token: node, v3Only: true, cids: newServerCIDs(node), seen: map[string]seenHello{}}
@@ -233,7 +242,7 @@ func TestListenUDPDecoyRoutes(t *testing.T) {
 	go ListenUDPDecoy(listen, certFile, keyFile, info, []string{wire.FrontQUIC}, dest.LocalAddr().String())
 	time.Sleep(100 * time.Millisecond)
 
-	plainDial(listen)
+	plainDial(t.Context(), listen)
 	select {
 	case p := <-got:
 		if p[0]&0xf0 != 0xc0 {

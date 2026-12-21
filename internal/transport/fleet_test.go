@@ -25,7 +25,7 @@ func TestFleetAdmitAndEvict(t *testing.T) {
 		Decoy:     []string{testcfg.DecoyAddr()},
 	}
 	f := NewFleet(priv, cfg)
-	sl, _ := f.admit(wire.EnrolReq{ID: "ru1", URL: "https://203.0.113.10", Decoy: testcfg.DecoyAddr(), Fronts: []string{"get", "ws"}}, func() {})
+	sl, _, _ := f.admit(wire.EnrolReq{ID: "ru1", URL: "https://203.0.113.10", Decoy: testcfg.DecoyAddr(), Fronts: []string{"get", "ws"}}, nil)
 	if err := sl.Verify(); err != nil {
 		t.Fatal(err)
 	}
@@ -62,17 +62,30 @@ func TestFleetAllowList(t *testing.T) {
 	if !f.allowed("ru1") {
 		t.Fatal("ru1")
 	}
-	sl, _ := f.admit(wire.EnrolReq{ID: "ru1", URL: "https://ignored.example"}, func() {})
+	sl, _, _ := f.admit(wire.EnrolReq{ID: "ru1", URL: "https://ignored.example"}, nil)
 	if sl.URL != "https://fixed.example" || sl.Weight != 50 {
 		t.Fatalf("yaml wins %+v", sl)
 	}
+
+	// A reload can drain a relay between the initial allowlist check and admit.
+	t.Run("reload during enrol", func(t *testing.T) {
+		req := wire.EnrolReq{ID: "ru1", URL: "https://r.example"}
+		f.SetRelays([]config.RelayEntry{{ID: req.ID, Drain: true}})
+		if _, gen, _ := f.admit(req, nil); gen != 0 || len(f.Live()) != 0 {
+			t.Fatal("drained relay enrolled")
+		}
+		f.SetRelays([]config.RelayEntry{{ID: req.ID, Replica: true}})
+		if _, gen, replica := f.admit(req, nil); gen == 0 || !replica {
+			t.Fatal("admission did not use the updated relay entry")
+		}
+	})
 }
 
 // TestFleetSilentEvict drops a relay whose last beat is older than the limit.
 func TestFleetSilentEvict(t *testing.T) {
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	f := NewFleet(priv, &config.ServerConfig{Relays: []config.RelayEntry{{ID: "x"}}})
-	f.admit(wire.EnrolReq{ID: "x", URL: "https://x"}, func() {})
+	f.admit(wire.EnrolReq{ID: "x", URL: "https://x"}, nil)
 	f.mu.Lock()
 	f.live["x"].last = time.Now().Add(-time.Minute)
 	f.live["x"].beatMS = 1000

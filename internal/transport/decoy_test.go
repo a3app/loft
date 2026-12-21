@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -97,52 +98,64 @@ func TestPublicDecoyHidesLoopback(t *testing.T) {
 }
 
 func TestOwnSNIProbeSplices(t *testing.T) {
+	checkSpliceToOrigin(t, "node.example")
+}
+
+// The listener ends when the forwarded connection closes. Waiting for
+// Accept to return joins classification before another test changes AuthKeys.
+func checkSpliceToOrigin(t *testing.T, name string) {
+	t.Helper()
 	dest, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer dest.Close()
-	seen := make(chan []byte, 1)
+	seen := make(chan byte, 1)
 	go func() {
 		c, err := dest.Accept()
 		if err != nil {
 			return
 		}
 		defer c.Close()
-		buf := make([]byte, 256)
-		n, _ := c.Read(buf)
-		seen <- append([]byte(nil), buf[:n]...)
+		var header [5]byte
+		if _, err := io.ReadFull(c, header[:]); err == nil {
+			seen <- header[0]
+		}
 	}()
-	inner, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+
+	srv, cli := net.Pipe()
+	defer srv.Close()
+	defer cli.Close()
+	inner := &onceLn{c: srv, ch: make(chan struct{})}
 	defer inner.Close()
 	w := WrapDecoyMask(inner, []byte("tok"), []string{dest.Addr().String()}, nil, nil, "node.example")
+	done := make(chan error, 1)
 	go func() {
 		c, err := w.Accept()
-		if err != nil {
-			return
+		if c != nil {
+			c.Close()
 		}
-		c.Close()
+		done <- err
 	}()
-	cli, err := net.Dial("tcp", inner.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cli.Close()
-	go func() {
-		_ = tls.Client(cli, &tls.Config{
-			ServerName: "node.example", InsecureSkipVerify: true, NextProtos: []string{"http/1.1"},
-		}).Handshake()
-	}()
+	_ = cli.SetDeadline(time.Now().Add(2 * time.Second))
+	_ = tls.Client(cli, &tls.Config{
+		ServerName: name, InsecureSkipVerify: true, NextProtos: []string{"http/1.1"},
+	}).Handshake()
 	select {
-	case b := <-seen:
-		if len(b) < 5 || b[0] != 0x16 {
-			t.Fatalf("dest got %x", b)
+	case err := <-done:
+		if err != net.ErrClosed {
+			t.Fatalf("Accept returned %v, want listener closed after splice", err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("own SNI without sid must splice")
+		t.Fatal("listener did not finish")
+	}
+	select {
+	case typ := <-seen:
+		if typ != 0x16 {
+			t.Fatalf("origin got record type %x", typ)
+		}
+	default:
+		t.Fatal("origin did not receive the TLS header")
 	}
 }
 
@@ -539,40 +552,7 @@ func TestServerCapsConnectOffByDefault(t *testing.T) {
 }
 
 func TestForeignSNIStillSplices(t *testing.T) {
-	inner, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer inner.Close()
-	w := WrapDecoyMask(inner, []byte("tok"), []string{"origin.example:443"}, nil, nil, "node.example")
-	got := make(chan error, 1)
-	go func() {
-		c, err := w.Accept()
-		if err != nil {
-			got <- err
-			return
-		}
-		c.Close()
-		got <- nil
-	}()
-	cli, err := net.Dial("tcp", inner.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cli.Close()
-	go func() {
-		_ = tls.Client(cli, &tls.Config{
-			ServerName: "probe.example", InsecureSkipVerify: true,
-		}).Handshake()
-	}()
-	select {
-	case err := <-got:
-		if err == nil {
-			t.Fatal("foreign SNI returned from Accept; must splice")
-		}
-	case <-time.After(400 * time.Millisecond):
-		// Accept kept waiting: hello was spliced, not returned. That is the point.
-	}
+	checkSpliceToOrigin(t, "probe.example")
 }
 
 // TestWrapDecoyOff leaves the listener unchanged when origins are empty.

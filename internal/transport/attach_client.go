@@ -244,7 +244,6 @@ func (g *GET) attachExtras(ctx context.Context) {
 	if len(g.attachNames()) == 0 && standCopies() <= 1 {
 		return
 	}
-	// dropLostSid clears key under g.mu while this goroutine is in startFront.
 	g.mu.Lock()
 	caps, ticket, key := g.caps, append([]byte(nil), g.ticket...), append([]byte(nil), g.key...)
 	g.mu.Unlock()

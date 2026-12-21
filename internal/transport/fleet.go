@@ -190,30 +190,21 @@ func (f *Fleet) evictSilent() {
 	}
 }
 
-// allowed is an id listed in relays: that is not drained.
+// allowed reports whether this relay may connect under the current config.
 func (f *Fleet) allowed(id string) bool {
-	if f.cfg == nil {
-		return false
-	}
-	if id == "" {
-		return false
-	}
-	for _, e := range f.cfg.Relays {
-		if e.ID == id && !e.Drain {
-			return true
-		}
-	}
-	return false
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.allowedEntryLocked(id)
+	return ok
 }
 
-// yamlEntry returns the controller relays: row for id, if any.
-func (f *Fleet) yamlEntry(id string) (config.RelayEntry, bool) {
-	if f.cfg == nil {
-		return config.RelayEntry{}, false
-	}
-	for _, e := range f.cfg.Relays {
-		if e.ID == id {
-			return e, true
+// allowedEntryLocked returns the active config row. The caller holds f.mu.
+func (f *Fleet) allowedEntryLocked(id string) (config.RelayEntry, bool) {
+	if f.cfg != nil && id != "" {
+		for _, e := range f.cfg.Relays {
+			if e.ID == id && !e.Drain {
+				return e, true
+			}
 		}
 	}
 	return config.RelayEntry{}, false
@@ -266,12 +257,12 @@ func (f *Fleet) ServeCtl(st *mux.Stream) {
 			return
 		}
 	}
-	sl, gen := f.admit(req, func() { _ = st.Close() })
-	f.mu.Lock()
-	if r, ok := f.live[req.ID]; ok && r.gen == gen {
-		r.trunk = st.Sess()
+	// SetRelays may have run while the key roll or takeover was in flight.
+	sl, gen, replica := f.admit(req, st)
+	if gen == 0 {
+		_ = writeMsg(st, wire.EncodeFlt(wire.FltEnrolNo, wire.EncodeEnrolNo(wire.EnrolUnknown, "id")))
+		return
 	}
-	f.mu.Unlock()
 	if err := writeMsg(st, wire.EncodeFlt(wire.FltEnrolOK, sl.Encode())); err != nil {
 		f.dropIf(req.ID, gen)
 		return
@@ -280,7 +271,7 @@ func (f *Fleet) ServeCtl(st *mux.Stream) {
 	if beatTO < time.Second {
 		beatTO = 10 * time.Second
 	}
-	if e, ok := f.yamlEntry(req.ID); ok && e.Replica && StateFn != nil {
+	if replica && StateFn != nil {
 		done := make(chan struct{})
 		defer close(done)
 		go f.pushState(st, req.ID, gen, done)
@@ -347,49 +338,53 @@ func sha256Sum(b []byte) []byte {
 	return s[:]
 }
 
-// admit replaces any previous session for id, YAML-overrides URL/decoy/fronts, and signs a slice.
-// The relays: rows in the controller config win over what the relay
-// reported about itself, so the operator decides what clients are told.
-func (f *Fleet) admit(req wire.EnrolReq, closer func()) (wire.Slice, uint64) {
+// admit checks the current allowlist and publishes the trunk under the same
+// lock as SetRelays. A zero generation means the relay was refused.
+func (f *Fleet) admit(req wire.EnrolReq, st *mux.Stream) (slice wire.Slice, gen uint64, replica bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	e, ok := f.allowedEntryLocked(req.ID)
+	if !ok {
+		return wire.Slice{}, 0, false
+	}
 	if old, ok := f.live[req.ID]; ok && old.ctlClose != nil {
 		old.ctlClose()
 	}
 	info := wire.RelayInfo{ID: req.ID, URL: req.URL, Decoy: req.Decoy, Fronts: req.Fronts, Weight: 100}
-	if e, ok := f.yamlEntry(req.ID); ok {
-		if e.URL != "" {
-			info.URL = e.URL
-		}
-		if e.Decoy != "" {
-			info.Decoy = e.Decoy
-		}
-		if len(e.Fronts) > 0 {
-			info.Fronts = append([]string(nil), e.Fronts...)
-		}
-		info.Drain = e.Drain
-		if e.Weight > 0 {
-			info.Weight = e.Weight
-		}
-		if e.Path != "" {
-			info.Path = e.Path
-		}
-		if e.MaskPub != "" {
-			info.MaskPub = parseHexPub(e.MaskPub)
-		}
+	if e.URL != "" {
+		info.URL = e.URL
+	}
+	if e.Decoy != "" {
+		info.Decoy = e.Decoy
+	}
+	if len(e.Fronts) > 0 {
+		info.Fronts = append([]string(nil), e.Fronts...)
+	}
+	if e.Weight > 0 {
+		info.Weight = e.Weight
+	}
+	if e.Path != "" {
+		info.Path = e.Path
+	}
+	if e.MaskPub != "" {
+		info.MaskPub = parseHexPub(e.MaskPub)
 	}
 	f.gens++
-	gen := f.gens
-	f.live[req.ID] = &liveRelay{
-		info:     info,
-		beatMS:   defaultBeatMS,
-		last:     time.Now(),
-		gen:      gen,
-		ctlClose: closer,
+	gen = f.gens
+	r := &liveRelay{
+		info:   info,
+		beatMS: defaultBeatMS,
+		last:   time.Now(),
+		gen:    gen,
 	}
+	if st != nil {
+		r.trunk = st.Sess()
+		r.ctlClose = func() { _ = st.Close() }
+	}
+	f.live[req.ID] = r
 	f.serial++
 	f.resign()
-	return f.sliceLocked(info), gen
+	return f.sliceLocked(info), gen, e.Replica
 }
 
 // sliceLocked signs a 24h slice for one relay (caller holds f.mu).
@@ -523,32 +518,24 @@ func (f *Fleet) SetRelays(rel []config.RelayEntry) {
 	cfg := *f.cfg
 	cfg.Relays = rel
 	f.cfg = &cfg
-	var gone []string
-	for id := range f.live {
-		if !f.allowed(id) {
-			gone = append(gone, id)
-		}
-	}
 	var cut []*mux.Session
-	for _, id := range gone {
-		if r := f.live[id]; r != nil && r.trunk != nil {
-			cut = append(cut, r.trunk)
+	for id, r := range f.live {
+		if _, ok := f.allowedEntryLocked(id); !ok {
+			delete(f.live, id)
+			if r.trunk != nil {
+				cut = append(cut, r.trunk)
+			}
 		}
 	}
-	f.mu.Unlock()
-	for _, id := range gone {
-		f.drop(id)
-	}
-	// A drained or removed relay loses its whole trunk, not only ctl:1, so
-	// the clients still going through it move to another entry point now;
-	// it cannot open a trunk again while it is drained.
-	for _, s := range cut {
-		s.Close()
-	}
-	f.mu.Lock()
 	f.serial++
 	f.resign()
 	f.mu.Unlock()
+
+	// Only close the trunks removed by this reload. A later reload may
+	// already have admitted a new session for the same relay ID.
+	for _, s := range cut {
+		s.Close()
+	}
 }
 
 // LiveRelay is one connected relay, for the status file.
