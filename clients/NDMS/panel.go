@@ -99,6 +99,9 @@ func (p *Panel) allow(r *http.Request) (bool, string, error) {
 	if p.Allow != nil {
 		return p.Allow(r)
 	}
+	if Proxied(r) {
+		return true, "", nil
+	}
 	f, err := p.Store.Load()
 	if err != nil {
 		return false, "", err

@@ -431,11 +431,20 @@
       if (name === "log") loadLog();
       if (name === "list" || name === "pkg" || name === "status") refresh();
     }
+    // loftBase is set when the page is opened under the Keenetic origin
+    // at /apps/loft/. On :8090 the path is empty and /api stays at the root.
+    function loftBase() {
+      const p = location.pathname;
+      if (p === "/apps/loft" || p.indexOf("/apps/loft/") === 0) return "/apps/loft";
+      return "";
+    }
     // api fetches this origin. Non-GET requests set X-Loft. 401 opens the gate and does not follow a redirect.
     async function api(path, opt) {
       opt = opt || {};
       opt.headers = opt.headers || {};
       if (opt.method && opt.method !== "GET") opt.headers["X-Loft"] = "1";
+      const base = loftBase();
+      if (base && path.charAt(0) === "/") path = base + path;
       const r = await fetch(path, opt);
       if (r.status === 401) {
         const j = await r.json().catch(function () { return {}; });
@@ -475,7 +484,7 @@
     // paint redraws the list, the update strip and the package fields from the last /api/status.
     // The header lamp is up if any row is up, else error if any row is error.
     function paint() {
-      const foot = location.origin + "/ · " + t("lan");
+      const foot = location.origin + (loftBase() || "") + "/ · " + t("lan");
       document.getElementById("foot").textContent = foot;
       if (!status) return;
       document.title = status.tab || "Loft";
@@ -841,7 +850,7 @@
     // goLogin opens the stock admin. This KeeneticOS ignores ?return=; the operator opens :8090 again after signing in.
     function goLogin() { if (loginURL) location.href = loginURL; }
     setLang(pickLang());
-    document.getElementById("foot").textContent = location.origin + "/ · " + t("lan");
+    document.getElementById("foot").textContent = location.origin + (loftBase() || "") + "/ · " + t("lan");
     refresh();
     poll = setInterval(function () {
       if (screen === "list" || screen === "status" || screen === "pkg") refresh();

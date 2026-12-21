@@ -619,12 +619,36 @@ func TestImportAndRuntime(t *testing.T) {
 	_ = config.DefaultGETPath
 }
 
+func TestLoginURLPrefix(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Host = "192.168.1.1"
+	r.Header.Set("X-Forwarded-Prefix", AppPrefix)
+	got := LoginURL(r)
+	if !strings.Contains(got, "http://192.168.1.1/?return=") || !strings.Contains(got, "apps%2Floft") {
+		t.Fatal(got)
+	}
+	r.Header.Set("X-Forwarded-Prefix", "https://evil.example")
+	got = LoginURL(r)
+	if strings.Contains(got, "evil") || strings.Contains(got, "apps%2Floft") {
+		t.Fatal(got)
+	}
+	r.RemoteAddr = "127.0.0.1:1234"
+	r.Header.Set("X-Forwarded-Prefix", AppPrefix)
+	if !Proxied(r) {
+		t.Fatal("loopback proxy")
+	}
+	r.RemoteAddr = "192.168.1.50:1234"
+	if Proxied(r) {
+		t.Fatal("lan prefix")
+	}
+}
+
 // TestPanel checks the embedded page, the login redirect, the X-Loft
 // requirement, and an import that shows up as OpkgTun0. Sup.Exe is
 // /usr/bin/true so a reconcile cannot re-exec the test binary.
 func TestPanel(t *testing.T) {
 	b, err := page.ReadFile("web/index.html")
-	if err != nil || !strings.Contains(string(b), "OpkgTun") {
+	if err != nil || !strings.Contains(string(b), "OpkgTun") || !strings.Contains(string(b), "/apps/loft/") {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()

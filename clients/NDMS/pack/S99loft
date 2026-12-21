@@ -11,9 +11,63 @@ alive() {
 	[ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null
 }
 
+# ndw_app publishes the panel at /apps/loft/ on the Keenetic origin.
+# nginx.conf is generated into tmpfs. A rewrite drops the location, and
+# the next start puts it back. An older /app/loft block is replaced.
+# auth_request runs before the proxy so the panel does not call /auth
+# again through the same worker.
+ndw_app() {
+	conf=/tmp/nginx/nginx.conf
+	i=0
+	while [ ! -f "$conf" ] && [ "$i" -lt 20 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	[ -f "$conf" ] || return 0
+	if grep -q 'X-Forwarded-Prefix /apps/loft' "$conf"; then
+		return 0
+	fi
+	bak="$conf.loftbak"
+	cp "$conf" "$bak" || return 0
+	awk '
+		/^      # loft-app$/ { skip=1; next }
+		skip && index($0, "location = /robots.txt {") { skip=0 }
+		skip { next }
+		index($0, "location = /robots.txt {") {
+			print "      # loft-app"
+			print "      location = /app/loft {"
+			print "        return 302 /apps/loft/;"
+			print "      }"
+			print "      location = /apps/loft {"
+			print "        return 302 /apps/loft/;"
+			print "      }"
+			print "      location /apps/loft/ {"
+			print "        auth_request /auth;"
+			print "        error_page 401 http://" "$" "host/?return=http%3A%2F%2F" "$" "host%2Fapps%2Floft%2F;"
+			print "        proxy_pass http://127.0.0.1:8090/;"
+			print "        proxy_http_version 1.1;"
+			print "        proxy_set_header Host " "$" "host;"
+			print "        proxy_set_header X-Forwarded-Prefix /apps/loft;"
+			print "        proxy_set_header X-Forwarded-For " "$" "proxy_add_x_forwarded_for;"
+			print "        proxy_read_timeout 60s;"
+			print "      }"
+		}
+		{ print }
+	' "$bak" >"$conf.new" || { rm -f "$conf.new"; return 0; }
+	if nginx -t -c "$conf.new" >/tmp/loft-nginx-t.log 2>&1; then
+		mv "$conf.new" "$conf"
+		nginx -s reload >/tmp/loft-nginx-t.log 2>&1 || cp "$bak" "$conf"
+	else
+		rm -f "$conf.new"
+		cp "$bak" "$conf"
+	fi
+	rm -f "$bak"
+}
+
 # start backgrounds the parent when it is not already running.
 # The parent, not this script, starts one child per enabled connection.
 start() {
+	ndw_app
 	if alive; then
 		return 0
 	fi

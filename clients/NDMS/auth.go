@@ -130,7 +130,14 @@ func walkAuth(v any, fn func(k, val string)) {
 	}
 }
 
+// AppPrefix is the path nginx publishes on the Keenetic origin.
+// The panel still serves / and /api/ on :8090. The proxy strips this
+// prefix and sends it back in X-Forwarded-Prefix.
+const AppPrefix = "/apps/loft"
+
 // LoginURL is the stock web admin with a return to this page.
+// X-Forwarded-Prefix is honored only when it is exactly AppPrefix, so a
+// browser that hits :8090 directly cannot turn the return into another host.
 func LoginURL(r *http.Request) string {
 	host := r.Host
 	if host == "" {
@@ -140,8 +147,28 @@ func LoginURL(r *http.Request) string {
 	if err != nil {
 		h = host
 	}
-	ret := "http://" + host + "/"
+	prefix := ""
+	if r.Header.Get("X-Forwarded-Prefix") == AppPrefix {
+		prefix = AppPrefix
+	}
+	ret := "http://" + host + prefix + "/"
 	return "http://" + h + "/?return=" + url.QueryEscape(ret)
+}
+
+// Proxied reports that nginx already checked the Keenetic session.
+// The public location is auth_request, then a proxy from 127.0.0.1 with
+// X-Forwarded-Prefix. Calling /auth again from that request re-enters the
+// single nginx worker and wedges ndm. A LAN client of :8090 is not proxied:
+// its RemoteAddr is not loopback, so a forged prefix does not pass.
+func Proxied(r *http.Request) bool {
+	if r.Header.Get("X-Forwarded-Prefix") != AppPrefix {
+		return false
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	return host == "127.0.0.1" || host == "::1"
 }
 
 // NDW4 reports whether an /auth response asked for the one-shot token.
