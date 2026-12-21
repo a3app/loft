@@ -190,7 +190,7 @@ sequenceDiagram
 
 **Budget and encoding.** Uplink MUST fit in one header. Status `uplink_enc` 1 is `~` plus Z85 of `u16be length || AEAD` (ZeroMQ Z85); 0 and omitted are base64url. The handshake Cookie remains base64url. A node MUST accept both. Status `h2_conns` (1–4) is the number of HTTP/2 connections to this front; 0 keeps one. Inflight is the total of outstanding GETs across those connections.
 
-**GET profiles.** Status `edge` selects the numeric contract for later GETs. The handshake GET is one request and MUST complete before the inflight pump. Inflight MUST be in 1–16. A vendor name is not a Status field. CmdTune (`header_budget`, `inflight`, `h2_conns`, `pad_max`) is a live ceiling inside the active profile: it MUST NOT raise a field above that profile, and it MAY lower it. Status `header_budget` and `inflight`, when non-zero, are the same kind of ceiling, applied once after the handshake, before the pump. Status `pad_max`, when non-zero, is the number of idle pad GETs the client MUST keep in flight, clamped to inflight; it MAY raise the client's local default. 0 in any of those fields means the client keeps the profile default.
+**GET profiles.** Status `edge` selects the numeric contract for later GETs. The handshake GET is one request and MUST complete before the inflight pump. Standard profiles use 1–16 inflight requests. For direct `plain` connections without a CDN both endpoints MAY explicitly allow up to 96 concurrent GETs. The lower limit wins. When the window shrinks, outstanding requests finish and new requests wait for space. A vendor name is not a Status field. CmdTune (`header_budget`, `inflight`, `h2_conns`, `pad_max`) is a live ceiling inside the active profile: it MUST NOT raise a field above that profile, and it MAY lower it. Status `header_budget` and `inflight`, when non-zero, are the same kind of ceiling, applied once after the handshake, before the pump. Status `pad_max`, when non-zero, is the ceiling on idle pad GETs in flight, clamped to inflight. The client MUST NOT exceed it and MAY use fewer. 0 in any of those fields means the client keeps the profile default.
 
 | | `plain` (`edge` 0 or omitted) | `tight` (`edge` 1) |
 |--|--|--|
@@ -368,7 +368,7 @@ Fields in order:
 | peer hints | u8 n ≤ 16, then n × (ip, host, port u16be, vlan u16be) |
 | dns | u8 n ≤ 8, then n × (u8 len \|\| bytes) — resolver IPv4/IPv6 for the client TUN. Empty: the client MUST leave OS DNS unchanged. |
 | ip6, gateway6 | optional tail: each u8 len \|\| bytes. Omitted entirely when both are empty (IPv4-only). A decoder that does not read them MUST ignore the trailing bytes. |
-| header_budget, inflight | optional after ip6/gateway6: u16be encoded GET Cookie budget, u8 inflight. Present when either is non-zero (ip6/gateway6 are then empty strings on IPv4). Handshake values are a ceiling inside the active GET profile (§3.4); live CmdTune is authoritative. 0 = profile default. inflight 1–16. |
+| header_budget, inflight | optional after ip6/gateway6: u16be encoded GET Cookie budget, u8 inflight. Present when either is non-zero (ip6/gateway6 are then empty strings on IPv4). Handshake values are a ceiling inside the active GET profile (§3.4); live CmdTune is authoritative. 0 = profile default. inflight 1–96 (`tight` 1–16). |
 | h2_conns, uplink_enc | optional after inflight: u8 HTTP/2 connections (1–4; 0 = client keeps one), u8 uplink encoding (0 base64url, 1 Cookie Z85). Present when either is non-zero. Old clients ignore the extra bytes. |
 | gap_hold_ms | optional after uplink_enc: u32be. How long the node keeps mux streams after a front drop without Leave. 0 = client default (8 s). Old clients ignore the extra bytes. |
 | routes | optional after gap_hold_ms: u8 n ≤ 16, then n × (dst, via) as u8 len \|\| bytes. Managed CIDRs: a laboratory LAN behind a member (`via` is that member’s overlay IP, resolved from `ip route` VIA / `member ID` / `tag NAME`). The node splices Open `host:port` onto that member. A client MUST NOT install a route whose `via` is its own overlay IP. Old clients ignore the extra bytes. |
@@ -381,7 +381,7 @@ Fields in order:
 | key_roll | optional after inner: u16be len \|\| bytes, a KeyRoll (§10.4) while the controller signing key changes. When it is present and no data cipher was negotiated, `inner` is `1` (ChaCha20-Poly1305), which changes nothing. |
 | cc, cc_up, cc_down | optional after key_roll: u8, u32be, u32be. The congestion control both sides use (§5.4) and, for `2`, the two rates in kbit/s. Present when `cc` is not `0` or `get_down` follows; `key_roll` is then written with length 0 when there is none. Old clients ignore the extra bytes. |
 | get_down | optional after cc: u32be, GET response body cap in bytes. 0 or omitted: 256 KiB. Floor 16 KiB, ceiling 1 MiB. When present, `inner` (1 if not negotiated), empty `key_roll`, and `cc` 0 are written first. Old clients ignore trailing bytes. |
-| pad_max | optional after get_down: u8, idle pad GETs in flight. 0 or omitted: 8. 1–16, clamped to inflight. When present, `get_down` (0 = 256 KiB) is written first. CmdTune 6th byte is the live ceiling: MUST NOT raise above this, MAY lower. Old clients ignore trailing bytes. |
+| pad_max | optional after get_down: u8, ceiling on idle pad GETs in flight. 0 or omitted: 8. 1–16, clamped to inflight. The client MUST NOT exceed this and MAY use fewer. When present, `get_down` (0 = 256 KiB) is written first. CmdTune 6th byte is the live ceiling: MUST NOT raise above this, MAY lower. Old clients ignore trailing bytes. |
 
 Selected protocol is the maximum of the intersection of the two ranges. Empty intersection yields code `protocol` (0x0203) and no mux.
 
@@ -466,10 +466,10 @@ Client stream identifiers are odd, starting at 1. Node identifiers are even, sta
 
 **Resin and draft.** A mux frame is resin or draft.
 
-- **Resin** is held until a Report covers its GET sequence, then retransmitted on that same sequence: Open, Ping, Pong, Leave, Tune, Report, Front, Lists from the client, Close, Reset, and Dgram to port 53.
-- **Draft** is sent once: Data, Pad, Lists from the node, other Dgram. Inner TCP or UDP produces a new frame if the application still needs the bytes. A client missing a piece of Lists asks again from the offset of the first missing byte.
+- **Resin** includes Open, Data, Ping, Pong, Leave, Tune, Report, Front, Lists from the client, Close, Reset and Dgram to port 53. On a transient failure the client MUST keep unacknowledged resin on its original GET sequence. Data contains bytes already accepted by the mux.
+- **Draft** includes Pad, Lists from the node and other Dgram. A client missing a piece of Lists asks again from the offset of the first missing byte.
 
-One mux Pull becomes up to three GET sequences: control resin, draft Data, then Close/Reset. Close MUST NOT share a Cookie with Data for the same stream. After an HTTP error the client MUST retry the same sequence with resin only (or Pad if the Cookie was draft-only) so the sequence hole fills and draft is not replayed. A first-attempt HTTP 404 on several inflight GETs is CDN or reverse-proxy noise: the client MUST retry those sequences and MUST NOT drop the session. Three **retry** 404s of the same GET sequence mean the origin lost that sid: the client MUST forget the sid and MUST NOT keep retrying it. A duplicate Open for a live stream_id MUST be ignored.
+One mux Pull produces up to three GET sequences. Control comes first, followed by Data and ordinary datagrams, then Close/Reset. Close MUST NOT share a Cookie with Data for the same stream. A Report confirms uplink only. If a response is lost, the client MUST retrieve it on the same sequence with unacknowledged resin or a Pad when there is none. The node MUST apply each sequence once and return the cached response for a retry. If that response has expired, the node MUST fail the request to avoid a gap in the stream. A first-attempt HTTP 404 on several inflight GETs is CDN or reverse-proxy noise: the client MUST retry those sequences and MUST NOT drop the session. Three **retry** 404s of the same GET sequence mean the origin lost that sid: the client MUST forget the sid and MUST NOT keep retrying it. A duplicate Open for a live stream_id MUST be ignored.
 
 Open target: `u16be host_len || host || u16be port`. Dgram payload is that prefix plus the datagram.
 
@@ -790,7 +790,7 @@ Numbers already assigned do not move. A later revision adds a name in a reserved
 | mux payload | ≤ 16384 |
 | Hello/Status strings | ≤ 64 |
 | roster URL | ≤ 255 |
-| inflight GET | 1–16; `plain` default 8; `tight` 16 |
+| inflight GET | `plain` 1–96 (default 8), `tight` 1–16 |
 | GET Cookie budget | 16 KiB encoded (`plain` and `tight`); HTTP 413 floor 1024 |
 | GET handshake trip | 20 s |
 | GET data trip | `plain` 15 s; `tight` 6 s |

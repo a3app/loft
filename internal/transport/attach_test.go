@@ -12,6 +12,7 @@ import (
 
 	"github.com/a3app/loft/internal/config"
 	ecrypto "github.com/a3app/loft/internal/crypto"
+	"github.com/a3app/loft/internal/mux"
 	"github.com/a3app/loft/internal/wire"
 )
 
@@ -185,6 +186,23 @@ func TestAttachNoTicketSkipsExtras(t *testing.T) {
 	g.attachExtras(context.Background())
 	if g.attachLive.Load() {
 		t.Fatal("attached without ticket cap")
+	}
+}
+
+func TestAttachExtrasStandFanOff(t *testing.T) {
+	t.Setenv("LOFT_STAND_FAN", "off")
+	const token = "test-token-please-change"
+	g, _, _ := attachGET(t, token, wire.CapGET|wire.CapWS|wire.CapTicket|wire.CapStatus)
+	if len(g.attachNames()) == 0 {
+		t.Fatal("would attach")
+	}
+	t0 := time.Now()
+	g.attachExtras(context.Background())
+	if time.Since(t0) > 200*time.Millisecond {
+		t.Fatal("dialed extras")
+	}
+	if g.attachLive.Load() || g.attaching.Load() {
+		t.Fatal("attached")
 	}
 }
 
@@ -413,5 +431,218 @@ func TestAttachExtrasSkippedWithoutCapTicket(t *testing.T) {
 	g.attachExtras(ctx)
 	if g.attachLive.Load() {
 		t.Fatal("auto-attach without CapTicket")
+	}
+}
+
+// TestStartBulkLanesSkipsRelay: a CapRelay Hello must not 0x04-attach; that
+// handover()s the trunk Puller and ctl:1 dies.
+func TestStartBulkLanesSkipsRelay(t *testing.T) {
+	st := wire.Status{
+		Caps:   wire.CapTicket | wire.CapWS | wire.CapH2,
+		Ticket: []byte("0123456789abcdef01234567"),
+		Fronts: []wire.FrontEP{{Name: wire.FrontH2}},
+	}
+	key := make([]byte, 32)
+	done := make(chan struct{})
+	g := startBulkLanes(context.Background(), wire.FrontWS, config.Outbound{}, []byte("tok"), key, st, wire.CapRelay|wire.CapHold, mux.NewClient(), done, nil, nil)
+	if g != nil {
+		t.Fatal("relay trunk armed bulk lanes")
+	}
+}
+
+func TestPinStatusFrontKeepsOwner(t *testing.T) {
+	st := wire.Status{
+		Caps:         wire.CapGET | wire.CapWS | wire.CapH2 | wire.CapTicket | wire.CapHold | wire.CapListsInline | wire.CapP2P,
+		MaskPub:      make([]byte, 32),
+		Decoy:        []string{"hello.loft.cx:443"},
+		CanaryFlags:  1,
+		CanaryPad:    8,
+		H2Conns:      4,
+		P2P:          1,
+		Roster:       []byte{1, 2, 3},
+		ListsSerial:  9,
+		ListsHash:    make([]byte, 32),
+		Fronts: []wire.FrontEP{
+			{Name: wire.FrontGET, Path: "/static/v3/build"},
+			{Name: wire.FrontWS, Path: "/api/v1/sync"},
+			{Name: wire.FrontH2, Path: "/api/v1/tunnel"},
+		},
+	}
+	pinStatusFront(&st, wire.FrontGET)
+	if len(st.Fronts) != 1 || st.Fronts[0].Name != wire.FrontGET || st.Fronts[0].Path != "/static/v3/build" {
+		t.Fatalf("fronts %+v", st.Fronts)
+	}
+	if !st.Caps.Has(wire.CapGET) || !st.Caps.Has(wire.CapTicket) || !st.Caps.Has(wire.CapHold) {
+		t.Fatalf("caps %v", st.Caps)
+	}
+	if st.Caps.Has(wire.CapWS) || st.Caps.Has(wire.CapH2) {
+		t.Fatalf("extra front caps %v", st.Caps)
+	}
+	if len(st.MaskPub) != 0 || len(st.Decoy) != 0 || st.CanaryFlags != 0 || st.CanaryPad != 0 || st.H2Conns != 0 || st.Inflight != 1 || st.Roster != nil || st.ListsSerial != 0 || len(st.ListsHash) != 0 || st.Caps.Has(wire.CapListsInline) || st.P2P != 0 || st.Caps.Has(wire.CapP2P) {
+		t.Fatalf("hub identity %+v", st)
+	}
+	pinStatusFront(nil, wire.FrontWS)
+	pinStatusFront(&st, "")
+	if st.Fronts[0].Name != wire.FrontGET {
+		t.Fatal("empty front rewrote")
+	}
+	missing := wire.Status{Caps: wire.CapH2 | wire.CapWS}
+	pinStatusFront(&missing, wire.FrontWS)
+	if len(missing.Fronts) != 1 || missing.Fronts[0].Name != wire.FrontWS {
+		t.Fatalf("synthesized %+v", missing.Fronts)
+	}
+}
+
+func TestAttachNamesOwnerOnly(t *testing.T) {
+	g := &GET{ownerFront: wire.FrontWS, fronts: []wire.FrontEP{{Name: wire.FrontWS}}}
+	if names := g.attachNames(); len(names) != 0 {
+		t.Fatalf("owner-only %v", names)
+	}
+	g.fronts = []wire.FrontEP{{Name: wire.FrontGET}, {Name: wire.FrontWS}}
+	if names := g.attachNames(); len(names) != 0 {
+		t.Fatalf("get+owner %v", names)
+	}
+	g.ownerFront = wire.FrontGET
+	g.fronts = []wire.FrontEP{{Name: wire.FrontGET}, {Name: wire.FrontWS}, {Name: wire.FrontH2}}
+	names := g.attachNames()
+	if len(names) != 2 || names[0] != wire.FrontWS || names[1] != wire.FrontH2 {
+		t.Fatalf("direct extras %v", names)
+	}
+	if ownerOnlyFronts(nil, wire.FrontWS) || ownerOnlyFronts([]wire.FrontEP{}, wire.FrontWS) {
+		t.Fatal("empty Fronts is fallback extras")
+	}
+	if !ownerOnlyFronts([]wire.FrontEP{{Name: wire.FrontWS}}, wire.FrontWS) {
+		t.Fatal("ws-only")
+	}
+	if ownerOnlyFronts([]wire.FrontEP{{Name: wire.FrontWS}, {Name: wire.FrontH2}}, wire.FrontWS) {
+		t.Fatal("ws+h2")
+	}
+}
+
+func TestStartBulkLanesSkipsOwnerOnlyFronts(t *testing.T) {
+	st := wire.Status{
+		Caps:   wire.CapTicket | wire.CapWS | wire.CapH2,
+		Ticket: []byte("0123456789abcdef01234567"),
+		Fronts: []wire.FrontEP{{Name: wire.FrontWS}},
+	}
+	key := make([]byte, 32)
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	g := startBulkLanes(context.Background(), wire.FrontWS, config.Outbound{}, []byte("tok"), key, st, wire.CapWS|wire.CapH2, mux.NewClient(), done, nil, nil)
+	if g != nil {
+		t.Fatal("owner-only Status armed bulk lanes")
+	}
+	st.Fronts = []wire.FrontEP{{Name: wire.FrontWS}, {Name: wire.FrontH2}}
+	g = startBulkLanes(context.Background(), wire.FrontWS, config.Outbound{}, []byte("tok"), key, st, wire.CapWS|wire.CapH2, mux.NewClient(), done, nil, nil)
+	if g == nil {
+		t.Fatal("direct extra fronts skipped")
+	}
+}
+
+func TestGETStatusViaHubPinsOwner(t *testing.T) {
+	const token = "test-token-please-change"
+	caps := wire.CapGET | wire.CapWS | wire.CapH2 | wire.CapTicket | wire.CapStatus
+	gs := NewGETServer(token, "/static/v3/build")
+	gs.Info = NodeInfo{Token: []byte(token), Caps: caps, GetPath: "/static/v3/build"}
+	ts := httptest.NewServer(hubHandler(http.HandlerFunc(gs.ServeHTTP)))
+	t.Cleanup(ts.Close)
+	g, err := NewGET(token, config.Outbound{
+		Type: "get", URL: ts.URL, Path: "/static/v3/build",
+		Fingerprint: "go", HeaderBudget: 4096, Inflight: 48, Insecure: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.offer = caps
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	t.Cleanup(cancel)
+	if err := g.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = g.Close() })
+	if len(g.fronts) != 1 || g.fronts[0].Name != wire.FrontGET {
+		t.Fatalf("hub fronts %+v", g.fronts)
+	}
+	if g.caps.Has(wire.CapWS) || g.caps.Has(wire.CapH2) {
+		t.Fatalf("hub Caps listed extras %v", g.caps)
+	}
+	if !g.caps.Has(wire.CapGET) || !g.caps.Has(wire.CapTicket) {
+		t.Fatalf("hub Caps lost owner %v", g.caps)
+	}
+	if len(g.attachNames()) != 0 {
+		t.Fatalf("would attach %v", g.attachNames())
+	}
+	if g.cfg.Inflight != 1 || g.liveInflight.Load() != 1 {
+		t.Fatalf("hub inflight cfg=%d live=%d", g.cfg.Inflight, g.liveInflight.Load())
+	}
+}
+
+func TestGETStatusDirectKeepsFronts(t *testing.T) {
+	const token = "test-token-please-change"
+	caps := wire.CapGET | wire.CapWS | wire.CapH2 | wire.CapTicket | wire.CapStatus
+	g, _, _ := attachGET(t, token, caps)
+	if len(g.fronts) < 3 {
+		t.Fatalf("direct fronts %+v", g.fronts)
+	}
+	if len(g.attachNames()) == 0 {
+		t.Fatal("direct GET skipped extras")
+	}
+}
+
+func TestServeRawAsHubRefusesAttach(t *testing.T) {
+	sa, ca := net.Pipe()
+	t.Cleanup(func() { _ = sa.Close(); _ = ca.Close() })
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		serveRawAs(sa, NodeInfo{Caps: wire.CapH2 | wire.CapWS | wire.CapTicket}, nil, wire.FrontH2, nil, true)
+	}()
+	blob, err := ecrypto.MakeAttach(make([]byte, 32), "0123456789abcdef01234567", wire.FrontH2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeMsg(ca, blob); err != nil {
+		t.Fatal(err)
+	}
+	_ = ca.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := readMsg(ca); err == nil {
+		t.Fatal("hub 0x04 attached")
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("serveRawAs hung")
+	}
+}
+
+func TestHubHandlerMarksViaHub(t *testing.T) {
+	var hub, direct bool
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if viaHub(r.Context()) {
+			hub = true
+		} else {
+			direct = true
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	ts := httptest.NewServer(hubHandler(h))
+	t.Cleanup(ts.Close)
+	resp, err := http.Get(ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if !hub {
+		t.Fatal("hub request unmarked")
+	}
+	ts2 := httptest.NewServer(h)
+	t.Cleanup(ts2.Close)
+	resp, err = http.Get(ts2.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if !direct {
+		t.Fatal("direct request marked hub")
 	}
 }

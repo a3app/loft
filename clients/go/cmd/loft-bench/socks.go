@@ -18,6 +18,9 @@ func socksDial(ctx context.Context, proxyAddr, hostport string) (net.Conn, error
 	if err != nil {
 		return nil, err
 	}
+	if dl, ok := ctx.Deadline(); ok {
+		_ = c.SetDeadline(dl)
+	}
 	if _, err := c.Write([]byte{0x05, 0x01, 0x00}); err != nil {
 		c.Close()
 		return nil, err

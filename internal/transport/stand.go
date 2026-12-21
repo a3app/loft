@@ -66,6 +66,12 @@ func standSpread() bool {
 	}
 }
 
+// Shipping stand (rollback en0 2026-11-04 04:13 attach-fix):
+// LOWAT 16 KiB, DISPATCH sync, COPY io.Copy 32 KiB, PULL 48 KiB, FAN affinity.
+// Env COPY=256k / LOWAT=off / DISPATCH=prefetch did not beat that table;
+// drop-ins on de1 were removed. Speeds: GET-CDN 12.96/16.11 WS 10.27/42.83
+// H2 8.77/39.23. Mux Pull is first-frame + drain; CmdData streamChunk 12 KiB.
+
 // standDispatch is LOFT_STAND_DISPATCH: sync writes each lane inline;
 // prefetch and queue hand writes to a per-lane goroutine with a queue of 2
 // or 4 batches.
@@ -446,8 +452,24 @@ func ingestPlain(sess *mux.Session, plain []byte) bool {
 		stripeIngest(sess, plain[1:])
 		return true
 	}
-	frames, err := wire.DecodeBatch(plain)
+	frames, err := wire.DecodeBatchView(plain)
 	if err != nil {
+		// Trailing junk used to drop the whole batch, including hub Data
+		// already encoded in this AEAD (inner WS then sees RSV on the next
+		// header). Keep the valid prefix.
+		var keep []wire.Frame
+		buf := plain
+		for len(buf) > 0 {
+			f, n, e := wire.Decode(buf)
+			if e != nil {
+				break
+			}
+			keep = append(keep, f)
+			buf = buf[n:]
+		}
+		if sess != nil && len(keep) > 0 {
+			sess.Push(keep)
+		}
 		return false
 	}
 	if len(frames) > 0 && sess != nil {

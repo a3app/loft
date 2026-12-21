@@ -80,13 +80,20 @@ func dialQUIC(ctx context.Context, addr string, token []byte, tc *tls.Config, qc
 }
 
 // quicCfg is the shared client and server QUIC config.
+// Receive windows match h2StreamWindow / h2ConnWindow: quic-go's 512 KiB
+// initial at ~200 ms mux-rtt is ~20 Mbit ceiling before auto-tune, and a
+// stuck CONNECT body credits ~64 KiB/RTT (~2.4 Mbit). Pin 4/8 MiB like h2.
 func quicCfg() *quic.Config {
 	return &quic.Config{
-		EnableDatagrams:      true,
-		Allow0RTT:            true,
-		KeepAlivePeriod:      15 * time.Second,
-		MaxIdleTimeout:       120 * time.Second,
-		HandshakeIdleTimeout: 10 * time.Second,
+		EnableDatagrams:                true,
+		Allow0RTT:                      true,
+		KeepAlivePeriod:                15 * time.Second,
+		MaxIdleTimeout:                 120 * time.Second,
+		HandshakeIdleTimeout:           10 * time.Second,
+		InitialStreamReceiveWindow:     uint64(h2StreamWindow),
+		MaxStreamReceiveWindow:         uint64(h2StreamWindow),
+		InitialConnectionReceiveWindow: uint64(h2ConnWindow),
+		MaxConnectionReceiveWindow:     uint64(h2ConnWindow),
 	}
 }
 
@@ -113,7 +120,7 @@ type QUIC struct {
 // It takes the parked client mux when one is still held, so streams of a
 // front that just dropped carry on here.
 func NewQUIC(token string, o config.Outbound) *QUIC {
-	sess, gen := takeClientHold()
+	sess, gen := takeClientHold(token)
 	return &QUIC{cfg: o, token: []byte(token), sess: sess, holdGen: gen, done: make(chan struct{})}
 }
 
@@ -264,9 +271,9 @@ func (q *QUIC) Close() error {
 	// Hold keeps this mux. The server parks it when the QUIC conn drops
 	// (Leave is often lost). Closing the client mux here made the next
 	// front start stream ids at 1 and read the parked server stream.
-	if q.sess != nil && q.sess.Holding() {
+	if q.holdGen != 0 && q.sess != nil && q.sess.Holding() {
 		parkClient(q.sess, "", nil, 0)
-	} else if releaseClientHold(q.holdGen) {
+	} else if releaseClientHold(q.holdGen) || q.holdGen == 0 {
 		q.sess.Close()
 	}
 	q.die()

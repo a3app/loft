@@ -22,6 +22,8 @@ func standApplyLowat(t *net.TCPConn) {
 // Accept already applied notsentLowat; standApplyLowat(0) does not undo it.
 func standClearLowat(t *net.TCPConn) { setLowat(t, 0) }
 
+func setTrunkLowat(t *net.TCPConn) { setLowat(t, trunkLowat) }
+
 func setLowat(t *net.TCPConn, n int) {
 	if t == nil {
 		return

@@ -13,6 +13,7 @@ package transport
 // Hold is on only when the client sends CapHold in Hello.
 
 import (
+	"log"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,16 +28,29 @@ import (
 type parkedMux struct {
 	sess  *mux.Session
 	until time.Time
+	gen   uint64
+}
+
+// liveFront is a mux whose ServeHTTP has not yet parked. A stripe rotate
+// 0x02 often arrives before the old Read sees EOF; steal it instead of
+// NewServer (that would drop hub:*).
+type liveFront struct {
+	sess *mux.Session
+	stop func()
+	done <-chan struct{}
 }
 
 var (
 	serverPark   sync.Map // member_id NUL instance_id -> parkedMux
+	serverLive   sync.Map // parkKey -> liveFront
+	parkGen      atomic.Uint64
 	clientHoldMu sync.Mutex
 	// clientHold is the client side: one mux that SOCKS/TUN streams live
 	// on, plus, for the GET front, the sid, session key and sequence number
 	// needed to resume the same GET session without a new 0x02.
 	clientHold struct {
 		sess  *mux.Session
+		tok   string
 		sid   string
 		key   []byte
 		seq   uint64
@@ -115,28 +129,41 @@ func clientHolds() bool {
 // clientHoldMux is the mux that SOCKS/TUN streams sit on. Reused across
 // Park until gap_hold expires, then a new mux (inner TCP RSTs).
 func clientHoldMux() *mux.Session {
-	s, _ := takeClientHold()
+	s, _ := takeClientHold("")
 	return s
 }
 
 // takeClientHold hands out the parked mux, or a new one. Each handout bumps
 // gen. Close of an older front must not Session.Close the mux a newer front
 // already owns: Holder.Set closes the previous dialer after the next Start.
-func takeClientHold() (*mux.Session, uint64) {
+func takeClientHold(token string) (*mux.Session, uint64) {
 	clientHoldMu.Lock()
 	defer clientHoldMu.Unlock()
 	now := time.Now()
-	clientHold.gen++
 	if clientHold.sess != nil && !clientHold.sess.Closed() && now.Before(clientHold.until) {
-		return clientHold.sess, clientHold.gen
+		if token == "" || clientHold.tok == "" || token == clientHold.tok {
+			clientHold.gen++
+			if clientHold.tok == "" {
+				clientHold.tok = token
+			}
+			return clientHold.sess, clientHold.gen
+		}
+		// Another client in this process (relay trunk vs member, or two
+		// members). Sharing the mux mixed inner Open onto the trunk and
+		// the inner WS parser died (RSV / AEAD fail).
+		s := mux.NewClient()
+		s.SetHold(true)
+		return s, 0
 	}
 	if clientHold.sess != nil {
 		clientHold.sess.Close()
 	}
+	clientHold.tok = token
 	clientHold.sess = mux.NewClient()
 	clientHold.sess.SetHold(true)
 	clientHold.sid, clientHold.key, clientHold.seq = "", nil, 0
 	clientHold.until = now.Add(24 * time.Hour)
+	clientHold.gen++
 	return clientHold.sess, clientHold.gen
 }
 
@@ -162,6 +189,7 @@ func releaseClientHold(gen uint64) bool {
 		clientHold.sess = nil
 	}
 	clientHold.sid, clientHold.key, clientHold.seq = "", nil, 0
+	clientHold.tok = ""
 	return true
 }
 
@@ -208,6 +236,20 @@ func clearClientHold() {
 		clientHold.sess = nil
 	}
 	clientHold.sid, clientHold.key, clientHold.seq = "", nil, 0
+	clientHold.tok = ""
+}
+
+// clearServerPark drops every parked node mux. Tests share EnsureInstance
+// and often the same token; leftover CapHold parks then poison the next
+// GET/WS (TestSessTrace after TestHub*).
+func clearServerPark() {
+	serverPark.Range(func(k, v any) bool {
+		serverPark.Delete(k)
+		if p, ok := v.(parkedMux); ok && p.sess != nil {
+			p.sess.Close()
+		}
+		return true
+	})
 }
 
 // parkOwner is the member id from the authenticated token. Empty ring (shared
@@ -238,11 +280,24 @@ func adoptServerMux(rest, token []byte) (ms *mux.Session, reused bool) {
 	}
 	owner := parkOwner(token)
 	if inst != "" && err == nil && h.Caps.Has(wire.CapHold) {
-		if p := takeParked(owner, inst); p != nil {
+		if p := takeLive(owner, inst); p != nil {
+			p.SetPullOff(false)
 			attachHello(p, rest)
 			p.SetOwner(owner)
 			bindServerLists(p)
+			setLive(p, nil, nil)
 			metrics.IncHoldResume()
+			log.Printf("loft: adopt stolen inst=%q owner=%q hold=%v relay=%v", inst, owner, p.Holding(), p.Relay())
+			return p, true
+		}
+		if p := takeParked(owner, inst); p != nil {
+			p.SetPullOff(false)
+			attachHello(p, rest)
+			p.SetOwner(owner)
+			bindServerLists(p)
+			setLive(p, nil, nil)
+			metrics.IncHoldResume()
+			log.Printf("loft: adopt reused inst=%q owner=%q hold=%v relay=%v", inst, owner, p.Holding(), p.Relay())
 			return p, true
 		}
 	}
@@ -250,7 +305,49 @@ func adoptServerMux(rest, token []byte) (ms *mux.Session, reused bool) {
 	attachHello(ms, rest)
 	ms.SetOwner(owner)
 	bindServerLists(ms)
+	setLive(ms, nil, nil)
+	log.Printf("loft: adopt new inst=%q owner=%q hold=%v caps_hold=%v", inst, owner, ms.Holding(), err == nil && h.Caps.Has(wire.CapHold))
 	return ms, false
+}
+
+func setLive(ms *mux.Session, stop func(), done <-chan struct{}) {
+	if ms == nil {
+		return
+	}
+	k := parkKey(ms.Owner(), ms.Instance())
+	if k == "" {
+		return
+	}
+	serverLive.Store(k, liveFront{sess: ms, stop: stop, done: done})
+}
+
+func takeLive(owner, inst string) *mux.Session {
+	k := parkKey(owner, inst)
+	if k == "" {
+		return nil
+	}
+	v, ok := serverLive.Load(k)
+	if !ok {
+		return nil
+	}
+	lf := v.(liveFront)
+	if lf.sess == nil || lf.sess.Closed() {
+		serverLive.Delete(k)
+		return nil
+	}
+	lf.sess.MarkStolen()
+	lf.sess.BumpFront()
+	lf.sess.SetPullOff(true)
+	if lf.stop != nil {
+		lf.stop()
+	}
+	if lf.done != nil {
+		select {
+		case <-lf.done:
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	return lf.sess
 }
 
 // helloInstance is Hello's instance_id, or "" if Hello does not decode.
@@ -293,20 +390,23 @@ func parkServer(ms *mux.Session) {
 	}
 	inst := ms.Instance()
 	if inst == "" || !ms.Holding() {
+		log.Printf("loft: park drop inst=%q hold=%v owner=%q", inst, ms.Holding(), ms.Owner())
 		ms.Close()
 		return
 	}
 	k := parkKey(ms.Owner(), inst)
 	d := gapHoldDuration()
-	serverPark.Store(k, parkedMux{sess: ms, until: time.Now().Add(d)})
+	gen := parkGen.Add(1)
+	serverPark.Store(k, parkedMux{sess: ms, until: time.Now().Add(d), gen: gen})
 	metrics.IncHoldPark()
+	log.Printf("loft: park inst=%q owner=%q gen=%d for %s", inst, ms.Owner(), gen, d)
 	time.AfterFunc(d, func() {
 		v, ok := serverPark.Load(k)
 		if !ok {
 			return
 		}
 		p := v.(parkedMux)
-		if p.sess != ms {
+		if p.gen != gen {
 			return
 		}
 		serverPark.Delete(k)
@@ -321,6 +421,18 @@ func parkServer(ms *mux.Session) {
 func dropServerMux(ms *mux.Session) {
 	if ms == nil {
 		return
+	}
+	if ms.TakeStolen() {
+		return
+	}
+	ms.SetPullOff(true)
+	k := parkKey(ms.Owner(), ms.Instance())
+	if k != "" {
+		if v, ok := serverLive.Load(k); ok {
+			if v.(liveFront).sess == ms {
+				serverLive.Delete(k)
+			}
+		}
 	}
 	if ms.Holding() {
 		parkServer(ms)

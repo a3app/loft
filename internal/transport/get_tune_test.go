@@ -178,13 +178,20 @@ func TestApplyTunePadMax(t *testing.T) {
 	g := &GET{}
 	g.liveInflight.Store(16)
 	g.livePadMax.Store(8)
+	g.pad.setCeil(8)
 	g.applyTune(wire.Tune{Event: wire.TuneSet, PadMax: 4})
 	if g.livePadMax.Load() != 4 {
 		t.Fatalf("lower %d", g.livePadMax.Load())
 	}
+	if g.pad.live() != 4 {
+		t.Fatalf("live %d", g.pad.live())
+	}
 	g.applyTune(wire.Tune{Event: wire.TuneSet, PadMax: 16})
 	if g.livePadMax.Load() != 4 {
 		t.Fatal("must not raise")
+	}
+	if g.pad.live() != 4 {
+		t.Fatalf("ceil ratchet live %d", g.pad.live())
 	}
 	g.applyTune(wire.Tune{Event: wire.TuneSet, PadMax: 0})
 	if g.livePadMax.Load() != 4 {
@@ -243,7 +250,10 @@ func TestGETStatusAdvertisesYandexInflight(t *testing.T) {
 	if v := g.liveGetDown.Load(); v != wire.GetDownDefault {
 		t.Fatalf("get_down=%d want %d", v, wire.GetDownDefault)
 	}
-	if v := g.livePadMax.Load(); v != uint32(wire.PadMaxDefault) {
-		t.Fatalf("pad_max=%d want %d", v, wire.PadMaxDefault)
+	if v := g.livePadMax.Load(); v != uint32(pullWin) {
+		t.Fatalf("pad_max=%d want %d", v, pullWin)
+	}
+	if n := g.pad.live(); n != padFloor {
+		t.Fatalf("idle pad %d want %d", n, padFloor)
 	}
 }

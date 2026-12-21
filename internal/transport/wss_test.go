@@ -4,6 +4,7 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http/httptest"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/a3app/loft/internal/config"
+	"github.com/a3app/loft/internal/mux"
+	"github.com/a3app/loft/internal/wire"
 )
 
 // TestWSSEcho opens a mux TCP echo through the WebSocket front.
@@ -168,5 +171,50 @@ func TestWSSThroughput(t *testing.T) {
 	}
 	if upM < 80 {
 		t.Fatalf("ws upload %.2f Mbit/s < 80", upM)
+	}
+}
+
+func TestWsPullMaxRelayCaps(t *testing.T) {
+	s := mux.NewClient()
+	max, _ := wsPullMax(s, time.Millisecond)
+	if max != standPull() {
+		t.Fatalf("member pull %d", max)
+	}
+	s.SetRelay("msk1")
+	max, wait := wsPullMax(s, time.Millisecond)
+	if max != trunkPullBytes {
+		t.Fatalf("relay pull %d want %d", max, trunkPullBytes)
+	}
+	_ = s.Enqueue(wire.Frame{Cmd: wire.CmdPing, Payload: []byte("xxxxxxxx")})
+	max, wait = wsPullMax(s, time.Millisecond)
+	if max != trunkPullBytes || wait != 0 {
+		t.Fatalf("relay+pri pull %d wait %s", max, wait)
+	}
+}
+
+func TestTrunkStripeBytesUnderPathQuota(t *testing.T) {
+	if trunkStripeBytes <= 0 || trunkStripeBytes > 24<<10 {
+		t.Fatalf("stripe %d", trunkStripeBytes)
+	}
+	if trunkStripePrefetch <= 0 || trunkStripePrefetch >= trunkStripeBytes {
+		t.Fatalf("prefetch %d stripe %d", trunkStripePrefetch, trunkStripeBytes)
+	}
+	if trunkRemoteLoopback(nil) {
+		t.Fatal("nil tcp")
+	}
+	if !waitTrunkFlushed(nil) {
+		t.Fatal("nil tcp flushed")
+	}
+	if trunkWriteTO <= 0 || trunkWriteTO >= wsWriteTO {
+		t.Fatalf("trunk write to %v ws %v", trunkWriteTO, wsWriteTO)
+	}
+}
+
+func TestTrunkRotateErrors(t *testing.T) {
+	if errors.Is(errTrunkFlush, errTrunkRotate) {
+		t.Fatal("flush is rotate")
+	}
+	if errors.Is(errTrunkRotate, errTrunkFlush) {
+		t.Fatal("rotate is flush")
 	}
 }

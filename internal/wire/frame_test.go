@@ -124,3 +124,23 @@ func TestFrameLayout(t *testing.T) {
 		t.Fatalf("%x != %x", b, want)
 	}
 }
+
+func TestDecodeBatchViewOwnership(t *testing.T) {
+	raw, err := EncodeBatch([]Frame{{Cmd: CmdData, Payload: []byte("ab")}, {Cmd: CmdPing, Payload: []byte("12345678")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owned, err := DecodeBatch(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := DecodeBatchView(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw[HeaderSize] = 'z'
+	raw[len(raw)-1] = 'x'
+	if string(owned[0].Payload) != "ab" || string(view[0].Payload) != "zb" || cap(view[0].Payload) != 2 || string(view[1].Payload) != "12345678" {
+		t.Fatal("incorrect ownership")
+	}
+}

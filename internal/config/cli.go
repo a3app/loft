@@ -170,6 +170,15 @@ func applyNode(c *ServerConfig, tok []string) error {
 			return fmt.Errorf("get_h2 wants 1-4")
 		}
 		c.GetH2 = n
+	case "get_inflight":
+		if len(tok) != 2 {
+			return fmt.Errorf("get_inflight wants 1-%d", wire.PlainGETMax)
+		}
+		n, err := strconv.Atoi(tok[1])
+		if err != nil || n < 1 || n > wire.PlainGETMax {
+			return fmt.Errorf("get_inflight wants 1-%d", wire.PlainGETMax)
+		}
+		c.GetInflight = n
 	case "get_down":
 		if len(tok) < 2 {
 			return fmt.Errorf("get_down wants bytes")
@@ -354,6 +363,9 @@ func RenderCommands(c ServerConfig) string {
 	}
 	if c.GetH2 > 1 {
 		fmt.Fprintf(&b, "get_h2 %d\n", c.GetH2)
+	}
+	if c.GetInflight > 0 {
+		fmt.Fprintf(&b, "get_inflight %d\n", c.GetInflight)
 	}
 	if c.GetDown > 0 && c.GetDown != int(wire.GetDownDefault) {
 		fmt.Fprintf(&b, "get_down %d\n", c.GetDown)

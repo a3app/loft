@@ -176,9 +176,10 @@ type ServerConfig struct {
 	Token         string              `yaml:"token"`
 	CoverDir      string              `yaml:"cover_dir"`
 	GetPath       string              `yaml:"get_path"`
-	GetH2         int                 `yaml:"get_h2"`   // GET HTTP/2 connections, 1–4; 0 = one, or four when edge is tight
-	GetDown       int                 `yaml:"get_down"` // GET body bytes; 0 = 256 KiB. Floor 16 KiB, ceiling 1 MiB.
-	PadMax        int                 `yaml:"pad_max"`  // idle pad GETs in flight; 0 = 8. 1–16.
+	GetH2         int                 `yaml:"get_h2"`                 // GET HTTP/2 connections, 1–4; 0 = one, or four when edge is tight
+	GetInflight   int                 `yaml:"get_inflight,omitempty"` // Direct GET only, 0 uses the profile.
+	GetDown       int                 `yaml:"get_down"`               // GET body bytes; 0 = 256 KiB. Floor 16 KiB, ceiling 1 MiB.
+	PadMax        int                 `yaml:"pad_max"`                // idle pad GETs in flight; 0 = 8. 1–16.
 	WSPath        string              `yaml:"ws_path"`
 	H2Path        string              `yaml:"h2_path"`
 	H3Path        string              `yaml:"h3_path"`
@@ -374,6 +375,9 @@ func finishServer(c *ServerConfig) (*ServerConfig, error) {
 	}
 	if c.ListsPath == "" {
 		c.ListsPath = "/static/v3/lists.json"
+	}
+	if c.GetInflight < 0 || c.GetInflight > wire.PlainGETMax {
+		return nil, fmt.Errorf("get_inflight must be 0..%d", wire.PlainGETMax)
 	}
 	if c.GetH2 > 4 {
 		c.GetH2 = 4

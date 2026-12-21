@@ -2,25 +2,13 @@ package wire
 
 import "encoding/binary"
 
-// Resin and draft (GET front only).
-//
-// On the GET front each request is numbered (the "GET seq"). Requests can
-// fail at the CDN, so some frames must be delivered for sure and others may
-// be lost:
-//   - resin: control frames that must arrive. The client keeps them and
-//     resends them on the same seq until the node confirms that seq with a
-//     CmdReport;
-//   - draft: Data, Pad and most datagrams. They are sent once, because the
-//     inner TCP (or the application over UDP) resends lost bytes itself.
-//
-// Resin frames are held until CmdReport, then retransmitted.
-// Draft frames are sent once: inner TCP or UDP will produce a new frame
-// if the application still needs the bytes. Close/Reset are resin but
-// SplitUplink puts them on their own GET seq after Data so they cannot
-// jump queued Data in the same Cookie.
+// Resin reports whether a GET uplink frame must survive a same-sequence
+// retry. Stream.Write has accepted Data and the mux terminates TCP, so no
+// other layer will recover bytes lost between the client and the origin.
+// Most datagrams and padding are sent only once.
 func Resin(f Frame) bool {
 	switch f.Cmd {
-	case CmdOpen, CmdPing, CmdPong, CmdLeave, CmdTune, CmdReport, CmdFront, CmdLists, CmdClose, CmdReset:
+	case CmdData, CmdOpen, CmdPing, CmdPong, CmdLeave, CmdTune, CmdReport, CmdFront, CmdLists, CmdClose, CmdReset:
 		// CmdLists is resin on the uplink (client ask). Downlink pieces
 		// are draft and never pass through SplitUplink.
 		return true
@@ -43,29 +31,29 @@ func dgramPort(payload []byte) uint16 {
 	return binary.BigEndian.Uint16(payload[2+n:])
 }
 
-// PackResin puts control resin first, then draft, then Close/Reset, then Pad.
+// PackResin puts control resin first, then Data and draft, then Close/Reset, then Pad.
 func PackResin(fs []Frame) []Frame {
 	if len(fs) < 2 {
 		return fs
 	}
-	control, draft, fin, pad := classifyUplink(fs)
+	control, data, fin, pad := classifyUplink(fs)
 	out := make([]Frame, 0, len(fs))
 	out = append(out, control...)
-	out = append(out, draft...)
+	out = append(out, data...)
 	out = append(out, fin...)
 	return append(out, pad...)
 }
 
-// SplitUplink cuts one mux Pull into GET seqs: control resin, draft Data,
+// SplitUplink cuts one mux Pull into GET seqs: control resin, Data and draft,
 // then Close/Reset. A 404 retries only that seq.
 func SplitUplink(fs []Frame) [][]Frame {
-	control, draft, fin, pad := classifyUplink(fs)
+	control, data, fin, pad := classifyUplink(fs)
 	var parts [][]Frame
 	if len(control) > 0 {
 		parts = append(parts, control)
 	}
-	if len(draft) > 0 {
-		parts = append(parts, draft)
+	if len(data) > 0 {
+		parts = append(parts, data)
 	}
 	if len(fin) > 0 {
 		parts = append(parts, fin)
@@ -83,33 +71,40 @@ func SplitUplink(fs []Frame) [][]Frame {
 	return parts
 }
 
-// classifyUplink sorts frames into resin control, draft, Close/Reset and
+// classifyUplink sorts frames into resin control, Data and draft, Close/Reset and
 // Pad, keeping the order inside each group.
-func classifyUplink(fs []Frame) (control, draft, fin, pad []Frame) {
+func classifyUplink(fs []Frame) (control, data, fin, pad []Frame) {
 	for _, f := range fs {
 		switch {
 		case f.Cmd == CmdPad:
 			pad = append(pad, f)
 		case f.Cmd == CmdClose || f.Cmd == CmdReset:
 			fin = append(fin, f)
-		case Resin(f):
+		case f.Cmd != CmdData && Resin(f):
 			control = append(control, f)
 		default:
-			draft = append(draft, f)
+			data = append(data, f)
 		}
 	}
 	return
 }
 
-// ResinOnly drops draft and Pad.
+// ResinOnly drops draft and Pad. An all-resin batch shares the input so
+// the common Data path needs no allocation.
 func ResinOnly(fs []Frame) []Frame {
-	var out []Frame
-	for _, f := range fs {
+	for i, f := range fs {
 		if Resin(f) {
-			out = append(out, f)
+			continue
 		}
+		out := append([]Frame(nil), fs[:i]...)
+		for _, rest := range fs[i+1:] {
+			if Resin(rest) {
+				out = append(out, rest)
+			}
+		}
+		return out
 	}
-	return out
+	return fs
 }
 
 // EncodeReport is u64be applied-through GET seq (server nextSeq-1).

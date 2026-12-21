@@ -77,6 +77,45 @@ func TestParkExpireCloses(t *testing.T) {
 	}
 }
 
+func TestAdoptStealsLive(t *testing.T) {
+	h := wire.Hello{Version: 1, InstanceID: "steal", Min: wire.ProtoMin, Max: wire.Proto, Caps: wire.CapHold}
+	ms, reused := adoptServerMux(h.Encode(), nil)
+	if reused {
+		t.Fatal("first")
+	}
+	ms2, reused := adoptServerMux(h.Encode(), nil)
+	if !reused || ms2 != ms {
+		t.Fatalf("steal reused=%v same=%v", reused, ms2 == ms)
+	}
+	ms.Close()
+}
+
+func TestAdoptClearsPullOff(t *testing.T) {
+	t.Cleanup(func() { gapHoldFn = defaultGapHold })
+	gapHoldFn = func() time.Duration { return time.Second }
+	h := wire.Hello{Version: 1, InstanceID: "pulloff", Min: wire.ProtoMin, Max: wire.Proto, Caps: wire.CapHold}
+	ms, reused := adoptServerMux(h.Encode(), nil)
+	if reused {
+		t.Fatal("first")
+	}
+	if err := ms.Enqueue(wire.Frame{Cmd: wire.CmdPing, Payload: []byte("xxxxxxxx")}); err != nil {
+		t.Fatal(err)
+	}
+	dropServerMux(ms)
+	if got := ms.Pull(64*1024, 0); len(got) != 0 {
+		t.Fatalf("parked pull %d", len(got))
+	}
+	ms2, reused := adoptServerMux(h.Encode(), nil)
+	if !reused || ms2 != ms {
+		t.Fatalf("resume reused=%v", reused)
+	}
+	got := ms2.Pull(64*1024, 0)
+	if len(got) != 1 || got[0].Cmd != wire.CmdPing {
+		t.Fatalf("after adopt %d cmd=%v", len(got), got)
+	}
+	ms.Close()
+}
+
 func TestAdoptReusesHello(t *testing.T) {
 	t.Cleanup(func() { gapHoldFn = defaultGapHold })
 	gapHoldFn = func() time.Duration { return time.Second }
@@ -180,10 +219,26 @@ func TestParkTakeSameMemberOnly(t *testing.T) {
 	ms.Close()
 }
 
+func TestTakeClientHoldSeparatesTokens(t *testing.T) {
+	t.Cleanup(clearClientHold)
+	a, g1 := takeClientHold("lt_relay")
+	b, g2 := takeClientHold("lt_alice")
+	if a == b {
+		t.Fatal("relay and member shared a mux")
+	}
+	if g2 != 0 {
+		t.Fatalf("detached gen %d", g2)
+	}
+	c, g3 := takeClientHold("lt_relay")
+	if c != a || g3 == g1 {
+		t.Fatalf("relay reuse c=%p a=%p gen %d %d", c, a, g3, g1)
+	}
+}
+
 func TestReleaseHoldLeavesNewerFront(t *testing.T) {
 	t.Cleanup(clearClientHold)
-	a, g1 := takeClientHold()
-	b, g2 := takeClientHold()
+	a, g1 := takeClientHold("")
+	b, g2 := takeClientHold("")
 	if a != b || g1 == g2 {
 		t.Fatalf("reuse a=%p b=%p gen %d %d", a, b, g1, g2)
 	}

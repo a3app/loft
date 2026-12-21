@@ -82,9 +82,9 @@ func (r *rawSess) Close() error {
 	}
 	// Same as QUIC: a held mux stays parked so the next front keeps stream
 	// ids. Closing it here aliased a fresh client stream onto a parked one.
-	if r.sess != nil && r.sess.Holding() {
+	if r.holdGen != 0 && r.sess != nil && r.sess.Holding() {
 		parkClient(r.sess, "", nil, 0)
-	} else if releaseClientHold(r.holdGen) {
+	} else if releaseClientHold(r.holdGen) || r.holdGen == 0 {
 		r.sess.Close()
 	}
 	r.die()
@@ -138,7 +138,7 @@ func startRaw(ctx context.Context, conn net.Conn, token []byte, offer wire.Cap, 
 		conn.Close()
 		return nil, err
 	}
-	sess, gen := takeClientHold()
+	sess, gen := takeClientHold(string(token))
 	sess.SetHold(st.Caps.Has(wire.CapHold))
 	AskLists(sess, st)
 	takeInner(front, key, st)
@@ -235,7 +235,7 @@ func pumpMux(ms *mux.Session, conn io.Writer, key []byte, done <-chan struct{}, 
 
 // serveRaw authenticates, writes AEAD(Status), and relays mux on conn.
 func serveRaw(conn net.Conn, info NodeInfo, seen *ecrypto.Nonces) {
-	serveRawAs(conn, info, seen, wire.FrontH2, nil)
+	serveRawAs(conn, info, seen, wire.FrontH2, nil, false)
 }
 
 // serveRawAs is serveRaw tagged with the front that accepted conn (h2 or h3).
@@ -245,8 +245,10 @@ func serveRaw(conn net.Conn, info NodeInfo, seen *ecrypto.Nonces) {
 // stream, so the node says nothing to a prober. On success the node adopts
 // a parked mux for the same member and instance if there is one, binds a
 // ticket so other fronts can attach, and sends sealed Status. sock is the
-// QUIC connection under an h3 CONNECT, nil on TCP.
-func serveRawAs(conn net.Conn, info NodeInfo, seen *ecrypto.Nonces, front string, sock any) {
+// QUIC connection under an h3 CONNECT, nil on TCP. hub is true when this
+// CONNECT arrived on a relay hub stream: Status lists only this front, and
+// 0x04 is refused (protocol.md §4.4).
+func serveRawAs(conn net.Conn, info NodeInfo, seen *ecrypto.Nonces, front string, sock any, hub bool) {
 	defer conn.Close()
 	raw, err := readMsg(conn)
 	if err != nil {
@@ -256,6 +258,9 @@ func serveRawAs(conn net.Conn, info NodeInfo, seen *ecrypto.Nonces, front string
 		front = wire.FrontH2
 	}
 	if ecrypto.LooksLikeAttach(raw) {
+		if hub {
+			return
+		}
 		serveAttach(conn, raw, front, sock)
 		return
 	}
@@ -288,6 +293,9 @@ func serveRawAs(conn net.Conn, info NodeInfo, seen *ecrypto.Nonces, front string
 	applyCC(&st, front, a.Rest, sock)
 	if ss != nil {
 		ss.cc.Store(uint32(st.CC))
+	}
+	if hub {
+		pinStatusFront(&st, front)
 	}
 	sealed, err := ecrypto.Seal(key, st.Encode(), nil)
 	if err != nil {

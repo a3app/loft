@@ -10,8 +10,11 @@ import "time"
 // drop the connection when the client sends many large-header GETs at once,
 // so the node tells the client to use smaller, gentler limits ("tight").
 const (
-	EdgePlain byte = 0
-	EdgeTight byte = 1 // GET edge that drops a fat concurrent Cookie burst
+	// PlainGETMax bounds explicitly configured direct connections. Keep
+	// headroom in the 256-entry reorder queues for retries and control.
+	PlainGETMax      = 96
+	EdgePlain   byte = 0
+	EdgeTight   byte = 1 // GET edge that drops a fat concurrent Cookie burst
 )
 
 // Tight GET profile. Handshake stays one GET under 16 KiB.

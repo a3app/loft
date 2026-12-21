@@ -16,17 +16,20 @@ package transport
 // The client keeps several GETs in flight ("inflight"). They can finish in
 // any order, so both sides reorder by seq before touching the mux: a frame
 // applied out of order would corrupt the byte streams inside it (apps then
-// see TLS errors). On the node only one GET at a time may Pull downlink
-// from the mux (the "Puller"), in seq order, for the same reason. Each
-// response starts with a Report frame that says up to which seq the node
-// has applied uplink. Lost requests are retried on the same seq with only
-// their resin frames (those that must arrive); draft frames (Data, Pad) are
-// not resent.
+// see TLS errors). mux.Pull is still one-at-a-time, in seq order (the
+// Puller). Up to pullWin in-order seqs wait for that turn so that many
+// bodies can sit on the origin pool while one Pull fills. The client
+// AIMDs pad inflight in [padFloor, pad_max]; the node wait window is the
+// ceiling. Each response starts with a Report frame that says up to which
+// seq the node has applied uplink. Lost requests are retried on the same
+// seq with only their resin frames (those that must arrive); draft frames
+// (non-DNS datagrams and Pad) are not resent.
 
 import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -69,7 +72,8 @@ type GET struct {
 	drain        []getH2Drain
 	h2MaxAge     time.Duration // 0 = keep HTTP/2 until error
 	poolMu       sync.Mutex
-	rr           atomic.Uint32
+	rr           uint32               // poolMu, tie breaker across HTTP/2 clients
+	uploads      map[*http.Client]int // poolMu, unfinished bulk GETs by client
 	base         string
 	path         string
 	host         string
@@ -80,6 +84,7 @@ type GET struct {
 	seq          atomic.Uint64
 	started      atomic.Bool
 	stop         context.CancelFunc
+	pumpStopped  chan struct{} // pump no longer consumes the shared mux
 	done         chan struct{}
 	dead         sync.Once
 	mu           sync.Mutex
@@ -103,7 +108,8 @@ type GET struct {
 	calmUntil    atomic.Int64  // unix nano; H2 ENHANCE_YOUR_CALM shared backoff
 	liveInflight atomic.Int32  // node Tune / Status; pump caps outstanding
 	liveGetDown  atomic.Uint32 // Status get_down; 0 = 256 KiB default
-	livePadMax   atomic.Uint32 // Status/Tune pad_max; 0 = slots/2, ≥8
+	livePadMax   atomic.Uint32 // Status/Tune pad_max ceiling; live count is pad.live()
+	pad          padAIMD
 	note         atomic.Uint32 // packed CmdTune to send once on next GET
 	liveH2       atomic.Int32  // HTTP/2 connections; node Status/Tune
 	uplinkEnc    atomic.Int32  // wire.UplinkBase64 or UplinkCookie85
@@ -206,6 +212,14 @@ func (g *GET) noteTrip(ttfb, total time.Duration, up, down int, err error) {
 	}
 }
 
+func (g *GET) observeDownlink(ttfb time.Duration, frames []wire.Frame) {
+	// Only authenticated Data indicates download demand. Pads, Reports and
+	// queued client writes say nothing about the server's backlog.
+	// Use fill ratio so a small burst does not double the pad traffic.
+	capBytes := int(wire.ClampGetDown(int(g.liveGetDown.Load())))
+	g.pad.trip(time.Now(), ttfb, muxDataBytes(frames) >= capBytes/2)
+}
+
 // NewGET builds a GET client from o. Handshake runs in Start.
 // Unset path, header budget and inflight come from the CDN profile. If a
 // GET session is parked from before a drop (client hold), its sid, key and
@@ -227,6 +241,10 @@ func NewGET(token string, o config.Outbound) (*GET, error) {
 	if o.Inflight <= 0 {
 		o.Inflight = prof.Inflight
 	}
+	o.Inflight = min(o.Inflight, wire.PlainGETMax)
+	if strings.TrimSpace(o.CDN) != "" && prof.Inflight > 0 {
+		o.Inflight = min(o.Inflight, prof.Inflight)
+	}
 	cl, err := httpClient(o, token)
 	if err != nil {
 		return nil, err
@@ -236,7 +254,7 @@ func NewGET(token string, o config.Outbound) (*GET, error) {
 		return nil, err
 	}
 	base := strings.TrimRight(o.URL, "/")
-	sess, gen := takeClientHold()
+	sess, gen := takeClientHold(token)
 	g := &GET{
 		prof:     prof,
 		cfg:      o,
@@ -265,6 +283,7 @@ func NewGET(token string, o config.Outbound) (*GET, error) {
 		g.liveInflight.Store(int32(o.Inflight))
 	}
 	g.liveH2.Store(1)
+	g.pad.init()
 	return g, nil
 }
 
@@ -315,6 +334,7 @@ func (g *GET) Start(ctx context.Context) (err error) {
 			g.liveInflight.Store(int32(n))
 		}
 		g.noteFrontOK()
+		g.pumpStopped = make(chan struct{})
 		go g.pump(loopCtx, n)
 		return nil
 	}
@@ -325,7 +345,20 @@ func (g *GET) Start(ctx context.Context) (err error) {
 	}
 	auth := append(proof, hello.Encode()...)
 	g.sid = ecrypto.RandomID()
-	body, _, err := g.roundTrip(ctx, auth, nil)
+	// A broken TCP path can affect consecutive dials. Allow two short,
+	// cancellable backoffs. The origin caches the initial Status, so keep
+	// both the original Hello and its seq even if only the response was lost.
+	body, _, seq, err := g.roundTripAt(ctx, auth, nil, 0)
+	for _, wait := range []time.Duration{100 * time.Millisecond, 300 * time.Millisecond} {
+		if err == nil || !(errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || tlsRecordFailure(err)) {
+			break
+		}
+		if !g.sleepCtx(ctx, wait) {
+			return ctx.Err()
+		}
+		g.closeIdleFront()
+		body, _, _, err = g.roundTripAt(ctx, auth, nil, seq)
+	}
 	if err != nil {
 		if status404(err) {
 			return refused()
@@ -396,6 +429,7 @@ func (g *GET) Start(ctx context.Context) (err error) {
 		g.liveInflight.Store(int32(n))
 	}
 	g.noteFrontOK()
+	g.pumpStopped = make(chan struct{})
 	go g.pump(loopCtx, n)
 	return nil
 }
@@ -404,9 +438,10 @@ func (g *GET) Start(ctx context.Context) (err error) {
 // tight sets the preset, including a higher inflight. Status numbers only lower it.
 func (g *GET) applyStatusEdge(st wire.Status) {
 	if st.Edge == wire.EdgeTight {
-		g.budget.Store(int32(wire.EdgeTightBudget))
+		budget := min(g.headerLimit(), int(wire.EdgeTightBudget))
+		g.budget.Store(int32(budget))
 		g.liveInflight.Store(int32(wire.EdgeTightInflight))
-		g.cfg.HeaderBudget = int(wire.EdgeTightBudget)
+		g.cfg.HeaderBudget = budget
 		g.cfg.Inflight = int(wire.EdgeTightInflight)
 		g.prof.TripTimeout = wire.EdgeTightTrip
 	}
@@ -428,7 +463,9 @@ func (g *GET) applyStatusEdge(st wire.Status) {
 		g.liveGetDown.Store(st.GetDown)
 	}
 	if st.PadMax > 0 {
-		g.livePadMax.Store(uint32(wire.ClampPadMax(int(st.PadMax))))
+		n := wire.ClampPadMax(int(st.PadMax))
+		g.livePadMax.Store(uint32(n))
+		g.pad.setCeil(n)
 	}
 }
 
@@ -460,6 +497,22 @@ func (g *GET) Open(target string) (net.Conn, error) {
 func (g *GET) die() {
 	g.dead.Do(func() { close(g.done) })
 	g.closeAttach()
+}
+
+// lanesCarry is true when 0x04 lanes Pull the mux. A GET pad failure must
+// not die(): that closeAttach's the lanes and mux Open hangs (direct GET
+// after attach ws on the same origin).
+func (g *GET) lanesCarry() bool { return g != nil && g.attachLive.Load() }
+
+// nextGETSeq is the seq for one GET. After attach, lanes are the mux
+// uplink; GET is keepalive/Report only (seq 0). Incrementing seq then
+// left holes when a pad failed (worker break on lanesCarry) and the node
+// held later Cookies until held_overflow Closed the mux.
+func (g *GET) nextGETSeq() uint64 {
+	if g.lanesCarry() {
+		return 0
+	}
+	return g.seq.Add(1)
 }
 
 // dropLostSid forgets a GET HTTP sid the origin already 404'd.
@@ -546,6 +599,9 @@ func (g *GET) swapFront() error {
 func (g *GET) Park() error {
 	if g.stop != nil {
 		g.stop()
+		if g.pumpStopped != nil {
+			<-g.pumpStopped
+		}
 	}
 	g.dropIdleFront()
 	if g.sess != nil && !g.sess.Closed() && g.sid != "" && g.sid != "new" {
@@ -565,7 +621,7 @@ func (g *GET) Close() error {
 	if holdOwner(g.holdGen) {
 		g.sendLeave()
 	}
-	if releaseClientHold(g.holdGen) {
+	if releaseClientHold(g.holdGen) || g.holdGen == 0 {
 		g.sess.Close()
 	}
 	g.die()
@@ -591,8 +647,9 @@ func (g *GET) sendLeave() {
 // getJob is one uplink batch with its GET seq.
 type getJob struct {
 	seq     uint64
+	limit   int // per-job snapshot: Tune only changes subsequent batches
 	payload []byte
-	resin   []wire.Frame // held for same-seq retry; draft is dropped
+	retry   []byte // aliases payload for pure stream/control batches
 }
 
 // pump is the only mux Puller. Seq is assigned in Pull order, then HTTP
@@ -607,21 +664,44 @@ type getJob struct {
 // downlink is busy or a catch-up window is open. Pads never take more than
 // standPadMax of the inflight slots (unset: half, at least 8; 1.0.43 was
 // a quarter / 4), so real uplink is not left waiting a round trip for a
-// free worker. While attach lanes carry the mux
-// it does not Pull at all; it only keeps GETs going so the node can still
-// reach the client.
+// free worker. While attach lanes carry the mux it does not Pull; GET
+// seq stays 0 (keepalive/Report). Mux OutQueued is for dispatchLoop then,
+// not a GET pad stampede.
 func (g *GET) pump(ctx context.Context, inflight int) {
+	// Count actual dispatched HTTP requests, not seqs waiting for ordered
+	// delivery. A slow early response must not block worker reuse. Keep
+	// unsent bytes in mux so Tune can shrink the next Cookie or window.
 	jobs := make(chan getJob, inflight)
+	completed := make(chan struct{}, inflight)
+	active := 0
+	waitSlot := func() bool {
+		// Faster connections can lap a stalled one many times. Leave room
+		// for every dispatched seq in both peers' reorder queues.
+		for active >= g.slots() || (active > 0 && g.outstanding() >= getReorderLimit) {
+			select {
+			case <-completed:
+				active--
+			case <-ctx.Done():
+				return false
+			case <-g.done:
+				return false
+			}
+		}
+		return true
+	}
 	var wg sync.WaitGroup
 	for i := 0; i < inflight; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			g.worker(ctx, jobs)
+			g.worker(ctx, jobs, completed)
 		}()
 	}
 	defer func() {
 		close(jobs)
+		if g.pumpStopped != nil {
+			close(g.pumpStopped)
+		}
 		wg.Wait()
 	}()
 	for {
@@ -632,42 +712,63 @@ func (g *GET) pump(ctx context.Context, inflight int) {
 			g.die()
 			return
 		}
+		if !waitSlot() {
+			return
+		}
 		wait := g.pace()
+		if g.lanesCarry() {
+			// Pull wait used to be the idle pace; after attach we do
+			// not Pull, and OutQueued is lane uplink. Sleep here or
+			// pads stampede with incrementing seq.
+			if !g.sleepCtx(ctx, wait) {
+				return
+			}
+		}
 		pullWait := wait
 		queued := g.sess.OutQueued() > 0
 		if queued || wait == 0 {
 			pullWait = 0
-		} else if g.outstanding() > 0 {
-			// Warm/idle: wait for in-flight before another pad so we
-			// don't stampede, and so a Data body can set lastLive.
-			if !g.sleepCtx(ctx, 5*time.Millisecond) {
-				return
-			}
-			continue
 		}
+		// Wait on mux rather than sleeping past an arriving upload. On a
+		// timeout recheck pad occupancy before issuing another idle GET.
+		waitOnly := pullWait > 0 && g.outstanding() > 0
 		// Pads must not occupy every worker while idle: Open/Data
 		// uplink then waits a full RTT (TCP 1-byte went to ~8 RTT).
-		// slots/4 (4 of 16) left only that many H1 origin Pullers;
-		// 128 KiB slices then paid TTFB 16 times (10 Mbit).
-		// wantFull + PADFULL packs every slot so download covers
-		// Yandex TTFB; uplink still wins because queued skips this.
-		padMax := standPadMax(g.slots(), int(g.livePadMax.Load()))
+		// padAIMD sits on padFloor at idle and slow-starts to Status
+		// pad_max on mux backlog. wantFull + PADFULL packs every slot
+		// (stand A/B); uplink still wins because queued skips this.
+		padMax := standPadMax(g.slots(), g.pad.live())
 		if standPadFull() && g.wantFull() {
 			padMax = g.slots()
 		}
 		if pullWait == 0 && !queued && g.outstanding() >= padMax {
-			if !g.sleepCtx(ctx, 5*time.Millisecond) {
-				return
-			}
-			continue
+			waitOnly = true
+		}
+		if waitOnly {
+			pullWait = 5 * time.Millisecond
+		} else if !queued && pullWait == 0 && g.upBusy.Load() && !g.busy.Load() {
+			// Open often precedes the first Write by one scheduler turn. Give
+			// it a short head start over empty pads without delaying queued Data.
+			pullWait = time.Millisecond
 		}
 		var up []wire.Frame
 		if !g.attachLive.Load() {
 			if DraftPaused() {
-				up = g.sess.PullPri(g.uplinkBudget(), pullWait)
+				up = g.sess.PullPriContext(ctx, g.uplinkBudget(), pullWait)
 			} else {
-				up = g.sess.Pull(g.uplinkBudget(), pullWait)
+				up = g.sess.PullContext(ctx, g.uplinkBudget(), pullWait)
 			}
+		}
+		if ctx.Err() != nil {
+			g.sess.Unpull(up)
+			return
+		}
+		if waitOnly && len(up) == 0 {
+			continue
+		}
+		if muxDataBytes(up) >= padBulkUp {
+			g.pad.cutUplink()
+			padMax = standPadMax(g.slots(), g.pad.live())
 		}
 		if g.dropToGET.Swap(false) {
 			up = append([]wire.Frame{wire.FrontFrame(wire.FrontGET)}, up...)
@@ -680,11 +781,26 @@ func (g *GET) pump(ctx context.Context, inflight int) {
 		if len(note) > 0 {
 			up = append(note, up...)
 		}
-		parts := wire.SplitUplink(up)
-		if len(parts) == 0 {
-			parts = [][]wire.Frame{nil}
+		limit := g.headerLimit()
+		up, err := g.fitUplink(up, cookieBudget(limit, byte(g.uplinkEnc.Load())))
+		if err != nil {
+			g.sess.Close()
+			g.die()
+			return
+		}
+		// The bulk path needs neither classification nor a second copy of
+		// the frame slice. Mixed batches still separate control and FIN.
+		parts := [][]wire.Frame{up}
+		for _, f := range up {
+			if f.Cmd != wire.CmdData {
+				parts = wire.SplitUplink(up)
+				break
+			}
 		}
 		for _, part := range parts {
+			if !waitSlot() {
+				return
+			}
 			if muxBusy(part) {
 				g.upBusy.Store(true)
 				g.markLive()
@@ -714,9 +830,22 @@ func (g *GET) pump(ctx context.Context, inflight int) {
 				g.restoreNote(note)
 				break
 			}
-			seq := g.seq.Add(1)
+			retry := raw
+			if resin := wire.ResinOnly(part); len(resin) != len(part) {
+				retry = nil
+				if len(resin) > 0 {
+					retry, err = wire.EncodeBatch(resin)
+					if err != nil {
+						g.sess.Close()
+						g.die()
+						return
+					}
+				}
+			}
+			seq := g.nextGETSeq()
 			select {
-			case jobs <- getJob{seq: seq, payload: raw, resin: wire.ResinOnly(part)}:
+			case jobs <- getJob{seq: seq, limit: limit, payload: raw, retry: retry}:
+				active++
 			case <-ctx.Done():
 				return
 			}
@@ -725,14 +854,14 @@ func (g *GET) pump(ctx context.Context, inflight int) {
 }
 
 // worker runs one inflight HTTP GET per job and retries on front reset.
-// A job is done when its GET returns or a Report says the node already
-// applied its seq. On failure the worker retries the same seq with only the
+// A Report confirms uplink only. Even after it arrives we still need the
+// reply body for this seq. On failure retry the same seq with only the
 // resin frames, backs off, and reports the trouble to the node as a Tune
 // note (413, 404, 429, CALM, reset, GOAWAY). It gives up (kills the
 // session) after getRetryMax tries or getRetryWindow (one extra window if
 // other GETs still succeed), or when three retries of the same seq all get
 // 404, which means the node no longer knows the sid.
-func (g *GET) worker(ctx context.Context, jobs <-chan getJob) {
+func (g *GET) worker(ctx context.Context, jobs <-chan getJob, completed chan<- struct{}) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -746,13 +875,10 @@ func (g *GET) worker(ctx context.Context, jobs <-chan getJob) {
 			holds := 0
 			payload := j.payload
 			for {
-				if g.applied.Load() >= j.seq && j.seq > 0 {
-					break
-				}
 				if !g.waitCalm(ctx, j.seq) {
 					return
 				}
-				_, _, _, err := g.roundTripAt(ctx, nil, payload, j.seq)
+				_, _, _, err := g.roundTripLimited(ctx, nil, payload, j.seq, j.limit)
 				if err == nil {
 					g.miss.Store(0)
 					g.noteFrontOK()
@@ -762,6 +888,10 @@ func (g *GET) worker(ctx context.Context, jobs <-chan getJob) {
 				// stacks a resume on top of an in-flight teardown.
 				if ctx.Err() != nil {
 					return
+				}
+				if g.lanesCarry() {
+					// Mux is on lanes. die() used to closeAttach them.
+					break
 				}
 				if headerTooLarge(err) {
 					n := g.halveBudget()
@@ -813,14 +943,10 @@ func (g *GET) worker(ctx context.Context, jobs <-chan getJob) {
 						return
 					}
 				}
-				if g.applied.Load() >= j.seq && j.seq > 0 {
-					break
-				}
-				if len(j.resin) > 0 {
-					if raw, e := wire.EncodeBatch(j.resin); e == nil {
-						payload = raw
-					}
-				} else {
+				payload = j.retry
+				if j.seq > 0 && g.applied.Load() >= j.seq {
+					// A Pad retrieves the origin's cached response without
+					// repeating already acknowledged uplink frames.
 					payload = nil
 				}
 				if enhanceCalm(err) {
@@ -859,6 +985,7 @@ func (g *GET) worker(ctx context.Context, jobs <-chan getJob) {
 				case <-time.After(wait):
 				}
 			}
+			completed <- struct{}{}
 		}
 	}
 }
@@ -1020,30 +1147,57 @@ func (g *GET) closeIdleFront() {
 	}
 }
 
-// pickClient round-robins live HTTP/2 connections. Node Status h2_conns
-// grows the pool; inflight is the total across them. poolMu is not GET.mu:
-// Start holds GET.mu across the handshake GET. h2_max_age_ms (0 = off)
-// replaces one aged slot per pick; mux, GET sid, and CONNECT splice stay.
+// pickClient keeps round-robin for polls, control traffic and CDN requests.
 func (g *GET) pickClient() *http.Client {
+	return g.selectClient(false)
+}
+
+// selectClient reserves a bulk upload on the least loaded HTTP/2 client.
+// Equal request counts over time would let a slow connection consume most
+// of the shared inflight window. Break ties in round-robin order. Use the
+// client identity so late completions after rotation do not debit a new pool.
+func (g *GET) selectClient(upload bool) *http.Client {
 	n := int(g.liveH2.Load())
 	if n < 1 {
 		n = 1
 	}
 	g.poolMu.Lock()
+	defer g.poolMu.Unlock()
 	if n > len(g.clients) {
 		g.growClientsLocked(n)
 	}
 	g.rotateLocked()
-	list := g.clients
-	g.poolMu.Unlock()
-	if len(list) == 0 {
-		return g.client
+	n = min(n, len(g.clients))
+	c := g.client
+	if n > 0 {
+		g.rr++
+		start := int(g.rr % uint32(n))
+		c = g.clients[start]
+		if upload {
+			for j := 1; j < n && g.uploads[c] > 0; j++ {
+				other := g.clients[(start+j)%n]
+				if g.uploads[other] < g.uploads[c] {
+					c = other
+				}
+			}
+		}
 	}
-	if n > len(list) {
-		n = len(list)
+	if upload {
+		if g.uploads == nil {
+			g.uploads = make(map[*http.Client]int, n)
+		}
+		g.uploads[c]++
 	}
-	i := int(g.rr.Add(1) % uint32(n))
-	return list[i]
+	return c
+}
+
+func (g *GET) releaseUpload(c *http.Client) {
+	g.poolMu.Lock()
+	defer g.poolMu.Unlock()
+	g.uploads[c]--
+	if g.uploads[c] == 0 {
+		delete(g.uploads, c)
+	}
 }
 
 // growClientsLocked adds HTTP/2 clients up to n (at most 4). poolMu held.
@@ -1171,6 +1325,9 @@ func (g *GET) liveWindow() bool {
 
 // outstanding is seqs assigned but not yet applied by pushOrdered.
 func (g *GET) outstanding() int {
+	if g.lanesCarry() {
+		return 0
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.nextSeq == 0 {
@@ -1192,6 +1349,9 @@ func (g *GET) catchingDown() bool {
 // pads used to clear busy (inflight=8 blows past 4 in one RTT) and
 // the pump slept 1s — live download fell ~10× vs an 80ms pipeline.
 func (g *GET) wantFull() bool {
+	if g.lanesCarry() {
+		return false
+	}
 	return g.busy.Load() || g.catchingDown() || g.sess.OutQueued() > 0 || g.liveWindow()
 }
 
@@ -1213,6 +1373,13 @@ func (g *GET) noteCatch() {
 // warms at 20ms so a gapped download does not sleep 1s (~10×). pace=0
 // on lastLive packed 8 pads and TCP 1-byte waited ~8 RTT.
 func (g *GET) pace() time.Duration {
+	if g.lanesCarry() {
+		d := g.keepAlive / 2
+		if d < time.Second {
+			d = time.Second
+		}
+		return jitterDur(d)
+	}
 	if g.busy.Load() || g.catchingDown() || g.sess.OutQueued() > 0 {
 		return 0
 	}
@@ -1226,8 +1393,7 @@ func (g *GET) pace() time.Duration {
 	return jitterDur(d)
 }
 
-// uplinkBudget is decoded mux plaintext that still fits HeaderBudget after AEAD and base64url.
-func (g *GET) uplinkBudget() int {
+func (g *GET) headerLimit() int {
 	h := int(g.budget.Load())
 	if h <= 0 {
 		h = g.cfg.HeaderBudget
@@ -1235,23 +1401,62 @@ func (g *GET) uplinkBudget() int {
 	if h <= 0 {
 		h = 16 << 10
 	}
-	// Cookie is base64.RawURLEncoding(nonce||ct) or Z85. Keep the
-	// encoded value inside HeaderBudget so the GET is not 413 / truncated
-	// (truncated uplink used to consume seq and drop POST Data).
-	n := h*3/4 - 12 - 16 - 96
-	if n < 1024 {
-		n = 1024
+	return h
+}
+
+func (g *GET) uplinkBudget() int {
+	return cookieBudget(g.headerLimit(), byte(g.uplinkEnc.Load()))
+}
+
+// Reserve the session= prefix and the exact seal overhead. Z85 encodes whole
+// four-byte blocks and prefixes a tag and a two-byte blob length.
+func cookieBudget(h int, enc byte) int {
+	h -= len("session=")
+	n := h * 3 / 4
+	if enc == wire.UplinkCookie85 {
+		n = min((h-1)/5*4-2, 65535)
 	}
-	// Batch plaintext can be several CmdData (each ≤ MaxPayload). Capping
-	// at MaxPayload packed one frame per GET and sat Yandex upload.
-	if byte(g.uplinkEnc.Load()) == wire.UplinkCookie85 {
-		// '~' + Z85(u16be len || seal). 5 encoded chars per 4 raw bytes.
-		n = (h-1)*4/5 - 2 - 12 - 16 - 96
-		if n < 1024 {
-			n = 1024
+	return max(0, n-ecrypto.SealOverhead)
+}
+
+// fitUplink runs before assigning seqs. Pull can cross its soft limit by
+// one frame. Return the suffix to the head of the mux so the next Pull
+// can fill the remaining space and Close cannot overtake split Data.
+func (g *GET) fitUplink(fs []wire.Frame, limit int) ([]wire.Frame, error) {
+	if limit <= wire.HeaderSize {
+		return nil, wire.ErrTooLarge
+	}
+	left := limit
+	for i := 0; i < len(fs); {
+		f := fs[i]
+		n := wire.HeaderSize + len(f.Payload)
+		if n <= left {
+			left -= n
+			i++
+			continue
 		}
+		if f.Cmd == wire.CmdData && left > wire.HeaderSize {
+			k := left - wire.HeaderSize
+			prefix := f.Payload[:k:k]
+			f.Payload = f.Payload[k:]
+			tail := fs[i:]
+			tail[0] = f
+			g.sess.Unpull(tail)
+			fs[i].Payload = prefix
+			return fs[:i+1], nil
+		}
+		if n > limit {
+			// UDP is atomic. An oversized datagram cannot become two datagrams.
+			if f.Cmd == wire.CmdDgram || f.Cmd == wire.CmdPad {
+				fs = append(fs[:i], fs[i+1:]...)
+				continue
+			}
+			return nil, wire.ErrTooLarge
+		}
+		g.sess.Unpull(fs[i:])
+		return fs[:i], nil
 	}
-	return n
+	return fs, nil
 }
 
 // sleepCtx waits d or returns false if ctx is done.
@@ -1264,11 +1469,8 @@ func (g *GET) sleepCtx(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// pipelineSlot is true when fewer than Inflight seqs are still waiting
-// on pushOrdered. Pump does not call it: jobs+workers over-subscribe so
-// a pad is waiting to be exclusive Puller. Capping at Inflight starved a
-// 4 MB GET (2.1/4 MB, 2.6s gap). Extra loops can stampede HTTP/1.1.
-// Only tests call it now.
+// pipelineSlot measures ordered delivery lag in tests. The pump counts
+// active requests separately so a late reply cannot stall all workers.
 func (g *GET) pipelineSlot() bool {
 	n := g.cfg.Inflight
 	if n < 1 {
@@ -1362,10 +1564,16 @@ func (g *GET) applyTune(t wire.Tune) {
 		return
 	}
 	if t.Budget > 0 {
+		if cap := g.cfg.HeaderBudget; cap > 0 && int(t.Budget) > cap {
+			t.Budget = uint16(cap)
+		}
 		g.budget.Store(int32(t.Budget))
 		fmt.Fprintf(os.Stderr, "get front tune budget=%d\n", t.Budget)
 	}
 	if t.Inflight > 0 {
+		if cap := g.cfg.Inflight; cap > 0 && int(t.Inflight) > cap {
+			t.Inflight = uint8(cap)
+		}
 		g.liveInflight.Store(int32(t.Inflight))
 		fmt.Fprintf(os.Stderr, "get front tune inflight=%d\n", t.Inflight)
 	}
@@ -1386,11 +1594,12 @@ func (g *GET) applyTune(t wire.Tune) {
 			n = s
 		}
 		g.livePadMax.Store(n)
+		g.pad.setCeil(uint8(n))
 		fmt.Fprintf(os.Stderr, "get front tune pad_max=%d\n", n)
 	}
 }
 
-// noteApplied records CmdReport applied-through. Workers drop retries at or below it.
+// noteApplied records CmdReport applied-through. It does not acknowledge the response body.
 func (g *GET) noteApplied(n uint64) {
 	for {
 		cur := g.applied.Load()
@@ -1433,7 +1642,7 @@ func frontReset(err error) bool {
 	if err == nil {
 		return false
 	}
-	if radioGap(err) {
+	if radioGap(err) || tlsRecordFailure(err) {
 		return true
 	}
 	s := strings.ToLower(err.Error())
@@ -1536,6 +1745,10 @@ func (g *GET) roundTrip(ctx context.Context, auth, uplink []byte) ([]byte, http.
 // limits silence, not total time. A downlink body is opened and applied in
 // seq order (finishMux). seq 0 means take the next seq.
 func (g *GET) roundTripAt(ctx context.Context, auth, uplink []byte, seq uint64) ([]byte, http.Header, uint64, error) {
+	return g.roundTripLimited(ctx, auth, uplink, seq, g.headerLimit())
+}
+
+func (g *GET) roundTripLimited(ctx context.Context, auth, uplink []byte, seq uint64, limit int) ([]byte, http.Header, uint64, error) {
 	var blob []byte
 	var err error
 	if len(auth) > 0 {
@@ -1556,7 +1769,7 @@ func (g *GET) roundTripAt(ctx context.Context, auth, uplink []byte, seq uint64) 
 		}
 	}
 	if seq == 0 {
-		seq = g.seq.Add(1)
+		seq = g.nextGETSeq()
 	}
 	ext := g.prof.Ext
 	if ext == "" {
@@ -1593,16 +1806,25 @@ func (g *GET) roundTripAt(ctx context.Context, auth, uplink []byte, seq uint64) 
 	if len(auth) == 0 {
 		enc = byte(g.uplinkEnc.Load())
 	}
+	if enc == wire.UplinkCookie85 && len(blob) > 65535 {
+		return nil, nil, seq, wire.ErrTooLarge
+	}
 	hdr := wire.EncodeUplink(blob, enc)
+	if len(auth) == 0 && len("session=")+len(hdr) > limit {
+		return nil, nil, seq, wire.ErrTooLarge
+	}
 	req.Header.Set("Cookie", "session="+hdr)
 	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
 		GotFirstResponseByte: func() { idle.Reset(timeout) },
 	}))
 
 	t0 := time.Now()
-	cli := g.pickClient()
-	if cli == nil {
-		cli = g.client
+	var cli *http.Client
+	if len(uplink) >= padBulkUp && g.liveH2.Load() > 1 && g.cfg.CDN == "" {
+		cli = g.selectClient(true)
+		defer g.releaseUpload(cli)
+	} else {
+		cli = g.pickClient()
 	}
 	resp, err := cli.Do(req)
 	ttfb := time.Since(t0)
@@ -1647,11 +1869,12 @@ func (g *GET) roundTripAt(ctx context.Context, auth, uplink []byte, seq uint64) 
 			// Do not finishMux(empty): that punches a hole in the TLS stream.
 			return nil, resp.Header, seq, err
 		}
-		frames, err = wire.DecodeBatch(plain)
+		frames, err = wire.DecodeBatchView(plain)
 		if err != nil {
 			return nil, resp.Header, seq, err
 		}
 	}
+	g.observeDownlink(ttfb, frames)
 	g.finishMux(seq, auth, frames)
 	return body, resp.Header, seq, nil
 }
@@ -1692,9 +1915,16 @@ func (g *GET) finishMux(seq uint64, auth []byte, frames []wire.Frame) {
 	g.pushOrdered(seq, frames)
 }
 
+// getReorderLimit bounds both directions and the server's skipped pulls.
+const getReorderLimit = 256
+
 // pushOrdered applies downlink in GET seq order. Inflight>1 otherwise
 // reorders CmdData and Chrome shows ERR_CONNECTION_CLOSED / TLS bad decrypt.
 func (g *GET) pushOrdered(seq uint64, frames []wire.Frame) {
+	// Serialize sequence advancement with delivery. Otherwise two workers
+	// can acquire pushMu in the opposite order after releasing mu.
+	g.pushMu.Lock()
+	defer g.pushMu.Unlock()
 	g.mu.Lock()
 	if !g.started.Load() || g.nextSeq == 0 {
 		g.mu.Unlock()
@@ -1710,7 +1940,7 @@ func (g *GET) pushOrdered(seq uint64, frames []wire.Frame) {
 		return
 	}
 	if seq > g.nextSeq {
-		if len(g.held) >= 256 {
+		if len(g.held) >= getReorderLimit {
 			g.mu.Unlock()
 			g.die()
 			return
@@ -1733,7 +1963,6 @@ func (g *GET) pushOrdered(seq uint64, frames []wire.Frame) {
 	}
 	g.mu.Unlock()
 	useful := false
-	g.pushMu.Lock()
 	for _, fs := range batch {
 		fs, applied, has := wire.SplitReport(fs)
 		if has {
@@ -1756,7 +1985,6 @@ func (g *GET) pushOrdered(seq uint64, frames []wire.Frame) {
 			g.sess.Push(keep)
 		}
 	}
-	g.pushMu.Unlock()
 	if useful {
 		g.busy.Store(true)
 		g.markLive()
@@ -1811,7 +2039,7 @@ type GETServer struct {
 	H2Conns byte   // advertised Status h2_conns; 0 = client keeps one
 	Edge    byte   // Status edge preset; 0 plain, 1 tight
 	GetDown uint32 // GET body cap; 0 = getDownlinkBytes (256 KiB)
-	PadMax  uint8  // idle pad GETs; 0 = PadMaxDefault (8)
+	PadMax  uint8  // idle pad GET ceiling; 0 = pullWin
 
 	mu       sync.Mutex
 	sessions map[string]*serverSess
@@ -1820,20 +2048,22 @@ type GETServer struct {
 	idle     time.Duration // 0 = DefaultSession idle_ms; tests shorten it
 }
 
-// serverSess is one GET session: ordered uplink, exclusive downlink Puller.
+// serverSess is one GET session: ordered uplink, in-order downlink Puller.
 // It is also the ticket record other fronts attach to with 0x04.
 //
 // Uplink: nextSeq is the next seq to Push into the mux; held keeps early
 // arrivals. Downlink: downSeq is the seq whose GET may Pull next, pulling
-// is true while it does, and replied is the last seq answered. skipPull
-// marks seqs that already returned without pulling, so downSeq can step
-// over them. replies caches the last replyCacheN sealed bodies by seq: a
-// retried GET gets the same body again rather than new data, so nothing is
-// lost or doubled.
+// is true while it does, and replied is the last seq answered. Seq in
+// [downSeq, downSeq+pullWin) wait for that turn (pads); farther seqs skip.
+// skipPull marks seqs that already returned without pulling, so downSeq
+// can step over them. replies caches the last replyCacheN sealed bodies
+// by seq: a retried GET gets the same body again rather than new data, so
+// nothing is lost or doubled.
 type serverSess struct {
 	id         string
 	key        []byte
 	cc         atomic.Uint32 // congestion control the 0x02 agreed; lanes follow it
+	hsNonce    string        // key in GETServer.hs, guarded by GETServer.mu
 	hello      []byte        // eph_n || Seal(Status) for idempotent handshake retry
 	mux        *mux.Session
 	once       sync.Once
@@ -1843,10 +2073,13 @@ type serverSess struct {
 	downSeq    uint64
 	replied    uint64
 	pulling    bool
+	retired    bool // HTTP sid superseded, mux belongs to another handshake
 	held       map[uint64][]wire.Frame
 	skipPull   map[uint64]struct{}
 	replies    map[uint64][]byte
 	replyQ     []uint64
+	replyBytes int
+	replyStart int // entries before this index are expired markers
 	lastGET    time.Time
 	idle       *time.Timer
 	dropReason string
@@ -1888,8 +2121,13 @@ func sessionBulkFront(sess *mux.Session) string {
 	return name
 }
 
-// replyCacheN is how many sealed replies a session keeps for retries.
-const replyCacheN = 32
+// A lost response can be followed by one full reorder window plus late
+// arrivals from the preceding window. Bound large downloads separately.
+// Expired bodies leave markers so a retry cannot silently replace Data with Pad.
+const (
+	replyCacheN     = 2 * getReorderLimit
+	replyCacheBytes = 32 << 20
+)
 
 // NewGETServer builds a GET origin with the generic CDN profile.
 func NewGETServer(token, path string) *GETServer {
@@ -1947,7 +2185,7 @@ func (s *GETServer) Match(p string) bool {
 func (s *GETServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	metrics.GETEnter()
 	t0 := time.Now()
-	defer metrics.GETLeave(time.Since(t0))
+	defer func() { metrics.GETLeave(time.Since(t0)) }()
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -1958,6 +2196,11 @@ func (s *GETServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sid, seqStr := parseGETPath(s.Path, r.URL.Path)
 	seq, _ := strconv.ParseUint(seqStr, 10, 64)
 	blob, _ := wire.DecodeUplink(uplinkHeader(r))
+	if viaHub(r.Context()) && ecrypto.LooksLikeAttach(blob) {
+		metrics.IncHTTP(http.StatusNotFound)
+		http.NotFound(w, r)
+		return
+	}
 
 	var ss *serverSess
 	tryHS := ecrypto.LooksLikeAuth(blob)
@@ -2030,6 +2273,9 @@ func (s *GETServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			st.GetDown = s.bodyCap()
 			st.PadMax = s.padCap()
 			applyInner(&st, wire.FrontGET, a.Rest)
+			if viaHub(r.Context()) {
+				pinStatusFront(&st, wire.FrontGET)
+			}
 			sealed, err := ecrypto.Seal(ss.key, st.Encode(), []byte(ss.id))
 			if err != nil {
 				http.Error(w, "unavailable", http.StatusBadGateway)
@@ -2038,7 +2284,10 @@ func (s *GETServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			commitInner(ss.key, st)
 			ss.hello = ecrypto.WrapHello(a.EphN, sealed)
 			s.mu.Lock()
-			s.hs[string(a.Nonce)] = ss
+			if s.sessions[ss.id] == ss {
+				ss.hsNonce = string(a.Nonce)
+				s.hs[ss.hsNonce] = ss
+			}
 			s.mu.Unlock()
 			w.Header().Set("Content-Type", s.contentType())
 			w.Header().Set("Content-Length", strconv.Itoa(len(ss.hello)))
@@ -2070,7 +2319,7 @@ func (s *GETServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			traceGET(ss, r, seq, nil, "badmac", false, 0)
 			return
 		}
-		frames, err = wire.DecodeBatch(plain)
+		frames, err = wire.DecodeBatchView(plain)
 		if err != nil {
 			http.Error(w, "unavailable", http.StatusBadGateway)
 			traceGET(ss, r, seq, nil, "badwire", false, 0)
@@ -2121,15 +2370,15 @@ func (s *GETServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	tPull := time.Now()
 	if ss.attachPulls() {
-		if seq == 0 {
-			if len(frames) > 0 {
-				ss.mux.Push(frames)
-			}
-		} else {
-			ss.mu.Lock()
-			ss.pushUplinkLocked(seq, frames)
-			ss.mu.Unlock()
+		// Pads: keepalive/Report only. A lost pad seq used to sit in
+		// held until held_overflow Closed the mux (GET :444 upload
+		// after attach). Open/Data still Push: the GET pump may have
+		// Pulled them before attachLive.
+		ss.mu.Lock()
+		if !ss.retired && usefulMux(frames) {
+			ss.mux.Push(frames)
 		}
+		ss.mu.Unlock()
 		down := ss.withReport(nil)
 		s.writeGET(w, r, ss, seq, down)
 		traceGET(ss, r, seq, frames, "attach", false, 0)
@@ -2142,7 +2391,7 @@ func (s *GETServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		down = append([]wire.Frame{tf}, down...)
 	}
 	if ss.mux.Closed() {
-		s.drop(ss.id)
+		s.dropSession(ss)
 	}
 	if pulled {
 		sealed, err := s.sealDown(ss, down)
@@ -2180,6 +2429,8 @@ func (s *GETServer) writeGET(w http.ResponseWriter, r *http.Request, ss *serverS
 	s.writeSealed(w, r, sealed)
 }
 
+var getPlainPool = sync.Pool{New: func() any { return new([]byte) }}
+
 // sealDown seals a downlink batch with the sid as associated data. A batch
 // under 400 bytes gets a Pad that brings it to 400 bytes plus a random
 // amount, so short answers do not all have the same small size.
@@ -2193,20 +2444,34 @@ func (s *GETServer) sealDown(ss *serverSess, down []wire.Frame) ([]byte, error) 
 		_, _ = rand.Read(pad)
 		down = append(down, wire.Frame{Cmd: wire.CmdPad, Payload: pad})
 	}
-	payload, err := wire.EncodeBatch(down)
+	scratch := getPlainPool.Get().(*[]byte)
+	payload, err := wire.EncodeBatchInto(*scratch, down)
 	if err != nil {
 		return nil, err
 	}
-	return ecrypto.Seal(ss.key, payload, []byte(ss.id))
+	sealed, err := ecrypto.Seal(ss.key, payload, []byte(ss.id))
+	// Seal owns its output. Retain only ordinary GET buffers.
+	if cap(payload) <= getDownlinkBytes+wire.MaxPayload+1024 {
+		*scratch = payload[:0]
+		getPlainPool.Put(scratch)
+	}
+	return sealed, err
 }
 
 func (s *GETServer) writeSealed(w http.ResponseWriter, r *http.Request, sealed []byte) {
+	if len(sealed) == 0 {
+		http.Error(w, "GET reply expired", http.StatusConflict)
+		return
+	}
 	w.Header().Set("Content-Type", s.contentType())
 	w.Header().Set("Content-Length", strconv.Itoa(len(sealed)))
 	if r.Method == http.MethodHead {
 		return
 	}
 	_, _ = io.Copy(w, bytes.NewReader(sealed))
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
 }
 
 // spawn allocates a GET HTTP sid. Mux is adopted on handshake (member +
@@ -2220,15 +2485,18 @@ func (s *GETServer) spawn(key, rest, token []byte) *serverSess {
 // collisions fall back to RandomID; X-Session still echoes the live id.
 func (s *GETServer) spawnWant(key, rest, token []byte, wantID string) *serverSess {
 	ms, reused := adoptServerMux(rest, token)
-	if !reused {
-		if inst := helloInstance(rest); inst != "" {
-			if old := s.takeByInstance(parkOwner(token), inst); old != nil && old.mux != nil && !old.mux.Closed() {
-				// adoptServerMux already made a mux; drop it, keep the live one.
-				ms.Close()
-				ms = old.mux
-				reused = true
-			}
+	// A live mux can already have been adopted by takeLive. Retire its
+	// previous HTTP ticket even in that case, without closing the mux.
+	if old := s.takeByInstance(parkOwner(token), helloInstance(rest), ms, reused); old != nil {
+		if old.mux != ms {
+			ms.Close()
+			ms = old.mux
+			setLive(ms, nil, nil)
+		} else {
+			// GET has no socket reader that would consume the stolen marker.
+			ms.TakeStolen()
 		}
+		reused = true
 	}
 	id := wantID
 	if !validGETSID(id) {
@@ -2265,27 +2533,32 @@ func (s *GETServer) spawnWant(key, rest, token []byte, wantID string) *serverSes
 // GET has no TCP connection drop; idle_ms (touch/expireIdle) and CmdLeave
 // forget the HTTP sid. The mux lives in the session map, not only in
 // serverPark. Caller must not Close the returned mux.
-func (s *GETServer) takeByInstance(owner, inst string) *serverSess {
+func (s *GETServer) takeByInstance(owner, inst string, adopted *mux.Session, reused bool) *serverSess {
 	if inst == "" {
 		return nil
 	}
 	s.mu.Lock()
 	var ss *serverSess
-	for id, cur := range s.sessions {
-		if cur == nil || cur.mux == nil {
+	for _, cur := range s.sessions {
+		if cur == nil || cur.mux == nil || (reused && cur.mux != adopted) {
 			continue
 		}
 		if cur.mux.Owner() != owner || cur.mux.Instance() != inst || cur.mux.Closed() {
 			continue
 		}
-		delete(s.sessions, id)
-		ticketTab.Delete(id)
-		forgetMuxTicket(cur)
+		s.retireLocked(cur)
 		ss = cur
 		break
 	}
 	s.mu.Unlock()
 	if ss != nil {
+		// A retired long poll may still be reading the shared mux. Drain
+		// that reader before the new client can send on its resumed stream.
+		ss.mu.Lock()
+		for ss.pulling && ss.cond != nil {
+			ss.cond.Wait()
+		}
+		ss.mu.Unlock()
 		ss.closeAttach()
 	}
 	return ss
@@ -2318,6 +2591,10 @@ const (
 	// HTTP/2 waiters poll until they are Puller. Safety cap only.
 	// Tight edges override this via Profile.PullWait (Yandex origin-fetch is 5s).
 	getH2PullerWait = 5 * time.Second
+	// pullWin is the node wait-window ceiling (Status pad_max when unset).
+	// mux.Pull stays serial. Client AIMDs [padFloor, pullWin]; 8 leaves
+	// headroom on Yandex origin-fetch (~10–12 H1) for Cookie uplink.
+	pullWin = 8
 )
 
 // h2Turn is how long a non-Puller HTTP/2 GET waits to become Puller.
@@ -2406,9 +2683,13 @@ func (s *GETServer) bodyCap() uint32 {
 }
 
 // SetPadMax is node.conf pad_max. Handshake Status and live Tune start here.
+// n<=0 is pullWin (window of waiting pads), not wire.PadMaxDefault.
 func (s *GETServer) SetPadMax(n int) {
 	if s == nil {
 		return
+	}
+	if n <= 0 {
+		n = pullWin
 	}
 	s.PadMax = wire.ClampPadMax(n)
 	if s.tune != nil {
@@ -2418,8 +2699,8 @@ func (s *GETServer) SetPadMax(n int) {
 
 // padCap is the live idle-pad cap: node.conf pad_max, then stand override.
 func (s *GETServer) padCap() uint8 {
-	want := 0
-	if s != nil {
+	want := pullWin
+	if s != nil && s.PadMax > 0 {
 		want = int(s.PadMax)
 	}
 	if s != nil && s.tune != nil {
@@ -2477,19 +2758,30 @@ func pullDownlink(ss *serverSess, first, more time.Duration, up []wire.Frame) []
 	return down
 }
 
-// ingestAndPull applies uplink in seq order. Only the in-order GET Pulls
-// mux downlink. pullLoop assigned bodies to whatever GET was free; if that
-// HTTP response was dropped, mux Data vanished (Speedtest/YouTube TLS holes).
+// ingestAndPull applies uplink in seq order. Only downSeq Pulls mux
+// downlink (serial). Seq in [downSeq, downSeq+pullWin) wait for that turn
+// so several bodies fill the origin pool. pullLoop assigned bodies to
+// whatever GET was free; a dropped HTTP response then lost mux Data
+// (Speedtest/YouTube TLS holes).
 func (ss *serverSess) ingestAndPull(seq uint64, frames []wire.Frame, waitTurn time.Duration, jump bool) ([]wire.Frame, bool) {
+	ss.mu.Lock()
+	if ss.retired {
+		ss.mu.Unlock()
+		return nil, false
+	}
 	if seq == 0 {
 		if len(frames) > 0 {
 			ss.mux.Push(frames)
 		}
+		ss.mu.Unlock()
 		first, more := pullHold(frames, ss.mux)
 		return pullDownlink(ss, first, more, frames), false
 	}
-	ss.mu.Lock()
 	ss.pushUplinkLocked(seq, frames)
+	if ss.mux.Closed() {
+		ss.mu.Unlock()
+		return nil, false
+	}
 	if ss.downSeq == 0 {
 		ss.downSeq = seq
 	}
@@ -2503,6 +2795,12 @@ func (ss *serverSess) ingestAndPull(seq uint64, frames []wire.Frame, waitTurn ti
 		deadline = time.Now().Add(waitTurn)
 	}
 	for seq != ss.downSeq || ss.pulling {
+		if ss.retired || ss.mux.Closed() || ss.attachPullsLocked() {
+			// setAttach already Broadcast. Do not sit as Puller while
+			// dispatchAttach Pulls: the client GET then trip-cancels.
+			ss.mu.Unlock()
+			return nil, false
+		}
 		if seq < ss.downSeq {
 			ss.mu.Unlock()
 			return nil, false
@@ -2512,11 +2810,15 @@ func (ss *serverSess) ingestAndPull(seq uint64, frames []wire.Frame, waitTurn ti
 			break
 		}
 		notTurn := seq != ss.downSeq
+		inWin := seq < ss.downSeq+uint64(pullWin)
+		// Pads inside pullWin wait for downSeq. Data (waitTurn==0) still
+		// skip at once so upload Cookies are not queued behind Pull.
+		waitWin := inWin && waitTurn > 0
 		// Deadline is only "I am not Puller yet". Once seq==downSeq,
 		// wait for the previous Pull to endPull; a 5ms fire while
 		// pulling is still true used to return empty and skip this
 		// seq (held-mux echo, H1 Data Cookies).
-		timedOut := notTurn && (waitTurn <= 0 || (!deadline.IsZero() && time.Now().After(deadline)))
+		timedOut := notTurn && !waitWin && (waitTurn <= 0 || (!deadline.IsZero() && time.Now().After(deadline)))
 		if timedOut {
 			if jump && notTurn && seq > ss.replied {
 				ss.replied = seq
@@ -2540,7 +2842,7 @@ func (ss *serverSess) ingestAndPull(seq uint64, frames []wire.Frame, waitTurn ti
 			continue
 		}
 		wait := 2 * time.Millisecond
-		if !deadline.IsZero() {
+		if !waitWin && notTurn && !deadline.IsZero() {
 			if remain := time.Until(deadline); remain < wait {
 				wait = remain
 			}
@@ -2558,7 +2860,7 @@ func (ss *serverSess) ingestAndPull(seq uint64, frames []wire.Frame, waitTurn ti
 		ss.cond.Wait()
 		timer.Stop()
 	}
-	if seq < ss.downSeq {
+	if seq < ss.downSeq || ss.attachPullsLocked() {
 		ss.mu.Unlock()
 		return nil, false
 	}
@@ -2566,6 +2868,14 @@ func (ss *serverSess) ingestAndPull(seq uint64, frames []wire.Frame, waitTurn ti
 	ss.mu.Unlock()
 	first, more := pullHold(frames, ss.mux)
 	down := pullDownlink(ss, first, more, frames)
+	ss.mu.Lock()
+	retired := ss.retired
+	ss.mu.Unlock()
+	if retired {
+		ss.mux.Unpull(down)
+		ss.endPull(seq)
+		return nil, false
+	}
 	return down, true
 }
 
@@ -2605,15 +2915,27 @@ func (ss *serverSess) rememberReply(seq uint64, body []byte) []byte {
 	}
 	ss.replies[seq] = body
 	ss.replyQ = append(ss.replyQ, seq)
+	ss.replyBytes += len(body)
 	for len(ss.replyQ) > replyCacheN {
 		old := ss.replyQ[0]
 		ss.replyQ = ss.replyQ[1:]
+		ss.replyBytes -= len(ss.replies[old])
 		delete(ss.replies, old)
+		if ss.replyStart > 0 {
+			ss.replyStart--
+		}
+	}
+	for ss.replyBytes > replyCacheBytes && ss.replyStart < len(ss.replyQ) {
+		old := ss.replyQ[ss.replyStart]
+		ss.replyStart++
+		ss.replyBytes -= len(ss.replies[old])
+		ss.replies[old] = []byte{}
 	}
 	return body
 }
 
-// replayReply returns the cached reply for seq, or nil.
+// replayReply returns nil for a new seq and a non-nil empty slice when
+// the response exceeded the cache's byte retention window.
 func (ss *serverSess) replayReply(seq uint64) []byte {
 	if seq == 0 {
 		return nil
@@ -2643,7 +2965,7 @@ func (ss *serverSess) skipPullLocked(seq uint64) bool {
 	if ss.skipPull == nil {
 		ss.skipPull = map[uint64]struct{}{}
 	}
-	if len(ss.skipPull) >= 256 {
+	if len(ss.skipPull) >= getReorderLimit {
 		ss.dropReason = "skip_overflow"
 		return false
 	}
@@ -2682,6 +3004,19 @@ func (ss *serverSess) pushUplink(seq uint64, frames []wire.Frame) {
 
 // pushUplinkLocked is pushUplink with ss.mu already held.
 func (ss *serverSess) pushUplinkLocked(seq uint64, frames []wire.Frame) {
+	// Close cancels outstanding HTTP requests before sending a standalone
+	// Leave. Those missing seqs will never be retried. Waiting for them
+	// leaves a live mux with stale stream IDs for the next handshake.
+	if len(frames) == 1 && frames[0].Cmd == wire.CmdLeave && frames[0].StreamID == 0 && seq >= ss.nextSeq {
+		ss.mux.Close()
+		return
+	}
+	if ss.attachPullsLocked() {
+		if usefulMux(frames) {
+			ss.mux.Push(frames)
+		}
+		return
+	}
 	if ss.nextSeq == 0 {
 		ss.nextSeq = seq
 	}
@@ -2691,7 +3026,7 @@ func (ss *serverSess) pushUplinkLocked(seq uint64, frames []wire.Frame) {
 	if seq > ss.nextSeq {
 		// Inflight 48 plus the next wave (Speedtest download→upload)
 		// used to hit 64 and Close the mux: download looked fine, upload died.
-		if len(ss.held) >= 256 {
+		if len(ss.held) >= getReorderLimit {
 			ss.dropReason = "held_overflow"
 			ss.mux.Close()
 			return
@@ -2723,32 +3058,55 @@ func (s *GETServer) NSessions() int {
 	return n
 }
 
+// retireLocked unpublishes one HTTP session without closing its mux.
+// Caller holds s.mu. The old timer and queued GETs must not act on a
+// new owner after a handover.
+func (s *GETServer) retireLocked(ss *serverSess) {
+	ss.mu.Lock()
+	ss.retired = true
+	if ss.idle != nil {
+		ss.idle.Stop()
+		ss.idle = nil
+	}
+	if ss.cond != nil {
+		ss.cond.Broadcast()
+	}
+	ss.mu.Unlock()
+	delete(s.sessions, ss.id)
+	if s.hs[ss.hsNonce] == ss {
+		delete(s.hs, ss.hsNonce)
+	}
+	ticketTab.CompareAndDelete(ss.id, ss)
+	forgetMuxTicket(ss)
+}
+
 // drop forgets the GET HTTP sid. CapHold parks the mux (WS dropServerMux)
 // so a later handshake with the same instance_id can adopt it. Leave already
 // closed the mux; park then no-ops.
-func (s *GETServer) drop(id string) {
-	s.mu.Lock()
-	ss := s.sessions[id]
-	delete(s.sessions, id)
-	s.mu.Unlock()
-	ticketTab.Delete(id)
-	forgetMuxTicket(ss)
-	if ss != nil {
-		ss.closeAttach()
-		ss.mu.Lock()
-		reason := ss.dropReason
-		last := ss.replied
-		if ss.idle != nil {
-			ss.idle.Stop()
-			ss.idle = nil
-		}
-		ss.mu.Unlock()
-		if reason == "" {
-			reason = "mux"
-		}
-		sessEvent("DROP", "sid="+shortSID(id), fmt.Sprintf("last_seq=%d", last), "reason="+reason)
-		dropServerMux(ss.mux)
+func (s *GETServer) drop(id string) { s.dropSession(s.get(id)) }
+
+func (s *GETServer) dropSession(ss *serverSess) {
+	if ss == nil {
+		return
 	}
+	id := ss.id
+	s.mu.Lock()
+	if s.sessions[id] != ss {
+		s.mu.Unlock()
+		return
+	}
+	s.retireLocked(ss)
+	s.mu.Unlock()
+	ss.closeAttach()
+	ss.mu.Lock()
+	reason := ss.dropReason
+	last := ss.replied
+	ss.mu.Unlock()
+	if reason == "" {
+		reason = "mux"
+	}
+	sessEvent("DROP", "sid="+shortSID(id), fmt.Sprintf("last_seq=%d", last), "reason="+reason)
+	dropServerMux(ss.mux)
 }
 
 // idleDur is how long a GET session may sit with no HTTP request.
@@ -2780,38 +3138,35 @@ func (s *GETServer) touch(ss *serverSess) {
 		return
 	}
 	now := time.Now()
-	id := ss.id
 	ss.mu.Lock()
+	if ss.retired {
+		ss.mu.Unlock()
+		return
+	}
 	ss.lastGET = now
 	if ss.idle != nil {
 		ss.idle.Stop()
 	}
-	ss.idle = time.AfterFunc(d, func() { s.expireIdle(id) })
+	ss.idle = time.AfterFunc(d, func() { s.expireIdle(ss) })
 	ss.mu.Unlock()
 }
 
 // expireIdle drops a GET sid that had no request for idle_ms. mux.Close
 // runs serveMux's Detach so the overlay lease is Released; drop then
 // no-ops park because the mux is already closed.
-func (s *GETServer) expireIdle(id string) {
-	ss := s.get(id)
-	if ss == nil {
-		return
-	}
+func (s *GETServer) expireIdle(ss *serverSess) {
 	d := s.idleDur(ss)
 	ss.mu.Lock()
-	last := ss.lastGET
-	ss.mu.Unlock()
-	if d > 0 && !last.IsZero() && time.Since(last) < d {
+	if ss.retired || (d > 0 && !ss.lastGET.IsZero() && time.Since(ss.lastGET) < d) {
+		ss.mu.Unlock()
 		return
 	}
-	ss.mu.Lock()
 	ss.dropReason = "idle"
-	ss.mu.Unlock()
 	if ss.mux != nil {
 		ss.mux.Close()
 	}
-	s.drop(id)
+	ss.mu.Unlock()
+	s.dropSession(ss)
 }
 
 // parseGETPath splits {base}/{session}/{seq}.ext into sid and seq.

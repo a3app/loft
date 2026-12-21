@@ -10,6 +10,10 @@ package transport
 // names reserved inside the mux between a relay and the controller.
 
 import (
+	"bufio"
+	"bytes"
+	"context"
+	"io"
 	"net"
 	"net/http"
 	"sync"
@@ -27,6 +31,65 @@ import (
 // stream, and the controller serves them with this handler as if they came
 // in directly.
 var Hub http.Handler
+
+// hubCtxKey marks a request that arrived on a relay hub stream.
+// RemoteAddr is not enough: HTTP/1.1 GET/WS is dummy "hub:1" (host lost),
+// and H2 CONNECT is dummyAddr("h2") on both direct and hub.
+type hubCtxKey struct{}
+
+func viaHub(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(hubCtxKey{}).(bool)
+	return v
+}
+
+func hubHandler(h http.Handler) http.Handler {
+	if h == nil {
+		return nil
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), hubCtxKey{}, true)))
+	})
+}
+
+// pinStatusFront keeps only the owner front in Status. Empty Fronts would
+// make attachNames fall back to h2,ws,quic,h3. A member that then 0x04-
+// attached those would Open extra hub:* on the same trunk and handover()
+// the Puller off the owner socket.
+//
+// Mask/decoy/canary/roster are the controller's TLS identity. Copying them
+// onto the relay address makes later ClientHellos sid v3 against a mask-off
+// terminator (splice). H2Conns>1 opens extra TLS, same poison.
+func pinStatusFront(st *wire.Status, front string) {
+	if st == nil || front == "" {
+		return
+	}
+	keep := wire.FrontEP{Name: front}
+	for _, e := range st.Fronts {
+		if e.Name == front {
+			keep = e
+			break
+		}
+	}
+	st.Fronts = []wire.FrontEP{keep}
+	if bit := wire.CapForFront(front); bit != 0 {
+		st.Caps = st.Caps&^wire.FrontBits | bit
+	}
+	st.MaskPub = nil
+	st.Decoy = nil
+	st.CanaryFlags = 0
+	st.CanaryPad = 0
+	st.H2Conns = 0
+	st.Inflight = 1
+	st.Roster = nil
+	st.ListsSerial = 0
+	st.ListsHash = nil
+	st.Caps &^= wire.CapListsInline
+	st.P2P = 0
+	st.Caps &^= wire.CapP2P
+}
 
 // FleetCtl is the controller fleet (nil if this node is not a controller).
 var FleetCtl *Fleet
@@ -95,20 +158,73 @@ func proxyStream(st *mux.Stream) {
 }
 
 // serveHub serves Hub on hub:2 as HTTP/2 or otherwise HTTP/1.1 over the stream.
+// A Dist relay that missed ALPN still Opens hub:1 for GET/H2; the preface
+// is sniffed so those clients are served HTTP/2 instead of HTTP/1.1.
 func serveHub(st *mux.Stream, port string) {
 	h := Hub
 	if h == nil {
 		st.Reset(wire.StreamRefused)
 		return
 	}
-	if port == wire.HubH2Port {
-		H2HTTPServer().ServeConn(st, &http2.ServeConnOpts{Handler: h})
+	h = hubHandler(h)
+	c, h2 := hubConn(st, port == wire.HubH2Port)
+	if h2 {
+		H2HTTPServer().ServeConn(c, &http2.ServeConnOpts{Handler: h})
 		return
 	}
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
-	ln := &onceLn{c: st, ch: make(chan struct{})}
+	srv := &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		ConnState: func(c net.Conn, st http.ConnState) {
+			if st == http.StateActive || st == http.StateHijacked {
+				_ = c.SetDeadline(time.Time{})
+			}
+		},
+	}
+	ln := &onceLn{c: c, ch: make(chan struct{})}
 	_ = srv.Serve(ln)
 }
+
+// hubConn peeks the HTTP/2 preface so a hub:1 stream that is actually
+// HTTP/2 (old relay, empty ALPN) still reaches ServeConn. Peeked bytes
+// stay on the returned conn.
+//
+// HTTP/1.1 (WS/GET) must not keep a bufio.Reader on the stream: http.Server
+// and websocket.Accept each bring one, and a 4096-byte peek buffer nested
+// under Hijack leftover (golang/go#32314) desyncs inner WS (RSV bits).
+func hubConn(st net.Conn, h2port bool) (net.Conn, bool) {
+	br := bufio.NewReaderSize(st, len(h2Preface))
+	_ = st.SetReadDeadline(time.Now().Add(10 * time.Second))
+	head, err := br.Peek(len(h2Preface))
+	_ = st.SetReadDeadline(time.Time{})
+	h2 := h2port || (err == nil && bytes.Equal(head, []byte(h2Preface)))
+	if h2 {
+		// hubPeek has no ConnectionState: peekedConn's empty TLS state makes
+		// http2.ServeConn GOAWAY (need h2 ALPN) on a mux stream.
+		return net.Conn(&hubPeek{Conn: st, r: br}), true
+	}
+	n := br.Buffered()
+	prefix := make([]byte, n)
+	_, _ = io.ReadFull(br, prefix)
+	return net.Conn(&hubPrefix{Conn: st, r: io.MultiReader(bytes.NewReader(prefix), st)}), false
+}
+
+// hubPeek reads peeked bytes. Unlike peekedConn it does not implement
+// ConnectionState, so HTTP/2 ServeConn treats a hub stream as h2c.
+type hubPeek struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (p *hubPeek) Read(b []byte) (int, error) { return p.r.Read(b) }
+
+// hubPrefix is peeked HTTP/1.1 bytes then the raw stream. No bufio.
+type hubPrefix struct {
+	net.Conn
+	r io.Reader
+}
+
+func (p *hubPrefix) Read(b []byte) (int, error) { return p.r.Read(b) }
 
 // onceLn is a net.Listener that Accepts the hub stream once, then blocks the
 // next Accept until that connection closes, so http.Server.Serve returns.

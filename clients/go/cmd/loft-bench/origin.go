@@ -53,7 +53,7 @@ func tuneOrigin(c net.Conn) {
 func handleOrigin(c net.Conn) {
 	defer c.Close()
 	tuneOrigin(c)
-	_ = c.SetDeadline(time.Now().Add(2 * time.Minute))
+	_ = c.SetDeadline(time.Now().Add(30 * time.Minute))
 	var cmd [1]byte
 	if _, err := io.ReadFull(c, cmd[:]); err != nil {
 		return

@@ -57,12 +57,13 @@ func TestRenderCommandsRoundTrip(t *testing.T) {
 	in := ServerConfig{
 		Role: "controller", Listen: ":444", Advertise: "https://de1.example.com",
 		Decoy: []string{"origin.example:443"}, Mask: true,
-		Fronts:  []string{"get", "ws", "h2"},
-		Relays:  []RelayEntry{{ID: "ru1", URL: "https://ru1.example", KeySHA256: "ab12"}},
-		GetH2:   2,
-		GetDown: 128 << 10,
-		PadMax:  4,
-		Canary:  CanaryConfig{SplitHello: false, Pad: 32},
+		Fronts:      []string{"get", "ws", "h2"},
+		Relays:      []RelayEntry{{ID: "ru1", URL: "https://ru1.example", KeySHA256: "ab12"}},
+		GetH2:       2,
+		GetInflight: 96,
+		GetDown:     128 << 10,
+		PadMax:      4,
+		Canary:      CanaryConfig{SplitHello: false, Pad: 32},
 	}
 	on := true
 	in.Canary.FatHello = &on
@@ -75,6 +76,9 @@ func TestRenderCommandsRoundTrip(t *testing.T) {
 	}
 	if strings.Join(got.Fronts, ",") != "get,ws,h2" {
 		t.Fatalf("fronts %v", got.Fronts)
+	}
+	if got.GetInflight != 96 {
+		t.Fatalf("get_inflight %d", got.GetInflight)
 	}
 	if got.GetH2 != 2 {
 		t.Fatalf("get_h2 %d", got.GetH2)
@@ -472,6 +476,14 @@ func TestValidGatewayMode(t *testing.T) {
 	for _, bad := range []string{"NAT", "routed", "masquerade"} {
 		if ValidGatewayMode(bad) == nil {
 			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestGETInflightRange(t *testing.T) {
+	for _, v := range []string{"0", "-1", "97", "16x"} {
+		if _, err := ParseCommands("get_inflight " + v + "\n"); err == nil {
+			t.Fatalf("accepted get_inflight %s", v)
 		}
 	}
 }

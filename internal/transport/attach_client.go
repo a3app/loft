@@ -136,6 +136,17 @@ func startBulkLanes(ctx context.Context, front string, cfg config.Outbound, toke
 	if standFan() == "off" {
 		return nil
 	}
+	// A relay trunk is one WS (or the selected front) to the controller.
+	// 0x04 attach would handover() the Puller off that socket; hub:* and
+	// ctl:1 then sit in out until WS ping times out (~40 s, ctl closed pipe).
+	if offer.Has(wire.CapRelay) {
+		return nil
+	}
+	// Status via Hub lists only the owner front. Extra 0x04 would Open
+	// another hub:* on the same trunk and handover() the member Puller.
+	if ownerOnlyFronts(st.Fronts, front) {
+		return nil
+	}
 	if sess == nil || done == nil || !st.Caps.Has(wire.CapTicket) || !validGETSID(string(st.Ticket)) || len(key) == 0 {
 		return nil
 	}
@@ -225,6 +236,12 @@ var (
 // is the CDN host, which does not speak ws/h2/quic/h3.
 func (g *GET) attachExtras(ctx context.Context) {
 	if g == nil {
+		return
+	}
+	if standFan() == "off" {
+		return
+	}
+	if len(g.attachNames()) == 0 && standCopies() <= 1 {
 		return
 	}
 	// dropLostSid clears key under g.mu while this goroutine is in startFront.
@@ -369,6 +386,23 @@ func (g *GET) attachNames() []string {
 	return out
 }
 
+// ownerOnlyFronts is true when Status listed no extra mux lane besides the
+// owner (and get/connect/l3, which attachNames already skips). Empty Fronts
+// is false: attachNames then falls back to h2,ws,quic,h3.
+func ownerOnlyFronts(fronts []wire.FrontEP, owner string) bool {
+	if len(fronts) == 0 {
+		return false
+	}
+	for _, e := range fronts {
+		n := e.Name
+		if n == "" || n == owner || n == wire.FrontGET || n == wire.FrontConnect || n == wire.FrontL3 {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 // attachFront dials one lane of the given front and runs the 0x04 exchange.
 // A clear-cipher session is never attached over GET: the CDN would see the
 // frames.
@@ -500,7 +534,7 @@ func (g *GET) runAttach(ctx context.Context, conn io.ReadWriteCloser, front stri
 		conn.Close()
 		return err
 	}
-	frames, err := wire.DecodeBatch(plain)
+	frames, err := wire.DecodeBatchView(plain)
 	if err != nil {
 		conn.Close()
 		return err
@@ -687,7 +721,7 @@ func (g *GET) attachRead(conn io.Reader, read func(io.Reader) ([]byte, error)) {
 			}
 			continue
 		}
-		frames, err := wire.DecodeBatch(plain)
+		frames, err := wire.DecodeBatchView(plain)
 		if err != nil {
 			continue
 		}
@@ -769,7 +803,7 @@ func (g *GET) attachWS(ctx context.Context, o config.Outbound) error {
 		c.Close(websocket.StatusPolicyViolation, "no")
 		return err
 	}
-	frames, err := wire.DecodeBatch(plain)
+	frames, err := wire.DecodeBatchView(plain)
 	if err != nil {
 		c.Close(websocket.StatusPolicyViolation, "no")
 		return err

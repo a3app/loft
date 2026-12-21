@@ -9,3 +9,5 @@ import "net"
 func standApplyLowat(t *net.TCPConn) {}
 
 func standClearLowat(t *net.TCPConn) {}
+
+func setTrunkLowat(t *net.TCPConn) {}

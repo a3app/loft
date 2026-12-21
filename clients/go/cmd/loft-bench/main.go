@@ -46,6 +46,7 @@ func main() {
 	ccDown := flag.Uint("cc-down", 0, "fixed: download rate, Mbit/s")
 	timeout := flag.Duration("timeout", 45*time.Second, "per-case deadline")
 	ifName := flag.String("if", "", "outbound interface or local IP")
+	flag.IntVar(&benchGETInflight, "get-inflight", 48, "direct GET concurrency ceiling (node may lower it)")
 	h2MaxAge := flag.Duration("h2-max-age", 0, "GET HTTP/2 recycle; 0 keep until error")
 	disorder := flag.Bool("disorder", false, "experimental: ClientHello start with TTL 1 (with -ab/-soak: the option to compare)")
 	l3Shape := flag.Bool("l3-shape", false, "experimental: l3 shaping (with -ab/-soak: the option to compare)")
@@ -53,6 +54,10 @@ func main() {
 	soak := flag.Duration("soak", 0, "stability: this long off and this long on, back-to-back downloads")
 	csvPath := flag.String("csv", "", "A/B: also write every sample to this CSV file")
 	flag.Parse()
+	if benchGETInflight < 1 || benchGETInflight > wire.PlainGETMax {
+		fmt.Fprintf(os.Stderr, "-get-inflight must be 1..%d\n", wire.PlainGETMax)
+		os.Exit(2)
+	}
 	if *h2MaxAge > 0 {
 		outboundH2MaxAgeMS = int(h2MaxAge.Milliseconds())
 	}

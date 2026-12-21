@@ -131,10 +131,19 @@ func (ss *serverSess) bulkFront() string {
 	return ss.bulk
 }
 
-// attachPulls is true while lanes carry the mux. The GET handler then only
-// feeds uplink and answers with a Report, and does not Pull downlink itself.
+// attachPulls is true while lanes carry the mux. The GET handler then
+// answers with a Report, does not hold Cookie seq (pads are keepalive),
+// and does not Pull downlink itself. Open/Data still Push in case the
+// GET pump Pulled them before attachLive.
 func (ss *serverSess) attachPulls() bool {
-	return ss.bulkFront() != wire.FrontGET
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	return ss.attachPullsLocked()
+}
+
+// attachPullsLocked is attachPulls with ss.mu already held (ingestAndPull wait).
+func (ss *serverSess) attachPullsLocked() bool {
+	return ss.bulk != "" && ss.bulk != wire.FrontGET
 }
 
 // closeAttach drops every lane and gives the mux back to its owner: GET
@@ -257,9 +266,7 @@ func forgetMuxTicket(ss *serverSess) {
 	if ss == nil || ss.mux == nil {
 		return
 	}
-	if cur, ok := muxTickets.Load(ss.mux); ok && cur == ss {
-		muxTickets.Delete(ss.mux)
-	}
+	muxTickets.CompareAndDelete(ss.mux, ss)
 }
 
 // noopCloser stands in for a lane socket that must not be closed when the
@@ -398,7 +405,7 @@ func serveAttach(conn io.ReadWriteCloser, blob []byte, front string, under any) 
 			}
 			continue
 		}
-		frames, err := wire.DecodeBatch(plain)
+		frames, err := wire.DecodeBatchView(plain)
 		if err != nil {
 			continue
 		}

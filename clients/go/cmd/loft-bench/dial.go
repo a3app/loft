@@ -20,6 +20,7 @@ var benchDecoy, benchPBK string
 
 // outboundH2MaxAgeMS is -h2-max-age in milliseconds (0 = keep HTTP/2 until error).
 var outboundH2MaxAgeMS int
+var benchGETInflight int
 
 // dialOrder is the single front dialFront will start. Empty follows the URL.
 func dialOrder(kind, raw string) ([]string, error) {
@@ -93,6 +94,9 @@ func outboundFor(raw, kind, path, cdnName string, muxOn bool) config.Outbound {
 	}
 	switch kind {
 	case "get":
+		if o.CDN == "" && benchGETInflight > 0 {
+			o.Inflight = benchGETInflight
+		}
 		o.URL = httpOrigin(raw)
 		if o.Path == "" {
 			o.Path = config.DefaultGETPath

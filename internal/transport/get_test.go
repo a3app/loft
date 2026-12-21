@@ -3,8 +3,10 @@ package transport
 // GET front tests: handshake, seq order, Leave, idle pacing, and RTT.
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -566,7 +569,7 @@ func TestGETCloseAfterHandoverSkipsLeave(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess := g.sess
-	_, _ = takeClientHold()
+	_, _ = takeClientHold("")
 	if err := g.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -1009,6 +1012,181 @@ func TestPullHoldIdleDoesNotPark(t *testing.T) {
 	first, more = pullHold(nil, ms)
 	if first != getDownlinkFill || more != getDownlinkFill {
 		t.Fatalf("idle pad with live TCP hold %s %s", first, more)
+	}
+}
+
+func pullWinSess(downSeq uint64, pulling bool) *serverSess {
+	ss := &serverSess{
+		mux:      mux.NewServer(),
+		downSeq:  downSeq,
+		pulling:  pulling,
+		held:     map[uint64][]wire.Frame{},
+		skipPull: map[uint64]struct{}{},
+	}
+	ss.cond = sync.NewCond(&ss.mu)
+	return ss
+}
+
+// TestPullWindowPadsWait: seq inside [downSeq, downSeq+pullWin) with a pad
+// waitTurn sits until it is Puller. Pre-window those pads skipped after 5ms.
+func TestPullWindowPadsWait(t *testing.T) {
+	ss := pullWinSess(1, true)
+	done := make(chan bool, 1)
+	go func() {
+		_, pulled := ss.ingestAndPull(2, nil, getTurnWait, true)
+		done <- pulled
+	}()
+	time.Sleep(3 * getTurnWait)
+	select {
+	case pulled := <-done:
+		t.Fatalf("seq=2 skipped inside pullWin pulled=%v", pulled)
+	default:
+	}
+	ss.endPull(1)
+	select {
+	case pulled := <-done:
+		if !pulled {
+			t.Fatal("seq=2 did not Pull")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("seq=2 still waiting after endPull")
+	}
+}
+
+// TestIngestAndPullYieldsToAttach: a pad waiting inside pullWin must leave
+// when setAttach Broadcasts, not sit until TripTimeout. Direct GET after
+// attach ws otherwise trip-cancels and die()s the lanes.
+func TestIngestAndPullYieldsToAttach(t *testing.T) {
+	ss := pullWinSess(1, true)
+	done := make(chan bool, 1)
+	go func() {
+		_, pulled := ss.ingestAndPull(2, nil, 5*time.Second, true)
+		done <- pulled
+	}()
+	time.Sleep(20 * time.Millisecond)
+	ss.mu.Lock()
+	ss.bulk = wire.FrontWS
+	ss.cond.Broadcast()
+	ss.mu.Unlock()
+	select {
+	case pulled := <-done:
+		if pulled {
+			t.Fatal("waiter Pulled after attach")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("waiter still blocked after attach")
+	}
+}
+
+// TestPushUplinkLockedAfterAttachNoHold: lost GET pad seq after attach
+// must not sit in held. Inflight pads used to fill 256 and Close the mux
+// (GET :444 upload after attach ws,h2).
+func TestPushUplinkLockedAfterAttachNoHold(t *testing.T) {
+	ss := pullWinSess(1, false)
+	ss.bulk = wire.FrontWS
+	ss.nextSeq = 10
+	ss.mu.Lock()
+	for seq := uint64(12); seq < 12+300; seq++ {
+		ss.pushUplinkLocked(seq, nil)
+	}
+	ss.mu.Unlock()
+	if ss.mux.Closed() {
+		t.Fatal("held_overflow closed mux")
+	}
+	ss.mu.Lock()
+	nheld, next := len(ss.held), ss.nextSeq
+	ss.mu.Unlock()
+	if nheld != 0 || next != 10 {
+		t.Fatalf("held=%d nextSeq=%d", nheld, next)
+	}
+}
+
+// TestNextGETSeqZeroWhenLanesCarry: pump seq stays 0 after attach.
+func TestNextGETSeqZeroWhenLanesCarry(t *testing.T) {
+	g := &GET{}
+	g.seq.Store(40)
+	if got := g.nextGETSeq(); got != 41 {
+		t.Fatalf("seq=%d", got)
+	}
+	g.attachLive.Store(true)
+	if got := g.nextGETSeq(); got != 0 {
+		t.Fatalf("attached seq=%d", got)
+	}
+	if g.seq.Load() != 41 {
+		t.Fatalf("seq advanced under attach %d", g.seq.Load())
+	}
+	if g.outstanding() != 0 {
+		t.Fatalf("outstanding=%d", g.outstanding())
+	}
+}
+
+// TestPaceKeepaliveWhenLanesCarry: mux OutQueued is dispatchLoop's, not a
+// GET pad stampede after attach.
+func TestPaceKeepaliveWhenLanesCarry(t *testing.T) {
+	ms := mux.NewClient()
+	if _, err := ms.Open("127.0.0.1:9"); err != nil {
+		t.Fatal(err)
+	}
+	g := &GET{sess: ms, keepAlive: 15 * time.Second}
+	if d := g.pace(); d != 0 {
+		t.Fatalf("queued pace %s", d)
+	}
+	g.attachLive.Store(true)
+	if d := g.pace(); d < time.Second {
+		t.Fatalf("attach pace %s", d)
+	}
+	if g.wantFull() {
+		t.Fatal("wantFull after attach")
+	}
+}
+
+// TestPullWindowBeyondSkips: seq >= downSeq+pullWin still skips after 5ms
+// (H1 pad stampede past the origin-fetch pool).
+func TestPullWindowBeyondSkips(t *testing.T) {
+	ss := pullWinSess(1, true)
+	t0 := time.Now()
+	_, pulled := ss.ingestAndPull(1+uint64(pullWin)+1, nil, getTurnWait, true)
+	if pulled {
+		t.Fatal("seq beyond pullWin Pulled")
+	}
+	if dt := time.Since(t0); dt > 100*time.Millisecond {
+		t.Fatalf("beyond skip %s", dt)
+	}
+}
+
+// TestPullWindowDataDoesNotWait: Data (waitTurn=0) still skips at once so
+// H2 upload Cookies are not queued behind Pull.
+func TestPullWindowDataDoesNotWait(t *testing.T) {
+	ss := pullWinSess(1, true)
+	t0 := time.Now()
+	_, pulled := ss.ingestAndPull(2, nil, 0, false)
+	if pulled {
+		t.Fatal("Data GET Pulled")
+	}
+	if dt := time.Since(t0); dt > 20*time.Millisecond {
+		t.Fatalf("Data skip %s", dt)
+	}
+	ss.mu.Lock()
+	_, skipped := ss.skipPull[2]
+	ss.mu.Unlock()
+	if !skipped {
+		t.Fatal("Data seq not in skipPull")
+	}
+}
+
+// TestPadCapFollowsPullWin: unset pad_max advertises W, not wire.PadMaxDefault.
+func TestPadCapFollowsPullWin(t *testing.T) {
+	s := NewGETServer("t", "/p")
+	if got := s.padCap(); got != pullWin {
+		t.Fatalf("unset padCap=%d want %d", got, pullWin)
+	}
+	s.SetPadMax(0)
+	if s.PadMax != pullWin {
+		t.Fatalf("SetPadMax(0)=%d want %d", s.PadMax, pullWin)
+	}
+	s.SetPadMax(6)
+	if got := s.padCap(); got != 6 {
+		t.Fatalf("pad_max=6 padCap=%d", got)
 	}
 }
 
@@ -1535,9 +1713,95 @@ func TestGETDownloadGapped(t *testing.T) {
 	}
 }
 
-// Live Yandex Internet: clean ~60 Mbit, ZeroTier ~34/32 at 96 ms, GET loft
-// ~10/5 at 123 ms. This is that path with 100 ms front RTT and inflight 32.
-func TestGETThroughput100ms(t *testing.T) {
+func TestGETThroughput100ms(t *testing.T) { testGETThroughput(t, 48, 100*time.Millisecond) }
+
+func TestGETUploadWideWindow(t *testing.T) { testGETThroughput(t, 96, 100*time.Millisecond) }
+
+// A stalled HTTP/2 connection must not keep accumulating upload requests.
+// The other two can keep working up to the peer's reorder limit, then the
+// entire stream must resume in order when the missing requests arrive.
+func TestGETUploadStalledH2(t *testing.T) {
+	clearClientHold()
+	t.Cleanup(clearClientHold)
+	const token = "test-token-please-change"
+	const window = 48
+	prof := cdn.GenericGET()
+	prof.Inflight = 96
+	gs := NewGETServerProfile(token, "/static/v3/build", prof)
+	gs.H2Conns = 3
+	release := make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	var first sync.Once
+	var slow string
+	var blocked atomic.Int32
+	ts := startH2GET(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		size := len(r.Header.Get("Cookie"))
+		if size > 16<<10 {
+			t.Errorf("Cookie length %d", size)
+		}
+		if size >= padBulkUp && !cookieHandshake(r) {
+			first.Do(func() { slow = r.RemoteAddr })
+			if slow == r.RemoteAddr {
+				select {
+				case <-release:
+				default:
+					blocked.Add(1)
+					<-release
+				}
+			}
+		}
+		gs.ServeHTTP(w, r)
+	}))
+	g, err := NewGET(token, config.Outbound{
+		Type: "get", URL: ts.URL, Path: "/static/v3/build", Inflight: window,
+		Fingerprint: "chrome", HeaderBudget: 16 << 10, Insecure: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := g.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	defer resume()
+	conn, err := g.Open(echoFast(t).Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+	want := make([]byte, 8<<20)
+	if _, err := rand.Read(want); err != nil {
+		t.Fatal(err)
+	}
+	written := make(chan error, 1)
+	go func() {
+		_, err := conn.Write(want)
+		written <- err
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for g.outstanding() < getReorderLimit && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if n := g.outstanding(); n != getReorderLimit {
+		t.Fatalf("outstanding=%d, blocked=%d", n, blocked.Load())
+	}
+	if n := blocked.Load(); n == 0 || n > window/3 {
+		t.Fatalf("stalled connection took %d of %d slots", n, window)
+	}
+	resume()
+	got := make([]byte, len(want))
+	if _, err := io.ReadFull(conn, got); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-written; err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("upload mismatch, write error %v", err)
+	}
+}
+
+func testGETThroughput(t *testing.T, window int, rtt time.Duration) {
 	src, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -1555,22 +1819,31 @@ func TestGETThroughput100ms(t *testing.T) {
 	}()
 
 	const token = "test-token-please-change"
-	const rtt = 100 * time.Millisecond
-	// GenericGET advertises inflight 8. Status only lowers the client,
-	// so a server on that ceiling cannot exercise Inflight 48.
+
+	// Both endpoints must agree on the same direct GET window.
 	prof := cdn.GenericGET()
-	prof.Inflight = 48
+	prof.Inflight = window
 	gs := NewGETServerProfile(token, "/static/v3/build", prof)
-	var gets atomic.Int64
+	var gets, peak, oversize, active, maxActive atomic.Int64
 	ts := startH2GET(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gets.Add(1)
+		now := active.Add(1)
+		defer active.Add(-1)
+		for prev := maxActive.Load(); now > prev && !maxActive.CompareAndSwap(prev, now); prev = maxActive.Load() {
+		}
+		n := int64(len(r.Header.Get("Cookie")))
+		if n > 16<<10 {
+			oversize.Add(1)
+		}
+		for prev := peak.Load(); n > prev && !peak.CompareAndSwap(prev, n); prev = peak.Load() {
+		}
 		time.Sleep(rtt)
 		gs.ServeHTTP(w, r)
 	}))
 
 	g, err := NewGET(token, config.Outbound{
 		Type: "get", URL: ts.URL, Path: "/static/v3/build",
-		Fingerprint: "go", HeaderBudget: 16 << 10, Inflight: 48, Insecure: true,
+		Fingerprint: "go", HeaderBudget: 16 << 10, Inflight: window, Insecure: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1601,6 +1874,10 @@ func TestGETThroughput100ms(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sink.Close()
+	payload := make([]byte, nbyte)
+	if _, err := rand.Read(payload); err != nil {
+		t.Fatal(err)
+	}
 	gotn := make(chan int64, 1)
 	go func() {
 		c, err := sink.Accept()
@@ -1609,7 +1886,12 @@ func TestGETThroughput100ms(t *testing.T) {
 			return
 		}
 		defer c.Close()
-		n, _ := io.Copy(io.Discard, c)
+		buf, err := io.ReadAll(io.LimitReader(c, nbyte+1))
+		if err != nil || !bytes.Equal(buf, payload) {
+			gotn <- -2
+			return
+		}
+		n := int64(len(buf))
 		gotn <- n
 	}()
 	up, err := g.Open(sink.Addr().String())
@@ -1617,7 +1899,7 @@ func TestGETThroughput100ms(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = up.SetDeadline(time.Now().Add(30 * time.Second))
-	payload := make([]byte, nbyte)
+
 	t1 := time.Now()
 	if _, err := up.Write(payload); err != nil {
 		t.Fatal(err)
@@ -1629,8 +1911,15 @@ func TestGETThroughput100ms(t *testing.T) {
 		t.Fatalf("origin got %d of %d", nup, nbyte)
 	}
 	upM := float64(nbyte) / upDT.Seconds() * 8 / 1e6
-	t.Logf("100ms RTT 2MiB down %.2f Mbit/s in %s; up %.2f Mbit/s in %s; GETs=%d",
-		downM, downDT, upM, upDT, gets.Load())
+	t.Logf("%s RTT window=%d 2MiB down %.2f Mbit/s in %s; up %.2f Mbit/s in %s; GETs=%d",
+		rtt, window, downM, downDT, upM, upDT, gets.Load())
+	t.Logf("peak Cookie=%d oversize=%d active=%d", peak.Load(), oversize.Load(), maxActive.Load())
+	if maxActive.Load() > int64(window) {
+		t.Errorf("exceeded window %d", window)
+	}
+	if oversize.Load() != 0 {
+		t.Errorf("Cookie exceeded 16 KiB")
+	}
 	if downM < 25 {
 		t.Fatalf("download %.2f Mbit/s < 25 (ZeroTier live ~34)", downM)
 	}
@@ -1876,6 +2165,35 @@ func TestPickClientRoundRobin(t *testing.T) {
 	}
 	if seen[a] == 0 || seen[b] == 0 {
 		t.Fatalf("%v", seen)
+	}
+}
+
+func TestGETUploadRotation(t *testing.T) {
+	a, b := &http.Client{}, &http.Client{}
+	g := &GET{
+		cfg:      config.Outbound{Type: "get", URL: "http://127.0.0.1/"},
+		clients:  []*http.Client{a, b},
+		born:     []time.Time{time.Now(), time.Now()},
+		h2MaxAge: time.Minute,
+	}
+	g.liveH2.Store(2)
+	first, second := g.selectClient(true), g.selectClient(true)
+	if first == second {
+		t.Fatal("initial uploads used the same connection")
+	}
+	g.born[0] = time.Now().Add(-time.Hour)
+	next := g.selectClient(true)
+	if next == a || next == b {
+		t.Fatal("new connection did not take the next upload")
+	}
+	g.releaseUpload(a)
+	if g.uploads[next] != 1 || g.uploads[b] != 1 {
+		t.Fatal("retired connection changed the active pool's load")
+	}
+	g.releaseUpload(b)
+	g.releaseUpload(next)
+	if len(g.uploads) != 0 {
+		t.Fatal("completed uploads retained in the pool")
 	}
 }
 

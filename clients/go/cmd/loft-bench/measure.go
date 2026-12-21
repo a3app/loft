@@ -37,21 +37,8 @@ func measureMux(ctx context.Context, d transport.Dialer, origin string, nbyte in
 	} else {
 		er.MS = float64(echo.Milliseconds())
 	}
+	fmt.Fprintf(os.Stderr, "%s mux-rtt %.0fms %s\n", kind, er.MS, er.Err)
 	rows = append(rows, er)
-
-	down, err := withConn(ctx, timeout, func(cctx context.Context) (net.Conn, error) {
-		return d.Open(origin)
-	}, func(c net.Conn) (time.Duration, error) {
-		return originDownload(c, nbyte)
-	})
-	dr := row{Kind: kind, Path: "mux-down"}
-	dr.MS = float64(down.Milliseconds())
-	if err != nil {
-		dr.Err = err.Error()
-	} else {
-		dr.Down = mbit(nbyte, down)
-	}
-	rows = append(rows, dr)
 
 	up, err := withConn(ctx, timeout, func(cctx context.Context) (net.Conn, error) {
 		return d.Open(origin)
@@ -65,7 +52,23 @@ func measureMux(ctx context.Context, d transport.Dialer, origin string, nbyte in
 	} else {
 		ur.Up = mbit(nbyte, up)
 	}
+	fmt.Fprintf(os.Stderr, "%s mux-up %.0fms %.2fMbit %s\n", kind, ur.MS, ur.Up, ur.Err)
 	rows = append(rows, ur)
+
+	down, err := withConn(ctx, timeout, func(cctx context.Context) (net.Conn, error) {
+		return d.Open(origin)
+	}, func(c net.Conn) (time.Duration, error) {
+		return originDownload(c, nbyte)
+	})
+	dr := row{Kind: kind, Path: "mux-down"}
+	dr.MS = float64(down.Milliseconds())
+	if err != nil {
+		dr.Err = err.Error()
+	} else {
+		dr.Down = mbit(nbyte, down)
+	}
+	fmt.Fprintf(os.Stderr, "%s mux-down %.0fms %.2fMbit %s\n", kind, dr.MS, dr.Down, dr.Err)
+	rows = append(rows, dr)
 
 	rows = append(rows, measureMuxMulti(ctx, d, origin, nbyte, 4, timeout, kind))
 	return rows

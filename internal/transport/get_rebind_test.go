@@ -85,6 +85,21 @@ func TestHoldGiveUpKeepsSidOn504(t *testing.T) {
 	}
 }
 
+func TestLanesCarry(t *testing.T) {
+	var g GET
+	if g.lanesCarry() {
+		t.Fatal("empty")
+	}
+	g.attachLive.Store(true)
+	if !g.lanesCarry() {
+		t.Fatal("lanes")
+	}
+	g.attachLive.Store(false)
+	if g.lanesCarry() {
+		t.Fatal("cleared")
+	}
+}
+
 func TestYandexH2Turn(t *testing.T) {
 	y := NewGETServerProfile("t", "/static/v3/build", cdn.Yandex())
 	if y.h2Turn() != time.Second {

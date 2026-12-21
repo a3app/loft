@@ -121,7 +121,7 @@ type Status struct {
 	CCUp         uint32    // fixed: client sending rate, kbit/s; 0 = that direction stays default
 	CCDown       uint32    // fixed: node sending rate, kbit/s; 0 = that direction stays default
 	GetDown      uint32    // GET response body cap, bytes; 0 = 256 KiB default
-	PadMax       uint8     // idle pad GETs in flight; 0 = 8 default, clamp 1–16
+	PadMax       uint8     // ceiling on idle pad GETs; client MAY use fewer (AIMD); 0 = 8, clamp 1–16
 }
 
 // GET body cap (Status get_down, node.conf get_down). Floor is one mux

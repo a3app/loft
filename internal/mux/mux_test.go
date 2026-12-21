@@ -3,7 +3,9 @@ package mux
 // Stream, datagram, Leave, deadline, Pull, and rate tests.
 
 import (
+	"encoding/binary"
 	"io"
+	"net"
 	"testing"
 	"time"
 
@@ -421,6 +423,134 @@ func TestSameStreamSmallStaysInOrder(t *testing.T) {
 	}
 }
 
+// TestHubDataNotPri keeps hub:* Data on out. Pull races pri against out;
+// a 4 KiB hub record in pri and a 12 KiB record in out reorder the member
+// HTTP/WS byte pipe (inner WS RSV bits / HTTP/2 frame too large).
+func TestHubDataNotPri(t *testing.T) {
+	s := NewClient()
+	st, err := s.Open(net.JoinHostPort(wire.HubHost, wire.HubHTTPPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Pull(64*1024, 0)
+	if _, err := st.Write(make([]byte, 100)); err != nil {
+		t.Fatal(err)
+	}
+	if s.PriQueued() != 0 {
+		t.Fatalf("hub small Data on pri")
+	}
+	if _, err := st.Write(make([]byte, streamChunk)); err != nil {
+		t.Fatal(err)
+	}
+	got := s.Pull(64*1024, 0)
+	if len(got) < 2 {
+		t.Fatalf("data %d", len(got))
+	}
+	if len(got[0].Payload) != 100 {
+		t.Fatalf("first %d", len(got[0].Payload))
+	}
+	n := 100
+	for _, f := range got[1:] {
+		if f.Cmd != wire.CmdData {
+			t.Fatalf("cmd %d", f.Cmd)
+		}
+		if len(f.Payload) > hubChunk {
+			t.Fatalf("hub chunk %d > %d", len(f.Payload), hubChunk)
+		}
+		n += len(f.Payload)
+	}
+	if n != 100+streamChunk {
+		t.Fatalf("got %d want %d", n, 100+streamChunk)
+	}
+}
+
+func TestSetPullOffFreezesPull(t *testing.T) {
+	s := NewClient()
+	st, err := s.Open("1.2.3.4:80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Pull(64*1024, 0)
+	if _, err := st.Write([]byte("ab")); err != nil {
+		t.Fatal(err)
+	}
+	s.SetPullOff(true)
+	if got := s.Pull(64*1024, 0); len(got) != 0 {
+		t.Fatalf("off %d", len(got))
+	}
+	s.SetPullOff(false)
+	got := s.Pull(64*1024, 0)
+	var body []byte
+	for _, f := range got {
+		if f.Cmd == wire.CmdData {
+			body = append(body, f.Payload...)
+		}
+	}
+	if string(body) != "ab" {
+		t.Fatalf("body %q", body)
+	}
+}
+
+func TestUnpullRestoresOrder(t *testing.T) {
+	s := NewClient()
+	st, err := s.Open(net.JoinHostPort(wire.HubHost, wire.HubHTTPPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Pull(64*1024, 0)
+	if _, err := st.Write([]byte("abc")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Write([]byte("def")); err != nil {
+		t.Fatal(err)
+	}
+	got := s.Pull(64*1024, 0)
+	if len(got) == 0 {
+		t.Fatal("empty")
+	}
+	s.Unpull(got)
+	if _, err := st.Write([]byte("ghi")); err != nil {
+		t.Fatal(err)
+	}
+	again := s.Pull(64*1024, 0)
+	var body []byte
+	for _, f := range again {
+		if f.Cmd == wire.CmdData {
+			body = append(body, f.Payload...)
+		}
+	}
+	if string(body) != "abcdefghi" {
+		t.Fatalf("body %q", body)
+	}
+}
+
+func TestHubWriteChunks(t *testing.T) {
+	s := NewClient()
+	st, err := s.Open(net.JoinHostPort(wire.HubHost, wire.HubHTTPPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Pull(64*1024, 0)
+	const n = 2500
+	if _, err := st.Write(make([]byte, n)); err != nil {
+		t.Fatal(err)
+	}
+	got := s.Pull(64*1024, 0)
+	var sum int
+	for _, f := range got {
+		if f.Cmd != wire.CmdData {
+			continue
+		}
+		if len(f.Payload) > hubChunk {
+			t.Fatalf("chunk %d", len(f.Payload))
+		}
+		sum += len(f.Payload)
+	}
+	if sum != n {
+		t.Fatalf("sum %d want %d frames %d", sum, n, len(got))
+	}
+}
+
 // TestPushDoesNotStarveOtherStream delivers Data to stream 2 while stream 1 is full.
 func TestPushDoesNotStarveOtherStream(t *testing.T) {
 	s := NewServer()
@@ -515,6 +645,100 @@ func TestPushParksThenResets(t *testing.T) {
 	}
 	if !st.dead.Load() {
 		t.Fatal("hog stream still live")
+	}
+}
+
+// TestPushHubNeverBlocksIngest: a full hub:* stream must not Reset and must
+// not block Push (that stalled ctl:1 on the relay trunk).
+func TestPushHubNeverBlocksIngest(t *testing.T) {
+	s := NewServer()
+	defer s.Close()
+	s.Push([]wire.Frame{{Cmd: wire.CmdOpen, StreamID: 2, Payload: EncodeTarget(wire.HubHost, 1)}})
+	st, err := s.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.isHub() {
+		t.Fatalf("target %q", st.target)
+	}
+	chunk := make([]byte, 4096)
+	for i := 0; i < cap(st.in); i++ {
+		s.handle(wire.Frame{Cmd: wire.CmdData, StreamID: 2, Payload: chunk})
+	}
+	n := 0
+	t0 := time.Now()
+	for n <= streamParkMax {
+		s.Push([]wire.Frame{{Cmd: wire.CmdData, StreamID: 2, Payload: chunk}})
+		n += len(chunk)
+	}
+	if d := time.Since(t0); d > 200*time.Millisecond {
+		t.Fatalf("Push blocked %s", d)
+	}
+	if st.dead.Load() {
+		t.Fatal("hub stream Reset")
+	}
+	t0 = time.Now()
+	s.Push([]wire.Frame{
+		{Cmd: wire.CmdData, StreamID: 2, Payload: chunk},
+		{Cmd: wire.CmdOpen, StreamID: 4, Payload: EncodeTarget(wire.CtlHost, 1)},
+	})
+	if d := time.Since(t0); d > 200*time.Millisecond {
+		t.Fatalf("Push+ctl blocked %s", d)
+	}
+	ctl, err := s.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, _, err := net.SplitHostPort(ctl.Target())
+	if err != nil || host != wire.CtlHost {
+		t.Fatalf("ctl target %q", ctl.Target())
+	}
+	got := 0
+	buf := make([]byte, 4096)
+	for got < n {
+		k, err := st.Read(buf)
+		if err != nil {
+			t.Fatalf("drain: %v after %d", err, got)
+		}
+		got += k
+	}
+}
+
+// TestHubParkPreservesOrder: park overflow plus a concurrent reader must
+// keep Data in Push order (send-to-in while park held reordered HTTP/2).
+func TestHubParkPreservesOrder(t *testing.T) {
+	s := NewServer()
+	defer s.Close()
+	s.Push([]wire.Frame{{Cmd: wire.CmdOpen, StreamID: 2, Payload: EncodeTarget(wire.HubHost, 1)}})
+	st, err := s.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const chunks = 2000
+	const size = 4096
+	done := make(chan error, 1)
+	go func() {
+		buf := make([]byte, size)
+		for i := 0; i < chunks; i++ {
+			binary.BigEndian.PutUint32(buf, uint32(i))
+			s.Push([]wire.Frame{{Cmd: wire.CmdData, StreamID: 2, Payload: buf}})
+		}
+		done <- nil
+	}()
+	buf := make([]byte, size)
+	for i := 0; i < chunks; i++ {
+		if _, err := io.ReadFull(st, buf); err != nil {
+			t.Fatalf("read %d: %v", i, err)
+		}
+		got := binary.BigEndian.Uint32(buf)
+		if got != uint32(i) {
+			t.Fatalf("order %d want %d", got, i)
+		}
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("push stalled")
 	}
 }
 

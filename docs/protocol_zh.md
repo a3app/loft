@@ -190,7 +190,7 @@ sequenceDiagram
 
 **预算与编码。** 上行必须装进一个头。Status `uplink_enc` 为 1 时是 `~` 加 `u16be length || AEAD` 的 Z85（ZeroMQ Z85）；0 与省略为 base64url。握手 Cookie 仍为 base64url。节点必须两种都收。Status `h2_conns`（1–4）为到该前置的 HTTP/2 连接数；0 保持一条。Inflight 为这些连接上未完成 GET 的总数。
 
-**GET 配置档。** Status `edge` 为后续 GET 选定数值合同。握手 GET 是一次请求，必须在 inflight 泵之前完成。Inflight 必须在 1–16。厂商名不是 Status 字段。CmdTune（`header_budget`、`inflight`、`h2_conns`、`pad_max`）是现行配置档内的存活上限：不得把字段抬到该配置档之上，可以下调。Status `header_budget` 与 `inflight` 非零时是同一种上限，在握手之后、泵之前应用一次。Status `pad_max` 非零时，是客户端必须保持在途的空闲 Pad GET 数，不超过 inflight；它可以抬高客户端的本地默认。任一字段为 0 表示沿用配置档默认。
+**GET 配置档。** Status `edge` 为后续 GET 选定数值合同。握手 GET 是一次请求，必须在 inflight 泵之前完成。标准配置的 inflight 范围为 1–16。对于不经过 CDN 的 `plain` 直连，双方可显式允许最多 96 个并发 GET。以两端上限中较小者为准。窗口缩小时，已发出的请求继续完成，新请求等待空位。厂商名不是 Status 字段。CmdTune（`header_budget`、`inflight`、`h2_conns`、`pad_max`）是现行配置档内的存活上限：不得把字段抬到该配置档之上，可以下调。Status `header_budget` 与 `inflight` 非零时是同一种上限，在握手之后、泵之前应用一次。Status `pad_max` 非零时，是空闲 Pad GET 在途数上限，不超过 inflight。客户端不得超过该值，可以更少。任一字段为 0 表示沿用配置档默认。
 
 | | `plain`（`edge` 为 0 或省略） | `tight`（`edge` 为 1） |
 |--|--|--|
@@ -366,7 +366,7 @@ u8    cc || u32be cc_up || u32be cc_down   可选，位于 controller_pin 之后
 | peer hints | u8 n ≤ 16，然后 n × (ip, host, port u16be, vlan u16be) |
 | dns | u8 n ≤ 8，然后 n × (u8 len \|\| bytes) — 客户端 TUN 的解析器 IPv4/IPv6。空：客户端必须保持操作系统 DNS 不变。 |
 | ip6, gateway6 | 可选尾部：各 u8 len \|\| bytes。二者皆空时整段省略（仅 IPv4）。不读它们的解码器必须忽略尾部字节。 |
-| header_budget, inflight | ip6/gateway6 之后可选：u16be 编码后 GET Cookie 预算，u8 inflight。任一非零即出现（IPv4 时 ip6/gateway6 为空串）。握手值是现行 GET 配置档（§3.4）内的上限；存活 CmdTune 为准。0 = 配置档默认。inflight 1–16。 |
+| header_budget, inflight | ip6/gateway6 之后可选：u16be 编码后 GET Cookie 预算，u8 inflight。任一非零即出现（IPv4 时 ip6/gateway6 为空串）。握手值是现行 GET 配置档（§3.4）内的上限；存活 CmdTune 为准。0 = 配置档默认。inflight 1–96（`tight` 1–16）。 |
 | h2_conns, uplink_enc | inflight 之后可选：u8 HTTP/2 连接数（1–4；0 = 客户端保持一条），u8 上行编码（0 base64url，1 Cookie Z85）。任一非零即出现。旧客户端忽略多余字节。 |
 | gap_hold_ms | uplink_enc 之后可选：u32be。前置丢失且无 Leave 后，节点保留 mux 流的时长。0 = 客户端默认（8 s）。旧客户端忽略多余字节。 |
 | routes | gap_hold_ms 之后可选：u8 n ≤ 16，然后 n × (dst, via)，各为 u8 len \|\| bytes。受管 CIDR：成员背后的实验室局域网（`via` 为该成员的覆盖网 IP，由 `ip route` VIA / `member ID` / `tag NAME` 解析）。节点把 Open `host:port` 拼到该成员。客户端不得安装 `via` 为自己覆盖网 IP 的路由。旧客户端忽略多余字节。 |
@@ -379,7 +379,7 @@ u8    cc || u32be cc_up || u32be cc_down   可选，位于 controller_pin 之后
 | key_roll | inner 之后可选：u16be len \|\| bytes，控制器签名密钥更换期间的 KeyRoll（§10.4）。出现该字段而未协商数据密码时，`inner` 为 `1`（ChaCha20-Poly1305），不改变任何东西。 |
 | cc, cc_up, cc_down | key_roll 之后可选：u8、u32be、u32be。双方使用的拥塞控制（§5.4），以及 `2` 时的两个速率（kbit/s）。当 `cc` 不为 `0` 或后面跟 `get_down` 时出现；此时若无 `key_roll`，则以长度 0 写出。旧客户端忽略多余字节。 |
 | get_down | cc 之后可选：u32be，GET 响应体上限，字节。0 或省略：256 KiB。下限 16 KiB，上限 1 MiB。出现时先写 `inner`（未协商则为 1）、空 `key_roll` 与 `cc` 0。旧客户端忽略尾部字节。 |
-| pad_max | get_down 之后可选：u8，空闲 Pad GET 在途数。0 或省略：8。1–16，不超过 inflight。出现时先写 `get_down`（0 = 256 KiB）。CmdTune 第 6 字节为存活上限：不得高于此值，可以下调。旧客户端忽略尾部字节。 |
+| pad_max | get_down 之后可选：u8，空闲 Pad GET 在途上限。0 或省略：8。1–16，不超过 inflight。客户端不得超过该值，可以更少。出现时先写 `get_down`（0 = 256 KiB）。CmdTune 第 6 字节为存活上限：不得高于此值，可以下调。旧客户端忽略尾部字节。 |
 
 选定协议为两范围交集的最大值。交集为空则码为 `protocol`（0x0203），无 mux。
 
@@ -464,10 +464,10 @@ bytes payload
 
 **Resin 与 draft。** mux 帧为 resin 或 draft。
 
-- **Resin** 持有至 Report 覆盖其 GET 序号，再在同一序号上重传：Open、Ping、Pong、Leave、Tune、Report、Front、客户端发的 Lists、Close、Reset，以及发往端口 53 的 Dgram。
-- **Draft** 只发送一次：Data、Pad、节点发的 Lists、其他 Dgram。内部 TCP 或 UDP 在应用仍需要这些字节时产生新帧。缺少 Lists 某一段的客户端从第一个缺失字节的偏移重新请求。
+- **Resin** 包括 Open、Data、Ping、Pong、Leave、Tune、Report、Front、客户端发的 Lists、Close、Reset，以及发往端口 53 的 Dgram。发生临时错误时，客户端必须保留未确认的 resin 帧并使用原 GET 序号重传。Data 中的字节已经由 mux 从应用接收。
+- **Draft** 包括 Pad、节点发的 Lists 和其他 Dgram。缺少 Lists 某一段的客户端从第一个缺失字节的偏移重新请求。
 
-一次 mux Pull 最多变成三个 GET 序号：控制 resin、draft Data，然后 Close/Reset。Close 不得与同一流的 Data 共享 Cookie。HTTP 错误之后，客户端必须以仅 resin（若 Cookie 原为仅 draft 则以 Pad）重试同一序号，以填补序号空洞且不重放 draft。若干 inflight GET 上的首次 HTTP 404 是 CDN 或反向代理噪声：客户端必须重试这些序号，不得丢弃会话。同一 GET 序号上三次 **重试** 404 表示源站已丢失该 sid：客户端必须忘记该 sid，不得继续重试。对存活 stream_id 的重复 Open 必须忽略。
+一次 mux Pull 最多产生三个 GET 序号。控制帧先发，其次是 Data 和普通数据报，最后是 Close/Reset。Close 不得与同一流的 Data 共享 Cookie。Report 只确认上行数据。若响应丢失，客户端必须用原 GET 序号重试并携带未确认的 resin 帧。若没有这些帧，则发送 Pad。节点必须只应用每个序号一次，并在重试时返回缓存的响应。若响应已过期，节点必须返回错误，以免流中缺失字节。若干 inflight GET 上的首次 HTTP 404 是 CDN 或反向代理噪声：客户端必须重试这些序号，不得丢弃会话。同一 GET 序号上三次 **重试** 404 表示源站已丢失该 sid：客户端必须忘记该 sid，不得继续重试。对存活 stream_id 的重复 Open 必须忽略。
 
 Open 目标：`u16be host_len || host || u16be port`。Dgram 载荷为该前缀加数据报。
 
@@ -788,7 +788,7 @@ loft 不是 mixnet。路径看得到一条 TLS 1.3 会话。控制器看得到�
 | mux 载荷 | ≤ 16384 |
 | Hello/Status 字符串 | ≤ 64 |
 | 名册 URL | ≤ 255 |
-| inflight GET | 1–16；`plain` 默认 8；`tight` 为 16 |
+| inflight GET | `plain` 1–96（默认 8），`tight` 1–16 |
 | GET Cookie 预算 | 编码后 16 KiB（`plain` 与 `tight`）；HTTP 413 下限 1024 |
 | GET 握手超时 | 20 s |
 | GET 数据超时 | `plain` 15 s；`tight` 6 s |

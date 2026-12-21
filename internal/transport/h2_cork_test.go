@@ -19,6 +19,19 @@ func TestH2HTTPServerWindows(t *testing.T) {
 	}
 }
 
+func TestQuicCfgWindows(t *testing.T) {
+	c := quicCfg()
+	if c.InitialStreamReceiveWindow != uint64(h2StreamWindow) || c.MaxStreamReceiveWindow != uint64(h2StreamWindow) {
+		t.Fatalf("stream %d/%d want %d", c.InitialStreamReceiveWindow, c.MaxStreamReceiveWindow, h2StreamWindow)
+	}
+	if c.InitialConnectionReceiveWindow != uint64(h2ConnWindow) || c.MaxConnectionReceiveWindow != uint64(h2ConnWindow) {
+		t.Fatalf("conn %d/%d want %d", c.InitialConnectionReceiveWindow, c.MaxConnectionReceiveWindow, h2ConnWindow)
+	}
+	if c.MaxConnectionReceiveWindow < c.MaxStreamReceiveWindow {
+		t.Fatalf("conn window %d < stream %d", c.MaxConnectionReceiveWindow, c.MaxStreamReceiveWindow)
+	}
+}
+
 func TestCorkWriterCloseFlushes(t *testing.T) {
 	var buf bytes.Buffer
 	c := newCorkWriter(&buf)

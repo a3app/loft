@@ -64,3 +64,14 @@ func TestSplitTypesAll(t *testing.T) {
 		}
 	}
 }
+
+func TestBenchGETWindow(t *testing.T) {
+	prev := benchGETInflight
+	t.Cleanup(func() { benchGETInflight = prev })
+	benchGETInflight = 96
+	for cdn, want := range map[string]int{"": 96, "yandex": 16} {
+		if got := outboundFor("https://example.test", "get", "/", cdn, true).Inflight; got != want {
+			t.Fatalf("cdn %q inflight %d want %d", cdn, got, want)
+		}
+	}
+}

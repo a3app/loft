@@ -74,6 +74,21 @@ type Session struct {
 	pongs    map[[8]byte]chan struct{}
 	pingSeq  atomic.Uint64
 	rate     atomic.Pointer[bucket] // nil = unlimited; bulk Data/Dgram only
+	// undo is frames a Puller took then failed to send (front rotate).
+	// Pull drains these first, in order, so hub:* bytes stay intact.
+	undoMu sync.Mutex
+	undo   []wire.Frame
+	// A blocking select can receive bulk while an earlier prefix is in pri.
+	// The single Puller keeps that frame here until pri has drained.
+	pendingOut atomic.Pointer[wire.Frame]
+	// pullOff freezes Pull while a front is parking. A dying pumpWS and the
+	// next 0x02 must not share the Puller or hub:* bytes split across two
+	// TCPs.
+	pullOff atomic.Bool
+	// stolen: a newer 0x02 with this instance_id took the mux while the
+	// old front was still in ServeHTTP. dropServerMux must not park.
+	stolen   atomic.Bool
+	frontGen atomic.Uint64
 }
 
 // dgram is one CmdDgram: Open-target address plus UDP payload.
@@ -119,9 +134,11 @@ func (s *Session) RelayID() string {
 // newSession is a client (odd IDs) or server (even IDs) mux.
 func newSession(client bool) *Session {
 	s := &Session{
-		streams:  make(map[uint32]*Stream),
-		accept:   make(chan *Stream, 64),
-		out:      make(chan wire.Frame, 48),
+		streams: make(map[uint32]*Stream),
+		accept:  make(chan *Stream, 64),
+		// 48 = 576 KiB at streamChunk; a relay hub 8 MiB copy blocked send()
+		// and deadlocked spliceHub. 1024 = 12 MiB, one 8 MiB Open fits.
+		out:      make(chan wire.Frame, 1024),
 		pri:      make(chan wire.Frame, 64),
 		dgrams:   make(chan dgram, 64),
 		pending:  make(map[uint32][][]byte),
@@ -171,40 +188,25 @@ func (s *Session) Accept() (*Stream, error) {
 
 // Push delivers decoded frames from the AEAD plaintext. The front calls it
 // after it has received and decrypted one batch of frames from the peer.
-// Data for a full stream is deferred so a bulk download cannot stall
-// Open/ICMP/small HTTP on another stream in the same batch.
-// Push never blocks: a hog stream parks then Resets; the fabric stays live.
+// Keep stream order even at the park limit. push never waits, and
+// deferring a full stream's Data lets a later Close overtake it.
 func (s *Session) Push(frames []wire.Frame) {
-	var rest []wire.Frame
 	for _, f := range frames {
 		if s.closed.Load() {
 			return
 		}
-		if f.Cmd == wire.CmdData && s.dataFull(f.StreamID) {
-			rest = append(rest, f)
-			continue
-		}
 		s.handle(f)
 	}
-	for _, f := range rest {
-		if s.closed.Load() {
-			return
-		}
-		s.handle(f)
-	}
-}
-
-// dataFull is true when stream id cannot accept another Data without parking
-// past the per-stream cap (ingest would have to block or Reset).
-func (s *Session) dataFull(id uint32) bool {
-	s.mu.Lock()
-	st := s.streams[id]
-	s.mu.Unlock()
-	return st != nil && st.full()
 }
 
 // Closed reports Leave or Close.
 func (s *Session) Closed() bool { return s.closed.Load() }
+
+// Pulling is a live mux that still Serves Pull. Park/steal freeze Pull;
+// waitSession must not hand that mux to pipeHub (member WS then hangs 8s).
+func (s *Session) Pulling() bool {
+	return s != nil && !s.closed.Load() && !s.pullOff.Load()
+}
 
 // Done is closed when the session is closed, for cleanup of per-session state.
 func (s *Session) Done() <-chan struct{} { return s.die }
@@ -217,6 +219,43 @@ func (s *Session) SetHold(on bool) { s.hold.Store(on) }
 
 // Holding reports cap hold is on and the mux is still live.
 func (s *Session) Holding() bool { return s.hold.Load() && !s.closed.Load() }
+
+// SetPullOff freezes or thaws Pull. dropServerMux sets it before park;
+// adoptServerMux clears it on resume.
+func (s *Session) SetPullOff(off bool) {
+	if s == nil {
+		return
+	}
+	s.pullOff.Store(off)
+}
+
+// MarkStolen is a newer CapHold 0x02 taking this mux from a live front.
+func (s *Session) MarkStolen() {
+	if s != nil {
+		s.stolen.Store(true)
+	}
+}
+
+// TakeStolen is true if MarkStolen ran; the old front must not park.
+func (s *Session) TakeStolen() bool {
+	return s != nil && s.stolen.Swap(false)
+}
+
+// BumpFront invalidates the previous ServeHTTP ingest loop.
+func (s *Session) BumpFront() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.frontGen.Add(1)
+}
+
+// FrontGen is the live ServeHTTP generation.
+func (s *Session) FrontGen() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.frontGen.Load()
+}
 
 // SetInstance stores the Hello instance_id for mux park/resume. The
 // instance_id is a persistent id of one client install; it is how the node
@@ -262,7 +301,15 @@ func (s *Session) Leave() error {
 }
 
 // OutQueued is frames waiting for the front to send.
-func (s *Session) OutQueued() int { return len(s.out) + len(s.pri) }
+func (s *Session) OutQueued() int {
+	s.undoMu.Lock()
+	n := len(s.undo)
+	s.undoMu.Unlock()
+	if s.pendingOut.Load() != nil {
+		n++
+	}
+	return n + len(s.out) + len(s.pri)
+}
 
 // PriQueued is control/small frames waiting ahead of bulk Data.
 func (s *Session) PriQueued() int { return len(s.pri) }
@@ -297,7 +344,14 @@ func (s *Session) priFrame(f wire.Frame) bool {
 			return false
 		}
 		st := s.stream(f.StreamID)
-		return st != nil && st.queued.Load() == 0
+		if st == nil || st.queued.Load() > 0 {
+			return false
+		}
+		// hub:* is a byte pipe (member HTTP/WS). Pull's first select races
+		// pri against out; a 4 KiB TLS record in pri ahead of a 12 KiB
+		// record in out reorders bytes and the inner WS parser dies
+		// (RSV bits). Keep every hub Data on out.
+		return !st.isHub()
 	default:
 		return false
 	}
@@ -310,9 +364,15 @@ func (s *Session) priFrame(f wire.Frame) bool {
 // go into the next request's Cookie, so maxBytes is that request's budget.
 // The caller that is allowed to Pull at a given moment is called the
 // Puller. On GET there is exactly one, so frames leave strictly in order.
-// With maxWait > 0, Pull waits up to maxWait for the first frame and then
-// takes whatever else is already queued without waiting more.
 func (s *Session) Pull(maxBytes int, maxWait time.Duration) []wire.Frame {
+	return s.PullContext(context.Background(), maxBytes, maxWait)
+}
+
+// PullContext also releases a waiting reader when the transport parks.
+func (s *Session) PullContext(ctx context.Context, maxBytes int, maxWait time.Duration) []wire.Frame {
+	if s == nil || s.pullOff.Load() || ctx.Err() != nil {
+		return nil
+	}
 	if maxBytes <= 0 {
 		maxBytes = 1
 	}
@@ -330,7 +390,32 @@ func (s *Session) Pull(maxBytes int, maxWait time.Duration) []wire.Frame {
 			}
 		}
 	}
+	drainUndo := func() {
+		for n < maxBytes {
+			s.undoMu.Lock()
+			if len(s.undo) == 0 {
+				s.undoMu.Unlock()
+				return
+			}
+			f := s.undo[0]
+			s.undo = s.undo[1:]
+			s.undoMu.Unlock()
+			takeOut(f)
+		}
+	}
+	// Check pri *after* receiving from out too. A short prefix can arrive
+	// between the nonblocking selects, or both queues may be ready at wakeup.
+	// Leave queued unchanged until the frame is actually handed to the caller.
+	takeBulk := func(f wire.Frame) {
+		if len(s.pri) > 0 {
+			pending := f
+			s.pendingOut.Store(&pending)
+			return
+		}
+		takeOut(f)
+	}
 	drain := func() {
+		drainUndo()
 		for n < maxBytes {
 			select {
 			case f := <-s.pri:
@@ -338,19 +423,21 @@ func (s *Session) Pull(maxBytes int, maxWait time.Duration) []wire.Frame {
 				continue
 			default:
 			}
+			if f := s.pendingOut.Load(); f != nil {
+				s.pendingOut.Store(nil)
+				takeOut(*f)
+				continue
+			}
 			select {
 			case f := <-s.out:
-				takeOut(f)
+				takeBulk(f)
 			default:
 				return
 			}
 		}
 	}
-	// NewTimer(0) is already fired: select races the queued frame and
-	// often returns empty while Data sits in out. Extra GET loops then
-	// send pads, the node holds those 250ms, upload sticks at ~100 kbit/s.
-	if maxWait <= 0 {
-		drain()
+	drain()
+	if n > 0 || maxWait <= 0 {
 		return out
 	}
 	timer := time.NewTimer(maxWait)
@@ -359,7 +446,9 @@ func (s *Session) Pull(maxBytes int, maxWait time.Duration) []wire.Frame {
 	case f := <-s.pri:
 		takePri(f)
 	case f := <-s.out:
-		takeOut(f)
+		takeBulk(f)
+	case <-ctx.Done():
+		return out
 	case <-timer.C:
 		return out
 	case <-s.die:
@@ -369,10 +458,37 @@ func (s *Session) Pull(maxBytes int, maxWait time.Duration) []wire.Frame {
 	return out
 }
 
+// Unpull puts frames back at the head of Pull. A Puller that sealed a batch
+// then failed to write (TCP close, trunk rotate) must call this or hub:*
+// bytes disappear and the inner HTTP/WS parser dies.
+func (s *Session) Unpull(frames []wire.Frame) {
+	if s == nil || len(frames) == 0 {
+		return
+	}
+	for _, f := range frames {
+		if f.Cmd == wire.CmdData {
+			if st := s.stream(f.StreamID); st != nil {
+				st.queued.Add(1)
+			}
+		}
+	}
+	s.undoMu.Lock()
+	s.undo = append(append([]wire.Frame{}, frames...), s.undo...)
+	s.undoMu.Unlock()
+}
+
 // PullPri drains only control/small frames (pri). Draft Data stays in out
 // so a client pause schedule does not drop bulk. A front uses it when it
 // may only send a little right now but must keep pings and new Opens moving.
 func (s *Session) PullPri(maxBytes int, maxWait time.Duration) []wire.Frame {
+	return s.PullPriContext(context.Background(), maxBytes, maxWait)
+}
+
+// PullPriContext also releases a waiting reader when the transport parks.
+func (s *Session) PullPriContext(ctx context.Context, maxBytes int, maxWait time.Duration) []wire.Frame {
+	if s == nil || s.pullOff.Load() || ctx.Err() != nil {
+		return nil
+	}
 	if maxBytes <= 0 {
 		maxBytes = 1
 	}
@@ -399,6 +515,8 @@ func (s *Session) PullPri(maxBytes int, maxWait time.Duration) []wire.Frame {
 	case f := <-s.pri:
 		out = append(out, f)
 		n += wire.HeaderSize + len(f.Payload)
+	case <-ctx.Done():
+		return out
 	case <-timer.C:
 		return out
 	case <-s.die:
@@ -642,7 +760,7 @@ func (s *Session) handle(f wire.Frame) {
 		delete(s.pendByte, f.StreamID)
 		s.mu.Unlock()
 		if st != nil {
-			st.kill()
+			st.finish(f.Cmd == wire.CmdReset)
 		}
 	case wire.CmdPing:
 		_ = s.trySend(wire.Frame{Cmd: wire.CmdPong, StreamID: f.StreamID, Payload: f.Payload})
@@ -779,10 +897,11 @@ func (s *Session) Close() {
 // Stream is one mux stream. It implements net.Conn.
 //
 // Inbound Data goes into in (64 chunks). When in is full, extra chunks go
-// into park, an overflow list of up to streamParkMax bytes. This "park" is
-// a per-stream buffer and is not the same thing as parking a whole mux on
-// the node (see SetHold). The reader drains in first and refills it from
-// park, so the byte order is kept.
+// into park, an overflow FIFO (ordinary streams cap at streamParkMax; hub:*
+// is unbounded). This "park" is a per-stream buffer, not parking a whole mux
+// on the node (see SetHold). push never sends to in while park is non-empty;
+// the reader refills in from the park head. Skipping park reordered bytes and
+// HTTP/2 on a relay hub died with "frame too large".
 type Stream struct {
 	sess   *Session
 	id     uint32
@@ -798,6 +917,7 @@ type Stream struct {
 	parkMu sync.Mutex
 	park   [][]byte
 	parkN  int
+	parkCV *sync.Cond    // unused waiters; Signal on takePark/closeIn
 	wake   chan struct{} // cap 1; parked Data is readable
 }
 
@@ -818,6 +938,15 @@ func (st *Stream) SessRelay() bool {
 		return false
 	}
 	return st.sess.Relay()
+}
+
+// isHub is a hub:1 / hub:2 stream (relay member HTTP).
+func (st *Stream) isHub() bool {
+	if st == nil || st.target == "" {
+		return false
+	}
+	host, _, err := net.SplitHostPort(st.target)
+	return err == nil && host == wire.HubHost
 }
 
 // Read copies inbound Data, honoring SetReadDeadline.
@@ -842,28 +971,19 @@ func (st *Stream) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// streamParkMax is extra Data a full stream may hold before Reset.
-// in cap 64 × 12 KiB plus this. 256 KiB is about 20 ms at 100 Mbit/s, and a
-// short stall then Reset a live download (one stream died around 39 Mbit/s).
-// 8 MiB is about 0.6 s at 100 Mbit/s. Push still never blocks; a real hog is
-// Reset so mux ingest keeps reading the front.
+// streamParkMax is extra Data a full ordinary stream may hold before Reset.
+// in cap 64 × 12 KiB plus this. 8 MiB is about 0.6 s at 100 Mbit/s.
+// hub:* parks without that cap and never Resets (Reset killed 8 MiB
+// loft-bench on a relay trunk). Push never waits.
 const streamParkMax = 8 << 20
-
-// full is true when in and the park are both at cap (next Data Resets).
-func (st *Stream) full() bool {
-	if len(st.in) < cap(st.in) {
-		return false
-	}
-	st.parkMu.Lock()
-	n := st.parkN
-	st.parkMu.Unlock()
-	return n >= streamParkMax
-}
 
 // recv waits for the next Data chunk or a read deadline. It checks in, then
 // park, and sleeps on in or wake. After the stream is closed it still
 // returns the chunks left in park before reporting end of stream.
 func (st *Stream) recv() (chunk []byte, ok bool, err error) {
+	if st.isHub() {
+		return st.recvHub()
+	}
 	for {
 		if b, ok := st.takeIn(); ok {
 			if b != nil {
@@ -919,6 +1039,43 @@ func (st *Stream) recv() (chunk []byte, ok bool, err error) {
 	}
 }
 
+// recvHub is park-only. Hub inbound never uses `in`, so a concurrent push
+// cannot overtake a parked prefix (inner WS RSV).
+func (st *Stream) recvHub() (chunk []byte, ok bool, err error) {
+	for {
+		if p := st.takePark(); p != nil {
+			return p, true, nil
+		}
+		if st.dead.Load() {
+			if p := st.takePark(); p != nil {
+				return p, true, nil
+			}
+			return nil, false, nil
+		}
+		ns := st.rdead.Load()
+		if ns == 0 {
+			select {
+			case <-st.wake:
+			case <-st.done:
+			}
+			continue
+		}
+		d := time.Until(time.Unix(0, ns))
+		if d <= 0 {
+			return nil, false, errTimeout
+		}
+		t := time.NewTimer(d)
+		select {
+		case <-st.wake:
+			t.Stop()
+		case <-st.done:
+			t.Stop()
+		case <-t.C:
+			return nil, false, errTimeout
+		}
+	}
+}
+
 // takeIn is a non-blocking read from in. ok false = empty; b nil + ok true = closed.
 func (st *Stream) takeIn() (b []byte, ok bool) {
 	select {
@@ -936,7 +1093,9 @@ func (st *Stream) takeIn() (b []byte, ok bool) {
 func (st *Stream) takePark() []byte {
 	st.parkMu.Lock()
 	defer st.parkMu.Unlock()
-	if len(st.park) == 0 {
+	// A concurrent sender may have filled in since recv checked it.
+	// These chunks precede anything in park.
+	if len(st.park) == 0 || len(st.in) > 0 {
 		return nil
 	}
 	b := st.park[0]
@@ -946,31 +1105,52 @@ func (st *Stream) takePark() []byte {
 	if st.parkN < 0 {
 		st.parkN = 0
 	}
+	if st.parkCV != nil {
+		st.parkCV.Signal()
+	}
 	return b
 }
 
 // pumpPark moves parked chunks into in without blocking.
+// Peek, send, then pop: popping first left park empty so a concurrent push
+// went into in ahead of the chunk still being sent.
 func (st *Stream) pumpPark() {
 	for {
-		b := st.takePark()
-		if b == nil || st.dead.Load() {
+		st.parkMu.Lock()
+		if len(st.park) == 0 || st.dead.Load() {
+			st.parkMu.Unlock()
 			return
 		}
+		b := st.park[0]
+		st.parkMu.Unlock()
 		if !st.send(b) {
-			if !st.dead.Load() {
-				st.unpark(b)
-			}
 			return
 		}
+		st.parkMu.Lock()
+		if len(st.park) > 0 && sameChunk(st.park[0], b) {
+			st.park[0] = nil
+			st.park = st.park[1:]
+			st.parkN -= len(b)
+			if st.parkN < 0 {
+				st.parkN = 0
+			}
+			if st.parkCV != nil {
+				st.parkCV.Signal()
+			}
+		}
+		st.parkMu.Unlock()
 	}
 }
 
-// unpark puts b back at the head of the park (order-preserving).
-func (st *Stream) unpark(b []byte) {
-	st.parkMu.Lock()
-	st.park = append([][]byte{b}, st.park...)
-	st.parkN += len(b)
-	st.parkMu.Unlock()
+// sameChunk is a and b the same backing array (park head vs the chunk we sent).
+func sameChunk(a, b []byte) bool {
+	if len(a) != len(b) || cap(a) != cap(b) {
+		return false
+	}
+	if len(a) == 0 {
+		return true
+	}
+	return &a[0] == &b[0]
 }
 
 // kick wakes a reader waiting in recv after a park.
@@ -993,11 +1173,16 @@ func (st *Stream) pastDeadline(slot *atomic.Int64) error {
 	return nil
 }
 
-// streamChunk is one CmdData. 12 KiB plaintext seals to ~16 KiB Cookie,
+// streamChunk is one CmdData on GET. 12 KiB plaintext seals to ~16 KiB Cookie,
 // one GET under Yandex concurrent HeaderBudget. 14 KiB × two frames
 // needed 40 KiB Cookie and the edge GOAWAY ENHANCE_YOUR_CALM. Must stay
 // > smallPri so bulk Data does not jump the ACK queue.
 const streamChunk = 12 << 10
+
+// hubChunk is one CmdData on hub:*. 12 KiB became one ~16 KiB TLS record
+// (~12 packets) on the trunk; msk1→us1 dropped that burst (8/8 lost, RTO
+// 88 s) while 1 KiB overlay survived. 2 KiB is ~2 MSS.
+const hubChunk = 1 << 10
 
 // Write sends CmdData in streamChunk pieces so a GET Cookie stays in budget.
 //
@@ -1012,11 +1197,15 @@ func (st *Stream) Write(p []byte) (int, error) {
 	if err := st.pastDeadline(&st.wdead); err != nil {
 		return 0, err
 	}
+	lim := streamChunk
+	if st.isHub() {
+		lim = hubChunk
+	}
 	n := 0
 	for len(p) > 0 {
 		chunk := p
-		if len(chunk) > streamChunk {
-			chunk = chunk[:streamChunk]
+		if len(chunk) > lim {
+			chunk = chunk[:lim]
 		}
 		buf := append([]byte(nil), chunk...)
 		if err := st.sess.send(wire.Frame{Cmd: wire.CmdData, StreamID: st.id, Payload: buf}); err != nil {
@@ -1036,6 +1225,11 @@ func (st *Stream) Reset(c wire.Code) {
 	_ = st.sess.trySend(wire.Frame{Cmd: wire.CmdReset, StreamID: st.id, Payload: wire.ResetPayload(c)})
 	st.kill()
 }
+
+// CloseWrite is a no-op: the mux has no half-close (CmdClose kills both
+// directions). spliceHub waits for both copies; falling through to Close
+// after the client FIN killed the HTTP response on a relay hub stream.
+func (st *Stream) CloseWrite() error { return nil }
 
 // Close sends CmdClose. It ends this stream, not the mux session.
 func (st *Stream) Close() error {
@@ -1057,15 +1251,20 @@ func (st *Stream) closeIn() {
 	close(st.done)
 	close(st.in)
 	st.inMu.Unlock()
+	st.parkMu.Lock()
+	if st.parkCV != nil {
+		st.parkCV.Broadcast()
+	}
+	st.parkMu.Unlock()
 }
 
-// send offers b to in without blocking. It reports false when in is full;
-// on a dead stream it drops b and reports true.
+// send reports whether b entered in. A close racing pumpPark must leave
+// an unsent chunk at the head of park for the reader.
 func (st *Stream) send(b []byte) bool {
 	st.inMu.RLock()
 	defer st.inMu.RUnlock()
 	if st.dead.Load() {
-		return true
+		return false
 	}
 	select {
 	case st.in <- b:
@@ -1075,27 +1274,66 @@ func (st *Stream) send(b []byte) bool {
 	}
 }
 
-// kill closes the stream locally without sending CmdClose.
-func (st *Stream) kill() {
+// kill aborts the stream locally without sending CmdClose.
+func (st *Stream) kill() { st.finish(true) }
+
+// A peer's graceful Close preserves the entire received prefix, including
+// parked chunks. recv drains both queues before returning EOF.
+func (st *Stream) finish(abort bool) {
 	if st.dead.Swap(true) {
 		return
 	}
 	st.closeIn()
-	st.parkMu.Lock()
-	st.park = nil
-	st.parkN = 0
-	st.parkMu.Unlock()
+	if abort {
+		st.parkMu.Lock()
+		st.park = nil
+		st.parkN = 0
+		st.parkMu.Unlock()
+	}
 	st.kick()
 	st.sess.drop(st.id)
 }
 
-// push queues inbound Data. Never blocks. A hog stream parks up to
-// streamParkMax then Resets so mux ingest keeps reading the front.
+// push queues inbound Data. Never waits: ingest must keep reading the front.
+// Ordinary streams park up to streamParkMax then Reset. hub:* always parks
+// (a Reset is the whole member HTTP; a wait stops ctl:1 on the same trunk).
+//
+// hub:* is a byte pipe (member HTTP/WS). The in-channel plus park FIFO can
+// reorder: send-to-in while park is empty races a reader that then takes
+// park, and Push `rest` can deliver a later Data first. Inner WS dies with
+// RSV bits. Hub inbound is park-only under parkMu.
 func (st *Stream) push(b []byte) {
 	if st.dead.Load() {
 		return
 	}
 	buf := append([]byte(nil), b...)
+	if st.isHub() {
+		st.parkMu.Lock()
+		if st.dead.Load() {
+			st.parkMu.Unlock()
+			return
+		}
+		_ = st.parkAddLocked(buf)
+		st.parkMu.Unlock()
+		st.kick()
+		return
+	}
+	st.parkMu.Lock()
+	if st.dead.Load() {
+		st.parkMu.Unlock()
+		return
+	}
+	if len(st.park) > 0 {
+		if st.parkAddLocked(buf) {
+			st.parkMu.Unlock()
+			st.kick()
+			return
+		}
+		st.parkMu.Unlock()
+		st.Reset(wire.StreamReset)
+		return
+	}
+	st.parkMu.Unlock()
 	if st.send(buf) {
 		return
 	}
@@ -1104,15 +1342,24 @@ func (st *Stream) push(b []byte) {
 		st.parkMu.Unlock()
 		return
 	}
-	if st.parkN+len(buf) > streamParkMax {
+	if st.parkAddLocked(buf) {
 		st.parkMu.Unlock()
-		st.Reset(wire.StreamReset)
+		st.kick()
 		return
+	}
+	st.parkMu.Unlock()
+	st.Reset(wire.StreamReset)
+}
+
+// parkAddLocked appends buf to park. Caller holds parkMu. False = over cap
+// (caller Resets). hub:* always accepts.
+func (st *Stream) parkAddLocked(buf []byte) bool {
+	if !st.isHub() && st.parkN+len(buf) > streamParkMax {
+		return false
 	}
 	st.park = append(st.park, buf)
 	st.parkN += len(buf)
-	st.parkMu.Unlock()
-	st.kick()
+	return true
 }
 
 // LocalAddr is a dummy mux address for net.Conn.

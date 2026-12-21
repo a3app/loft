@@ -56,10 +56,10 @@ func newFrontTune(prof cdn.Profile) *frontTune {
 	return &frontTune{
 		budget:    uint16(b),
 		inflight:  uint8(in),
-		padMax:    wire.PadMaxDefault,
+		padMax:    pullWin,
 		defBudget: uint16(b),
 		defIn:     uint8(in),
-		defPad:    wire.PadMaxDefault,
+		defPad:    pullWin,
 		quietAt:   now,
 	}
 }
@@ -78,12 +78,12 @@ func (t *frontTune) setPad(n uint8) {
 
 func (t *frontTune) pad() uint8 {
 	if t == nil {
-		return wire.PadMaxDefault
+		return pullWin
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.padMax == 0 {
-		return wire.PadMaxDefault
+		return pullWin
 	}
 	return t.padMax
 }

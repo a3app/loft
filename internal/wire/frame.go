@@ -98,6 +98,10 @@ func (f Frame) Append(dst []byte) ([]byte, error) {
 
 // Decode reads one frame from buf. n is bytes consumed.
 func Decode(buf []byte) (Frame, int, error) {
+	return decode(buf, false)
+}
+
+func decode(buf []byte, borrowData bool) (Frame, int, error) {
 	if len(buf) < HeaderSize {
 		return Frame{}, 0, ErrShort
 	}
@@ -110,7 +114,9 @@ func Decode(buf []byte) (Frame, int, error) {
 		return Frame{}, 0, ErrShort
 	}
 	f := Frame{Cmd: buf[2], StreamID: binary.BigEndian.Uint32(buf[3:7])}
-	if n > 0 {
+	if n > 0 && borrowData && f.Cmd == CmdData {
+		f.Payload = buf[HeaderSize:need:need]
+	} else if n > 0 {
 		f.Payload = append([]byte(nil), buf[7:need]...)
 	}
 	return f, need, nil
@@ -158,6 +164,24 @@ func EncodeBatch(frames []Frame) ([]byte, error) {
 // dst and Frame.Payload may alias; each Append copies the payload.
 func EncodeBatchInto(dst []byte, frames []Frame) ([]byte, error) {
 	dst = dst[:0]
+	// Exact growth per Append copies every previous frame. Reserve once,
+	// including the extra headers when a large Data frame is split.
+	if len(frames) > 1 || (len(frames) == 1 && len(frames[0].Payload) > MaxPayload) {
+		size := 0
+		for _, f := range frames {
+			n := len(f.Payload)
+			if n > MaxPayload {
+				if f.Cmd != CmdData {
+					return nil, ErrTooLarge
+				}
+				size += ((n - 1) / MaxPayload) * HeaderSize
+			}
+			size += HeaderSize + n
+		}
+		if cap(dst) < size {
+			dst = make([]byte, 0, size)
+		}
+	}
 	for _, f := range frames {
 		if f.Cmd != CmdData || len(f.Payload) <= MaxPayload {
 			var err error
@@ -188,9 +212,20 @@ func EncodeBatchInto(dst []byte, frames []Frame) ([]byte, error) {
 
 // DecodeBatch reads concatenated frames until buf is empty.
 func DecodeBatch(buf []byte) ([]Frame, error) {
+	return decodeBatch(buf, false)
+}
+
+// DecodeBatchView borrows only Data payloads until mux.Push copies them.
+// Keep buf immutable through delivery, including any reordering queue.
+// Control frames own their bytes because they can outlive Push (e.g. Pong).
+func DecodeBatchView(buf []byte) ([]Frame, error) {
+	return decodeBatch(buf, true)
+}
+
+func decodeBatch(buf []byte, borrowData bool) ([]Frame, error) {
 	var frames []Frame
 	for len(buf) > 0 {
-		f, n, err := Decode(buf)
+		f, n, err := decode(buf, borrowData)
 		if err != nil {
 			return nil, err
 		}

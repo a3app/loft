@@ -70,12 +70,7 @@ func New(cfg *config.ServerConfig, n *netconf.Network) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	getProf := cdn.GenericGET()
-	if edge == wire.EdgeTight {
-		getProf = cdn.Yandex()
-	} else if p, lerr := cdn.Lookup(cfg.CDN); lerr == nil && strings.TrimSpace(cfg.CDN) != "" {
-		getProf = p
-	}
+	getProf := getProfile(cfg, edge)
 	getFront := transport.NewGETServerProfile(cfg.Token, cfg.GetPath, getProf)
 	getFront.Edge = edge
 	getFront.Decoy = append([]string(nil), cfg.Decoy...)
@@ -130,6 +125,21 @@ func New(cfg *config.ServerConfig, n *netconf.Network) (http.Handler, error) {
 	})
 	transport.Hub = h
 	return h, nil
+}
+
+func getProfile(cfg *config.ServerConfig, edge byte) cdn.Profile {
+	getProf := cdn.GenericGET()
+	if edge == wire.EdgeTight {
+		getProf = cdn.Yandex()
+	} else if p, lerr := cdn.Lookup(cfg.CDN); lerr == nil && strings.TrimSpace(cfg.CDN) != "" {
+		getProf = p
+	}
+	// A larger request window requires an explicit direct-origin opt-in.
+	// Named CDN profiles and tight edges retain their own ceilings.
+	if edge == wire.EdgePlain && strings.TrimSpace(cfg.CDN) == "" && cfg.GetInflight > 0 {
+		getProf.Inflight = min(cfg.GetInflight, wire.PlainGETMax)
+	}
+	return getProf
 }
 
 // advertisedH2 is the Status h2_conns byte. 0 leaves the client on one HTTP/2.

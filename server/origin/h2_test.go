@@ -1,8 +1,11 @@
 package origin
 
-import "testing"
+import (
+	"testing"
 
-import "github.com/a3app/loft/internal/wire"
+	"github.com/a3app/loft/internal/config"
+	"github.com/a3app/loft/internal/wire"
+)
 
 func TestAdvertisedH2(t *testing.T) {
 	if got := advertisedH2(0, wire.EdgeTight); got != 4 {
@@ -19,5 +22,23 @@ func TestAdvertisedH2(t *testing.T) {
 	}
 	if got := advertisedH2(9, wire.EdgeTight); got != 4 {
 		t.Fatalf("cap %d", got)
+	}
+}
+
+func TestGETWindowRequiresDirectOrigin(t *testing.T) {
+	cfg := &config.ServerConfig{}
+	if n := getProfile(cfg, wire.EdgePlain).Inflight; n != 8 {
+		t.Fatalf("default %d", n)
+	}
+	cfg.GetInflight = 96
+	if n := getProfile(cfg, wire.EdgePlain).Inflight; n != 96 {
+		t.Fatalf("direct %d", n)
+	}
+	if n := getProfile(cfg, wire.EdgeTight).Inflight; n != 16 {
+		t.Fatalf("tight %d", n)
+	}
+	cfg.CDN = "yandex"
+	if n := getProfile(cfg, wire.EdgePlain).Inflight; n != 16 {
+		t.Fatalf("cdn %d", n)
 	}
 }

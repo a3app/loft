@@ -17,6 +17,7 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -99,6 +100,54 @@ func tuneTCP(c net.Conn) {
 		_ = t.SetWriteBuffer(n)
 	}
 	standApplyLowat(t)
+}
+
+// trunkLowat / trunkOutq / trunkPaceBps are for a CapRelay WSS trunk.
+// cubic slow-start grew to 21 packets; msk1→us1 lost that flight (RTO 88 s).
+// 1 KiB overlay lived, 8 KiB lived after 2 KiB hub chunks, 64 KiB still
+// died. Cap unsent at 4 KiB, inflight at 12 KiB (~IW), pace 2 Mbit.
+const (
+	trunkLowat   = 4 << 10
+	trunkOutq    = 12 << 10
+	trunkPaceBps = 2_000_000 / 8
+)
+
+// tuneTrunk is tuneTCP plus the trunk LOWAT/pacing. Call after dialTLS on a
+// CapRelay client (the relay's WSS to the controller).
+func tuneTrunk(c net.Conn) {
+	t := tcpOf(c)
+	if t == nil {
+		return
+	}
+	applyTrunkTune(t)
+}
+
+// paceTrunkWrite sleeps ~one 8 KiB window per 140 ms RTT. 16 ms/4 KiB still
+// put 40 KiB in the kernel in one RTT; 8 KiB overlay was the largest that
+// survived IW=10 on msk1→us1.
+func trunkRemoteLoopback(tcp *net.TCPConn) bool {
+	if tcp == nil {
+		return false
+	}
+	a, ok := tcp.RemoteAddr().(*net.TCPAddr)
+	return ok && a.IP.IsLoopback()
+}
+
+func paceTrunkWrite(n int, tcp *net.TCPConn) {
+	if n <= 0 {
+		return
+	}
+	if trunkRemoteLoopback(tcp) {
+		return
+	}
+	d := 140 * time.Millisecond * time.Duration(n) / (1 << 10)
+	if d < 20*time.Millisecond {
+		d = 20 * time.Millisecond
+	}
+	if d > 200*time.Millisecond {
+		d = 200 * time.Millisecond
+	}
+	time.Sleep(d)
 }
 
 // tcpOf finds the *net.TCPConn under TLS and the node's own wrappers, or nil.
@@ -231,6 +280,20 @@ func dialTLSALPNContext(ctx context.Context, addr, sni, fingerprint string, inse
 	}
 	noteKEX("tls")
 	return u, nil
+}
+
+// tlsRecordFailure identifies a connection rejected by TLS. Only the GET
+// layer may retry over a fresh connection. Certificate failures and HTTP
+// status text must never trigger this recovery path.
+func tlsRecordFailure(err error) bool {
+	var header utls.RecordHeaderError
+	if errors.As(err, &header) {
+		return header.Msg == "first record does not look like a TLS handshake"
+	}
+	// uTLS wraps its unexported alert type in net.OpError.
+	var op *net.OpError
+	return errors.As(err, &op) && (op.Op == "local error" || op.Op == "remote error") &&
+		op.Err != nil && op.Err.Error() == "tls: bad record MAC"
 }
 
 // maskHandshake reports whether err looks like a mask CertificateVerify failure.

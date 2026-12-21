@@ -12,8 +12,8 @@ func TestResinClass(t *testing.T) {
 	if !Resin(Frame{Cmd: CmdClose}) || !Resin(Frame{Cmd: CmdReset}) {
 		t.Fatal("Close/Reset are resin")
 	}
-	if Resin(Frame{Cmd: CmdData, Payload: []byte("x")}) {
-		t.Fatal("Data is draft")
+	if !Resin(Frame{Cmd: CmdData, Payload: []byte("x")}) {
+		t.Fatal("stream Data must survive a retry")
 	}
 	if Resin(Frame{Cmd: CmdPad}) {
 		t.Fatal("Pad is draft")
@@ -44,13 +44,13 @@ func TestPackResinOrder(t *testing.T) {
 		t.Fatalf("resin first %+v", got)
 	}
 	if got[2].Cmd != CmdData || got[3].Cmd != CmdDgram || dgramPort(got[3].Payload) != 443 {
-		t.Fatalf("draft next %+v", got)
+		t.Fatalf("Data and draft next %+v", got)
 	}
 	if got[4].Cmd != CmdPad {
 		t.Fatalf("pad last %+v", got[4])
 	}
 	only := ResinOnly(fs)
-	if len(only) != 2 || only[0].Cmd != CmdOpen || only[1].Cmd != CmdDgram {
+	if len(only) != 3 || only[0].Cmd != CmdData || only[1].Cmd != CmdOpen || only[2].Cmd != CmdDgram {
 		t.Fatalf("%+v", only)
 	}
 }

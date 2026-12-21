@@ -76,7 +76,9 @@ func TestOpenSessTraceFile(t *testing.T) {
 
 func TestSessTraceHandshakeAndGET(t *testing.T) {
 	clearClientHold()
+	clearServerPark()
 	t.Cleanup(clearClientHold)
+	t.Cleanup(clearServerPark)
 	var buf bytes.Buffer
 	SetSessTrace(NewSessTrace(&buf))
 	t.Cleanup(func() { SetSessTrace(nil) })
