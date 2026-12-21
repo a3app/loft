@@ -4,12 +4,11 @@ package inbound
 
 import (
 	"encoding/binary"
-	"errors"
 	"io"
 	"net"
 	"sync"
-	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/a3app/loft/internal/mux"
@@ -164,7 +163,7 @@ func TestSOCKSNativeIPv6Rejected(t *testing.T) {
 	}
 }
 
-// TestSOCKSRemoteCloseIsEOFNotReset checks origin Close is not a TCP RST to the client.
+// The origin closes after eight bytes while the client is still uploading.
 func TestSOCKSRemoteCloseIsEOFNotReset(t *testing.T) {
 	backend, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -211,34 +210,37 @@ func TestSOCKSRemoteCloseIsEOFNotReset(t *testing.T) {
 	if hdr[1] != 0 {
 		t.Fatalf("socks %d", hdr[1])
 	}
-	payload := make([]byte, 256*1024)
-	_, _ = c.Write(payload)
-	got := make([]byte, 16)
-	n, err := c.Read(got)
-	if isConnReset(err) {
-		t.Fatalf("SOCKS RST after origin close: %v", err)
+	payload := make([]byte, 256<<10)
+	if n, err := c.Write(payload); err != nil || n != len(payload) {
+		t.Fatalf("SOCKS upload wrote %d/%d bytes: %v", n, len(payload), err)
 	}
-	if n > 0 && err == nil {
-		_, err = io.ReadAll(c)
-	}
-	if isConnReset(err) {
-		t.Fatalf("SOCKS RST after origin close: %v", err)
+	if n, err := c.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+		t.Fatalf("SOCKS read after origin close: got %d bytes, %v, want EOF", n, err)
 	}
 }
 
-// isConnReset is true for ECONNRESET, including wrapped net.OpError.
-func isConnReset(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, syscall.ECONNRESET) {
-		return true
-	}
-	var op *net.OpError
-	if errors.As(err, &op) {
-		return errors.Is(op.Err, syscall.ECONNRESET)
-	}
-	return false
+// net.Pipe makes unread bytes visible to the writer regardless of OS buffering.
+// Leave the writer open to check that an idle peer cannot hold the relay forever.
+func TestSOCKSDrainPendingUpload(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, proxy := net.Pipe()
+		defer client.Close()
+		const size = 256 << 10
+		written := make(chan int, 1)
+		go func() {
+			n, _ := client.Write(make([]byte, size))
+			written <- n
+		}()
+		start := time.Now()
+		drain(proxy)
+		proxy.Close()
+		if n := <-written; n != size {
+			t.Fatalf("drained %d of %d bytes", n, size)
+		}
+		if elapsed := time.Since(start); elapsed != 50*time.Millisecond {
+			t.Fatalf("drain took %v in virtual time, want 50ms", elapsed)
+		}
+	})
 }
 
 // udpStubDialer serves SOCKS UDP ASSOCIATE through a local PacketConn.

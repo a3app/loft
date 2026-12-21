@@ -132,10 +132,15 @@ func closeWrite(c net.Conn) {
 	_ = c.Close()
 }
 
-// drain reads leftover bytes after the first Copy so Close is not a RST.
+// drain runs after both copies stop and the client has been sent FIN.
+// An early origin close can leave more than 64 KiB of upload in flight.
+// Closing with unread bytes can reset the client, so drain until EOF
+// or one absolute deadline, even if the client keeps writing.
 func drain(c net.Conn) {
-	_ = c.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
-	_, _ = io.Copy(io.Discard, io.LimitReader(c, 64<<10))
+	if err := c.SetReadDeadline(time.Now().Add(50 * time.Millisecond)); err != nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, c)
 }
 
 // handleUDPAssociate binds a local UDP socket and relays SOCKS UDP over mux datagrams.
