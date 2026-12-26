@@ -21,16 +21,18 @@ def release(folder, version, public, private=None, require_all=False):
     signature = folder / f"{prefix}-update.sig"
     pem = openssl("pkey", "-pubin", "-in", public, "-pubout")
     manifest = bytearray()
-    for arch in ("amd64", "386", "arm64"):
-        path = folder / f"{prefix}-{arch}.zip"
-        if not path.exists() and not require_all:
-            continue
-        data = path.read_bytes()
-        with ZipFile(BytesIO(data)) as archive:
-            if pem not in archive.read("bin/loft-service.exe"):
-                raise ValueError(f"{path.name} does not embed the release public key")
-        manifest.extend(f"{hashlib.sha256(data).hexdigest()}  {path.name}\n".encode("ascii"))
     checksums = sums.read_bytes()
+    # Keep the same order as Makefile. Older manifests have only flat ZIPs.
+    for suffix, root in (("-portable", "loft-portable/"), ("", "")):
+        for arch in ("amd64", "386", "arm64"):
+            path = folder / f"{prefix}-{arch}{suffix}.zip"
+            if not require_all and path.name.encode("ascii") not in checksums:
+                continue
+            data = path.read_bytes()
+            with ZipFile(BytesIO(data)) as archive:
+                if pem not in archive.read(root + "bin/loft-service.exe"):
+                    raise ValueError(f"{path.name} does not embed the release public key")
+            manifest.extend(f"{hashlib.sha256(data).hexdigest()}  {path.name}\n".encode("ascii"))
     for arch in ("x64", "x86"):
         path = folder / f"{prefix}-{arch}-setup.exe"
         if not require_all and path.name.encode("ascii") not in checksums:
@@ -61,6 +63,6 @@ if __name__ == "__main__":
     parser.add_argument("version")
     parser.add_argument("--public", type=Path, default=Path(__file__).resolve().parents[1] / "res/update-key.pub")
     parser.add_argument("--private", type=Path, help="omit for verification only")
-    parser.add_argument("--require-all", action="store_true", help="require all three ZIPs and both setup executables")
+    parser.add_argument("--require-all", action="store_true", help="require all portable and update ZIPs and both installers")
     args = parser.parse_args()
     release(args.folder, args.version, args.public, args.private, args.require_all)

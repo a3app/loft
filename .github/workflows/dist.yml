@@ -289,10 +289,10 @@ jobs:
           test -f "$sums"
           (cd dist/clients/Windows/github && sha256sum -c "loft-windows-${ver}-SHA256SUMS.txt")
           for a in amd64 386 arm64; do
-            z="dist/clients/Windows/github/loft-windows-${ver}-${a}.zip"
-            test -f "$z"
-            unzip -t "$z" >/dev/null
-            python3 clients/Windows/tests/check_package.py --setup "$z"
+            base="dist/clients/Windows/github/loft-windows-${ver}-${a}"
+            unzip -t "$base.zip" >/dev/null
+            unzip -t "$base-portable.zip" >/dev/null
+            python3 clients/Windows/tests/check_package.py --setup "$base.zip" "$base-portable.zip"
           done
       - uses: actions/upload-artifact@v7
         with:
@@ -552,6 +552,7 @@ jobs:
             "loft-panel_${ver}_arm64.deb" "loft-panel_${ver}_amd64.deb" \
             "loft-windows-${ver}-x64-setup.exe" "loft-windows-${ver}-x86-setup.exe" \
             "loft-windows-${ver}-amd64.zip" "loft-windows-${ver}-386.zip" "loft-windows-${ver}-arm64.zip" \
+            "loft-windows-${ver}-amd64-portable.zip" "loft-windows-${ver}-386-portable.zip" "loft-windows-${ver}-arm64-portable.zip" \
             "loft-mikrotik-${ver}-amd64.tar" "loft-mikrotik-${ver}-arm64.tar" "loft-mikrotik-${ver}-armv7.tar" \
             "loft-mikrotik-${ver}-SHA256SUMS.txt" \
             "loft-ndms-${ver}-aarch64.ipk" "loft-ndms-${ver}-armv7.ipk" "loft-ndms-${ver}-mipsel.ipk" \

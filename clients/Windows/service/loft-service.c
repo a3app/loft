@@ -4,10 +4,8 @@
 
    Why it exists: loft.exe (the tray app in src/win/) runs as the normal user and is
    not allowed to change network settings. It asks this Windows service to do that
-   over the control pipe \\.\pipe\loft-ctl: one short text command per connection,
-   one text reply (see on_cmd; the client side is src/win/service_client.c).
-   loft-core.exe, the separate Go process that carries the tunnel session, moves raw
-   IP packets through a second pipe, \\.\pipe\loft-tun (see rx_thread / tx_thread).
+   over the control pipe \\.\pipe\loft-ctl: one versioned request per connection.
+   Each connection attempt has its own packet pipe and a monitored GUI process.
    Wintun is a small virtual network adapter driver; wintun.dll sits next to this exe.
    The same exe also installs and removes the service (--install, --uninstall);
    setup uses the same service_control.c routines directly. */
@@ -31,11 +29,9 @@
 #include "service_control.h"
 #include "update.h"
 
-/* LOFT_RTS caps how many routes the service remembers (and removes later).
-   The two pipe names are shared with src/win/ and with loft-core. */
-#define LOFT_RTS 280
+#include "network.h"
+#include "hold.h"
 #define LOFT_PIPE_CTL L"\\\\.\\pipe\\loft-ctl"
-#define LOFT_PIPE_TUN L"\\\\.\\pipe\\loft-tun"
 
 /* Function types for the wintun.dll exports. The DLL is loaded at run time
    (load_wintun), so these mirror the signatures from wintun.h instead of linking
@@ -71,34 +67,17 @@ static struct {
     FnSend send;
 } W;
 
-/* T is the tunnel state. One adapter at a time, shared by the control thread
-   and the two packet threads; cs guards the pipe client handle.
-   up       - the adapter and its session exist.
-   hold     - "no internet without the VPN": tun-close is ignored while set, so the
-              adapter and routes stay and traffic does not leak to the open network.
-   gw       - the machine's own default route, remembered before Loft adds routes;
-              "exclude" and "direct" routes go through it.
-   rts      - every route this service added, so it can remove exactly those.
-   dns_key / dns_old - registry key and old NameServer value, restored on close. */
+/* Only the controller and watchdog modify lease state, under tunnel_lock.
+   Once started, packet workers share immutable handles until they join. */
+static SRWLOCK tunnel_lock = SRWLOCK_INIT;
 static struct {
-    CRITICAL_SECTION cs;
-    int ready;
-    int up;
-    int hold;
-    int have_gw;
-    int dns_saved;
-    int nrts;
-    volatile LONG run;
-    NET_LUID luid;
-    NET_IFINDEX idx;
+    DWORD pid, id, started, checked;
+    int active, closing, hold, network;
     WAdapter ad;
     WSession ses;
-    HANDLE rx_th, tx_th, client;
-    HANDLE pipe_ready;
-    MIB_IPFORWARD_ROW2 gw;
-    MIB_IPFORWARD_ROW2 rts[LOFT_RTS];
-    WCHAR dns_key[300];
-    WCHAR dns_old[512];
+    HANDLE owner, rx, tx, pipe, connected, stop, read, written;
+    TunnelConfig endpoints, applied;
+    uint64_t luid;
 } T;
 
 /* Service bookkeeping: SCM status handle and record, the stop event,
@@ -132,21 +111,6 @@ static void slog(const char *s) {
     sz = GetFileSize(h, NULL);
     if (sz != INVALID_FILE_SIZE && sz < 1024u * 1024u) WriteFile(h, line, (DWORD)strlen(line), &w, NULL);
     CloseHandle(h);
-}
-
-/* reply copies a text answer into the response buffer for the control pipe. */
-static void reply(char *resp, int n, const char *s) {
-    if (!resp || n <= 0) return;
-    snprintf(resp, (size_t)n, "%s", s ? s : "err");
-}
-
-/* reply_err answers "err <what> (<GetLastError>)" and also logs it, so a failed
-   command can be diagnosed from svc.log. */
-static void reply_err(char *resp, int n, const char *what) {
-    char b[192];
-    snprintf(b, sizeof b, "err %s (%lu)", what ? what : "fail", GetLastError());
-    slog(b);
-    reply(resp, n, b);
 }
 
 /* is_admin tells whether this process runs as a member of Administrators.
@@ -203,7 +167,7 @@ static int load_wintun(void) {
     if (!W.dll) return 0;
 #define BIND(field, name, type)                          \
     p = GetProcAddress(W.dll, name);                     \
-    if (!p) return 0;                                    \
+    if (!p) { FreeLibrary(W.dll); memset(&W, 0, sizeof W); return 0; } \
     W.field = (type)(void *)p
     BIND(create, "WintunCreateAdapter", FnCreate);
     BIND(close_ad, "WintunCloseAdapter", FnCloseAd);
@@ -220,646 +184,282 @@ static int load_wintun(void) {
     return 1;
 }
 
-/* write_full writes all n bytes to a pipe, looping over partial writes.
-   Returns 0 on any error. */
-static int write_full(HANDLE h, const void *b, int n) {
-    const char *p = b;
-    int got = 0;
-    while (got < n) {
-        DWORD w = 0;
-        if (!WriteFile(h, p + got, (DWORD)(n - got), &w, NULL) || w == 0) return 0;
-        got += (int)w;
-    }
-    return 1;
-}
-
-/* read_full reads exactly n bytes from a pipe, looping over partial reads.
-   Returns 0 on error or when the other side closes. */
-static int read_full(HANDLE h, void *b, int n) {
-    char *p = b;
-    int got = 0;
-    while (got < n) {
-        DWORD r = 0;
-        if (!ReadFile(h, p + got, (DWORD)(n - got), &r, NULL) || r == 0) return 0;
-        got += (int)r;
-    }
-    return 1;
-}
-
-/* write_client sends bytes to the connected loft-core, if any.
-   The handle is duplicated under the lock, so stop_threads may close T.client at
-   the same moment without this write landing on a closed handle. */
-static int write_client(const BYTE *b, int n) {
-    HANDLE h = NULL, dup = NULL;
-    int ok;
-    EnterCriticalSection(&T.cs);
-    h = T.client;
-    if (h) DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &dup, 0, FALSE, DUPLICATE_SAME_ACCESS);
-    LeaveCriticalSection(&T.cs);
-    if (!dup) return 0;
-    ok = write_full(dup, b, n);
-    CloseHandle(dup);
-    return ok;
-}
-
-/* rx_thread: packets Windows routes into the Loft adapter -> loft-core.
-   Each packet is framed as a 4-byte little-endian length plus the raw IP packet
-   and written to the loft-tun pipe. Anything shorter than an IPv4 header
-   (20 bytes) is dropped. The thread waits on Wintun's read event when the ring
-   is empty and ends when T.run drops or the session is closed. */
-static DWORD WINAPI rx_thread(LPVOID unused) {
-    BYTE *buf;
-    HANDLE ev;
-    WSession ses;
-    (void)unused;
-    buf = (BYTE *)malloc(65535u + 4u);
-    ses = T.ses;
-    if (!buf || !ses) {
-        free(buf);
-        return 0;
-    }
-    ev = W.event(ses);
-    while (T.run) {
-        DWORD sz = 0;
-        BYTE *pkt = W.recv(ses, &sz);
-        if (!pkt) {
-            if (GetLastError() == ERROR_NO_MORE_ITEMS) {
-                if (!T.run) break;
-                if (ev) WaitForSingleObject(ev, 500);
-                continue;
-            }
-            break;
-        }
-        if (T.run && sz >= 20 && sz <= 65535) {
-            buf[0] = (BYTE)sz;
-            buf[1] = (BYTE)(sz >> 8);
-            buf[2] = (BYTE)(sz >> 16);
-            buf[3] = (BYTE)(sz >> 24);
-            memcpy(buf + 4, pkt, sz);
-            W.rel(ses, pkt);
-            write_client(buf, (int)sz + 4);
-        } else {
-            W.rel(ses, pkt);
-        }
-    }
-    free(buf);
+/* The packet handle belongs to the lease. Both directions use independent
+   overlapped events. No worker ever closes the pipe or the Wintun session. */
+static int finish_io(OVERLAPPED *ov, DWORD *size) {
+    HANDLE waits[] = {T.stop, ov->hEvent};
+    if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0 + 1)
+        return GetOverlappedResult(T.pipe, ov, size, FALSE);
+    CancelIoEx(T.pipe, ov);
+    GetOverlappedResult(T.pipe, ov, size, TRUE);
     return 0;
 }
 
-/* tx_packets: loft-core -> Windows. Reads length-framed packets (same framing as
-   rx_thread) from one connected pipe client and hands each to Wintun, which
-   delivers it to the Windows network stack as if it arrived on the adapter.
-   A bad length or a closed pipe ends the loop; the client must reconnect. */
-static void tx_packets(HANDLE pipe) {
-    BYTE *buf = (BYTE *)malloc(65535u);
-    if (!buf) return;
-    while (T.run) {
-        BYTE hdr[4];
-        unsigned n;
-        BYTE *dst;
-        if (!read_full(pipe, hdr, 4)) break;
-        n = (unsigned)hdr[0] | ((unsigned)hdr[1] << 8) | ((unsigned)hdr[2] << 16) | ((unsigned)hdr[3] << 24);
-        if (n < 20 || n > 65535) break;
-        if (!read_full(pipe, buf, (int)n)) break;
-        if (!T.ses) break;
-        dst = W.alloc(T.ses, n);
-        if (!dst) continue;
-        memcpy(dst, buf, n);
-        W.send(T.ses, dst);
+static int transfer(HANDLE event, BYTE *buf, DWORD n, int write) {
+    while (n && WaitForSingleObject(T.stop, 0) == WAIT_TIMEOUT) {
+        OVERLAPPED ov = {0};
+        DWORD done = 0;
+        ov.hEvent = event;
+        ResetEvent(event);
+        BOOL ok = write ? WriteFile(T.pipe, buf, n, &done, &ov) : ReadFile(T.pipe, buf, n, &done, &ov);
+        if (!ok && (GetLastError() != ERROR_IO_PENDING || !finish_io(&ov, &done))) return 0;
+        if (!done) return 0;
+        buf += done;
+        n -= done;
     }
-    free(buf);
+    return !n;
 }
 
-/* tx_thread serves the loft-tun pipe: one client at a time, recreated after each
-   disconnect while the tunnel runs. pipe_ready is set once a pipe instance exists
-   (or creating it failed), so tun_open answers only when loft-core can connect. */
+static DWORD WINAPI rx_thread(LPVOID unused) {
+    (void)unused;
+    BYTE buf[65535 + 4];
+    HANDLE start[] = {T.stop, T.connected};
+    HANDLE wait[] = {T.stop, W.event(T.ses)};
+    if (!wait[1] || WaitForMultipleObjects(2, start, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) goto done;
+    while (WaitForSingleObject(T.stop, 0) == WAIT_TIMEOUT) {
+        DWORD n = 0;
+        BYTE *pkt = W.recv(T.ses, &n);
+        if (!pkt) {
+            if (GetLastError() != ERROR_NO_MORE_ITEMS ||
+                WaitForMultipleObjects(2, wait, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) break;
+            continue;
+        }
+        if (n >= 20 && n <= 65535) {
+            memcpy(buf, &n, 4);
+            memcpy(buf + 4, pkt, n);
+        }
+        W.rel(T.ses, pkt);
+        if (n >= 20 && n <= 65535 && !transfer(T.written, buf, n + 4, 1)) break;
+    }
+done:
+    SetEvent(T.stop);
+    return 0;
+}
+
 static DWORD WINAPI tx_thread(LPVOID unused) {
+    (void)unused;
+    BYTE buf[65535];
+    OVERLAPPED ov = {0};
+    DWORD done = 0;
+    ov.hEvent = T.read;
+    if (!ConnectNamedPipe(T.pipe, &ov)) {
+        DWORD e = GetLastError();
+        if (e != ERROR_PIPE_CONNECTED && (e != ERROR_IO_PENDING || !finish_io(&ov, &done))) goto done;
+    }
+    SetEvent(T.connected);
+    for (;;) {
+        DWORD n;
+        if (!transfer(T.read, (BYTE *)&n, sizeof n, 0) || n < 20 || n > sizeof buf ||
+            !transfer(T.read, buf, n, 0)) break;
+        BYTE *pkt = W.alloc(T.ses, n);
+        if (!pkt) {
+            if (GetLastError() == ERROR_BUFFER_OVERFLOW) continue;
+            break;
+        }
+        memcpy(pkt, buf, n);
+        W.send(T.ses, pkt);
+    }
+done:
+    SetEvent(T.stop);
+    return 0;
+}
+
+static void release(HANDLE *handle) {
+    if (*handle && *handle != INVALID_HANDLE_VALUE) CloseHandle(*handle);
+    *handle = NULL;
+}
+
+static int workers_alive(void) {
+    return T.stop && WaitForSingleObject(T.stop, 0) == WAIT_TIMEOUT && T.rx && T.tx &&
+           WaitForSingleObject(T.rx, 0) == WAIT_TIMEOUT && WaitForSingleObject(T.tx, 0) == WAIT_TIMEOUT;
+}
+
+static int stop_threads(void) {
+    if (T.stop) SetEvent(T.stop);
+    if (T.pipe && T.pipe != INVALID_HANDLE_VALUE) CancelIoEx(T.pipe, NULL);
+    if ((T.rx && WaitForSingleObject(T.rx, 3000) != WAIT_OBJECT_0) ||
+        (T.tx && WaitForSingleObject(T.tx, 3000) != WAIT_OBJECT_0)) return 0;
+    release(&T.rx);
+    release(&T.tx);
+    release(&T.pipe);
+    release(&T.stop);
+    release(&T.connected);
+    release(&T.read);
+    release(&T.written);
+    if (T.ses) W.end(T.ses);
+    T.ses = NULL;
+    return 1;
+}
+
+/* Disable forwarding before removing any routes. Keep the ledger and
+   adapter on failed cleanup so the watchdog can retry safely. */
+static int shutdown_tunnel(int keep_hold) {
+    T.closing = 1;
+    T.active = 0;
+    T.hold = keep_hold;
+    /* A filter error must never strand a running packet pump. */
+    int guarded = !keep_hold || hold_set(1, NULL);
+    if (!stop_threads()) return 0;
+    if (T.network && !network_clear()) return 0;
+    T.network = 0;
+    if (T.ad) W.close_ad(T.ad);
+    T.ad = NULL;
+    if (!guarded || (!keep_hold && !hold_set(0, NULL))) return 0;
+    release(&T.owner);
+    memset(&T, 0, sizeof T);
+    return 1;
+}
+
+static int start_adapter(void) {
     SECURITY_ATTRIBUTES sa;
     PSECURITY_DESCRIPTOR sd = NULL;
-    (void)unused;
-    if (!pipe_sd(&sa, &sd)) {
-        if (T.pipe_ready) SetEvent(T.pipe_ready);
-        return 0;
+    GUID id;
+    NET_LUID luid;
+    NET_IFINDEX index = 0;
+    wchar_t path[96];
+    if (!load_wintun()) return 0;
+    loft_guid(&id);
+    for (int attempt = 0; attempt < 2; attempt++) {
+        T.ad = W.create(L"Loft", L"Loft", &id);
+        if (!T.ad) return 0;
+        W.luid(T.ad, &luid);
+        T.ses = W.start(T.ad, 0x400000);
+        if (T.ses) break;
+        W.close_ad(T.ad);
+        T.ad = NULL;
     }
-    while (T.run) {
-        HANDLE p = CreateNamedPipeW(LOFT_PIPE_TUN, PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 1 << 20, 1 << 20, 0, &sa);
-        if (p == INVALID_HANDLE_VALUE) {
-            if (T.pipe_ready) SetEvent(T.pipe_ready);
-            Sleep(200);
-            continue;
-        }
-        if (T.pipe_ready) SetEvent(T.pipe_ready);
-        if (!ConnectNamedPipe(p, NULL) && GetLastError() != ERROR_PIPE_CONNECTED) {
-            CloseHandle(p);
-            if (!T.run) break;
-            continue;
-        }
-        if (!T.run) {
-            DisconnectNamedPipe(p);
-            CloseHandle(p);
-            break;
-        }
-        EnterCriticalSection(&T.cs);
-        T.client = p;
-        LeaveCriticalSection(&T.cs);
-        tx_packets(p);
-        EnterCriticalSection(&T.cs);
-        if (T.client == p) T.client = NULL;
-        LeaveCriticalSection(&T.cs);
-        DisconnectNamedPipe(p);
-        CloseHandle(p);
-    }
-    LocalFree(sd);
-    return 0;
-}
-
-/* remember_gw saves the machine's own IPv4 default route (lowest metric, not on
-   the Loft adapter) in T.gw. It runs once per tunnel, before Loft's own default
-   route can hide it. Routes that must bypass the tunnel use this gateway. */
-static void remember_gw(void) {
-    PMIB_IPFORWARD_TABLE2 tab = NULL;
-    ULONG i;
-    if (T.have_gw) return;
-    if (GetIpForwardTable2(AF_INET, &tab) != NO_ERROR || !tab) return;
-    for (i = 0; i < tab->NumEntries; i++) {
-        MIB_IPFORWARD_ROW2 *r = &tab->Table[i];
-        if (r->DestinationPrefix.PrefixLength != 0) continue;
-        if (r->DestinationPrefix.Prefix.si_family != AF_INET) continue;
-        if (r->InterfaceLuid.Value == T.luid.Value) continue;
-        if (!T.have_gw || r->Metric < T.gw.Metric) {
-            T.gw = *r;
-            T.have_gw = 1;
-        }
-    }
-    FreeMibTable(tab);
-}
-
-/* wipe_addrs removes every IPv4 address from the Loft adapter. */
-static void wipe_addrs(void) {
-    PMIB_UNICASTIPADDRESS_TABLE tab = NULL;
-    ULONG i;
-    if (GetUnicastIpAddressTable(AF_INET, &tab) != NO_ERROR || !tab) return;
-    for (i = 0; i < tab->NumEntries; i++) {
-        if (tab->Table[i].InterfaceLuid.Value == T.luid.Value) DeleteUnicastIpAddressEntry(&tab->Table[i]);
-    }
-    FreeMibTable(tab);
-}
-
-/* set_addr gives the Loft adapter a single IPv4 address (the overlay address
-   from the session; "overlay" is the private network inside the tunnel).
-   Old addresses are removed first. MTU is set to 1280, a conservative size,
-   so packets fit inside the tunnel's outer transport.
-   Returns 0 with the Windows error in GetLastError when the address cannot be set. */
-static int set_addr(const char *ip, int prefix) {
-    MIB_UNICASTIPADDRESS_ROW row;
-    IN_ADDR a;
-    int i;
-    if (prefix < 1 || prefix > 32) prefix = 32;
-    if (inet_pton(AF_INET, ip, &a) != 1) return 0;
-    /* 1. A just-created adapter may not have an interface index yet; wait up to 3 s. */
-    for (i = 0; i < 15; i++) {
-        if (ConvertInterfaceLuidToIndex(&T.luid, &T.idx) == NO_ERROR) break;
-        Sleep(200);
-    }
-    wipe_addrs();
-    /* 2. Add the address. Windows can refuse it for a moment right after the
-          adapter appears, so retry for about 3 s. */
-    InitializeUnicastIpAddressEntry(&row);
-    row.Address.Ipv4.sin_family = AF_INET;
-    row.Address.si_family = AF_INET;
-    row.Address.Ipv4.sin_addr = a;
-    row.InterfaceLuid = T.luid;
-    row.InterfaceIndex = T.idx;
-    row.OnLinkPrefixLength = (UINT8)prefix;
-    row.PrefixOrigin = IpPrefixOriginManual;
-    row.SuffixOrigin = IpSuffixOriginManual;
-    row.ValidLifetime = 0xFFFFFFFF;
-    row.PreferredLifetime = 0xFFFFFFFF;
-    row.DadState = IpDadStatePreferred;
-    row.SkipAsSource = FALSE;
-    for (i = 0; i < 15; i++) {
-        DWORD e = CreateUnicastIpAddressEntry(&row);
-        if (e == NO_ERROR || e == ERROR_OBJECT_ALREADY_EXISTS) break;
-        Sleep(200);
-        if (i == 14) {
-            SetLastError(e);
-            return 0;
-        }
-    }
-    {
-        /* 3. Interface settings: MTU 1280. */
-        MIB_IPINTERFACE_ROW ir;
-        InitializeIpInterfaceEntry(&ir);
-        ir.InterfaceLuid = T.luid;
-        ir.Family = AF_INET;
-        if (GetIpInterfaceEntry(&ir) == NO_ERROR) {
-            ir.NlMtu = 1280;
-            ir.SitePrefixLength = 0;
-            SetIpInterfaceEntry(&ir);
-        }
-    }
-    return 1;
-}
-
-/* track remembers a route this service added, so it can be removed later.
-   Past LOFT_RTS entries the route stays in Windows but is not tracked. */
-static int track(const MIB_IPFORWARD_ROW2 *row) {
-    if (T.nrts >= LOFT_RTS) return 0;
-    T.rts[T.nrts++] = *row;
-    return 1;
-}
-
-/* drop_tracked removes tracked routes of one kind: only_default=1 removes the
-   default routes (0.0.0.0/0), only_default=0 removes every other route.
-   The remaining routes stay tracked. */
-static void drop_tracked(int only_default) {
-    int i, w = 0;
-    for (i = 0; i < T.nrts; i++) {
-        int isdef = T.rts[i].DestinationPrefix.PrefixLength == 0;
-        if (only_default ? isdef : !isdef) {
-            DeleteIpForwardEntry2(&T.rts[i]);
-        } else {
-            T.rts[w++] = T.rts[i];
-        }
-    }
-    T.nrts = w;
-}
-
-/* drop_all_routes removes every route this service added. */
-static void drop_all_routes(void) {
-    int i;
-    for (i = 0; i < T.nrts; i++) DeleteIpForwardEntry2(&T.rts[i]);
-    T.nrts = 0;
-}
-
-/* add_route adds dest/prefix either through the Loft adapter (via_tun=1, metric 5)
-   or around it, through the saved physical gateway (via_tun=0). The second form
-   needs a known gateway. The route is tracked even if it already existed. */
-static int add_route(int via_tun, const IN_ADDR *dest, int prefix) {
-    MIB_IPFORWARD_ROW2 row;
-    DWORD e;
-    remember_gw();
-    if (!via_tun && !T.have_gw) return 0;
-    InitializeIpForwardEntry(&row);
-    row.InterfaceLuid = via_tun ? T.luid : T.gw.InterfaceLuid;
-    row.InterfaceIndex = 0;
-    if (!via_tun) row.InterfaceIndex = T.gw.InterfaceIndex;
-    else ConvertInterfaceLuidToIndex(&T.luid, &row.InterfaceIndex);
-    row.DestinationPrefix.Prefix.si_family = AF_INET;
-    row.DestinationPrefix.Prefix.Ipv4.sin_family = AF_INET;
-    row.DestinationPrefix.Prefix.Ipv4.sin_addr = *dest;
-    row.DestinationPrefix.PrefixLength = (UINT8)prefix;
-    row.NextHop.si_family = AF_INET;
-    row.NextHop.Ipv4.sin_family = AF_INET;
-    if (via_tun) row.NextHop.Ipv4.sin_addr.s_addr = 0;
-    else row.NextHop = T.gw.NextHop;
-    row.Metric = via_tun ? 5 : (T.gw.Metric ? T.gw.Metric : 1);
-    row.Protocol = MIB_IPPROTO_NETMGMT;
-    row.ValidLifetime = 0xFFFFFFFF;
-    row.PreferredLifetime = 0xFFFFFFFF;
-    e = CreateIpForwardEntry2(&row);
-    if (e != NO_ERROR && e != ERROR_OBJECT_ALREADY_EXISTS) {
-        SetLastError(e);
-        return 0;
-    }
-    track(&row);
-    return 1;
-}
-
-/* parse_cidr reads "a.b.c.d" or "a.b.c.d/n" (IPv4 only). No prefix means /32. */
-static int parse_cidr(const char *s, IN_ADDR *a, int *pre) {
-    char tmp[80];
-    char *sl;
-    size_t n;
-    if (!s || !s[0]) return 0;
-    n = strlen(s);
-    if (n >= sizeof tmp) return 0;
-    memcpy(tmp, s, n + 1);
-    sl = strchr(tmp, '/');
-    if (sl) {
-        *pre = atoi(sl + 1);
-        *sl = 0;
-    } else {
-        *pre = 32;
-    }
-    if (*pre < 0 || *pre > 32) return 0;
-    return inet_pton(AF_INET, tmp, a) == 1;
-}
-
-/* dns_flush clears the Windows DNS cache and tells the TCP/IP stack that the
-   adapter settings changed, so a new NameServer takes effect without a reboot.
-   Both functions are looked up at run time; a missing one is skipped. */
-static void dns_flush(void) {
-    HMODULE dns = LoadLibraryW(L"dnsapi.dll");
-    HMODULE dhcp = LoadLibraryW(L"dhcpcsvc.dll");
-    if (dns) {
-        BOOL(WINAPI * fn)(void) = (BOOL(WINAPI *)(void))(void *)GetProcAddress(dns, "DnsFlushResolverCache");
-        if (fn) fn();
-        FreeLibrary(dns);
-    }
-    if (dhcp) {
-        DWORD(WINAPI * fn)(LPCWSTR, LPCWSTR, BOOL, DWORD, DWORD, DWORD, int) =
-            (DWORD(WINAPI *)(LPCWSTR, LPCWSTR, BOOL, DWORD, DWORD, DWORD, int))(void *)GetProcAddress(dhcp, "DhcpNotifyConfigChange");
-        if (fn) fn(NULL, NULL, FALSE, 0, 0, 0, 0);
-        FreeLibrary(dhcp);
-    }
-}
-
-/* guid_key builds the registry path that holds the TCP/IP settings of the adapter
-   with GUID g (under HKLM). */
-static void guid_key(const GUID *g, WCHAR *dst, int n) {
-    _snwprintf(dst, (size_t)n,
-               L"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\{%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}",
-               g->Data1, (unsigned)g->Data2, (unsigned)g->Data3, (unsigned)g->Data4[0], (unsigned)g->Data4[1],
-               (unsigned)g->Data4[2], (unsigned)g->Data4[3], (unsigned)g->Data4[4], (unsigned)g->Data4[5],
-               (unsigned)g->Data4[6], (unsigned)g->Data4[7]);
-    dst[n - 1] = 0;
-}
-
-/* dns_set writes the DNS servers for the Loft adapter (the NameServer value in
-   its registry key). The first call saves the old value so dns_restore can put
-   it back when the tunnel closes. */
-static void dns_set(const char *ips) {
-    GUID g;
-    WCHAR sub[300], wips[512];
-    HKEY k = NULL;
-    int i;
-    if (!ips || !ips[0]) return;
-    if (ConvertInterfaceLuidToGuid(&T.luid, &g) != NO_ERROR) return;
-    guid_key(&g, sub, 300);
-    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, sub, 0, NULL, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &k, NULL) != ERROR_SUCCESS) return;
-    if (!T.dns_saved) {
-        DWORD typ = 0, sz = sizeof T.dns_old - sizeof(WCHAR);
-        if (RegQueryValueExW(k, L"NameServer", NULL, &typ, (BYTE *)T.dns_old, &sz) != ERROR_SUCCESS) T.dns_old[0] = 0;
-        wcscpy(T.dns_key, sub);
-        T.dns_saved = 1;
-    }
-    i = MultiByteToWideChar(CP_UTF8, 0, ips, -1, wips, 512);
-    if (i <= 0) {
-        RegCloseKey(k);
-        return;
-    }
-    RegSetValueExW(k, L"NameServer", 0, REG_SZ, (BYTE *)wips, (DWORD)((wcslen(wips) + 1) * sizeof(WCHAR)));
-    RegCloseKey(k);
-    dns_flush();
-}
-
-/* dns_restore puts back the NameServer value saved by dns_set. */
-static void dns_restore(void) {
-    HKEY k = NULL;
-    if (!T.dns_saved) return;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, T.dns_key, 0, KEY_SET_VALUE, &k) == ERROR_SUCCESS) {
-        RegSetValueExW(k, L"NameServer", 0, REG_SZ, (BYTE *)T.dns_old, (DWORD)((wcslen(T.dns_old) + 1) * sizeof(WCHAR)));
-        RegCloseKey(k);
-    }
-    T.dns_saved = 0;
-    dns_flush();
-}
-
-/* stop_threads ends the Wintun session and both packet threads. Ending the
-   session wakes rx_thread; cancelling pending I/O and closing the client pipe
-   wakes tx_thread. Each thread gets up to 5 s to exit. */
-static void stop_threads(void) {
-    HANDLE c = NULL;
-    WSession ses = T.ses;
-    T.run = 0;
-    if (ses && W.end) W.end(ses);
-    if (T.rx_th) CancelSynchronousIo(T.rx_th);
-    if (T.tx_th) CancelSynchronousIo(T.tx_th);
-    EnterCriticalSection(&T.cs);
-    c = T.client;
-    T.client = NULL;
-    LeaveCriticalSection(&T.cs);
-    if (c) {
-        DisconnectNamedPipe(c);
-        CloseHandle(c);
-    }
-    if (T.rx_th) {
-        WaitForSingleObject(T.rx_th, 5000);
-        CloseHandle(T.rx_th);
-        T.rx_th = NULL;
-    }
-    if (T.tx_th) {
-        WaitForSingleObject(T.tx_th, 5000);
-        CloseHandle(T.tx_th);
-        T.tx_th = NULL;
-    }
-    T.ses = NULL;
-}
-
-/* close_adapter closes the Wintun adapter handle and forgets its identity.
-   Closing the handle removes the Loft adapter from Windows. */
-static void close_adapter(void) {
-    if (T.ad && W.close_ad) W.close_ad(T.ad);
-    T.ad = NULL;
-    T.up = 0;
-    T.idx = 0;
-    memset(&T.luid, 0, sizeof T.luid);
-}
-
-/* tun_shutdown takes the whole tunnel down: threads, routes, address, DNS
-   (when restore_dns is set) and the adapter. It also clears hold and the saved
-   gateway, so the next tunnel starts clean. */
-static void tun_shutdown(int restore_dns) {
-    stop_threads();
-    drop_all_routes();
-    if (T.up) wipe_addrs();
-    if (restore_dns) dns_restore();
-    close_adapter();
-    T.have_gw = 0;
-    T.hold = 0;
-}
-
-/* tun_open creates the Loft adapter, starts a Wintun session (4 MiB packet
-   ring) and the two packet threads. Answers "ok idx=<interface index>".
-   Calling it while the tunnel is already up just repeats that answer. */
-static int tun_open(char *resp, int n) {
-    GUID g;
-    WAdapter ad;
-    WSession ses;
-    int i;
-    if (T.up && T.ses) {
-        snprintf(resp, (size_t)n, "ok idx=%lu", (unsigned long)T.idx);
-        return 1;
-    }
-    if (!load_wintun()) {
-        reply_err(resp, n, "wintun.dll");
-        return 0;
-    }
-    /* 1. Create the adapter and start a session. If the session does not start,
-          close the adapter and try once more with a fresh one. */
-    loft_guid(&g);
-    SetLastError(0);
-    ad = W.create(L"Loft", L"Loft", &g);
-    if (!ad) {
-        reply_err(resp, n, "adapter");
-        return 0;
-    }
-    W.luid(ad, &T.luid);
-    ses = W.start(ad, 0x400000);
-    if (!ses) {
-        W.close_ad(ad);
-        ad = W.create(L"Loft", L"Loft", &g);
-        if (!ad) {
-            reply_err(resp, n, "adapter");
-            return 0;
-        }
-        W.luid(ad, &T.luid);
-        ses = W.start(ad, 0x400000);
-        if (!ses) {
-            W.close_ad(ad);
-            reply_err(resp, n, "session");
-            return 0;
-        }
-    }
-    /* 2. Start the packet threads and wait (up to 3 s) until loft-tun exists. */
-    T.ad = ad;
-    T.ses = ses;
-    T.up = 1;
-    T.run = 1;
-    if (!T.pipe_ready) T.pipe_ready = CreateEventW(NULL, TRUE, FALSE, NULL);
-    ResetEvent(T.pipe_ready);
-    T.rx_th = CreateThread(NULL, 0, rx_thread, NULL, 0, NULL);
-    T.tx_th = CreateThread(NULL, 0, tx_thread, NULL, 0, NULL);
-    if (!T.rx_th || !T.tx_th) {
-        tun_shutdown(0);
-        reply(resp, n, "err thread");
-        return 0;
-    }
-    /* 3. Wait briefly for the interface index; the answer reports it. */
-    WaitForSingleObject(T.pipe_ready, 3000);
-    for (i = 0; i < 10; i++) {
-        if (ConvertInterfaceLuidToIndex(&T.luid, &T.idx) == NO_ERROR) break;
+    if (!T.ses) return 0;
+    for (int i = 0; i < 30 && SvcRun; i++) {
+        if (!ConvertInterfaceLuidToIndex(&luid, &index) && index) break;
+        index = 0;
         Sleep(100);
     }
-    slog("tun-open");
-    snprintf(resp, (size_t)n, "ok idx=%lu", (unsigned long)T.idx);
-    return 1;
+    if (!index || !network_init(luid, index)) return 0;
+    T.luid = luid.Value;
+    T.network = 1;
+    if (!pipe_sd(&sa, &sd)) return 0;
+    swprintf(path, 96, L"\\\\.\\pipe\\loft-tun-%lu-%lu", (unsigned long)T.pid, (unsigned long)T.id);
+    T.pipe = CreateNamedPipeW(path, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                              PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                              1, 1 << 20, 1 << 20, 0, &sa);
+    LocalFree(sd);
+    if (T.pipe == INVALID_HANDLE_VALUE) return 0;
+    T.stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    T.connected = CreateEventW(NULL, TRUE, FALSE, NULL);
+    T.read = CreateEventW(NULL, TRUE, FALSE, NULL);
+    T.written = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!T.stop || !T.connected || !T.read || !T.written) return 0;
+    T.rx = CreateThread(NULL, 0, rx_thread, NULL, 0, NULL);
+    T.tx = CreateThread(NULL, 0, tx_thread, NULL, 0, NULL);
+    T.started = GetTickCount();
+    return workers_alive();
 }
 
-/* on_cmd runs one control-pipe command and writes the text answer to resp.
-   Commands (sent by src/win/session.c):
-     ping, status          - liveness check and current state
-     tun-open, tun-close   - create / remove the adapter (tun-close is ignored
-                             while hold is on)
-     reset                 - remove the adapter even when hold is on
-     hold 0|1              - "no internet without the VPN" switch
-     addr IP [prefix]      - set the adapter address
-     dns LIST              - set the adapter DNS servers (stored as given)
-     route CIDR            - send this range into the tunnel
-     direct CIDR           - send this range around the tunnel
-     exclude IP            - send this host around the tunnel (always /32; used
-                             for the server address, so the tunnel's own traffic
-                             does not loop back into the tunnel)
-     route-default on|off  - add / remove the 0.0.0.0/0 route into the tunnel
-     routes-clear          - remove all non-default routes
-   Commands from addr on need the tunnel to be up. */
-static void on_cmd(char *line, char *resp, int n) {
-    char *arg;
-    /* Split "name arg" and trim spaces and line ends. */
-    while (*line == ' ' || *line == '\t' || *line == '\r' || *line == '\n') line++;
-    arg = line + strlen(line);
-    while (arg > line && (arg[-1] == '\r' || arg[-1] == '\n' || arg[-1] == ' ')) {
-        arg--;
-        *arg = 0;
-    }
-    arg = strchr(line, ' ');
-    if (arg) {
-        *arg++ = 0;
-        while (*arg == ' ') arg++;
-    } else {
-        arg = line + strlen(line);
-    }
-    if (strcmp(line, "ping") == 0) {
-        reply(resp, n, "ok");
-        return;
-    }
-    if (strcmp(line, "status") == 0) {
-        snprintf(resp, (size_t)n, "status tun=%d hold=%d idx=%lu", T.up, T.hold, (unsigned long)T.idx);
-        return;
-    }
-    if (strcmp(line, "tun-open") == 0) {
-        tun_open(resp, n);
-        return;
-    }
-    if (strcmp(line, "tun-close") == 0) {
-        if (T.hold) {
-            reply(resp, n, "ok held");
-            return;
+static void watchdog(void) {
+    if (!T.owner) return;
+    if (T.closing || WaitForSingleObject(T.owner, 0) != WAIT_TIMEOUT || !workers_alive() ||
+        (!T.active && GetTickCount() - T.started > 90000)) {
+        if (!shutdown_tunnel(T.hold)) slog("cleanup pending");
+    } else if (T.active && GetTickCount() - T.checked >= 3000) {
+        T.checked = GetTickCount();
+        if (!network_refresh()) {
+            slog("gateway changed, reconnect required");
+            shutdown_tunnel(T.hold);
         }
-        tun_shutdown(1);
-        slog("tun-close");
-        reply(resp, n, "ok");
-        return;
     }
-    if (strcmp(line, "reset") == 0) {
-        tun_shutdown(1);
-        slog("reset");
-        reply(resp, n, "ok");
-        return;
+}
+
+static const char *on_cmd(DWORD pid, TunnelRequest *req) {
+    if (req->magic != TC_MAGIC || req->hold > 1 || !pid) return "invalid control message";
+    if (req->op == TC_STATUS) return NULL;
+    if (req->op == TC_CLOSE && !T.owner) return NULL; /* already cleaned up on EOF */
+    if (req->op == TC_RESET) {
+        if (T.owner && !T.closing && !tc_owner(T.pid, T.id, pid, req->id)) return "tunnel busy";
+        return shutdown_tunnel(0) ? NULL : "reset pending";
     }
-    if (strcmp(line, "hold") == 0) {
-        T.hold = (arg[0] == '1');
-        reply(resp, n, "ok");
-        return;
-    }
-    if (!T.up) {
-        reply(resp, n, "err tun down");
-        return;
-    }
-    if (strcmp(line, "addr") == 0) {
-        char ip[64];
-        int pre = 32;
-        char *sp;
-        snprintf(ip, sizeof ip, "%s", arg);
-        sp = strchr(ip, ' ');
-        if (!sp) sp = strchr(ip, '/');
-        if (sp) {
-            pre = atoi(sp + 1);
-            *sp = 0;
+    if (!req->id) return "missing tunnel id";
+    if (req->op == TC_OPEN) {
+        if (T.owner) return "tunnel busy";
+        T.owner = OpenProcess(SYNCHRONIZE, FALSE, pid);
+        if (!T.owner) return "owner unavailable";
+        T.pid = pid;
+        T.id = req->id;
+        T.hold = req->hold || hold_active();
+        if (T.hold && !hold_set(1, &T.endpoints)) {
+            /* No adapter or network changes yet. Keep any existing filters. */
+            release(&T.owner);
+            memset(&T, 0, sizeof T);
+            return "cannot enable hold";
         }
-        if (!set_addr(ip, pre)) reply_err(resp, n, "addr");
-        else reply(resp, n, "ok");
-        return;
-    }
-    if (strcmp(line, "dns") == 0) {
-        dns_set(arg);
-        reply(resp, n, "ok");
-        return;
-    }
-    if (strcmp(line, "exclude") == 0 || strcmp(line, "route") == 0 || strcmp(line, "direct") == 0) {
-        IN_ADDR a;
-        int pre = 32;
-        int via = strcmp(line, "direct") != 0 && strcmp(line, "exclude") != 0;
-        if (strcmp(line, "exclude") == 0) via = 0;
-        if (!parse_cidr(arg, &a, &pre)) {
-            reply(resp, n, "err cidr");
-            return;
+        if (!start_adapter()) {
+            shutdown_tunnel(T.hold);
+            return "cannot start Wintun";
         }
-        if (strcmp(line, "exclude") == 0) pre = 32;
-        if (!add_route(via, &a, pre)) reply_err(resp, n, T.have_gw || via ? "route" : "no gateway");
-        else reply(resp, n, "ok");
-        return;
+        return NULL;
     }
-    if (strcmp(line, "route-default") == 0) {
-        IN_ADDR z;
-        memset(&z, 0, sizeof z);
-        if (strcmp(arg, "on") == 0) {
-            remember_gw();
-            if (!add_route(1, &z, 0)) reply_err(resp, n, "default");
-            else reply(resp, n, "ok");
-        } else {
-            drop_tracked(1);
-            reply(resp, n, "ok");
+    if (!tc_owner(T.pid, T.id, pid, req->id) || T.closing) return "stale tunnel";
+    if (req->op == TC_CLOSE) return shutdown_tunnel(req->hold) ? NULL : "cleanup pending";
+    if (req->op == TC_CHECK) return T.active && workers_alive() ? NULL : "packet pipe down";
+    if (req->op == TC_HOLD) {
+        if (T.active ? !hold_online(req->hold, &T.applied, T.luid)
+                     : !hold_set(req->hold, &T.endpoints)) return "hold failed";
+        T.hold = req->hold;
+        return NULL;
+    }
+    if (req->op == TC_ENDPOINTS) {
+        if (T.active || req->config.count > TC_EXCLUDES) return "invalid endpoints";
+        TunnelConfig endpoints = {0};
+        for (unsigned i = 0; i < req->config.count; i++) {
+            TunnelRoute r = req->config.routes[i];
+            if (r.via != TC_SERVER || !tc_insert(&endpoints, r)) return "invalid server address";
         }
-        return;
+        if (T.hold && !hold_set(1, &endpoints)) return "hold exceptions failed";
+        T.endpoints = endpoints;
+        return NULL;
     }
-    if (strcmp(line, "routes-clear") == 0) {
-        drop_tracked(0);
-        reply(resp, n, "ok");
-        return;
+    if (req->op != TC_APPLY || !tc_valid(&req->config)) return "invalid tunnel configuration";
+    HANDLE waits[] = {T.stop, T.connected};
+    if (WaitForMultipleObjects(2, waits, FALSE, 3000) != WAIT_OBJECT_0 + 1 ||
+        !workers_alive()) return "packet pipe not ready";
+    ULONG peer = 0;
+    if (!req->core_pid || !GetNamedPipeClientProcessId(T.pipe, &peer) || peer != req->core_pid)
+        return "unexpected packet pipe client";
+    for (unsigned i = 0; i < T.endpoints.count; i++)
+        if (!tc_insert(&req->config, T.endpoints.routes[i])) return "route table full";
+    int result = network_apply(&req->config);
+    if (result == 0) return "network configuration rolled back";
+    T.hold = req->hold;
+    if (result < 0 || !workers_alive() || !hold_online(T.hold, &req->config, T.luid)) {
+        shutdown_tunnel(T.hold);
+        return "tunnel configuration failed";
     }
-    reply(resp, n, "err unknown");
+    T.applied = req->config;
+    T.active = 1;
+    T.checked = GetTickCount();
+    return NULL;
+}
+
+static void control(HANDLE pipe, TunnelRequest *req) {
+    TunnelReply reply = {0};
+    ULONG pid = 0;
+    GetNamedPipeClientProcessId(pipe, &pid);
+    AcquireSRWLockExclusive(&tunnel_lock);
+    watchdog();
+    SetLastError(0);
+    const char *err = on_cmd(pid, req);
+    if (err) {
+        reply.error = GetLastError();
+        if (!reply.error) reply.error = ERROR_INVALID_DATA;
+        snprintf(reply.message, sizeof reply.message, "%s (%lu)", err, (unsigned long)reply.error);
+        slog(reply.message);
+    }
+    reply.magic = TC_MAGIC;
+    reply.id = T.id;
+    reply.held = hold_active();
+    reply.active = T.active;
+    ReleaseSRWLockExclusive(&tunnel_lock);
+    DWORD written;
+    WriteFile(pipe, &reply, sizeof reply, &written, NULL);
 }
 
 /* ctl_pipe creates one instance of the loft-ctl control pipe (message mode,
@@ -884,7 +484,7 @@ static DWORD WINAPI ctrl_thread(LPVOID ready) {
     SetEvent((HANDLE)ready);
     while (SvcRun) {
         HANDLE p = next;
-        char req[512], resp[256];
+        TunnelRequest req;
         DWORD got = 0;
         next = INVALID_HANDLE_VALUE;
         if (p == INVALID_HANDLE_VALUE) p = ctl_pipe(&sa);
@@ -901,21 +501,23 @@ static DWORD WINAPI ctrl_thread(LPVOID ready) {
             break;
         }
         /* The next instance exists before this command runs, so the client
-           does not see a missing pipe between hold and addr. */
+           does not see a missing pipe between successive requests. */
         next = ctl_pipe(&sa);
-        memset(req, 0, sizeof req);
-        if (ReadFile(p, req, sizeof req - 1, &got, NULL) && got > 0) {
-            if (got == sizeof UPDATE_COMMAND - 1 && !memcmp(req, UPDATE_COMMAND, got)) {
+        if (ReadFile(p, &req, sizeof req, &got, NULL) && got > 0) {
+            if (got == sizeof UPDATE_COMMAND - 1 && !memcmp(&req, UPDATE_COMMAND, got)) {
                 if (!update_accept(p)) {
                     update_send(p, UPDATE_UNAVAILABLE);
                     CloseHandle(p);
                 }
                 continue;
             }
-            req[got] = 0;
-            resp[0] = 0;
-            on_cmd(req, resp, (int)sizeof resp);
-            WriteFile(p, resp, (DWORD)strlen(resp), &got, NULL);
+            if (got == sizeof req) control(p, &req);
+            else {
+                const char *response = "err update the Windows client";
+                if (got == 4 && !memcmp(&req, "ping", 4)) response = "ok";
+                if (got == 6 && !memcmp(&req, "status", 6)) response = "status protocol=2";
+                WriteFile(p, response, (DWORD)strlen(response), &got, NULL);
+            }
             FlushFileBuffers(p);
         }
         DisconnectNamedPipe(p);
@@ -933,7 +535,7 @@ static void report(DWORD state) {
     Svc.dwCurrentState = state;
     Svc.dwControlsAccepted = (state == SERVICE_RUNNING) ? (SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN) : 0;
     Svc.dwWin32ExitCode = (state == SERVICE_STOPPED && !SvcStop) ? ERROR_SERVICE_NOT_ACTIVE : NO_ERROR;
-    Svc.dwCheckPoint = 0;
+    Svc.dwCheckPoint = state == SERVICE_STOP_PENDING ? Svc.dwCheckPoint + 1 : 0;
     Svc.dwWaitHint = (state == SERVICE_START_PENDING || state == SERVICE_STOP_PENDING) ? 4000 : 0;
     SetServiceStatus(SvcStatus, &Svc);
 }
@@ -964,10 +566,6 @@ static void WINAPI ServiceMain(DWORD argc, LPWSTR *argv) {
     SvcStatus = RegisterServiceCtrlHandlerExW(L"loft", handler, NULL);
     if (!SvcStatus) return;
     report(SERVICE_START_PENDING);
-    if (!T.ready) {
-        InitializeCriticalSection(&T.cs);
-        T.ready = 1;
-    }
     {
         WSADATA wsa;
         WSAStartup(MAKEWORD(2, 2), &wsa);
@@ -979,7 +577,10 @@ static void WINAPI ServiceMain(DWORD argc, LPWSTR *argv) {
     HANDLE startup[2] = {ready, CtrlThread};
     if (!CtrlThread || WaitForMultipleObjects(2, startup, FALSE, 10000) != WAIT_OBJECT_0) {
         SvcRun = 0;
-        if (CtrlThread) CloseHandle(CtrlThread);
+        if (CtrlThread) {
+            do { CancelSynchronousIo(CtrlThread); } while (WaitForSingleObject(CtrlThread, 100) == WAIT_TIMEOUT);
+            release(&CtrlThread);
+        }
         if (ready) CloseHandle(ready);
         if (SvcStop) CloseHandle(SvcStop);
         SvcStop = NULL;
@@ -990,15 +591,24 @@ static void WINAPI ServiceMain(DWORD argc, LPWSTR *argv) {
     report(SERVICE_RUNNING);
     slog("service up");
     /* Stop requested: end the control thread first, so no command races the cleanup. */
-    WaitForSingleObject(SvcStop, INFINITE);
-    SvcRun = 0;
-    if (CtrlThread) {
-        CancelSynchronousIo(CtrlThread);
-        WaitForSingleObject(CtrlThread, 5000);
-        CloseHandle(CtrlThread);
-        CtrlThread = NULL;
+    while (WaitForSingleObject(SvcStop, 250) == WAIT_TIMEOUT) {
+        if (TryAcquireSRWLockExclusive(&tunnel_lock)) {
+            watchdog();
+            ReleaseSRWLockExclusive(&tunnel_lock);
+        }
+        if (WaitForSingleObject(CtrlThread, 0) != WAIT_TIMEOUT) break;
     }
-    tun_shutdown(1);
+    SvcRun = 0;
+    while (CtrlThread && WaitForSingleObject(CtrlThread, 0) == WAIT_TIMEOUT) {
+        CancelSynchronousIo(CtrlThread);
+        if (WaitForSingleObject(CtrlThread, 200) == WAIT_TIMEOUT) report(SERVICE_STOP_PENDING);
+    }
+    release(&CtrlThread);
+    for (int attempt = 0; !shutdown_tunnel(0); attempt++) {
+        report(SERVICE_STOP_PENDING);
+        if (attempt >= 4) { slog("incomplete cleanup at stop"); break; }
+        Sleep(200);
+    }
     if (SvcStop) CloseHandle(SvcStop);
     slog("service down");
     report(SERVICE_STOPPED);

@@ -5,10 +5,13 @@
 
 #define HEX "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 #define LINE HEX "  loft-windows-1.10.0-amd64.zip\n"
+#define PORTABLE HEX "  loft-windows-1.10.0-amd64-portable.zip\n"
 #define MANIFEST LINE HEX "  loft-windows-1.10.0-386.zip\n" HEX "  loft-windows-1.10.0-arm64.zip\n"
 #define CHECK(s, v, local, arch) update_manifest(s, sizeof(s)-1, v, local, arch, HEX)
 
 int main(void) {
+    assert(!CHECK(PORTABLE, "1.10.0", "1.0.50", "amd64"));
+    assert(CHECK(PORTABLE MANIFEST, "1.10.0", "1.0.50", "amd64"));
     assert(CHECK(MANIFEST, "1.10.0", "1.9.9", "amd64"));
     assert(CHECK(MANIFEST, "1.10.0", "1.0.49", "386"));
     assert(CHECK(MANIFEST, "1.10.0", "0.99.99", "arm64"));

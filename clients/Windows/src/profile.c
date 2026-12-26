@@ -559,7 +559,7 @@ int loft_prefs_save(const LoftPrefs *p, char *dst, size_t n) {
    present. */
 int loft_parse_status(const char *line, LoftStatus *st) {
     const char *s, *msg;
-    char head[768];
+    char head[8192];
     if (!line || !st) return 0;
     memset(st, 0, sizeof *st);
     st->mux = -1;
@@ -567,18 +567,19 @@ int loft_parse_status(const char *line, LoftStatus *st) {
     if (loft_starts(s, "STATUS ")) s += 7;
     /* Split off the free-text msg tail before reading the key=value head. */
     msg = strstr(s, " msg=");
-    if (!msg && loft_starts(s, "msg=")) msg = s - 1;
+    if (!msg && loft_starts(s, "msg=")) return 0;
     if (msg) {
         loft_strlcpy(st->msg, sizeof st->msg, msg + 5);
         if ((size_t)(msg - s) >= sizeof head) return 0;
         memcpy(head, s, (size_t)(msg - s));
         head[msg - s] = 0;
     } else {
+        if (strlen(s) >= sizeof head) return 0;
         loft_strlcpy(head, sizeof head, s);
     }
     s = head;
     while (*s) {
-        char key[32], val[256];
+        char key[32], val[4096];
         size_t k = 0, v = 0;
         while (*s == ' ') s++;
         if (!*s) break;
@@ -590,7 +591,12 @@ int loft_parse_status(const char *line, LoftStatus *st) {
         }
         s++;
         while (*s && *s != ' ' && v + 1 < sizeof val) val[v++] = *s++;
+        if (*s && *s != ' ') return 0;
         val[v] = 0;
+        if ((loft_streq(key, "dns") && v >= sizeof st->dns) ||
+            (loft_streq(key, "gw") && v >= sizeof st->gw) ||
+            (loft_streq(key, "tun") && v >= sizeof st->tun) ||
+            (loft_streq(key, "ip") && v >= sizeof st->ip)) return 0;
         if (loft_streq(key, "state")) loft_strlcpy(st->state, sizeof st->state, val);
         else if (loft_streq(key, "ip")) loft_strlcpy(st->ip, sizeof st->ip, val);
         else if (loft_streq(key, "gw")) loft_strlcpy(st->gw, sizeof st->gw, val);
@@ -599,8 +605,11 @@ int loft_parse_status(const char *line, LoftStatus *st) {
         else if (loft_streq(key, "front")) loft_strlcpy(st->front, sizeof st->front, val);
         else if (loft_streq(key, "fronts")) loft_strlcpy(st->fronts, sizeof st->fronts, val);
         else if (loft_streq(key, "routes")) loft_strlcpy(st->routes, sizeof st->routes, val);
-        else if (loft_streq(key, "mtu")) st->mtu = atoi(val);
-        else if (loft_streq(key, "mux")) st->mux = atoi(val);
+        else if (loft_streq(key, "mtu")) {
+            if (!v || v > 5 || strspn(val, "0123456789") != v) return 0;
+            st->mtu = atoi(val);
+            if (st->mtu < 576 || st->mtu > 65535) return 0;
+        } else if (loft_streq(key, "mux")) st->mux = atoi(val);
         else if (loft_streq(key, "up")) {
             st->up = atoll(val);
             st->has_up = 1;

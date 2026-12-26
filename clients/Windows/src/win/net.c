@@ -270,7 +270,8 @@ static void post_upd(WPARAM kind, const char *text) {
     InterlockedExchange(&updating, 0);
 }
 
-/* find_zip picks the portable zip for this architecture.
+/* find_zip picks the flat update ZIP for this architecture. The separate
+   -portable.zip downloads contain an enclosing directory.
    Dist: loft-windows-<ver>-{amd64,386,arm64}.zip.
    Older: loft-<ver>-windows-{x86-64,x86,arm64}.zip and windows-x64.
    llvm-mingw clang defines __aarch64__, not MSVC _M_ARM64. */
@@ -483,10 +484,10 @@ fail:
     return 0;
 }
 
-/* ExtJob is the job for extip_worker: the session slot to report to, the
+/* ExtJob is the job for extip_worker: the connection attempt to report to, the
    local SOCKS port, and the lookup URL from prefs. */
 typedef struct ExtJob {
-    int slot;
+    int id;
     int port;
     char url[LOFT_URL];
 } ExtJob;
@@ -531,20 +532,20 @@ static DWORD WINAPI extip_worker(LPVOID arg) {
     if (host[0] && socks_get(job->port, port, host, path, &body)) take_ip(body, ip, (int)sizeof ip);
     free(body);
     posted = dupstr(ip);
-    if (posted && !PostMessageW(g.msg, WM_LOFT_EXTIP, (WPARAM)job->slot, (LPARAM)posted)) free(posted);
+    if (posted && !PostMessageW(g.msg, WM_LOFT_EXTIP, (WPARAM)job->id, (LPARAM)posted)) free(posted);
     free(job);
     return 0;
 }
 
 /* net_extip starts an external IP lookup for a session in the background.
-   It uses the SOCKS port from prefs (default 1080). */
+   Use the listener passed to this core, even if prefs have since changed. */
 void net_extip(int slot) {
     ExtJob *job;
     if (slot < 0 || slot >= LOFT_SESS || !g.msg) return;
     job = (ExtJob *)calloc(1, sizeof *job);
     if (!job) return;
-    job->slot = slot;
-    job->port = g.prefs.socks_port > 0 ? g.prefs.socks_port : 1080;
+    job->id = (int)g.sess[slot].id;
+    job->port = atoi(g.sess[slot].socks + strlen("127.0.0.1:"));
     loft_strlcpy(job->url, sizeof job->url, g.prefs.ext_ip_url);
     thread_detach(extip_worker, job);
 }

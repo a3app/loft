@@ -1,0 +1,200 @@
+/* Run the production desktop state machine on the host. The completion
+   order is controlled here, including late replies from cancelled jobs. */
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "util.h"
+typedef void *HANDLE, *HWND;
+typedef unsigned DWORD;
+#include "session.h"
+#define LOFT_WIN_COMMON_H
+static struct {
+    Sess sess[LOFT_SESS];
+    LoftProfile prof[LOFT_PROFILES];
+    char key[LOFT_PROFILES][LOFT_KEY];
+    LoftRoutes routes;
+    LoftPrefs prefs;
+    int nprof, active, quit, held, need_svc;
+    HWND msg;
+} g;
+
+static TunnelRequest last;
+static int jobs, starts, fail_start;
+static char listener[80];
+
+int svc_submit(const TunnelRequest *req, const LoftProfile *profile) {
+    (void)profile;
+    jobs++;
+    last = *req;
+    return 1;
+}
+
+int core_start(Sess *s, const char *socks, int tun) {
+    assert(tun == s->owns_tun);
+    if (fail_start) return 0;
+    starts++;
+    strcpy(listener, socks);
+    s->proc = s;
+    return 1;
+}
+static DWORD ticks;
+#define GetProcessId(h) 1234
+#define GetTickCount() ticks
+#define CloseHandle(h) ((void)0)
+#define TerminateProcess(h, n) ((void)0)
+#define KillTimer(h, i) ((void)0)
+#define SetTimer(h, i, ms, cb) ((void)(ms), 1)
+#define store_save_active() ((void)0)
+#define store_save_prefs() ((void)0)
+#define open_edit(i) ((void)0)
+#define journal_add(s) ((void)(s))
+#define tray_update() ((void)0)
+#define redraw_all() ((void)0)
+#define net_extip(i) ((void)0)
+#define loft_t(k) (k)
+#include "../src/win/session.c"
+
+static void init(void) {
+    memset(&g, 0, sizeof g);
+    g.nprof = LOFT_PROFILES;
+    loft_prefs_default(&g.prefs);
+    for (int i = 0; i < g.nprof; i++) {
+        g.prof[i].tun = 1;
+        strcpy(g.prof[i].socks, "auto");
+        strcpy(g.key[i], "test");
+    }
+    starts = jobs = fail_start = ticks = polling = 0;
+}
+
+static void reply_to(unsigned op, uint32_t id, int error, int active, int held) {
+    SvcJob job = {0};
+    job.request.op = op;
+    job.request.id = id;
+    job.reply.magic = TC_MAGIC;
+    job.reply.error = error;
+    job.reply.id = id;
+    job.reply.active = active;
+    job.reply.held = held;
+    session_service_done(&job);
+}
+
+static uint32_t open_tun(int profile) {
+    session_connect(profile);
+    assert(last.op == TC_OPEN);
+    uint32_t id = last.id;
+    reply_to(TC_OPEN, id, 0, 0, 0);
+    return id;
+}
+
+#define UP "STATUS state=on ip=10.4.0.2 gw=10.4.0.1 tun=1 dns=192.0.2.1 msg="
+int main(void) {
+    init();
+    uint32_t id = open_tun(0);
+    session_on_status(id, "STATUS state=on ip=10.4.0.2 tun=0 msg=");
+    assert(session_phase() == PH_ERR && last.op == TC_CLOSE && jobs == 2);
+    init();
+    id = open_tun(0);
+    session_on_status(id, UP);
+    assert(last.op == TC_APPLY && last.core_pid == 1234 && session_phase() == PH_CONNECTING);
+    session_on_status(id, UP);
+    assert(jobs == 2);
+    reply_to(TC_APPLY, id, 1, 0, 0);
+    assert(last.op == TC_CLOSE && session_phase() == PH_ERR && !lookup(id)->routed);
+    init();
+    id = open_tun(0);
+    session_on_status(id, UP);
+    g.prefs.defroute = 0;
+    session_apply_split();
+    assert(jobs == 2);
+    reply_to(TC_APPLY, id, 0, 1, 0);
+    assert(last.op == TC_APPLY && jobs == 3 && session_phase() == PH_CONNECTING);
+    for (unsigned i = 0; i < last.config.count; i++) assert(last.config.routes[i].prefix);
+    reply_to(TC_APPLY, id, 0, 1, 0);
+    assert(session_phase() == PH_ON && lookup(id)->routed);
+    session_on_status(id, "STATUS state=on ip=10.4.0.2 gw=10.4.0.1 tun=1 dns= msg=");
+    assert(last.op == TC_APPLY && jobs == 4 && !last.config.dns[0]);
+    reply_to(TC_APPLY, id, 1, 1, 0);
+    session_on_status(id, "STATUS state=on ip=10.4.0.2 gw=10.4.0.1 tun=1 dns= msg=");
+    assert(session_phase() == PH_ERR && jobs == 4);
+    init();
+    session_connect(0);
+    id = last.id;
+    session_connect(1);
+    uint32_t next = last.id;
+    assert(id != next && jobs == 3);
+    reply_to(TC_OPEN, id, 0, 0, 1);
+    assert(!g.held);
+    session_retry(id);
+    assert(!starts && jobs == 3);
+    reply_to(TC_OPEN, next, 0, 0, 0);
+    assert(starts == 1 && lookup(next)->owns_tun);
+    session_reset_routes();
+    session_on_status(next, UP);
+    assert(last.op == TC_RESET && last.id == next && session_phase() == PH_OFF);
+    init();
+    for (int i = 0; i < LOFT_PROFILES; i++) {
+        g.prof[i].tun = 0;
+        session_connect(i);
+        assert(!strcmp(listener, "127.0.0.1:1080"));
+        id = session_primary()->id;
+        session_disconnect_active();
+        session_on_exit(id);
+        assert(!session_primary());
+    }
+    assert(starts == LOFT_PROFILES && !jobs);
+    init();
+    fail_start = 1;
+    open_tun(0);
+    assert(session_phase() == PH_ERR && last.op == TC_CLOSE);
+    init();
+    g.prefs.multi = 1;
+    id = open_tun(0);
+    session_on_status(id, UP);
+    reply_to(TC_APPLY, id, 0, 1, 0);
+    session_connect(1);
+    session_on_exit(id);
+    assert(last.op == TC_OPEN);
+    next = last.id;
+    uint32_t standby = g.sess[0].id;
+    session_on_status(standby, "STATUS state=on tun=0 msg=");
+    reply_to(TC_OPEN, next, 0, 0, 0);
+    session_on_exit(next);
+    session_on_exit(standby);
+    assert(last.op == TC_OPEN && last.id != next && g.sess[0].owns_tun && g.active == 0);
+    reply_to(TC_STATUS, 0, 0, 0, 1);
+    assert(g.held);
+    init();
+    id = open_tun(0);
+    ticks = 90001;
+    session_service_poll();
+    assert(last.op == TC_CLOSE && session_phase() == PH_ERR);
+    session_on_exit(id);
+    session_retry(id);
+    assert(starts == 1);
+    init();
+    id = open_tun(0);
+    session_on_status(id, UP);
+    reply_to(TC_APPLY, id, 0, 1, 0);
+    session_service_poll();
+    assert(last.op == TC_CHECK);
+    reply_to(TC_CHECK, id, 1, 0, 1);
+    session_on_exit(id);
+    assert(last.op == TC_CLOSE && g.held);
+    session_retry(id);
+    assert(last.op == TC_OPEN && last.id != id);
+    reply_to(TC_CHECK, id, 0, 1, 0);
+    assert(g.held);
+    /* A temporary DNS failure during recovery must not stop all retries. */
+    for (int retry = 1; retry <= 8; retry++) {
+        id = last.id;
+        SvcJob failed = {.request = last, .retryable = 1};
+        failed.reply.error = 1;
+        session_service_done(&failed);
+        session_retry(id);
+        if (retry < 8) assert(last.op == TC_OPEN && last.id != id);
+        else assert(last.id == id && lookup(id)->phase == PH_ERR && !lookup(id)->want_tun);
+    }
+    puts("sessions: readiness, delayed ACK, coalescing, DNS, rapid switch, reset, all profiles, failover OK");
+    return 0;
+}

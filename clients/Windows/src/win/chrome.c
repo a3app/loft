@@ -19,11 +19,13 @@ void chrome_set_close_hot(HWND hwnd, int on) {
     hot_on = on;
 }
 
-/* chrome_win returns the Win record (window kind, edit controls, state)
-   attached to one of our windows, or NULL for any other window. */
+/* WM_ACTIVATE and GetForegroundWindow can name Explorer or another app.
+   Only handles registered by our window procedure have a Win record. */
 Win *chrome_win(HWND hwnd) {
     if (!hwnd) return NULL;
-    return (Win *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    for (int kind = WK_MAIN; kind < WK_COUNT; kind++)
+        if (g.wins[kind].hwnd == hwnd) return &g.wins[kind];
+    return NULL;
 }
 
 /* is_pop reports whether a window kind is a popup (flyout, menus, lists):
@@ -41,8 +43,8 @@ static void round_hwnd(HWND hwnd) {
 /* redraw_all asks every open window to repaint, after state changes. */
 void redraw_all(void) {
     int i;
-    for (i = 0; i < g.nwin; i++) {
-        if (g.wins[i] && IsWindow(g.wins[i])) InvalidateRect(g.wins[i], NULL, FALSE);
+    for (i = WK_MAIN; i < WK_COUNT; i++) {
+        if (g.wins[i].hwnd) InvalidateRect(g.wins[i].hwnd, NULL, FALSE);
     }
 }
 
@@ -63,7 +65,7 @@ void place_center(HWND hwnd, int w, int h) {
    assumed. */
 void place_fly(HWND hwnd, int w, int h) {
     NOTIFYICONIDENTIFIER id;
-    RECT ir, work;
+    RECT ir, work = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
     MONITORINFO mi;
     HMONITOR mon;
     int x, y, edge;
@@ -71,7 +73,7 @@ void place_fly(HWND hwnd, int w, int h) {
     id.cbSize = sizeof id;
     id.hWnd = g.msg;
     id.uID = 1;
-    if (!Shell_NotifyIconGetRect(&id, &ir)) {
+    if (Shell_NotifyIconGetRect(&id, &ir) != S_OK) {
         ir.left = GetSystemMetrics(SM_CXSCREEN) - 48;
         ir.right = ir.left + 24;
         ir.top = GetSystemMetrics(SM_CYSCREEN) - 48;
@@ -79,8 +81,8 @@ void place_fly(HWND hwnd, int w, int h) {
     }
     mon = MonitorFromRect(&ir, MONITOR_DEFAULTTONEAREST);
     mi.cbSize = sizeof mi;
-    if (!GetMonitorInfoW(mon, &mi)) SystemParametersInfoW(SPI_GETWORKAREA, 0, &mi.rcWork, 0);
-    work = mi.rcWork;
+    if (GetMonitorInfoW(mon, &mi)) work = mi.rcWork;
+    else SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     edge = ABE_BOTTOM;
     if (ir.bottom <= work.top + 8) edge = ABE_TOP;
     else if (ir.left <= work.left + 8 && ir.right < work.left + (work.right - work.left) / 3) edge = ABE_LEFT;
@@ -126,11 +128,11 @@ void chrome_taskbar(void) {
     int i;
     int tool = loft_streq(g.prefs.taskbar, "never");
     LONG_PTR ex = tool ? (WS_EX_TOOLWINDOW) : (WS_EX_APPWINDOW);
-    for (i = 0; i < g.nwin; i++) {
-        Win *w = chrome_win(g.wins[i]);
-        if (!w || is_pop(w->kind)) continue;
-        SetWindowLongPtrW(g.wins[i], GWL_EXSTYLE, ex);
-        SetWindowPos(g.wins[i], NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    for (i = WK_MAIN; i < WK_COUNT; i++) {
+        HWND hwnd = g.wins[i].hwnd;
+        if (!hwnd || is_pop(i)) continue;
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+        SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
 }
 
@@ -146,9 +148,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CREATE: {
         CREATESTRUCTW *cs = (CREATESTRUCTW *)lp;
         w = (Win *)cs->lpCreateParams;
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)w);
-        if (w) ui_create(hwnd, w);
-        if (w && (w->kind == WK_MAIN || w->kind == WK_FIRST || w->kind == WK_EDIT)) DragAcceptFiles(hwnd, TRUE);
+        if (!w || w->hwnd) return -1;
+        w->hwnd = hwnd;
+        ui_create(hwnd, w);
+        if (w->kind == WK_MAIN || w->kind == WK_FIRST || w->kind == WK_EDIT) DragAcceptFiles(hwnd, TRUE);
         return 0;
     }
     case WM_SIZE:
@@ -281,6 +284,9 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DESTROY:
         DragAcceptFiles(hwnd, FALSE);
         return 0;
+    case WM_NCDESTROY:
+        if (w) w->hwnd = NULL;
+        break;
     default:
         break;
     }
@@ -303,48 +309,33 @@ static void register_cls(void) {
 
 /* chrome_find returns the open window of this kind, or NULL. */
 HWND chrome_find(int kind) {
-    int i;
-    for (i = 0; i < g.nwin; i++) {
-        Win *w = chrome_win(g.wins[i]);
-        if (w && w->kind == kind && IsWindow(g.wins[i])) return g.wins[i];
-    }
-    return NULL;
+    return kind >= WK_MAIN && kind < WK_COUNT ? g.wins[kind].hwnd : NULL;
 }
 
 /* chrome_open creates a new hidden window of the given kind, w x h pixels;
-   h 0 means "as tall as the content" (ui_measure). Popups go next to the
-   tray icon and stay on top; other windows are centred and follow the
-   taskbar setting. The caller shows it. Returns NULL if LOFT_WINS windows
-   already exist. */
+   h 0 means "as tall as the content" (ui_measure). The tray code positions
+   each popup before showing it. Other windows are centred. */
 HWND chrome_open(int kind, int w, int h) {
     Win *wp;
     HWND hwnd;
     DWORD ex, style;
     int ww = w, hh = h;
+    if (kind < WK_MAIN || kind >= WK_COUNT) return NULL;
+    wp = &g.wins[kind];
+    if (wp->hwnd) return wp->hwnd;
     register_cls();
-    if (hh == 0) {
-        Win tmp;
-        memset(&tmp, 0, sizeof tmp);
-        tmp.kind = kind;
-        hh = ui_measure(&tmp, ww);
-        if (hh < sc(48)) hh = sc(48);
-    }
-    if (g.nwin >= LOFT_WINS) return NULL;
-    wp = (Win *)calloc(1, sizeof *wp);
-    if (!wp) return NULL;
+    memset(wp, 0, sizeof *wp);
     wp->kind = kind;
     wp->extra[0] = -1;
+    if (hh == 0) {
+        hh = ui_measure(wp, ww);
+        if (hh < sc(48)) hh = sc(48);
+    }
     if (is_pop(kind)) ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
     else if (loft_streq(g.prefs.taskbar, "never")) ex = WS_EX_TOOLWINDOW;
     else ex = WS_EX_APPWINDOW;
     style = WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
     hwnd = CreateWindowExW(ex, L"LoftWnd", L"Loft", style, 0, 0, ww, hh, NULL, NULL, g.inst, wp);
-    if (!hwnd) {
-        free(wp);
-        return NULL;
-    }
-    g.wins[g.nwin++] = hwnd;
-    if (is_pop(kind)) place_fly(hwnd, ww, hh);
-    else place_center(hwnd, ww, hh);
+    if (hwnd && !is_pop(kind)) place_center(hwnd, ww, hh);
     return hwnd;
 }

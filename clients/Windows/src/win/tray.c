@@ -280,17 +280,24 @@ void fly_toggle(void) {
 void menu_popup(void) {
     HWND h;
     POINT pt;
-    RECT work;
+    MONITORINFO mi;
+    RECT work = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
     int w = sc(260), hh;
     pop_close();
     h = chrome_find(WK_MENU);
     if (!h) h = chrome_open(WK_MENU, w, 0);
     if (!h) return;
     hh = ui_measure(chrome_win(h), w);
-    GetCursorPos(&pt);
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    if (!GetCursorPos(&pt)) {
+        place_fly(h, w, hh);
+        show_pop(h);
+        return;
+    }
+    mi.cbSize = sizeof mi;
+    if (GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mi)) work = mi.rcWork;
+    else SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     if (pt.x + w > work.right) pt.x = work.right - w;
-    if (pt.y + hh > work.bottom) pt.y = pt.y - hh;
+    if (pt.y + hh > work.bottom) pt.y = min(pt.y, work.bottom) - hh;
     if (pt.y < work.top) pt.y = work.top;
     if (pt.x < work.left) pt.x = work.left;
     SetWindowPos(h, HWND_TOPMOST, pt.x, pt.y, w, hh, SWP_NOACTIVATE);

@@ -16,7 +16,8 @@
 # arm64 core uses stock Go (GOOS=windows GOARCH=arm64). With GO_WIN7 unset,
 # x86/x64 loft-core.exe is skipped. wintun.dll is not in git.
 #
-# Dist zip names: loft-windows-$(VER)-{amd64,386,arm64}.zip.
+# Manual downloads end in -portable.zip. Published updaters require the
+# original loft-windows-$(VER)-{amd64,386,arm64}.zip with a flat layout.
 # Build dirs stay x64 / x86 / arm64.
 
 ROOT := $(abspath ../..)
@@ -43,18 +44,18 @@ CFLAGS := -std=c11 -Wall -Wextra -O2 -DUNICODE -D_UNICODE \
 UPDATE_KEY ?= res/update-key.pub
 UPDATE_COMMON := src/win/update_pipe.c src/win/update_zip.c src/win/puff.c
 UPDATE_GUI := src/win/upd.c src/win/update_client.c $(UPDATE_COMMON)
-SERVICE_SRC := service/loft-service.c service/update.c service/verify.c src/win/update_manifest.c \
+SERVICE_SRC := service/loft-service.c service/network.c service/hold.c src/tunnel.c service/update.c service/verify.c src/win/update_manifest.c \
 	src/win/layout.c src/win/service_control.c $(UPDATE_COMMON)
 INSTALL_SRC := src/win/layout.c src/win/service_control.c src/win/registration.c src/win/install.c src/win/transaction.c
 INSTALL_HDR := src/win/layout.h src/win/service_control.h src/win/registration.h src/win/install.h
-GUI_SRC := src/util.c src/json.c src/l10n.c src/profile.c src/share.c src/routes.c \
+GUI_SRC := src/tunnel.c src/util.c src/json.c src/l10n.c src/profile.c src/share.c src/routes.c \
 	src/win/utf.c src/win/key.c src/win/service_client.c src/win/assoc.c \
-	$(INSTALL_SRC) src/win/store.c src/win/app.c src/win/session.c src/win/net.c \
+	$(INSTALL_SRC) src/win/store.c src/win/app.c src/win/session.c src/win/core_process.c src/win/net.c \
 	src/win/draw.c src/win/chrome.c src/win/tray.c src/win/ui.c $(UPDATE_GUI) src/win/main.c
-HDR := src/util.h src/json.h src/l10n.h src/profile.h src/share.h src/routes.h src/win/common.h src/win/update.h $(INSTALL_HDR)
+HDR := src/win/session.h src/tunnel.h src/util.h src/json.h src/l10n.h src/profile.h src/share.h src/routes.h src/win/common.h src/win/update.h $(INSTALL_HDR)
 
 GUI_LIBS := -lws2_32 -lcrypt32 -lwinhttp -lshell32 -lcomdlg32 -lole32 -luuid -lgdi32 -luser32 -ladvapi32 -luserenv -lbcrypt
-SERVICE_LIBS := -liphlpapi -ladvapi32 -lws2_32 -luser32 -lshell32 -lole32 -lcrypt32 -lbcrypt
+SERVICE_LIBS := -lfwpuclnt -liphlpapi -ladvapi32 -lws2_32 -luser32 -lshell32 -lole32 -lcrypt32 -lbcrypt
 
 .PHONY: all test core core-arm64 front front-arm64 assets clean release github portable store payload
 
@@ -121,18 +122,29 @@ $(DIST)/obj/x86/service.res: $(DIST)/obj/loft-trust.pem res/service.rc res/app.m
 	mkdir -p $(@D)
 	$(WR86) -O coff -I $(ROOT)/docs/brand/windows -I $(DIST)/obj -o $@ res/service.rc
 
-$(DIST)/x64/bin/loft-service.exe: $(SERVICE_SRC) $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/x64/service.res
+$(DIST)/x64/bin/loft-service.exe: $(SERVICE_SRC) service/network.h service/hold.h src/tunnel.h $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/x64/service.res
 	mkdir -p $(@D)
 	$(CC64) $(CFLAGS) -o $@ $(SERVICE_SRC) $(DIST)/obj/x64/service.res $(SERVICE_LIBS)
 
-# Exercise the real upgrade path on a disposable Windows runner. This
-# fixture accepts the current release and never enters a release archive.
-.PHONY: test-service
+# These Win32 tests run on a disposable Windows runner, outside the release.
+.PHONY: test-service test-tray test-hold
+test-hold: $(DIST)/obj/x64/test-hold.exe
+
+$(DIST)/obj/x64/test-hold.exe: tests/test_hold.c service/hold.c service/hold.h src/tunnel.h
+	mkdir -p $(@D)
+	$(CC64) $(CFLAGS) -mconsole -o $@ tests/test_hold.c -lfwpuclnt -lole32
+
+test-tray: $(DIST)/obj/x64/test-tray.exe
+
+$(DIST)/obj/x64/test-tray.exe: tests/test_tray.c $(GUI_SRC) $(HDR) $(DIST)/obj/version $(DIST)/obj/x64/app.res
+	$(CC64) $(CFLAGS) -mconsole -o $@ tests/test_tray.c $(GUI_SRC) $(DIST)/obj/x64/app.res $(GUI_LIBS)
+
+# Build a previous service that accepts the current release.
 test-service: $(DIST)/obj/x64/service.res
 	$(CC64) $(CFLAGS) -ULOFT_VERSION -DLOFT_VERSION=\"0.0.0\" -o $(DIST)/obj/x64/previous-service.exe \
 		$(SERVICE_SRC) $< $(SERVICE_LIBS)
 
-$(DIST)/x86/bin/loft-service.exe: $(SERVICE_SRC) $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/x86/service.res
+$(DIST)/x86/bin/loft-service.exe: $(SERVICE_SRC) service/network.h service/hold.h src/tunnel.h $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/x86/service.res
 	mkdir -p $(@D)
 	$(CC86) $(CFLAGS) -o $@ $(SERVICE_SRC) $(DIST)/obj/x86/service.res $(SERVICE_LIBS)
 
@@ -148,7 +160,7 @@ $(DIST)/arm64/loft.exe: $(GUI_SRC) $(HDR) $(DIST)/obj/version $(DIST)/obj/arm64/
 	mkdir -p $(@D)
 	$(CCARM) $(CFLAGS) -o $@ $(GUI_SRC) $(DIST)/obj/arm64/app.res $(GUI_LIBS)
 
-$(DIST)/arm64/bin/loft-service.exe: $(SERVICE_SRC) $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/arm64/service.res
+$(DIST)/arm64/bin/loft-service.exe: $(SERVICE_SRC) service/network.h service/hold.h src/tunnel.h $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/arm64/service.res
 	mkdir -p $(@D)
 	$(CCARM) $(CFLAGS) -o $@ $(SERVICE_SRC) $(DIST)/obj/arm64/service.res $(SERVICE_LIBS)
 
@@ -206,6 +218,11 @@ test:
 	/tmp/loft-install-test
 	clang -std=c11 -Wall -Wextra -Isrc/win -o /tmp/loft-update-test tests/test_update.c src/win/update_manifest.c
 	/tmp/loft-update-test
+	clang -std=c11 -Wall -Wextra -Isrc -o /tmp/loft-tunnel-test tests/test_tunnel.c src/tunnel.c
+	/tmp/loft-tunnel-test
+	clang -std=c11 -Wall -Wextra -Isrc -Isrc/win -o /tmp/loft-session-test tests/test_session.c \
+		src/tunnel.c src/profile.c src/util.c src/json.c
+	/tmp/loft-session-test
 
 clean:
 	rm -rf $(DIST)
@@ -217,27 +234,32 @@ clean:
 
 release: github store
 
+ZIP_TAG_x64 := amd64
+ZIP_TAG_x86 := 386
+ZIP_TAG_arm64 := arm64
+ZIP_PREFIX := loft-windows-$(VER)
+PORTABLE_ZIPS := $(foreach a,$(ARCHES),$(ZIP_PREFIX)-$(ZIP_TAG_$(a))-portable.zip)
+UPDATE_ZIPS := $(foreach a,$(ARCHES),$(ZIP_PREFIX)-$(ZIP_TAG_$(a)).zip)
+
 portable: payload
 	@set -e; \
 	mkdir -p $(DIST)/github; \
-	zips=""; \
-	for a in $(ARCHES); do \
-	  case $$a in x64) tag=amd64 ;; x86) tag=386 ;; arm64) tag=arm64 ;; esac; \
-	  z=$(DIST)/github/loft-windows-$(VER)-$$tag.zip; \
-	  rm -f "$$z"; \
-	  ( cd $(DIST)/payload/$$a && COPYFILE_DISABLE=1 zip -9 -X -r "$$z" . -x '.*' -x '*/.*' ); \
-	  zips="$$zips loft-windows-$(VER)-$$tag.zip"; \
-	done; \
-	[ -n "$$zips" ]; \
+	rm -f $(addprefix $(DIST)/github/,$(PORTABLE_ZIPS)) $(DIST)/github/$(ZIP_PREFIX)-update.sig; \
+	$(foreach a,$(ARCHES),( cd $(DIST)/payload/$(a) && COPYFILE_DISABLE=1 zip -9 -X -qr \
+	  "$(DIST)/github/$(ZIP_PREFIX)-$(ZIP_TAG_$(a))-portable.zip" loft-portable -x '*/.*' );) \
 	cd $(DIST)/github && \
-	( command -v sha256sum >/dev/null && sha256sum $$zips || shasum -a 256 $$zips ) \
-	  > loft-windows-$(VER)-SHA256SUMS.txt && rm -f loft-windows-$(VER)-update.sig
+	( command -v sha256sum >/dev/null && sha256sum $(PORTABLE_ZIPS) || shasum -a 256 $(PORTABLE_ZIPS) ) \
+	  > $(ZIP_PREFIX)-SHA256SUMS.txt
 
 SETUP_FILES := loft-windows-$(VER)-x64-setup.exe loft-windows-$(VER)-x86-setup.exe
 github: portable $(addprefix $(DIST)/github/,$(SETUP_FILES))
-	@cd $(DIST)/github && \
-	( command -v sha256sum >/dev/null && sha256sum $(SETUP_FILES) || shasum -a 256 $(SETUP_FILES) ) \
-	  >> loft-windows-$(VER)-SHA256SUMS.txt
+	@set -e; \
+	rm -f $(addprefix $(DIST)/github/,$(UPDATE_ZIPS)); \
+	$(foreach a,$(ARCHES),( cd $(DIST)/payload/$(a)/loft-portable && COPYFILE_DISABLE=1 zip -9 -X -qr \
+	  "$(DIST)/github/$(ZIP_PREFIX)-$(ZIP_TAG_$(a)).zip" . -x '.*' -x '*/.*' );) \
+	cd $(DIST)/github && \
+	( command -v sha256sum >/dev/null && sha256sum $(UPDATE_ZIPS) $(SETUP_FILES) || shasum -a 256 $(UPDATE_ZIPS) $(SETUP_FILES) ) \
+	  >> $(ZIP_PREFIX)-SHA256SUMS.txt
 
 payload: $(DIST)/x64/loft.exe $(DIST)/x86/loft.exe $(DIST)/x64/bin/loft-service.exe $(DIST)/x86/bin/loft-service.exe assets
 ifeq ($(ARM_OK),1)
@@ -248,6 +270,7 @@ endif
 	  src=$(DIST)/$$a; dst=$(DIST)/payload/$$a; \
 	  test -s "$$src/bin/loft-core.exe" || { echo "Missing $$a/bin/loft-core.exe (build core or core-arm64 first)" >&2; exit 1; }; \
 	  rm -rf "$$dst"; \
+	  dst="$$dst/loft-portable"; \
 	  mkdir -p "$$dst/bin" "$$dst/lang"; \
 	  cp "$$src/loft.exe" "$$dst/"; \
 	  cp "$$src/bin/loft-core.exe" "$$src/bin/loft-service.exe" "$$src/bin/wintun.dll" "$$dst/bin/"; \
@@ -262,7 +285,7 @@ $(DIST)/obj/x86/loft-setup-stub.exe: setup/loft-setup.c $(INSTALL_SRC) $(INSTALL
 
 $(DIST)/github/loft-windows-$(VER)-%-setup.exe: $(DIST)/obj/%/loft-setup-stub.exe payload setup/pack_setup.py
 	mkdir -p $(@D)
-	python3 setup/pack_setup.py $(DIST)/payload/$* $< $@
+	python3 setup/pack_setup.py $(DIST)/payload/$*/loft-portable $< $@
 
 # Store gets its updates from Windows. Do not embed the GitHub uninstaller.
 $(DIST)/obj/x64/store.res: $(APP_RES)

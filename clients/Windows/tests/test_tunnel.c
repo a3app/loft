@@ -1,0 +1,153 @@
+/* Real tunnel planner and transaction, with a simulated IP Helper backend. */
+#include "tunnel.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static struct {
+    RouteKey rows[2 * TC_ROUTES];
+    unsigned count, calls, fail, deleted, addr_calls;
+    uint32_t ip, mtu;
+    char dns[TC_DNS];
+} sys;
+
+static int step(void) { return ++sys.calls != sys.fail; }
+
+static int find(const RouteKey *row) {
+    for (unsigned i = 0; i < sys.count; i++)
+        if (!memcmp(row, &sys.rows[i], sizeof *row)) return (int)i;
+    return -1;
+}
+
+static int add(const RouteKey *row) {
+    if (!step()) return 0;
+    if (find(row) >= 0) return 2;
+    sys.rows[sys.count++] = *row;
+    return 1;
+}
+
+static int remove_row(const RouteKey *row) {
+    if (!step()) return 0;
+    int i = find(row);
+    assert(i >= 0);
+    sys.rows[i] = sys.rows[--sys.count];
+    sys.deleted++;
+    return 1;
+}
+
+static int addr(uint32_t old, uint32_t ip) {
+    assert(sys.ip == old);
+    if (!step()) return 0;
+    sys.addr_calls++;
+    sys.ip = ip;
+    return 1;
+}
+
+static int set_mtu(uint32_t value) {
+    if (!step()) return 0;
+    sys.mtu = value;
+    return 1;
+}
+
+static int dns(const char *value) {
+    if (!step()) return 0;
+    strcpy(sys.dns, value);
+    return 1;
+}
+
+static const TunnelOps ops = {add, remove_row, addr, set_mtu, dns};
+static LoftRoutes split;
+static LoftPrefs prefs;
+static RouteKey gateway = {.index = 7, .hop = 0xc0000201};
+
+static TunnelConfig config(int full) {
+    TunnelConfig c;
+    prefs.defroute = full;
+    assert(tunnel_config(&c, "10.1.2.3", "10.1.2.1", "172.16.0.0/16,0.0.0.0/0",
+                         "10.1.2.1,10.1.2.2", 1400, &prefs, &split));
+    assert(tc_route(&c, "192.0.2.45", TC_SERVER));
+    assert(tc_route(&c, "192.0.2.45/32", TC_VIA));
+    assert(c.routes[c.count - 1].via == TC_SERVER);
+    return c;
+}
+
+static int defaults(void) {
+    int count = 0;
+    for (unsigned i = 0; i < sys.count; i++)
+        if (!sys.rows[i].route.prefix) count++;
+    return count;
+}
+
+static void repeated(void) {
+    TunnelState state = {0};
+    TunnelConfig full = config(1), local = config(0);
+    assert(tc_apply(&state, &full, NULL, &ops) == 0 && !sys.calls);
+    assert(tc_apply(&state, &full, &gateway, &ops) == 1);
+    assert(defaults() == 1 && sys.mtu == 1400 && sys.rows[0].index == 7);
+    unsigned calls = sys.calls;
+    for (int i = 0; i < 500; i++) assert(tc_apply(&state, &full, &gateway, &ops) == 1);
+    assert(sys.calls == calls && state.count == full.count);
+    assert(tc_apply(&state, &local, &gateway, &ops) == 1);
+    assert(!defaults() && sys.addr_calls == 1);
+    strcpy(local.dns, "192.0.2.3");
+    assert(tc_apply(&state, &local, &gateway, &ops) == 1 && !strcmp(sys.dns, local.dns));
+    local.dns[0] = 0;
+    RouteKey other = {.index = 9, .hop = 0xc0000202};
+    assert(tc_apply(&state, &local, &other, &ops) == 1 && !*sys.dns);
+    for (unsigned i = 0; i < sys.count; i++) assert(sys.rows[i].index != 7);
+    assert(tc_clear(&state, &ops) && !sys.count && !sys.ip && !sys.mtu);
+}
+
+static void rollback(void) {
+    TunnelConfig full = config(1), next = config(0);
+    next.ip++;
+    next.mtu = 1300;
+    strcpy(next.dns, "192.0.2.53");
+    assert(tc_route(&next, "198.51.100.0/24", TC_DIRECT));
+    for (unsigned fail = 1; fail <= 7; fail++) {
+        memset(&sys, 0, sizeof sys);
+        TunnelState state = {0};
+        assert(tc_apply(&state, &full, &gateway, &ops) == 1);
+        sys.fail = sys.calls + fail;
+        int result = tc_apply(&state, &next, &gateway, &ops);
+        if (fail == 7) { assert(result == 1); continue; }
+        assert(result == 0 && sys.count == full.count && defaults() == 1);
+        assert(sys.ip == full.ip && sys.mtu == full.mtu && !strcmp(sys.dns, full.dns));
+        assert(state.count == sys.count);
+        for (unsigned i = 0; i < state.count; i++) assert(find(&state.owned[i]) >= 0);
+        assert(tc_clear(&state, &ops) && !sys.count);
+    }
+}
+
+static void ownership(void) {
+    memset(&sys, 0, sizeof sys);
+    TunnelConfig c = config(1);
+    RouteKey external = gateway;
+    external.route = (TunnelRoute){0xc000022d, 32, TC_DIRECT};
+    assert(add(&external) == 1);
+    TunnelState state = {0};
+    assert(tc_apply(&state, &c, &gateway, &ops) == 1);
+    assert(state.count + 1 == c.count);
+    sys.fail = sys.calls + 1;
+    assert(!tc_clear(&state, &ops) && state.count == 1);
+    assert(tc_clear(&state, &ops) && sys.count == 1 && find(&external) >= 0);
+    assert(tc_owner(12, 42, 12, 42));
+    assert(!tc_owner(12, 42, 12, 41) && !tc_owner(12, 42, 11, 42));
+    assert(!tc_owner(0, 0, 0, 0));
+}
+
+int main(void) {
+    repeated();
+    rollback();
+    ownership();
+    TunnelConfig c = {0};
+    assert(!tc_route(&c, "10.0.0.0/xyz", TC_VIA));
+    assert(!tc_route(&c, "10.0.0.0/33", TC_VIA));
+    assert(!tc_route(&c, "10.0.0.999", TC_DIRECT));
+    for (unsigned i = 0; i < TC_ROUTES; i++) assert(tc_insert(&c, (TunnelRoute){i, 32, TC_VIA}));
+    assert(!tc_insert(&c, (TunnelRoute){TC_ROUTES, 32, TC_VIA}));
+    assert(!tunnel_config(&c, "10.1.2.3", "", "", "bad", 0, &prefs, &split));
+    assert(!tunnel_config(&c, "10.1.2.3", "", "", "", 1, &prefs, &split));
+    puts("tunnel: default toggle, 500 updates, DNS, MTU, gateway, ownership, limits and rollback OK");
+    return 0;
+}

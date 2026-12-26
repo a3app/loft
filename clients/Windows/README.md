@@ -42,15 +42,16 @@ The client version is `clients/Windows/VERSION` (1.0.0). It is not the repositor
 
 `make release` writes two channels.
 
-GitHub portable zips:
+### GitHub release files
 
 | File | What it is |
 |------|------------|
-| `loft-windows-<version>-amd64.zip` and `loft-windows-<version>-386.zip` | Portable. Windows 7 SP1 and later. Unzip and run. The first tunnel connect installs the service. |
-| `loft-windows-<version>-arm64.zip` | Portable. Windows 10 on ARM / Windows 11 ARM. Same layout. Not run on hardware here. |
+| `loft-windows-<version>-amd64-portable.zip` and `loft-windows-<version>-386-portable.zip` | Windows 7 SP1 and later. Extract the archive and run `loft-portable/loft.exe`. The first tunnel connection installs the service. |
+| `loft-windows-<version>-arm64-portable.zip` | Windows 10 and 11 on ARM. Same `loft-portable/` folder. |
+| `loft-windows-<version>-{amd64,386,arm64}.zip` | Automatic updates. Version 1.0.50 requires `loft.exe`, `bin/` and `lang/` at the archive root. |
 | `loft-windows-<ver>-x64-setup.exe` and `loft-windows-<ver>-x86-setup.exe` | Installer. Program Files, the loft service, Start menu, uninstaller. No MSI. x86-64 and x86 only. |
 
-`make portable` writes those zips and `loft-windows-<version>-SHA256SUMS.txt`. The GitHub build checks the latest `a3app/loft` release at launch. A newer tag with the matching zip replaces the directory of the running exe and starts again. The updater still accepts older `loft-<ver>-windows-x86-64.zip` / `x86` / `arm64` names. Dist on a `v*` tag builds the zips with `VER` from the repository `VERSION` and attaches them to the Release. Packaging requires `bin/loft-core.exe` for every selected architecture. Run `make core` with the patched SDK first and, for ARM64, `make core-arm64` with the stock SDK.
+`make portable` creates the `*-portable.zip` archives and a SHA-256 file. Each archive contains `loft.exe`, `bin/` and `lang/` inside `loft-portable/`. Use `make github` to include update packages and installers in the same manifest. At launch the client checks the latest `a3app/loft` release for the update package matching its architecture. Dist on a `v*` tag builds the zips with `VER` from the repository `VERSION` and attaches them to the Release. Packaging requires `bin/loft-core.exe` for every selected architecture. Run `make core` with the patched SDK first and, for ARM64, `make core-arm64` with the stock SDK.
 
 When this copy owns the Loft service, updates use it without UAC. The service verifies the signed Windows SHA-256 list and the ZIP in memory. It accepts only a newer version for its own architecture, in a protected installation folder. A separate worker replaces the files and restarts the service. An observer in the original session restarts the desktop app. A failed check or an unavailable service stops the update. Without a service, the original ZIP updater requests elevation only when needed.
 
@@ -58,10 +59,10 @@ The first upgrade from a service without the embedded key requires a manual inst
 
 The Dist workflow signs the exact bytes of the SHA-256 file with RSA-3072 and SHA-256 on release tags. It publishes the detached signature as `loft-windows-<version>-update.sig`. The service embeds `res/update-key.pub`. Only the signing job uses `WINDOWS_UPDATE_KEY_B64`, the Base64-encoded private PEM in the `windows-release` environment. Keep the private key outside the repository. The Windows job tests restart and rollback before publication.
 
-To check a downloaded release locally, put its three ZIPs, both installers, the checksum file and signature together and run the following command from `clients/Windows`.
+To check a downloaded release locally, put its six ZIPs, both installers, the checksum file and signature together and run the following command from `clients/Windows`.
 
 ```sh
-python3 setup/sign_update.py /path/to/release 1.0.50 --require-all
+python3 setup/sign_update.py /path/to/release "$(cat ../../VERSION)" --require-all
 ```
 
 Loft stages files on the destination drive. If replacement, registration, service startup or client startup fails, Loft tries to restore the previous files and settings. If recovery fails, the error shows the backup location. Uninstall removes known Loft files and leaves other files, profiles in AppData and the Wintun driver in place.
@@ -86,11 +87,19 @@ Double-click `loft.exe`. A second launch passes its command line to the running 
 
 User files live under `%APPDATA%\loft`: profiles, DPAPI keys, prefs, routes, journal, and the per-profile instance file that `loft-core` receives as `-instance-file`. Profile YAML does not contain the key. Export to `.loft` includes the key and asks first.
 
+## Tunnel lifecycle
+
+Update `loft.exe`, `bin/loft-core.exe` and the installed service together. The tunnel requires control protocol v2. SOCKS can run without the service.
+
+One connection owns the tunnel at a time. The UI shows Connected after the service confirms the packet pipe and network configuration. If the pipe breaks or the desktop exits, the service removes its own routes and restores adapter DNS. With multiple connections and failover enabled, another connected tunnel-capable profile can take over.
+
+Hold takes effect when a connection starts. While disconnected, the service blocks outbound IPv4 and IPv6 except loopback. During connection setup, port 53 and server IPv4 addresses are also allowed. A full tunnel allows the Loft adapter, server addresses and explicit direct routes. In split mode without a default route, other traffic goes directly while connected. Reset routes disables hold and removes the filters. Stopping the service, including during updates and reboots, removes these temporary filters.
+
 ## Limits
 
 - This build host does not run the UI. Checked here: `make test`, and a mingw link of `loft.exe` and `loft-service.exe` for x86 and x64.
 - Wintun 0.14.1 is hardware-checked on Windows 7 SP1 x64 only. The x86 binary is built and not run on hardware.
-- IPv6 default routes are left in place, so an IPv6 path can pass around the IPv4 tunnel.
+- The tunnel and server endpoints use IPv4. IPv6 can go directly when hold is off.
 - `%ProgramData%\loft\svc.log` stops at 1 MB. The service has no failure restart.
 - The overlay address is installed as /32. External IP lookup goes through SOCKS as HTTP, including when the preference URL is https: Windows 7 may not have TLS 1.2.
 - About draws the word loft in Segoe UI. The brand SVG is still a text element, so v1 does not stroke outlines.

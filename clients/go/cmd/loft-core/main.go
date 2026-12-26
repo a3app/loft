@@ -172,15 +172,15 @@ func main() {
 
 	// SSTP, VLESS and Trojan are not loft protocols and have their own loops.
 	if strings.EqualFold(*kind, "sstp") {
-		runSSTP(ctx, *rawURL, *user, *token, *socks, *tunSock, *probe, *insecure, *pap, *sni, *verbose, *dnsList, *dnsReplace)
+		runSSTP(ctx, *rawURL, *user, *token, *socks, *tunSock, *tunPipe, *probe, *insecure, *pap, *sni, *verbose, *dnsList, *dnsReplace)
 		return
 	}
 	if strings.EqualFold(*kind, "vless") {
-		runVLESS(ctx, *rawURL, *token, *socks, *tunSock, *probe, *insecure, *sni)
+		runVLESS(ctx, *rawURL, *token, *socks, *tunSock, *tunPipe, *probe, *insecure, *sni)
 		return
 	}
 	if strings.EqualFold(*kind, "trojan") {
-		runTrojan(ctx, *rawURL, *token, *socks, *tunSock, *probe, *insecure, *sni)
+		runTrojan(ctx, *rawURL, *token, *socks, *tunSock, *tunPipe, *probe, *insecure, *sni)
 		return
 	}
 
@@ -263,6 +263,10 @@ func main() {
 	bringTUN := func() {
 		ip := transport.OverlayIP()
 		if ip == "" {
+			if *tunPipe != "" {
+				status("error", "tunnel address missing", "", false)
+				stop()
+			}
 			return
 		}
 		tunMu.Lock()
@@ -278,19 +282,14 @@ func main() {
 			return
 		}
 		if *tunPipe != "" {
-			ifc, err := inbound.OpenPacketPipe(*tunPipe)
+			var err error
+			tunDev, err = startPipe(*tunPipe, ip, h, stop)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "tun pipe: %v\n", err)
+				status("error", err.Error(), "", false)
+				stop()
 				return
 			}
-			c, err := inbound.StartTUNIO(ifc, ipCIDR(ip), h)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "tun: %v\n", err)
-				return
-			}
-			tunDev = c
 			tunLive.Store(true)
-			fmt.Fprintf(os.Stderr, "tun up pipe\n")
 			return
 		}
 		if *tun == "" {
@@ -381,6 +380,21 @@ func main() {
 			setStatusFront(o.Type)
 			ip := transport.OverlayIP()
 			bringTUN()
+			if *tunPipe != "" {
+				if !tunLive.Load() || ctx.Err() != nil {
+					stop()
+					return
+				}
+				// A Windows lease belongs to one transport. Let the GUI reopen
+				// it with fresh endpoint addresses after a network change.
+				go func() {
+					select {
+					case <-ctx.Done():
+					case <-raw.Done():
+						stop()
+					}
+				}()
+			}
 			n := resumes.Add(1)
 			line := transport.SessionLine(*rawURL)
 			if n == 1 {
@@ -776,7 +790,7 @@ func outboundHosts(raw string) []string {
 // fix the overlay IP to vless.TunIP, serve SOCKS5, accept a utun fd from
 // loft-priv if asked, then print byte rates every second until the context
 // ends or the client dies.
-func runVLESS(ctx context.Context, rawURL, uuid, socks, tunSock string, probe, insecure bool, sni string) {
+func runVLESS(ctx context.Context, rawURL, uuid, socks, tunSock, tunPipe string, probe, insecure bool, sni string) {
 	status("connecting", "vless", "", false)
 	live := atomic.Bool{}
 	cli, err := vless.New(vless.Config{
@@ -807,7 +821,18 @@ func runVLESS(ctx context.Context, rawURL, uuid, socks, tunSock string, probe, i
 	}
 	defer serveSOCKS(ctx, socks, cli).Close()
 	tunLive := atomic.Bool{}
-	if tunSock != "" {
+	if tunPipe != "" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		dev, err := startPipe(tunPipe, ip, cli, cancel)
+		if err != nil {
+			status("error", err.Error(), "", false)
+			return
+		}
+		defer dev.Close()
+		tunLive.Store(true)
+	} else if tunSock != "" {
 		ln, err := inbound.ListenTUNSock(tunSock)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "tun sock: %v\n", err)
@@ -855,7 +880,7 @@ func runVLESS(ctx context.Context, rawURL, uuid, socks, tunSock string, probe, i
 // runTrojan is Trojan TCP+TLS / REALITY / XHTTP: SOCKS5 and optional utun via the userspace stack.
 //
 // The steps are the same as runVLESS, with a Trojan client.
-func runTrojan(ctx context.Context, rawURL, password, socks, tunSock string, probe, insecure bool, sni string) {
+func runTrojan(ctx context.Context, rawURL, password, socks, tunSock, tunPipe string, probe, insecure bool, sni string) {
 	status("connecting", "trojan", "", false)
 	live := atomic.Bool{}
 	cli, err := trojan.New(trojan.Config{
@@ -886,7 +911,18 @@ func runTrojan(ctx context.Context, rawURL, password, socks, tunSock string, pro
 	}
 	defer serveSOCKS(ctx, socks, cli).Close()
 	tunLive := atomic.Bool{}
-	if tunSock != "" {
+	if tunPipe != "" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		dev, err := startPipe(tunPipe, ip, cli, cancel)
+		if err != nil {
+			status("error", err.Error(), "", false)
+			return
+		}
+		defer dev.Close()
+		tunLive.Store(true)
+	} else if tunSock != "" {
 		ln, err := inbound.ListenTUNSock(tunSock)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "tun sock: %v\n", err)
@@ -938,7 +974,7 @@ func runTrojan(ctx context.Context, rawURL, password, socks, tunSock string, pro
 // connections leave through the PPP link, not the host network), apply the
 // -dns choice, serve SOCKS5, accept a utun fd from loft-priv if asked, then
 // print byte rates every second until the context ends or the session dies.
-func runSSTP(ctx context.Context, rawURL, user, pass, socks, tunSock string, probe bool, insecure, pap bool, sni string, verbose bool, dnsList string, dnsReplace bool) {
+func runSSTP(ctx context.Context, rawURL, user, pass, socks, tunSock, tunPipe string, probe bool, insecure, pap bool, sni string, verbose bool, dnsList string, dnsReplace bool) {
 	status("connecting", "sstp", "", false)
 	live := atomic.Bool{}
 	sess, err := sstp.Dial(ctx, sstp.Config{
@@ -984,7 +1020,19 @@ func runSSTP(ctx context.Context, rawURL, user, pass, socks, tunSock string, pro
 	}
 	defer serveSOCKS(ctx, socks, sn).Close()
 	tunLive := atomic.Bool{}
-	if tunSock != "" {
+	if tunPipe != "" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		dev, err := openPipe(tunPipe, cancel)
+		if err != nil {
+			status("error", err.Error(), "", false)
+			return
+		}
+		// SSTPNet owns and closes the packet pipe.
+		sn.AttachTUN(dev)
+		tunLive.Store(true)
+	} else if tunSock != "" {
 		ln, err := inbound.ListenTUNSock(tunSock)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "tun sock: %v\n", err)

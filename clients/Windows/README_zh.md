@@ -42,15 +42,16 @@ make core GO_WIN7=/path/to/go-win7/bin/go GOROOT=/path/to/go-win7
 
 `make release` 产出两个渠道。
 
-GitHub portable zip：
+### GitHub 发布文件
 
 | 文件 | 是什么 |
 |------|--------|
-| `loft-windows-<版本>-amd64.zip` 和 `loft-windows-<版本>-386.zip` | Portable。Windows 7 SP1 及更高。解压即用。第一次打开隧道时安装服务。 |
-| `loft-windows-<版本>-arm64.zip` | Portable。Windows 10 on ARM / Windows 11 ARM。同一套布局。这里没有在真机上跑过。 |
+| `loft-windows-<版本>-amd64-portable.zip` 和 `loft-windows-<版本>-386-portable.zip` | Windows 7 SP1 及更高版本。解压后运行 `loft-portable/loft.exe`。首次开启隧道时安装服务。 |
+| `loft-windows-<版本>-arm64-portable.zip` | Windows 10 和 11 ARM 版。目录同为 `loft-portable/`。 |
+| `loft-windows-<版本>-{amd64,386,arm64}.zip` | 自动更新包。为兼容 1.0.50，`loft.exe`、`bin/` 和 `lang/` 位于压缩包根目录。 |
 | `loft-windows-<ver>-x64-setup.exe` 和 `loft-windows-<ver>-x86-setup.exe` | 安装程序。Program Files、loft 服务、开始菜单、卸载。没有 MSI。仅 x86-64 和 x86。 |
 
-`make portable` 写出这些 zip 和 `loft-windows-<版本>-SHA256SUMS.txt`。GitHub 版本启动时读取 `a3app/loft` 最新发布。更新的标签若带匹配的 zip，就替换正在运行的 exe 所在目录并重新启动。更新程序仍接受旧名 `loft-<ver>-windows-x86-64.zip` / `x86` / `arm64`。`v*` 标签上的 Dist 用仓库 `VERSION` 作为 `VER` 编译 zip，并挂到 Release。打包前，每个选定架构都必须有 `bin/loft-core.exe`。请先使用补丁版 SDK 运行 `make core`，如需 ARM64，请使用标准 SDK 运行 `make core-arm64`。
+`make portable` 生成 `*-portable.zip` 和 SHA-256 校验和文件。每个包的 `loft-portable/` 目录内包含 `loft.exe`、`bin/` 和 `lang/`。运行 `make github` 可以把更新包和安装程序也加入校验和清单。客户端启动时检查 `a3app/loft` 最新发布中适合本机架构的更新包。`v*` 标签上的 Dist 用仓库 `VERSION` 作为 `VER` 编译 zip，并挂到 Release。打包前，每个选定架构都必须有 `bin/loft-core.exe`。请先使用补丁版 SDK 运行 `make core`，如需 ARM64，请使用标准 SDK 运行 `make core-arm64`。
 
 如果当前副本拥有 Loft 服务，更新将通过该服务完成，无需 UAC 提示。服务在内存中验证 SHA-256 清单的签名和 ZIP 的哈希值，仅接受适用于本机架构的更高版本，并要求安装目录受保护。独立进程替换文件并重启服务，原用户会话中的辅助进程重启客户端。验证失败或服务不可用时，更新终止。没有对应服务的副本仍使用原有的 ZIP 更新流程，只在需要时请求管理员权限。
 
@@ -58,10 +59,10 @@ GitHub portable zip：
 
 Dist 在发布标签上用 RSA-3072 和 SHA-256 对完整的校验和文件签名，发布独立签名 `loft-windows-<版本>-update.sig`。服务内置 `res/update-key.pub` 公钥。只有签名任务使用 `windows-release` 环境中的 `WINDOWS_UPDATE_KEY_B64`，其值为 Base64 编码的 PEM 私钥。私钥必须保存在仓库之外。发布前会在 Windows 上测试服务重启和回滚。
 
-如需在本地验证，请把三个 ZIP、两个安装程序、校验和清单和签名放入同一目录，在 `clients/Windows` 下执行以下命令。
+如需在本地验证，请把六个 ZIP、两个安装程序、校验和清单和签名放入同一目录，在 `clients/Windows` 下执行以下命令。
 
 ```sh
-python3 setup/sign_update.py /path/to/release 1.0.50 --require-all
+python3 setup/sign_update.py /path/to/release "$(cat ../../VERSION)" --require-all
 ```
 
 Loft 先在目标磁盘准备文件。替换文件、注册、启动服务或启动客户端失败时，Loft 会尝试恢复原来的文件和设置。如果回滚未完成，错误消息会显示备份路径。卸载只移除清单中的 Loft 文件，保留其他文件、AppData 中的配置和 Wintun 驱动程序。
@@ -86,11 +87,19 @@ Windows 7 需要 KB4474419 和 KB4490628，否则不接受 Wintun 的签名。�
 
 用户文件在 `%APPDATA%\loft`：配置、DPAPI 密钥、首选项、路由、日志，以及按配置分开的实例文件（`loft-core` 的 `-instance-file`）。配置 YAML 不含密钥。导出为 `.loft` 会带上密钥，并先询问。
 
+## 隧道管理
+
+请一起更新 `loft.exe`、`bin/loft-core.exe` 和已安装的服务。隧道需要第二版控制协议。SOCKS 可以独立运行。
+
+同一时间只有一个连接拥有隧道。服务确认数据包管道和网络配置后，界面才会显示已连接。管道断开或桌面客户端退出时，服务会删除自己创建的路由并恢复适配器的 DNS。启用多连接和故障转移后，其他已连接且允许隧道的配置可以接管隧道。
+
+断网保护从开始连接时生效。断开后，服务阻止除回环以外的 IPv4 和 IPv6 出站流量。连接期间还允许访问端口 53 和服务器的 IPv4 地址。全隧道允许 Loft 适配器、服务器地址和明确指定的直连路由。分流时若未设置默认路由，连接期间其他流量可直接访问网络。重置路由会关闭保护并移除过滤器。服务停止时临时过滤器失效，包括更新和重启期间。
+
 ## 限制
 
 - 这台编译机没有运行界面。这里核对的是 `make test`，以及 x86 和 x64 的 mingw 链接（`loft.exe` 和 `loft-service.exe`）。
 - Wintun 0.14.1 只在 Windows 7 SP1 x64 上做过实机验证。x86 已编译，未在实机上运行。
-- 不删除 IPv6 默认路由，因此 IPv6 路径可以绕过 IPv4 隧道。
+- 隧道和服务器端点使用 IPv4。未启用断网保护时，IPv6 可直连。
 - `%ProgramData%\loft\svc.log` 到 1 MB 停止。服务崩溃后不会自行重启。
 - 覆盖地址按 /32 安装。外部 IP 经 SOCKS 用 HTTP 查询；首选项里即使写了 https 也改成 HTTP，因为 Windows 7 可能没有 TLS 1.2。
 - “关于”窗口里的 loft 用 Segoe UI 绘制。品牌 SVG 目前仍是文本元素，v1 不描轮廓。

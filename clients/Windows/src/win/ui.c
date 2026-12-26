@@ -239,7 +239,7 @@ static void copy_utf(const char *s) {
    mode, one row per other session. Moves *y down past the block. */
 static void layout_status(int x, int *y, int w, int buttons_footer) {
     Sess *s = session_primary();
-    char line[180], rate[80], up[32], socks[64];
+    char line[180], rate[80], up[32];
     int ph = session_phase();
     int i;
     (void)buttons_footer;
@@ -292,12 +292,12 @@ static void layout_status(int x, int *y, int w, int buttons_footer) {
         row_kv(x, y, w, "front", (s && s->front[0]) ? s->front : "");
         row_kv(x, y, w, "route", loft_t(g.prefs.defroute ? "full" : (g.prefs.split ? "split" : "off")));
     }
-    snprintf(socks, sizeof socks, "127.0.0.1:%d", g.prefs.socks_port > 0 ? g.prefs.socks_port : 1080);
-    row_kv(x, y, w, "socks", socks);
+    row_kv(x, y, w, "socks", s && s->proc && s->socks[0] && strcmp(s->socks, "off")
+                                  ? s->socks : loft_t("off"));
     /* Other sessions get clickable rows with ids 100 + slot (see ui_command). */
     if (g.prefs.multi) {
         for (i = 0; i < LOFT_SESS; i++) {
-            if (!g.sess[i].used || &g.sess[i] == s) continue;
+            if (!g.sess[i].used || g.sess[i].profile < 0 || &g.sess[i] == s) continue;
             snprintf(line, sizeof line, "%s   %s", pname(g.sess[i].profile), phase_name(g.sess[i].phase));
             ui_button(100 + i, x, *y, w, sc(24), line, 3);
             *y += sc(26);
@@ -1079,10 +1079,7 @@ void ui_command(HWND hwnd, Win *w, int id) {
         redraw_all();
         break;
     case ID_INSTALL:
-        if (svc_install_interactive()) {
-            g.need_svc = 0;
-            if (g.active >= 0) session_connect(g.active);
-        }
+        session_install_service();
         break;
     case ID_LATER: chrome_hide(hwnd); break;
     case ID_DOWNLOAD:
@@ -1186,8 +1183,8 @@ void ui_command(HWND hwnd, Win *w, int id) {
     case ID_FAILOVER: g.prefs.failover = !g.prefs.failover; store_save_prefs(); break;
     case ID_HOLD:
         g.prefs.hold = !g.prefs.hold;
-        if (!g.prefs.hold && (g.held || session_phase() == PH_HELD)) session_reset_routes();
-        else store_save_prefs();
+        session_hold_changed();
+        store_save_prefs();
         break;
     case ID_AUTO: g.prefs.auto_connect = !g.prefs.auto_connect; store_save_prefs(); break;
     case ID_RECONN: g.prefs.reconnect = !g.prefs.reconnect; store_save_prefs(); break;

@@ -179,6 +179,8 @@ static void test_status(void) {
     expect(loft_streq(st.msg, "hello there"), "msg keeps spaces");
     expect(st.up == 10 && st.down == 20 && st.mtu == 1280, "numbers");
     expect(loft_streq(st.front, "get"), "front");
+    expect(!loft_parse_status("STATUS state=on mtu=oops msg=", &st), "invalid mtu");
+    expect(!loft_parse_status("STATUS state=on tun=12345678 msg=", &st), "truncated tun");
 }
 
 /* test_prefs loads prefs YAML (keys not given keep their defaults) and

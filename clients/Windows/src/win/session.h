@@ -1,0 +1,66 @@
+#ifndef LOFT_SESSION_H
+#define LOFT_SESSION_H
+#include "tunnel.h"
+#define LOFT_SESS 8
+#define T_RETRY 10
+#define T_STATUS 4
+/* Session phase. PH_HELD means disconnected while "hold" keeps traffic
+   blocked (no internet outside the tunnel). */
+enum { PH_OFF = 0, PH_CONNECTING, PH_ON, PH_ERR, PH_HELD };
+/* The UI owns each slot. A unique attempt ID accompanies core messages,
+   service completions, timers and external-IP lookups. */
+typedef struct Sess {
+    int used, profile, phase, owns_tun;
+    int routed, user_stop, want_spawn, want_tun, tun_wait;
+    int configuring, dirty, checking, shared, failed;
+    uint32_t id;
+    int socks_slot;
+    int retry_n;
+    int ext_busy;
+    DWORD started, up_since;
+    char socks[80];
+    HANDLE proc;
+    HANDLE job;
+    HANDLE rd_thread;
+    HANDLE out_r;
+    char overlay[64];
+    char dns[TC_DNS];
+    char front[24];
+    char msg[256];
+    char routes[4096], gateway[64];
+    int mtu;
+    char ext_ip[48];
+    long long up, down;
+} Sess;
+
+/* service_client.c: commands to the loft service over its control pipe. */
+enum { TC_INSTALL = 100 };
+typedef struct SvcJob {
+    struct SvcJob *next;
+    HWND target;
+    TunnelRequest request;
+    TunnelReply reply;
+    char url[LOFT_URL], edge[LOFT_URL];
+    int missing, stopped, retryable;
+} SvcJob;
+int svc_submit(const TunnelRequest *request, const LoftProfile *profile);
+void session_service_done(const SvcJob *job);
+void session_service_poll(void);
+void session_install_service(void);
+void session_hold_changed(void);
+void session_boot(void);
+
+void session_connect(int profile);
+void session_disconnect_slot(int slot);
+void session_disconnect_active(void);
+void session_reset_routes(void);
+void session_on_status(int id, char *line);
+void session_on_exit(int id);
+void session_retry(int id);
+void session_extip(int id, const char *ip);
+int session_phase(void);
+Sess *session_primary(void);
+void session_apply_split(void);
+
+int core_start(Sess *s, const char *socks, int with_tun);
+#endif

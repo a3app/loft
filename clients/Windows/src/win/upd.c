@@ -1,5 +1,5 @@
 /* Windows client GUI: self-update. Replaces the running GitHub build from a
-   portable release zip. Store builds do not call this. net.c finds and
+   flat update ZIP. Store builds do not call this. net.c finds and
    downloads the zip and checks its SHA-256; this file verifies hashes,
    unpacks the zip (with puff.c for deflate) and swaps the files in two
    steps: upd_stage unpacks into a temp folder and starts the new exe, which

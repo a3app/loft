@@ -22,7 +22,7 @@ def check_icon(name: str, data: bytes) -> None:
         assert size and offset + size <= len(icon) and icon[offset:offset + size] in data, (name, i)
 
 
-def check_setup(path: Path, portable: zipfile.ZipFile, gui: bytes) -> None:
+def check_setup(path: Path, package: zipfile.ZipFile, root: str, gui: bytes) -> None:
     data = path.read_bytes()
     assert data[-8:] == b"LOFTPK01", path
     size = int.from_bytes(data[-16:-8], "little")
@@ -30,38 +30,47 @@ def check_setup(path: Path, portable: zipfile.ZipFile, gui: bytes) -> None:
     stub = data[:-16-size]
     assert stub.startswith(b"MZ") and stub in gui, "embedded uninstaller differs from setup"
     with zipfile.ZipFile(BytesIO(data[-16-size:-16])) as archive:
-        files = [item.filename for item in portable.infolist() if not item.is_dir()]
+        files = [item.filename[len(root):] for item in package.infolist() if not item.is_dir()]
         assert sorted(archive.namelist()) == sorted(files + ["bin/loft-setup.exe"])
         assert archive.read("bin/loft-setup.exe") == stub
         for item in archive.infolist():
             assert item.compress_type == zipfile.ZIP_STORED and not (item.flag_bits & 8)
         for name in files:
-            assert archive.read(name) == portable.read(name), name
+            assert archive.read(name) == package.read(root + name), name
     print(f"{path.name}: installer, embedded stub and ZIP payload match")
 
 
 def check_zip(path: Path, setup: bool = False) -> None:
-    arch = path.stem.split("-")[-1]
+    portable = path.stem.endswith("-portable")
+    root = "loft-portable/" if portable else ""
+    stem = path.stem.removesuffix("-portable")
+    prefix, arch = stem.rsplit("-", 1)
     binaries = {"loft.exe", "bin/loft-core.exe", "bin/loft-service.exe", "bin/wintun.dll"}
     expected = binaries | {f"lang/{code}.lang" for code in LANGUAGES}
     with zipfile.ZipFile(path) as archive:
         files = [entry.filename for entry in archive.infolist() if not entry.is_dir()]
-        assert sorted(files) == sorted(expected), (path, set(files) ^ expected)
+        paths = {root + name for name in expected}
+        assert sorted(files) == sorted(paths), (path, set(files) ^ paths)
+        dirs = [entry.filename for entry in archive.infolist() if entry.is_dir()]
+        assert sorted(dirs) == sorted(filter(None, (root, root + "bin/", root + "lang/"))), dirs
+        if portable and setup:
+            with zipfile.ZipFile(path.with_name(stem + ".zip")) as update:
+                for name in expected:
+                    assert archive.read(root + name) == update.read(name), name
         for name in binaries:
-            data = archive.read(name)
+            data = archive.read(root + name)
             pe = struct.unpack_from("<I", data, 0x3C)[0]
             assert struct.unpack_from("<4sH", data, pe) == (b"PE\0\0", MACHINES[arch]), name
             if name.endswith(".exe"):
                 check_icon(name, data)
         for code in LANGUAGES:
-            assert archive.read(f"lang/{code}.lang") == (LANG / f"{code}.lang").read_bytes()
-        gui = archive.read("loft.exe")
+            assert archive.read(root + f"lang/{code}.lang") == (LANG / f"{code}.lang").read_bytes()
+        gui = archive.read(root + "loft.exe")
         if arch in ("amd64", "386"):
             assert "IDR_MAINTENANCE".encode("utf-16le") in gui
             if setup:
                 target = "x64" if arch == "amd64" else "x86"
-                prefix = path.stem.rsplit("-", 1)[0]
-                check_setup(path.with_name(f"{prefix}-{target}-setup.exe"), archive, gui)
+                check_setup(path.with_name(f"{prefix}-{target}-setup.exe"), archive, root, gui)
         for helper in ("loft-core.exe", "loft-service.exe"):
             assert f"bin\\{helper}".encode("utf-16le") in gui, helper
         resources = {

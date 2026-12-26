@@ -215,9 +215,8 @@ void app_boot(void) {
 }
 
 /* app_shutdown cleans up on exit: removes the tray icon, stops every
-   loft-core process, wipes keys from memory and frees GDI objects. Unless
-   "hold" is on (block traffic while disconnected), it also tells the service
-   to release the hold and close the tunnel adapter. */
+   loft-core process, wipes keys from memory and frees GDI objects. The service watches
+   the owning process and cleans up its own tunnel on exit. */
 void app_shutdown(void) {
     int i;
     tray_remove();
@@ -227,11 +226,6 @@ void app_shutdown(void) {
         if (g.sess[i].job) CloseHandle(g.sess[i].job);
     }
     for (i = 0; i < LOFT_PROFILES; i++) loft_wipe(g.key[i], sizeof g.key[i]);
-    if (!g.prefs.hold) {
-        char r[64];
-        svc_call("hold 0", r, (int)sizeof r);
-        svc_call("tun-close", r, (int)sizeof r);
-    }
     for (i = 0; i < 4; i++)
         if (g.icon[i]) DestroyIcon(g.icon[i]);
     fonts_free();

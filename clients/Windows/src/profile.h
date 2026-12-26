@@ -90,12 +90,12 @@ typedef struct LoftStatus {
     char state[24];
     char ip[64];
     char gw[64];
-    char dns[128];
+    char dns[256];
     char tun[8];
     char front[16];
     char fronts[80];
     char msg[256];
-    char routes[256];
+    char routes[4096];
     int mtu;
     int mux; /* -1 omitted */
     long long up, down;

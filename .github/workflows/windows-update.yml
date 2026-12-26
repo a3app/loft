@@ -8,6 +8,7 @@ on:
       - .github/workflows/windows-update.yml
       - clients/Windows/**
       - clients/go/cmd/loft-core/**
+      - clients/go/inbound/**
       - clients/macOS/lang/**
       - docs/brand/windows/**
       - docs/brand/tray/**
@@ -48,11 +49,12 @@ jobs:
           make -C clients/Windows/wintun-check dist/x64/wintun.dll dist/x86/wintun.dll
           # The test runs on modern Windows. The Win7 SDK remains specific to Dist.
           make -C clients/Windows core GO_WIN7=go
-          make -C clients/Windows -j2 VER="$ver" UPDATE_KEY="$key.pub" github test-service
+          make -C clients/Windows -j2 VER="$ver" UPDATE_KEY="$key.pub" github test-service test-tray test-hold
           root=dist/clients/Windows
           python3 clients/Windows/tests/check_package.py --setup "$root"/github/*.zip
           python3 clients/Windows/setup/sign_update.py "$root/github" "$ver" --public "$key.pub" --private "$key"
           mkdir packages
+          cp "$root/obj/x64/"test-{tray,hold}.exe packages/
           cp "$root/obj/x64/previous-service.exe" "$root/github/"*{-amd64.zip,-SHA256SUMS.txt,-update.sig} packages/
       - uses: actions/upload-artifact@v7
         with:
@@ -73,7 +75,12 @@ jobs:
         with:
           name: windows-update-fixture
           path: packages
-      - name: Test signature rejection, rollback, update and replay
+      - name: Test tray menu focus and window lifetime
+        run: .\packages\test-tray.exe
+      - name: Validate WFP rules in aborted transactions
+        run: .\packages\test-hold.exe
+      - name: Test signed updates, rollback, replay and Wintun lifecycle
         env:
+          LOFT_TEST_TUNNEL: "1"
           LOFT_TEST_RUNNER: ${{ runner.environment }}
         run: python -u clients/Windows/tests/service_update.py

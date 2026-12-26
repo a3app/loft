@@ -32,16 +32,15 @@
 #include "profile.h"
 #include "share.h"
 #include "routes.h"
+#include "tunnel.h"
 
 #ifndef LOFT_VERSION
 #define LOFT_VERSION "1.0.0"
 #endif
 
-/* Table sizes: running sessions (one loft-core process each), journal
-   lines kept in memory, and windows open at once. */
-#define LOFT_SESS 8
+/* Table sizes: running sessions (one loft-core process each) and journal
+   lines kept in memory. */
 #define LOFT_JOURNAL 400
-#define LOFT_WINS 24
 
 /* Palette from the design (design/DESIGN.md): dark ink backgrounds, light
    snow/paper text, copper and lamp accents, ok green and error red. */
@@ -82,16 +81,11 @@
 #define HIT_CLOSE 1002
 
 /* Timer ids on the message window: tray single-click delay, connecting
-   blink, popup focus watch, and T_RETRY + slot for per-session reconnect. */
+   blink, popup focus watch, and T_RETRY + attempt ID for per-session reconnect. */
 #define T_CLICK 1
 #define T_BLINK 2
 #define T_FOCUS 3
-#define T_STATUS 4
-#define T_RETRY 10
 
-/* Session phase. PH_HELD means disconnected while "hold" keeps traffic
-   blocked (no internet outside the tunnel). */
-enum { PH_OFF = 0, PH_CONNECTING, PH_ON, PH_ERR, PH_HELD };
 /* Window kinds (Win.kind). WK_FLY, WK_LIST, WK_MENU and WK_LANG are popups;
    WK_FIRST is the welcome window shown on first run. */
 enum {
@@ -106,7 +100,8 @@ enum {
     WK_JOURNAL,
     WK_ROUTES,
     WK_UPDATE,
-    WK_FIRST
+    WK_FIRST,
+    WK_COUNT
 };
 
 /* Control ids returned by hit tests and handled in ui_command. Ranges from
@@ -165,45 +160,13 @@ enum {
     ID_LANGI = 400
 };
 
-/* Sess is one running connection slot: which profile, its phase, the
-   loft-core process (in a job object so it dies with the app) and the
-   thread reading its output, plus what loft-core last reported (overlay
-   address, DNS, front, message, traffic counters). Only one session owns
-   the TUN adapter (owns_tun); the others run as SOCKS only. The want_ and
-   restart_ flags tell session.c what to do when the process exits. */
-typedef struct Sess {
-    int used;
-    int profile;
-    int phase;
-    int owns_tun;
-    int routed;
-    int user_stop;
-    int restart_socks;
-    int want_spawn;
-    int want_tun;
-    int tun_wait;
-    int socks_slot;
-    int retry_n;
-    int nexcl;
-    int ext_busy;
-    DWORD up_since;
-    HANDLE proc;
-    HANDLE job;
-    HANDLE rd_thread;
-    HANDLE out_r;
-    char overlay[64];
-    char dns[128];
-    char front[24];
-    char msg[256];
-    char excl[4][48];
-    char ext_ip[48];
-    long long up, down;
-} Sess;
+#include "session.h"
 
 /* Win is attached to each of our windows: its kind, child edit controls,
    the selected tab, extra per-kind ints (for example which profile an edit
    window shows) and a title. */
 typedef struct Win {
+    HWND hwnd;
     int kind;
     HWND ed[8];
     int tab;
@@ -226,10 +189,9 @@ typedef struct App {
     int held;
     int quit;
     int nj;
-    int nwin;
     int nprof;
     int active;
-    HWND wins[LOFT_WINS];
+    Win wins[WK_COUNT];
     HICON icon[4];
     NOTIFYICONDATAW nid;
     HFONT f_ui, f_med, f_semi, f_mono, f_small;
@@ -279,24 +241,6 @@ void store_delete_profile(int i);
 int key_save(const char *id, const char *key);
 int key_load(const char *id, char *key, int n);
 void key_delete(const char *id);
-
-/* service_client.c: commands to the loft service over its control pipe. */
-int svc_call(const char *cmd, char *resp, int n);
-int svc_call_to(const char *cmd, char *resp, int n, DWORD ms);
-int svc_install_interactive(void);
-
-void session_connect(int profile);
-void session_disconnect_slot(int slot);
-void session_disconnect_active(void);
-void session_reset_routes(void);
-void session_on_status(int slot, char *line);
-void session_on_exit(int slot);
-void session_tun_ready(int slot, int ok, char *resp);
-void session_retry(int slot);
-void session_extip(int slot, const char *ip);
-int session_phase(void);
-Sess *session_primary(void);
-void session_apply_split(void);
 
 /* assoc.c: .loft and loft:// association, start at sign-in. */
 void assoc_apply(void);

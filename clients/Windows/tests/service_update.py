@@ -112,6 +112,10 @@ def main():
         exchange(version, data, sums, signature, reject=True)
         assert running_pid() == updated and snapshot(root) == new
         print("Windows service signature, rollback, restart and replay check passed")
+        if os.getenv("LOFT_TEST_TUNNEL") == "1":
+            from service_tunnel import test_tunnel
+            test_tunnel()
+            assert running_pid() == updated
     finally:
         if registered:
             subprocess.run([service, "--uninstall"], check=True, timeout=60)

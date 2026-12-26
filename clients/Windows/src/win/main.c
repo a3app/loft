@@ -109,7 +109,9 @@ static LRESULT CALLBACK msg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 KillTimer(hwnd, T_FOCUS);
                 pop_close();
             }
-        } else if (wp >= T_RETRY && wp < T_RETRY + LOFT_SESS) {
+        } else if (wp == T_STATUS) {
+            session_service_poll();
+        } else if (wp >= T_RETRY) {
             KillTimer(hwnd, wp);
             session_retry((int)wp - T_RETRY);
         }
@@ -143,14 +145,10 @@ static LRESULT CALLBACK msg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (lp) journal_add((char *)lp);
         free((void *)lp);
         return 0;
-    /* wp packs the session slot (above bit 8) and the ok flag (bit 0). */
-    case WM_LOFT_TUN: {
-        int packed = (int)wp;
-        char *resp = (char *)lp;
-        session_tun_ready(packed >> 8, packed & 1, resp);
-        free(resp);
+    case WM_LOFT_TUN:
+        session_service_done((const SvcJob *)lp);
+        free((void *)lp);
         return 0;
-    }
     case WM_LOFT_PULL:
         routes_pulled((int)wp, (char *)lp);
         return 0;
@@ -235,6 +233,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show) {
 #endif
     /* 4. Tray, first-run flag, command line, auto-connect, update check. */
     tray_init();
+    session_boot();
     if (g.nprof > 0 && !g.prefs.first_done) {
         g.prefs.first_done = 1;
         store_save_prefs();
