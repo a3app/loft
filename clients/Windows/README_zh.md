@@ -48,7 +48,7 @@ GitHub portable zip：
 |------|--------|
 | `loft-windows-<版本>-amd64.zip` 和 `loft-windows-<版本>-386.zip` | Portable。Windows 7 SP1 及更高。解压即用。第一次打开隧道时安装服务。 |
 | `loft-windows-<版本>-arm64.zip` | Portable。Windows 10 on ARM / Windows 11 ARM。同一套布局。这里没有在真机上跑过。 |
-| `loft-windows-x64-setup.exe` 和 `loft-windows-x86-setup.exe` | 安装程序。Program Files、loft 服务、开始菜单、卸载。没有 MSI。仅 x86-64 和 x86。 |
+| `loft-windows-<ver>-x64-setup.exe` 和 `loft-windows-<ver>-x86-setup.exe` | 安装程序。Program Files、loft 服务、开始菜单、卸载。没有 MSI。仅 x86-64 和 x86。 |
 
 `make portable` 写出这些 zip 和 `loft-windows-<版本>-SHA256SUMS.txt`。GitHub 版本启动时读取 `a3app/loft` 最新发布。更新的标签若带匹配的 zip，就替换正在运行的 exe 所在目录并重新启动。更新程序仍接受旧名 `loft-<ver>-windows-x86-64.zip` / `x86` / `arm64`。`v*` 标签上的 Dist 用仓库 `VERSION` 作为 `VER` 编译 zip，并挂到 Release。打包前，每个选定架构都必须有 `bin/loft-core.exe`。请先使用补丁版 SDK 运行 `make core`，如需 ARM64，请使用标准 SDK 运行 `make core-arm64`。
 
@@ -58,10 +58,10 @@ GitHub portable zip：
 
 Dist 在发布标签上用 RSA-3072 和 SHA-256 对完整的校验和文件签名，发布独立签名 `loft-windows-<版本>-update.sig`。服务内置 `res/update-key.pub` 公钥。只有签名任务使用 `windows-release` 环境中的 `WINDOWS_UPDATE_KEY_B64`，其值为 Base64 编码的 PEM 私钥。私钥必须保存在仓库之外。发布前会在 Windows 上测试服务重启和回滚。
 
-如需在本地验证，请把三个 ZIP、校验和清单和签名放入同一目录，在 `clients/Windows` 下执行以下命令。
+如需在本地验证，请把三个 ZIP、两个安装程序、校验和清单和签名放入同一目录，在 `clients/Windows` 下执行以下命令。
 
 ```sh
-python3 setup/sign_update.py /path/to/release 1.0.49 --require-all
+python3 setup/sign_update.py /path/to/release 1.0.50 --require-all
 ```
 
 Loft 先在目标磁盘准备文件。替换文件、注册、启动服务或启动客户端失败时，Loft 会尝试恢复原来的文件和设置。如果回滚未完成，错误消息会显示备份路径。卸载只移除清单中的 Loft 文件，保留其他文件、AppData 中的配置和 Wintun 驱动程序。

@@ -48,9 +48,9 @@ jobs:
           make -C clients/Windows/wintun-check dist/x64/wintun.dll dist/x86/wintun.dll
           # The test runs on modern Windows. The Win7 SDK remains specific to Dist.
           make -C clients/Windows core GO_WIN7=go
-          make -C clients/Windows -j2 VER="$ver" UPDATE_KEY="$key.pub" portable test-service
+          make -C clients/Windows -j2 VER="$ver" UPDATE_KEY="$key.pub" github test-service
           root=dist/clients/Windows
-          python3 clients/Windows/tests/check_package.py "$root"/github/*.zip
+          python3 clients/Windows/tests/check_package.py --setup "$root"/github/*.zip
           python3 clients/Windows/setup/sign_update.py "$root/github" "$ver" --public "$key.pub" --private "$key"
           mkdir packages
           cp "$root/obj/x64/previous-service.exe" "$root/github/"*{-amd64.zip,-SHA256SUMS.txt,-update.sig} packages/

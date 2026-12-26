@@ -48,7 +48,7 @@ GitHub portable zips:
 |------|------------|
 | `loft-windows-<version>-amd64.zip` and `loft-windows-<version>-386.zip` | Portable. Windows 7 SP1 and later. Unzip and run. The first tunnel connect installs the service. |
 | `loft-windows-<version>-arm64.zip` | Portable. Windows 10 on ARM / Windows 11 ARM. Same layout. Not run on hardware here. |
-| `loft-windows-x64-setup.exe` and `loft-windows-x86-setup.exe` | Installer. Program Files, the loft service, Start menu, uninstaller. No MSI. x86-64 and x86 only. |
+| `loft-windows-<ver>-x64-setup.exe` and `loft-windows-<ver>-x86-setup.exe` | Installer. Program Files, the loft service, Start menu, uninstaller. No MSI. x86-64 and x86 only. |
 
 `make portable` writes those zips and `loft-windows-<version>-SHA256SUMS.txt`. The GitHub build checks the latest `a3app/loft` release at launch. A newer tag with the matching zip replaces the directory of the running exe and starts again. The updater still accepts older `loft-<ver>-windows-x86-64.zip` / `x86` / `arm64` names. Dist on a `v*` tag builds the zips with `VER` from the repository `VERSION` and attaches them to the Release. Packaging requires `bin/loft-core.exe` for every selected architecture. Run `make core` with the patched SDK first and, for ARM64, `make core-arm64` with the stock SDK.
 
@@ -58,10 +58,10 @@ The first upgrade from a service without the embedded key requires a manual inst
 
 The Dist workflow signs the exact bytes of the SHA-256 file with RSA-3072 and SHA-256 on release tags. It publishes the detached signature as `loft-windows-<version>-update.sig`. The service embeds `res/update-key.pub`. Only the signing job uses `WINDOWS_UPDATE_KEY_B64`, the Base64-encoded private PEM in the `windows-release` environment. Keep the private key outside the repository. The Windows job tests restart and rollback before publication.
 
-To check a downloaded release locally, put its three ZIPs, checksum file and signature together and run the following command from `clients/Windows`.
+To check a downloaded release locally, put its three ZIPs, both installers, the checksum file and signature together and run the following command from `clients/Windows`.
 
 ```sh
-python3 setup/sign_update.py /path/to/release 1.0.49 --require-all
+python3 setup/sign_update.py /path/to/release 1.0.50 --require-all
 ```
 
 Loft stages files on the destination drive. If replacement, registration, service startup or client startup fails, Loft tries to restore the previous files and settings. If recovery fails, the error shows the backup location. Uninstall removes known Loft files and leaves other files, profiles in AppData and the Wintun driver in place.

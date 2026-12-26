@@ -48,7 +48,7 @@ GitHub portable zip:
 |------|---------|
 | `loft-windows-<версия>-amd64.zip` и `loft-windows-<версия>-386.zip` | Portable. Windows 7 SP1 и новее. Распаковать и запустить. Службу ставит первое включение туннеля. |
 | `loft-windows-<версия>-arm64.zip` | Portable. Windows 10 on ARM / Windows 11 ARM. Та же раскладка. На железе здесь не гоняли. |
-| `loft-windows-x64-setup.exe` и `loft-windows-x86-setup.exe` | Установщик. Program Files, служба loft, меню Пуск, удаление. MSI нет. Только x86-64 и x86. |
+| `loft-windows-<ver>-x64-setup.exe` и `loft-windows-<ver>-x86-setup.exe` | Установщик. Program Files, служба loft, меню Пуск, удаление. MSI нет. Только x86-64 и x86. |
 
 `make portable` пишет эти zip и `loft-windows-<версия>-SHA256SUMS.txt`. Сборка GitHub при запуске читает последний релиз `a3app/loft`. Более новый тег с подходящим zip заменяет каталог запущенного exe и стартует снова. Апдейтер ещё принимает старые имена `loft-<ver>-windows-x86-64.zip` / `x86` / `arm64`. Dist на теге `v*` собирает zip с `VER` из корневого `VERSION` и кладёт их в Release. Для упаковки нужен `bin/loft-core.exe` каждой выбранной архитектуры. Сначала выполните `make core` с патченным SDK, а для ARM64 ещё и `make core-arm64` со стандартным SDK.
 
@@ -58,10 +58,10 @@ GitHub portable zip:
 
 На релизных тегах Dist подписывает файл SHA-256 целиком с помощью RSA-3072 и SHA-256. Отдельная подпись публикуется как `loft-windows-<версия>-update.sig`. Служба содержит открытый ключ из `res/update-key.pub`. Только задача подписи использует `WINDOWS_UPDATE_KEY_B64` в окружении `windows-release`. Это закрытый ключ PEM в кодировке Base64. Храните его вне репозитория. До публикации Windows-раннер проверяет перезапуск службы и откат.
 
-Для локальной проверки скачайте три ZIP, список хешей и подпись в один каталог. В `clients/Windows` выполните команду ниже.
+Для локальной проверки скачайте три ZIP, оба установщика, список хешей и подпись в один каталог. В `clients/Windows` выполните команду ниже.
 
 ```sh
-python3 setup/sign_update.py /path/to/release 1.0.49 --require-all
+python3 setup/sign_update.py /path/to/release 1.0.50 --require-all
 ```
 
 Loft готовит файлы на целевом диске. При ошибке замены, регистрации, запуска службы или клиента он пытается восстановить прежние файлы и настройки. Если откат не завершился, в сообщении указан путь к резервной копии. При удалении Loft убирает файлы по списку и сохраняет остальные файлы, профили в AppData и драйвер Wintun.

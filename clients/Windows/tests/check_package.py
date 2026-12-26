@@ -60,7 +60,8 @@ def check_zip(path: Path, setup: bool = False) -> None:
             assert "IDR_MAINTENANCE".encode("utf-16le") in gui
             if setup:
                 target = "x64" if arch == "amd64" else "x86"
-                check_setup(path.with_name(f"loft-windows-{target}-setup.exe"), archive, gui)
+                prefix = path.stem.rsplit("-", 1)[0]
+                check_setup(path.with_name(f"{prefix}-{target}-setup.exe"), archive, gui)
         for helper in ("loft-core.exe", "loft-service.exe"):
             assert f"bin\\{helper}".encode("utf-16le") in gui, helper
         resources = {

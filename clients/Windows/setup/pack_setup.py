@@ -6,7 +6,7 @@ Usage: pack_setup.py <payload-dir> <stub.exe> <out.exe>
 
 # Part of the Windows installer build (see the Makefile "release" targets).
 # The Makefile compiles setup/loft-setup.c into a stub exe; this script turns it
-# into the final loft-windows-<arch>-setup.exe. Resulting layout:
+# into the final loft-windows-<version>-<arch>-setup.exe. Resulting layout:
 #   [stub exe][zip of payload-dir, stored, no compression][zip size: 8 bytes LE]["LOFTPK01"]
 # loft-setup.c reads the footer from the end of its own file to find the zip.
 # The zip is stored (not compressed) because the installer's small zip reader

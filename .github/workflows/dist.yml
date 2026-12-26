@@ -301,6 +301,7 @@ jobs:
           retention-days: 14
           path: |
             dist/clients/Windows/github/loft-windows-*.zip
+            dist/clients/Windows/github/loft-windows-*-setup.exe
             dist/clients/Windows/github/loft-windows-*-SHA256SUMS.txt
 
       - name: Build previous service for the Windows upgrade test
@@ -341,7 +342,7 @@ jobs:
           prefix="packages/loft-windows-$ver"
           openssl dgst -sha256 -sign <(printf '%s' "$KEY_B64" | base64 --decode) \
             -out "$prefix-update.sig" "$prefix-SHA256SUMS.txt"
-      - name: Check signature, packaged keys and all ZIP digests
+      - name: Check signature, packaged keys, ZIPs and installers
         run: python3 clients/Windows/setup/sign_update.py packages "$(cat VERSION)" --require-all
       - uses: actions/upload-artifact@v7
         with:
@@ -436,8 +437,7 @@ jobs:
 
   # KeeneticOS Entware (clients/NDMS). Three ipk, a .sha256 sidecar for
   # each (the panel matches the ipk name plus ".sha256"), and one
-  # SHA256SUMS. An ipk is an ar of debian-binary, control.tar.gz and
-  # data.tar.gz, not a tar.
+  # SHA256SUMS. Entware uses a gzip tar with three regular files.
   ndms:
     needs: test
     runs-on: ubuntu-24.04
@@ -471,32 +471,18 @@ jobs:
               "mipsel": b"\nbuild\tGOMIPS=softfloat\n",
           }
 
-          def ar_members(path):
-              # Size is the body only. An odd member's pad newline sits
-              # after that length and is not a second archive member.
-              data = open(path, "rb").read()
-              if not data.startswith(b"!<arch>\n"):
-                  raise SystemExit(path + " is not an ar")
-              off, out = 8, {}
-              while off + 60 <= len(data):
-                  hdr = data[off:off + 60]
-                  name = hdr[:16].split(b"\x00", 1)[0].decode().strip().rstrip("/")
-                  size = int(hdr[48:58])
-                  body = data[off + 60:off + 60 + size]
-                  if len(body) != size or not name:
-                      raise SystemExit(f"{path} bad member {name!r} at {off}")
-                  out[name] = body
-                  off += 60 + size + (size & 1)
-              if off != len(data):
-                  raise SystemExit(f"{path} trailing {len(data) - off} bytes")
-              return out
+          def ipk_members(path):
+              with tarfile.open(path, mode="r:gz") as archive:
+                  files = archive.getmembers()
+                  expected = {"./debian-binary", "./control.tar.gz", "./data.tar.gz"}
+                  if (len(files) != len(expected) or {m.name for m in files} != expected
+                          or not all(m.isfile() for m in files)):
+                      raise SystemExit(f"{path} invalid Entware archive: {archive.getnames()}")
+                  return {m.name[2:]: archive.extractfile(m).read() for m in files}
 
           for name, (cls, mach, ent) in want.items():
               f = f"loft-ndms-{ver}-{name}.ipk"
-              members = ar_members(f)
-              for need in ("debian-binary", "control.tar.gz", "data.tar.gz"):
-                  if need not in members:
-                      raise SystemExit(f"{f} missing {need}: {sorted(members)}")
+              members = ipk_members(f)
               if members["debian-binary"] != b"2.0\n":
                   raise SystemExit(f"{f} debian-binary {members['debian-binary']!r}")
               ctrl = tarfile.open(fileobj=io.BytesIO(members["control.tar.gz"]), mode="r:gz")
@@ -564,6 +550,7 @@ jobs:
             "loft-node_${ver}_arm64.deb" "loft-node_${ver}_amd64.deb" \
             "loft-panel-${ver}-linux-arm64.tar.gz" "loft-panel-${ver}-linux-amd64.tar.gz" \
             "loft-panel_${ver}_arm64.deb" "loft-panel_${ver}_amd64.deb" \
+            "loft-windows-${ver}-x64-setup.exe" "loft-windows-${ver}-x86-setup.exe" \
             "loft-windows-${ver}-amd64.zip" "loft-windows-${ver}-386.zip" "loft-windows-${ver}-arm64.zip" \
             "loft-mikrotik-${ver}-amd64.tar" "loft-mikrotik-${ver}-arm64.tar" "loft-mikrotik-${ver}-armv7.tar" \
             "loft-mikrotik-${ver}-SHA256SUMS.txt" \
@@ -577,7 +564,7 @@ jobs:
             found "$need"
           done
           find artifacts -type f \( \
-            -name '*.tar.gz' -o -name '*.tar' -o -name '*.deb' -o -name '*.dmg' -o -name '*.apk' -o -name '*.zip' -o -name '*.ipk' -o -name '*.sha256' -o -name 'loft-windows-*-update.sig' -o -name '*SHA256SUMS.txt' \
+            -name '*.tar.gz' -o -name '*.tar' -o -name '*.deb' -o -name '*.dmg' -o -name '*.apk' -o -name '*.zip' -o -name '*.ipk' -o -name '*.sha256' -o -name 'loft-windows-*-setup.exe' -o -name 'loft-windows-*-update.sig' -o -name '*SHA256SUMS.txt' \
           \) | sort
       - name: Publish GitHub Release
         shell: bash
@@ -587,7 +574,7 @@ jobs:
           set -eu
           ver=$(tr -d ' \n' < VERSION)
           mapfile -t files < <(find artifacts -type f \( \
-            -name '*.tar.gz' -o -name '*.tar' -o -name '*.deb' -o -name '*.dmg' -o -name '*.apk' -o -name '*.zip' -o -name '*.ipk' -o -name '*.sha256' -o -name 'loft-windows-*-update.sig' -o -name '*SHA256SUMS.txt' \
+            -name '*.tar.gz' -o -name '*.tar' -o -name '*.deb' -o -name '*.dmg' -o -name '*.apk' -o -name '*.zip' -o -name '*.ipk' -o -name '*.sha256' -o -name 'loft-windows-*-setup.exe' -o -name 'loft-windows-*-update.sig' -o -name '*SHA256SUMS.txt' \
           \) | grep -E -- "-${ver}(-|\\.)|_${ver}_" | sort)
           [ "${#files[@]}" -gt 0 ]
           notes=GH_RELEASE.md

@@ -121,9 +121,9 @@ Windows 没有应用菜单栏。macOS 的 **Loft**、**连接** 和 **工具** �
 
 - 导入和导出使用 Windows 标准的“打开” / “另存为”对话框。样稿中的拖放区表示可以把文件拖到窗口上。
 - 更新窗口为“下载并替换这个副本”。检查方式同 macOS：GitHub latest。下载 `loft-windows-<版本>-amd64.zip`（或旧名 `loft-<版本>-windows-x86-64.zip` / `windows-x64`）、`loft-windows-<版本>-386.zip` 或 `loft-windows-<版本>-arm64.zip`。如果当前副本拥有 Loft 服务，更新将通过该服务完成，无需 UAC 提示。服务在内存中验证 SHA-256 清单的签名和 ZIP 的哈希值，仅接受适用于本机架构的更高版本，并要求安装目录受保护。独立进程替换文件并重启服务，原用户会话中的辅助进程重启客户端。验证失败或服务不可用时，更新终止。没有对应服务的副本仍使用原有的 ZIP 更新流程，只在需要时请求管理员权限。
-- `v*` 标签上的 Dist 发布三份 portable zip 和 `loft-windows-<版本>-SHA256SUMS.txt` 和 `loft-windows-<版本>-update.sig`。`make release` 另外生成安装包和 Store 布局。
+- 每个 `v*` 标签的 Dist 都发布三个便携 ZIP、x64 和 x86 安装程序、SHA-256 清单及其独立签名。`make github` 构建这些软件包。`make release` 还生成 Store 布局。
   - Portable：`loft-windows-<版本>-amd64.zip` 和 `loft-windows-<版本>-386.zip`（Windows 7 SP1+）；`loft-windows-<版本>-arm64.zip`（Windows 10 on ARM / Windows 11 ARM）。解压即用。第一次打开隧道时安装服务。
-  - 安装程序：`loft-windows-x64-setup.exe` 和 `loft-windows-x86-setup.exe`。复制到 Program Files，注册服务，添加开始菜单快捷方式和卸载项。没有 MSI。系统下限相同。 取消勾选文件关联后，安装程序会在注册表中保存此选择，每个用户首次启动时应用一次。
+  - 安装程序：`loft-windows-<ver>-x64-setup.exe` 和 `loft-windows-<ver>-x86-setup.exe`。复制到 Program Files，注册服务，添加开始菜单快捷方式和卸载项。没有 MSI。系统下限相同。 取消勾选文件关联后，安装程序会在注册表中保存此选择，每个用户首次启动时应用一次。
   - GitHub 渠道是 portable zip。应用读取 `a3app/loft` 的最新发布。安装包不是更新载荷。
   - Microsoft Store 是单独的 x64 包，Windows 10 版本 1809 及更高。没有 Wintun，也没有 `loft-service`：商店包不能安装内核驱动和 LocalSystem 服务。SOCKS 可用。更新来自 Store。`make store` 写出带 `AppxManifest.xml` 的 `dist/clients/Windows/store/x64`。`makeappx` 和 Partner Center 签名在 Windows 上完成。`Publisher` 的 `CN=a3app` 由商店证书替换。
 

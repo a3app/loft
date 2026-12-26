@@ -1,4 +1,4 @@
-"""Sign the final Windows ZIP manifest using the release key, or verify it."""
+"""Sign the final Windows package manifest using the release key, or verify it."""
 import argparse
 import hashlib
 from io import BytesIO
@@ -30,8 +30,15 @@ def release(folder, version, public, private=None, require_all=False):
             if pem not in archive.read("bin/loft-service.exe"):
                 raise ValueError(f"{path.name} does not embed the release public key")
         manifest.extend(f"{hashlib.sha256(data).hexdigest()}  {path.name}\n".encode("ascii"))
-    if not manifest or manifest != sums.read_bytes():
-        raise ValueError("SHA256SUMS does not match the final Windows ZIPs")
+    checksums = sums.read_bytes()
+    for arch in ("x64", "x86"):
+        path = folder / f"{prefix}-{arch}-setup.exe"
+        if not require_all and path.name.encode("ascii") not in checksums:
+            continue
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        manifest.extend(f"{digest}  {path.name}\n".encode("ascii"))
+    if not manifest or manifest != checksums:
+        raise ValueError("SHA256SUMS does not match the final Windows packages")
     with tempfile.TemporaryDirectory() as work:
         source = Path(work) / "manifest"
         source.write_bytes(manifest)
@@ -54,6 +61,6 @@ if __name__ == "__main__":
     parser.add_argument("version")
     parser.add_argument("--public", type=Path, default=Path(__file__).resolve().parents[1] / "res/update-key.pub")
     parser.add_argument("--private", type=Path, help="omit for verification only")
-    parser.add_argument("--require-all", action="store_true", help="require all three architectures")
+    parser.add_argument("--require-all", action="store_true", help="require all three ZIPs and both setup executables")
     args = parser.parse_args()
     release(args.folder, args.version, args.public, args.private, args.require_all)

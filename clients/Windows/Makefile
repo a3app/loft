@@ -233,8 +233,11 @@ portable: payload
 	( command -v sha256sum >/dev/null && sha256sum $$zips || shasum -a 256 $$zips ) \
 	  > loft-windows-$(VER)-SHA256SUMS.txt && rm -f loft-windows-$(VER)-update.sig
 
-github: portable \
-	$(DIST)/github/loft-windows-x64-setup.exe $(DIST)/github/loft-windows-x86-setup.exe
+SETUP_FILES := loft-windows-$(VER)-x64-setup.exe loft-windows-$(VER)-x86-setup.exe
+github: portable $(addprefix $(DIST)/github/,$(SETUP_FILES))
+	@cd $(DIST)/github && \
+	( command -v sha256sum >/dev/null && sha256sum $(SETUP_FILES) || shasum -a 256 $(SETUP_FILES) ) \
+	  >> loft-windows-$(VER)-SHA256SUMS.txt
 
 payload: $(DIST)/x64/loft.exe $(DIST)/x86/loft.exe $(DIST)/x64/bin/loft-service.exe $(DIST)/x86/bin/loft-service.exe assets
 ifeq ($(ARM_OK),1)
@@ -257,7 +260,7 @@ $(DIST)/obj/x64/loft-setup-stub.exe: setup/loft-setup.c $(INSTALL_SRC) $(INSTALL
 $(DIST)/obj/x86/loft-setup-stub.exe: setup/loft-setup.c $(INSTALL_SRC) $(INSTALL_HDR) VERSION $(DIST)/obj/version $(DIST)/obj/x86/setup.res
 	$(CC86) $(CFLAGS) -o $@ setup/loft-setup.c $(INSTALL_SRC) $(DIST)/obj/x86/setup.res -luser32 -lgdi32 -lshell32 -lole32 -luuid -ladvapi32 -luserenv
 
-$(DIST)/github/loft-windows-%-setup.exe: $(DIST)/obj/%/loft-setup-stub.exe payload setup/pack_setup.py
+$(DIST)/github/loft-windows-$(VER)-%-setup.exe: $(DIST)/obj/%/loft-setup-stub.exe payload setup/pack_setup.py
 	mkdir -p $(@D)
 	python3 setup/pack_setup.py $(DIST)/payload/$* $< $@
 
