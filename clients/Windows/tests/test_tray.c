@@ -2,7 +2,229 @@
 #include "common.h"
 #include <assert.h>
 
+/* Link the real GUI with a private data directory, no registry integration
+   and a deterministic notification area, including Explorer restart. */
+wchar_t test_store[MAX_PATH];
+void assoc_apply(void) {}
+void login_apply(void) {}
+static int adds, modifies, ready, live_shell;
+
+BOOL test_notify(DWORD op, NOTIFYICONDATAW *data) {
+    if (live_shell) return Shell_NotifyIconW(op, data);
+    if (op == NIM_ADD) adds++;
+    if (op == NIM_MODIFY) modifies++;
+    if (op == NIM_ADD || op == NIM_MODIFY) assert(data->hIcon);
+    return ready;
+}
+
+/* Service sessions can run without Explorer. Exercise the real shell as
+   well as the deterministic failure cases whenever a taskbar is present. */
+static void test_shell(void) {
+    if (!FindWindowW(L"Shell_TrayWnd", NULL)) {
+        puts("Explorer taskbar unavailable on this desktop, live icon check skipped");
+        return;
+    }
+    live_shell = 1;
+    tray_init();
+    assert(g.tray_on && g.taskbar_created);
+    g.held = 1;
+    tray_update();
+    assert(g.tray_on && g.nid.hIcon == g.icon[2]);
+    tray_remove();
+    g.held = 0;
+    tray_restore();
+    assert(g.tray_on && g.nid.hIcon == g.icon[0]);
+    tray_remove();
+    live_shell = 0;
+    puts("Explorer: live icon registration, update, removal and re-registration OK");
+}
+
+static void test_icons(void) {
+    for (int size = 16; size <= 32; size += 4) {
+        DWORD lamps[3];
+        for (int state = 0; state < 3; state++) {
+            HICON icon = tray_classic_icon(size, state);
+            ICONINFO info;
+            assert(icon && GetIconInfo(icon, &info));
+            BITMAPINFO bi = {0};
+            bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            bi.bmiHeader.biWidth = size;
+            bi.bmiHeader.biHeight = -size;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            DWORD pixels[32 * 32];
+            HDC dc = GetDC(NULL);
+            assert(GetDIBits(dc, info.hbmColor, 0, size, pixels, &bi, DIB_RGB_COLORS) == size);
+            ReleaseDC(NULL, dc);
+            DWORD body = pixels[(size * 11 / 16) * size + size / 2];
+            lamps[state] = pixels[(size * 6 / 16) * size + size / 2];
+            assert(!(pixels[0] >> 24) && (body >> 24) == 255);
+            assert((body & 0xffffff) == 0xd88b45 && lamps[state] != body);
+            DeleteObject(info.hbmColor);
+            DeleteObject(info.hbmMask);
+            DestroyIcon(icon);
+        }
+        assert(lamps[0] != lamps[1] && lamps[1] != lamps[2] && lamps[2] != lamps[0]);
+    }
+    tray_init();
+    assert(!g.tray_on && adds == 1);
+    ready = 1;
+    tray_restore();
+    assert(g.tray_on && adds == 2);
+    int old = modifies;
+    tray_update();
+    assert(old == modifies);
+    g.held = 1;
+    tray_update();
+    assert(old + 1 == modifies);
+    ready = 0;
+    g.held = 0;
+    tray_update();
+    assert(!g.tray_on);
+    ready = 1;
+    tray_restore();
+    assert(g.tray_on && adds == 3 && g.nid.hIcon == g.icon[0]);
+    tray_remove();
+}
+
+static void test_profiles(void) {
+    wchar_t temp[MAX_PATH], file[MAX_PATH];
+    assert(GetTempPathW(MAX_PATH, temp));
+    assert(GetTempFileNameW(temp, L"lft", 0, test_store));
+    assert(DeleteFileW(test_store) && CreateDirectoryW(test_store, NULL));
+    for (int i = 0; i < 2; i++) {
+        LoftParsed p = {0};
+        loft_profile_clear(&p.p);
+        strcpy(p.p.url, "https://example.invalid");
+        strcpy(p.p.name, i ? "Работа" : "Дом");
+        strcpy(p.key, i ? "test-two" : "test-one");
+        assert(store_add_parsed(&p) == i);
+    }
+    store_load();
+    assert(g.nprof == 2 && g.active >= 0);
+    int i = g.active;
+    assert(!strcmp(g.prof[i].id, "connection-2") && !strcmp(g.key[i], "test-two"));
+    assert(!strcmp(g.prof[1-i].id, "connection") && !strcmp(g.key[1-i], "test-one"));
+    LoftParsed edit = {.p = g.prof[i]};
+    strcpy(edit.p.name, "Office");
+    assert(store_update_profile(i, &edit));
+    edit.p.url[0] = 0;
+    assert(!store_update_profile(i, &edit));
+    store_load();
+    assert(!strcmp(g.prof[g.active].name, "Office") && !strcmp(g.key[g.active], "test-two"));
+    /* Deny replacement of the key file. The previous YAML must survive. */
+    path_join(file, MAX_PATH, test_store, L"keys\\connection-2.bin");
+    HANDLE lock = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    assert(lock != INVALID_HANDLE_VALUE);
+    edit.p = g.prof[g.active];
+    strcpy(edit.p.name, "Failed write");
+    strcpy(edit.key, "test-replace");
+    assert(!store_update_profile(g.active, &edit));
+    CloseHandle(lock);
+    store_load();
+    assert(!strcmp(g.prof[g.active].name, "Office") && !strcmp(g.key[g.active], "test-two"));
+    assert(store_delete_profile(g.active) && store_delete_profile(0));
+    open_settings();
+    Win *settings = &g.wins[WK_SET];
+    settings->tab = 2;
+    SetWindowTextW(settings->ed[0], L"7777");
+    SetWindowTextW(settings->ed[1], L"https://example.invalid");
+    assert(ui_capture(settings) && g.prefs.socks_port == 7777);
+    ui_command(settings->hwnd, settings, ID_DEFAULTS);
+    chrome_hide(settings->hwnd);
+    store_load();
+    assert(g.prefs.socks_port == 1080 && !strcmp(g.prefs.ext_ip_url, "https://api.ipify.org"));
+    DestroyWindow(settings->hwnd);
+    path_join(file, MAX_PATH, test_store, L"prefs.yaml");
+    assert(DeleteFileW(file));
+    path_join(file, MAX_PATH, test_store, L"active");
+    assert(DeleteFileW(file));
+    path_join(file, MAX_PATH, test_store, L"profiles");
+    assert(RemoveDirectoryW(file));
+    path_join(file, MAX_PATH, test_store, L"keys");
+    assert(RemoveDirectoryW(file));
+    assert(RemoveDirectoryW(test_store));
+    test_store[0] = 0;
+}
+
+static int item_y(Win *w, int id) {
+    for (int i = 0; i < w->nitems; i++) if (w->items[i].id == id) return w->items[i].y;
+    assert(0);
+    return -1;
+}
+
+static void test_layout(void) {
+    tray_click(WM_RBUTTONUP);
+    tray_click(WM_CONTEXTMENU);
+    HWND popup = chrome_find(WK_MENU);
+    assert(popup && IsWindowVisible(popup));
+    MSG esc = {.hwnd = popup, .message = WM_KEYDOWN, .wParam = VK_ESCAPE};
+    assert(chrome_key(&esc) && !IsWindowVisible(popup));
+    tray_click(WM_LBUTTONUP);
+    tray_click(WM_LBUTTONDBLCLK);
+    tray_click(WM_LBUTTONUP);
+    tray_click(NIN_SELECT);
+    tray_click_timer();
+    Win *main = &g.wins[WK_MAIN];
+    assert(IsWindowVisible(main->hwnd) && !IsWindowVisible(chrome_find(WK_FLY)));
+    tray_click(WM_LBUTTONDOWN);
+    tray_click(WM_LBUTTONUP);
+    tray_click_timer();
+    assert(IsWindowVisible(chrome_find(WK_FLY)));
+    pop_close();
+    g.nprof = LOFT_PROFILES;
+    g.prefs.multi = 1;
+    g.active = 0;
+    for (int i = 0; i < g.nprof; i++) snprintf(g.prof[i].name, LOFT_NAME, "Office %d", i);
+    for (int i = 0; i < LOFT_SESS; i++)
+        g.sess[i] = (Sess){.used = 1, .phase = PH_ON, .profile = i, .id = i + 1};
+    redraw_status();
+    UpdateWindow(main->hwnd);
+    assert(main->limit > 0);
+    RECT r;
+    GetClientRect(main->hwnd, &r);
+    int footer = item_y(main, ID_SETTINGS);
+    assert(footer > 0 && footer < r.bottom);
+    chrome_scroll(main, main->limit);
+    UpdateWindow(main->hwnd);
+    int y = item_y(main, ID_PROF + LOFT_PROFILES - 1);
+    assert(y > main->top && y < main->bottom && item_y(main, ID_SETTINGS) == footer);
+    assert(ui_click(main->hwnd, main, 25, y + 3, r.right, r.bottom) == ID_PROF + LOFT_PROFILES - 1);
+    MSG key = {.hwnd = main->hwnd, .message = WM_KEYDOWN, .wParam = VK_HOME};
+    assert(chrome_key(&key) && main->focus == ID_CONNECT);
+    assert(main->scroll < main->limit);
+    key.wParam = VK_TAB;
+    assert(chrome_key(&key) && main->focus == ID_STOP_ALL);
+    menu_popup();
+    Win *menu = &g.wins[WK_MENU];
+    UpdateWindow(menu->hwnd);
+    int cy = item_y(menu, ID_CONNECT) + 5;
+    SendMessageW(menu->hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(20, cy));
+    g.active = 1;
+    SendMessageW(menu->hwnd, WM_LBUTTONUP, 0, MAKELPARAM(20, cy));
+    assert(session_count() == LOFT_SESS);
+    ui_command(menu->hwnd, menu, ID_CONNECT);
+    assert(session_count() == LOFT_SESS - 1 && g.sess[1].user_stop);
+    ui_command(menu->hwnd, menu, ID_STOP_ALL);
+    assert(!session_count());
+    list_popup(main->hwnd);
+    Win *list = &g.wins[WK_LIST];
+    UpdateWindow(list->hwnd);
+    assert(item_y(list, ID_PROF + LOFT_PROFILES - 1) > 0);
+    pop_close();
+    loft_routes_default(&g.routes);
+    g.routes.ns = LOFT_SETS;
+    for (int i = 0; i < LOFT_SETS; i++) strcpy(g.routes.sets[i].zone, g.routes.zones[0].id);
+    open_routes();
+    Win *routes = &g.wins[WK_ROUTES];
+    chrome_scroll(routes, routes->limit);
+    UpdateWindow(routes->hwnd);
+    assert(item_y(routes, ID_SET_ROW + LOFT_SETS - 1) < routes->bottom);
+    assert(IsWindowVisible(routes->ed[0]) && IsWindowVisible(routes->ed[1]));
+}
+
 int wmain(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
     Win unrelated = {.kind = WK_MENU};
     g.inst = GetModuleHandleW(NULL);
     g.dpi = 96;
@@ -39,8 +261,17 @@ int wmain(void) {
     }
     DestroyWindow(chrome_find(WK_LANG));
     DestroyWindow(chrome_find(WK_MENU));
+    puts("Win32: popup focus, reopen and window lifetime OK");
+    test_icons();
+    puts("Win32: classic icons at 16/20/24/28/32 px and simulated shell recovery OK");
+    test_shell();
+    test_profiles();
+    puts("Win32: DPAPI, profile rename, failed key write rollback and settings reset OK");
+    test_layout();
+    for (int i = WK_MAIN; i < WK_COUNT; i++) if (chrome_find(i)) DestroyWindow(chrome_find(i));
+    for (int i = 0; i < 3; i++) if (g.icon[i]) DestroyIcon(g.icon[i]);
     DestroyWindow(g.msg);
     fonts_free();
-    puts("tray menu: focus, reopen and window lifetime OK");
+    puts("tray: focus, icons, recovery, clicks, profiles, rollback, defaults and scrolling OK");
     return 0;
 }

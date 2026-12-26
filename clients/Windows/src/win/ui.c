@@ -18,7 +18,9 @@ static const char *kinds[9] = {"get", "ws", "h2", "quic", "h3", "l3", "sstp", "v
 static void show_wnd(HWND h) {
     if (!h) return;
     if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
-    else ShowWindow(h, SW_SHOW);
+    chrome_fit(chrome_win(h));
+    ShowWindow(h, SW_SHOW);
+    InvalidateRect(h, NULL, FALSE);
     SetForegroundWindow(h);
 }
 
@@ -30,15 +32,16 @@ static const char *pname(int i) {
 }
 
 /* ed_get reads the text of an edit box as trimmed UTF-8. */
-static void ed_get(HWND ed, char *d, int n) {
+static int ed_get(HWND ed, char *d, int n) {
     wchar_t w[1024];
-    if (!d || n <= 0) return;
+    if (!d || n <= 0 || !ed) return 0;
     d[0] = 0;
-    if (!ed) return;
     w[0] = 0;
     GetWindowTextW(ed, w, 1024);
-    narrow(w, d, n);
+    int ok = !w[0] || narrow(w, d, n);
+    SecureZeroMemory(w, sizeof w);
     loft_trim(d);
+    return ok;
 }
 
 /* ed_set puts UTF-8 text into an edit box (NULL means empty). */
@@ -51,7 +54,7 @@ static void ed_set(HWND ed, const char *s) {
 
 /* make_edit creates a hidden single-line edit box (the only native child
    controls in these windows; everything else is drawn). secret masks the
-   input for keys. Text is limited to 500 characters. */
+   input for keys. Text is checked again against the UTF-8 field capacity. */
 static HWND make_edit(HWND parent, int id, int secret) {
     DWORD st = WS_CHILD | ES_AUTOHSCROLL | WS_TABSTOP;
     HWND ed;
@@ -59,7 +62,7 @@ static HWND make_edit(HWND parent, int id, int secret) {
     ed = CreateWindowExW(0, L"EDIT", L"", st, 0, 0, 0, 0, parent, (HMENU)(INT_PTR)id, g.inst, NULL);
     if (!ed) return NULL;
     SendMessageW(ed, WM_SETFONT, (WPARAM)g.f_ui, TRUE);
-    SendMessageW(ed, EM_SETLIMITTEXT, 500, 0);
+    SendMessageW(ed, EM_SETLIMITTEXT, 1023, 0);
     return ed;
 }
 
@@ -68,7 +71,12 @@ static HWND make_edit(HWND parent, int id, int secret) {
    actually changed, to avoid flicker. */
 static void move_ed(HWND ed, int x, int y, int w, int h, int show) {
     RECT r;
-    if (!ed) return;
+    if (!ed || draw_mode() != 0) return;
+    Win *owner = chrome_win(GetParent(ed));
+    if (show && owner) {
+        draw_item(ID_NATIVE + GetDlgCtrlID(ed) - 710, y, h);
+        if (y < owner->top || y + h > owner->bottom) show = 0;
+    }
     if (w < 1) w = 1;
     if (h < 1) h = 1;
     GetWindowRect(ed, &r);
@@ -105,7 +113,8 @@ static const char *phase_name(int ph) {
 /* action_name returns the label of the main connect button for the current
    overall phase: Disconnect, Cancel, Retry or Connect. */
 static const char *action_name(void) {
-    int ph = session_phase();
+    Sess *s = session_primary();
+    int ph = s ? s->phase : PH_OFF;
     if (ph == PH_ON) return loft_t("disconnect");
     if (ph == PH_CONNECTING) return loft_t("cancel");
     if (ph == PH_ERR) return loft_t("retry");
@@ -134,7 +143,7 @@ static void fmt_up(char *d, int n, Sess *s) {
     unsigned sec;
     if (!d || n <= 0) return;
     d[0] = 0;
-    if (!s || !s->up_since || s->phase != PH_ON) return;
+    if (!s || !s->up_since || s->phase != PH_ON || session_phase() == PH_HELD) return;
     sec = (GetTickCount() - s->up_since) / 1000u;
     snprintf(d, (size_t)n, "%u:%02u", sec / 60u, sec % 60u);
 }
@@ -181,29 +190,53 @@ static char *journal_text(void) {
     return b;
 }
 
-/* journal_sync refreshes the journal window, if it is open, with the
-   current log and scrolls to the last line. */
+/* Keep the selection and viewport stable while the user reads old lines.
+   Only append new entries and remove lines evicted from the ring. */
 void journal_sync(void) {
-    HWND h = chrome_find(WK_JOURNAL);
-    Win *w;
-    char *t;
-    wchar_t *wide;
-    int nw;
-    if (!h) return;
-    w = chrome_win(h);
-    if (!w || !w->ed[0]) return;
-    t = journal_text();
-    if (!t) return;
-    nw = MultiByteToWideChar(CP_UTF8, 0, t, -1, NULL, 0);
-    wide = nw > 0 ? (wchar_t *)calloc((size_t)nw, sizeof(wchar_t)) : NULL;
-    if (wide) {
-        MultiByteToWideChar(CP_UTF8, 0, t, -1, wide, nw);
-        SetWindowTextW(w->ed[0], wide);
-        SendMessageW(w->ed[0], EM_SETSEL, (WPARAM)(nw > 0 ? nw - 1 : 0), (LPARAM)(nw > 0 ? nw - 1 : 0));
-        SendMessageW(w->ed[0], EM_SCROLLCARET, 0, 0);
-        free(wide);
+    Win *w = chrome_win(chrome_find(WK_JOURNAL));
+    if (!w || !w->ed[0] || w->journal_seen == g.nj) return;
+    HWND ed = w->ed[0];
+    int first = max(0, g.nj - LOFT_JOURNAL);
+    int seen = w->journal_seen;
+    int drop = first - max(0, seen - LOFT_JOURNAL);
+    DWORD a = 0, b = 0;
+    SendMessageW(ed, EM_GETSEL, (WPARAM)&a, (LPARAM)&b);
+    int top = (int)SendMessageW(ed, EM_GETFIRSTVISIBLELINE, 0, 0);
+    SCROLLINFO si = {0};
+    si.cbSize = sizeof si;
+    si.fMask = SIF_ALL;
+    int follow = !seen || (a == b && (!GetScrollInfo(ed, SB_VERT, &si) ||
+                          si.nPos + (int)si.nPage >= si.nMax));
+    SendMessageW(ed, EM_SETREADONLY, FALSE, 0);
+    if (!g.nj || seen <= first) {
+        SetWindowTextW(ed, L"");
+        seen = first;
+        follow = 1;
+    } else if (drop > 0) {
+        int cut = (int)SendMessageW(ed, EM_LINEINDEX, drop, 0);
+        if (cut > 0) {
+            SendMessageW(ed, EM_SETSEL, 0, cut);
+            SendMessageW(ed, EM_REPLACESEL, FALSE, (LPARAM)L"");
+            a = a > (DWORD)cut ? a - cut : 0;
+            b = b > (DWORD)cut ? b - cut : 0;
+            top = max(0, top - drop);
+        }
     }
-    free(t);
+    int end = GetWindowTextLengthW(ed);
+    SendMessageW(ed, EM_SETSEL, end, end);
+    for (int i = seen; i < g.nj; i++) {
+        wchar_t line[244];
+        int n = widen(g.journal[i % LOFT_JOURNAL], line, 242);
+        wcscpy(line + n, L"\r\n");
+        SendMessageW(ed, EM_REPLACESEL, FALSE, (LPARAM)line);
+    }
+    SendMessageW(ed, EM_SETREADONLY, TRUE, 0);
+    if (follow) SendMessageW(ed, EM_SCROLLCARET, 0, 0);
+    else {
+        SendMessageW(ed, EM_SETSEL, a, b);
+        SendMessageW(ed, EM_LINESCROLL, 0, top - SendMessageW(ed, EM_GETFIRSTVISIBLELINE, 0, 0));
+    }
+    w->journal_seen = g.nj;
 }
 
 /* copy_utf puts UTF-8 text on the Windows clipboard as Unicode text. */
@@ -237,12 +270,11 @@ static void copy_utf(const char *s) {
    button, the hold and service notices, the connection picker row, the info
    rows (external IP, overlay address, front, route, SOCKS) and, in multi
    mode, one row per other session. Moves *y down past the block. */
-static void layout_status(int x, int *y, int w, int buttons_footer) {
+static void layout_status(int x, int *y, int w, int compact) {
     Sess *s = session_primary();
     char line[180], rate[80], up[32];
     int ph = session_phase();
     int i;
-    (void)buttons_footer;
     snprintf(line, sizeof line, "%s", (s && s->profile >= 0) ? pname(s->profile) : (g.active >= 0 ? pname(g.active) : loft_t("pop_off")));
     ui_text(x, *y, w, sc(22), line, C_SNOW, g.f_semi, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     *y += sc(24);
@@ -256,6 +288,10 @@ static void layout_status(int x, int *y, int w, int buttons_footer) {
         *y += sc(18);
     }
     ui_button(ID_CONNECT, x, *y, w, sc(32), action_name(), 1);
+    if (session_count() > 1) {
+        *y += sc(36);
+        ui_button(ID_STOP_ALL, x, *y, w, sc(28), loft_t("stop.all"), 0);
+    }
     *y += sc(40);
     /* "Reset routes" is offered while hold keeps the network closed. */
     if (ph == PH_HELD || g.held) {
@@ -278,8 +314,11 @@ static void layout_status(int x, int *y, int w, int buttons_footer) {
     }
 #endif
     /* Info rows; simple mode hides the technical ones. */
-    snprintf(line, sizeof line, "%s    %s  >", loft_t("conn"), g.active >= 0 ? pname(g.active) : "");
-    ui_button(ID_CONN_ROW, x, *y, w, sc(26), line, 3);
+    int other = s && s->profile != g.active && g.active >= 0 && !session_for(g.active);
+    snprintf(line, sizeof line, "%s    %s  >", loft_t("profile.pick"), g.active >= 0 ? pname(g.active) : "");
+    int action = other ? sc(108) : 0;
+    ui_button(ID_CONN_ROW, x, *y, w - action, sc(26), line, 3);
+    if (other) ui_button(ID_SELECTED, x + w - action, *y, action, sc(26), loft_t("connect"), 0);
     *y += sc(28);
     if (g.prefs.ext_ip) {
         const char *v = "";
@@ -294,12 +333,13 @@ static void layout_status(int x, int *y, int w, int buttons_footer) {
     }
     row_kv(x, y, w, "socks", s && s->proc && s->socks[0] && strcmp(s->socks, "off")
                                   ? s->socks : loft_t("off"));
-    /* Other sessions get clickable rows with ids 100 + slot (see ui_command). */
-    if (g.prefs.multi) {
+    /* Other sessions get clickable rows with ids ID_SESSION + slot (see ui_command). */
+    if (compact) {
         for (i = 0; i < LOFT_SESS; i++) {
-            if (!g.sess[i].used || g.sess[i].profile < 0 || &g.sess[i] == s) continue;
-            snprintf(line, sizeof line, "%s   %s", pname(g.sess[i].profile), phase_name(g.sess[i].phase));
-            ui_button(100 + i, x, *y, w, sc(24), line, 3);
+            if (!g.sess[i].used || g.sess[i].profile < 0 || !g.sess[i].phase || &g.sess[i] == s) continue;
+            snprintf(line, sizeof line, "%s   %s", loft_t(g.sess[i].phase == PH_ERR ? "retry" :
+                     g.sess[i].phase == PH_CONNECTING ? "cancel" : "disconnect"), pname(g.sess[i].profile));
+            ui_button(ID_SESSION + i, x, *y, w, sc(24), line, 3);
             *y += sc(26);
         }
     }
@@ -309,10 +349,11 @@ static void layout_status(int x, int *y, int w, int buttons_footer) {
    Open / Settings / Quit footer. */
 static void layout_fly(int ww) {
     int x = sc(14);
-    int y = sc(10);
+    int y = sc(10) - draw_offset();
     int w = ww - 2 * x;
     int tw;
-    layout_status(x, &y, w, 0);
+    layout_status(x, &y, w, 1);
+    y = draw_footer(y, sc(50));
     y += sc(6);
     ui_line(x, y, w);
     y += sc(8);
@@ -324,7 +365,7 @@ static void layout_fly(int ww) {
 
 /* layout_menu draws the tray right-click menu as a custom popup. */
 static void layout_menu(int ww) {
-    int x = sc(8), y = sc(8), w = ww - sc(16);
+    int x = sc(8), y = sc(8) - draw_offset(), w = ww - sc(16);
     char lab[200];
     const char *nm = g.active >= 0 ? pname(g.active) : "";
     Sess *s = session_primary();
@@ -332,6 +373,10 @@ static void layout_menu(int ww) {
     snprintf(lab, sizeof lab, "%s   %s", action_name(), nm);
     ui_button(ID_CONNECT, x, y, w, sc(28), lab, 3);
     y += sc(30);
+    if (session_count() > 1) {
+        ui_button(ID_STOP_ALL, x, y, w, sc(26), loft_t("stop.all"), 3);
+        y += sc(28);
+    }
     snprintf(lab, sizeof lab, "%s  >", loft_t("conns"));
     ui_button(ID_CONN_ROW, x, y, w, sc(28), lab, 3);
     y += sc(32);
@@ -360,42 +405,40 @@ static void layout_menu(int ww) {
     ui_button(ID_QUIT, x, y, w, sc(26), loft_t("menu_quit"), 3);
 }
 
-/* layout_list draws the connection picker popup: up to 12 profiles with a
-   check mark on the active one and its live state, then Import, Edit and
-   Add buttons. */
-static void layout_list(int ww) {
-    int x = sc(8), y = sc(8), w = ww - sc(16), i, n;
-    n = g.nprof > 12 ? 12 : g.nprof;
-    for (i = 0; i < n; i++) {
-        char lab[180];
-        const char *st = loft_t("conn.down");
-        int j, on = 0;
-        for (j = 0; j < LOFT_SESS; j++) {
-            if (g.sess[j].used && g.sess[j].profile == i && (g.sess[j].phase == PH_ON || g.sess[j].phase == PH_CONNECTING)) {
-                st = phase_name(g.sess[j].phase);
-                on = g.sess[j].phase == PH_ON;
-            }
-        }
-        snprintf(lab, sizeof lab, "%s%s", g.active == i ? "\xE2\x9C\x93 " : "   ", pname(i));
-        ui_button(ID_PROF + i, x, y, w - sc(72), sc(24), lab, g.active == i ? 7 : 3);
-        ui_text(x + w - sc(72), y, sc(72), sc(24), st, on ? C_OK : C_MUTE, g.f_small, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        y += sc(26);
+/* Selection never launches a process. Each profile has its own explicit
+   start/stop action and editor, even when another session owns the TUN. */
+static void profile_rows(int x, int *y, int width) {
+    int edit = sc(78), action = sc(112);
+    for (int i = 0; i < g.nprof; i++) {
+        Sess *s = session_for(i);
+        const char *key = !s ? "connect" : s->phase == PH_ON ? "disconnect" :
+                          s->phase == PH_CONNECTING ? "cancel" : "retry";
+        int name = width - edit - action;
+        char label[LOFT_NAME + 8];
+        snprintf(label, sizeof label, "%s%s", g.active == i ? "\xE2\x9C\x93 " : "", pname(i));
+        ui_button(ID_PROF + i, x, *y, name, sc(26), label, g.active == i ? 7 : 3);
+        ui_button(ID_RUN + i, x + name, *y, action, sc(26), loft_t(key), s ? 0 : 2);
+        ui_button(ID_EDIT_ROW + i, x + name + action, *y, edit, sc(26), loft_t("edit"), 2);
+        *y += sc(28);
     }
+}
+
+static void layout_list(int ww) {
+    int x = sc(8), y = sc(8) - draw_offset(), w = ww - sc(16);
+    profile_rows(x, &y, w);
     if (g.nprof == 0) {
         ui_text(x, y, w, sc(40), loft_t("import.body"), C_MUTE, g.f_small, DT_LEFT | DT_WORDBREAK);
         y += sc(44);
     }
+    y = draw_footer(y, sc(42));
     y += sc(4);
-    ui_button(ID_IMPORT, x, y, w, sc(24), loft_t("import"), 2);
-    y += sc(26);
-    ui_button(ID_MENU, x, y, w, sc(24), loft_t("edit"), 2);
-    y += sc(26);
-    ui_button(ID_ADD, x, y, w, sc(24), loft_t("conn.add"), 2);
+    ui_button(ID_IMPORT, x, y, w / 2, sc(28), loft_t("import"), 2);
+    ui_button(ID_ADD, x + w / 2, y, w / 2, sc(28), loft_t("conn.add"), 2);
 }
 
 /* layout_lang draws the language picker popup. */
 static void layout_lang(int ww) {
-    int i, x = sc(8), y = sc(8), w = ww - sc(16);
+    int i, x = sc(8), y = sc(8) - draw_offset(), w = ww - sc(16);
     int cur = loft_lang_index(loft_l10n_lang());
     for (i = 0; i < LOFT_LANGS; i++) {
         char lab[80];
@@ -407,30 +450,27 @@ static void layout_lang(int ww) {
 }
 
 /* layout_main draws the main window: title bar, status block, the profile
-   list (up to 6, hidden in simple mode) with Import / Add, and a footer with
+   list (hidden in simple mode) with Import / Add, and a footer with
    Journal, Split routing and Settings. */
 static void layout_main(HWND hwnd, Win *w, int ww, int hh) {
     int x = sc(16);
     int y = ui_bar(ww, 1) + sc(12);
     int bw = ww - 2 * x;
-    int i, n;
     (void)hwnd;
     (void)w;
     (void)hh;
-    layout_status(x, &y, bw, 0);
+    layout_status(x, &y, bw, g.prefs.simple);
     if (!g.prefs.simple) {
         y += sc(8);
         ui_line(x, y, bw);
         y += sc(8);
-        n = g.nprof > 6 ? 6 : g.nprof;
-        for (i = 0; i < n; i++) {
-            ui_button(ID_PROF + i, x, y, bw, sc(24), pname(i), g.active == i ? 7 : 3);
-            y += sc(26);
-        }
+        profile_rows(x, &y, bw);
+        y = draw_footer(y, sc(84));
         ui_button(ID_IMPORT, x, y, bw / 2 - sc(4), sc(26), loft_t("import"), 2);
         ui_button(ID_ADD, x + bw / 2 + sc(4), y, bw / 2 - sc(4), sc(26), loft_t("conn.add"), 2);
         y += sc(34);
     }
+    if (g.prefs.simple) y = draw_footer(y, sc(50));
     y += sc(6);
     ui_line(x, y, bw);
     y += sc(8);
@@ -517,6 +557,7 @@ static void layout_settings(HWND hwnd, Win *w, int ww, int hh) {
         toggle_row(ID_EXTIP, x, &y, bw, g.prefs.ext_ip, loft_t("ext_ip"), loft_t("ext_ip_d"));
         field(w->ed[1], x, &y, bw, loft_t("ext_ip_url"));
     }
+    y = draw_footer(y, sc(52));
     y += sc(8);
     ui_line(x, y, bw);
     y += sc(8);
@@ -555,10 +596,11 @@ static void layout_edit(HWND hwnd, Win *w, int ww, int hh) {
     field(w->ed[5], x, &y, bw, loft_t("edit.sstp.dns"));
     field(w->ed[6], x, &y, bw, loft_t("edit.vless.sni"));
     field(w->ed[7], x, &y, bw, loft_t("sstp_user"));
-    ui_button(ID_SAVE, x, y, bw / 2 - sc(4), sc(30), loft_t("save"), 1);
-    ui_button(ID_DELETE, x + bw / 2 + sc(4), y, bw / 2 - sc(4), sc(30), loft_t("delete"), 0);
+    y = draw_footer(y, sc(w->extra[0] >= 0 ? 72 : 40));
+    ui_button(ID_SAVE, x, y, w->extra[0] >= 0 ? bw / 2 - sc(4) : bw, sc(30), loft_t("save"), 1);
+    if (w->extra[0] >= 0) ui_button(ID_DELETE, x + bw / 2 + sc(4), y, bw / 2 - sc(4), sc(30), loft_t("delete"), 0);
     y += sc(36);
-    ui_button(ID_EXPORT, x, y, bw, sc(26), loft_t("export"), 2);
+    if (w->extra[0] >= 0) ui_button(ID_EXPORT, x, y, bw, sc(26), loft_t("export"), 2);
 }
 
 /* layout_first draws the first-run window: name, URL and key fields, an
@@ -653,19 +695,19 @@ static void layout_journal(HWND hwnd, Win *w, int ww, int hh) {
    address sets with one default direction (through the tunnel or direct);
    a set is one named CIDR. The window shows the zone tabs, the direction
    button, a "pull" button when the zone has a repository URL, the zone's
-   sets (up to 8, ids 520 + set index), and fields to add a set. Window
+   sets (ids ID_SET_ROW + set index), and fields to add a set. Window
    state: extra[0] is the selected zone, extra[1] the selected set. */
 static void layout_routes(HWND hwnd, Win *w, int ww, int hh) {
     int x = sc(12);
     int y = ui_bar(ww, 1) + sc(8);
     int bw = ww - 2 * x;
     int zi = w->extra[0];
-    int i, shown = 0;
+    int i;
     (void)hwnd;
     (void)hh;
     if (zi < 0 || zi >= g.routes.nz) zi = 0;
     w->extra[0] = zi;
-    for (i = 0; i < g.routes.nz && i < 8; i++) {
+    for (i = 0; i < g.routes.nz; i++) {
         ui_button(ID_ZONE + i, x, y, bw, sc(24), g.routes.zones[i].name[0] ? g.routes.zones[i].name : g.routes.zones[i].id, i == zi ? 1 : 0);
         y += sc(26);
     }
@@ -679,17 +721,18 @@ static void layout_routes(HWND hwnd, Win *w, int ww, int hh) {
             y += sc(28);
         }
     }
-    for (i = 0; g.routes.nz > 0 && i < g.routes.ns && shown < 8; i++) {
+    for (i = 0; g.routes.nz > 0 && i < g.routes.ns; i++) {
         char lab[160];
         if (!loft_streq(g.routes.sets[i].zone, g.routes.zones[zi].id)) continue;
         snprintf(lab, sizeof lab, "%s  %s", g.routes.sets[i].name, g.routes.sets[i].cidr);
-        ui_button(520 + i, x, y, bw, sc(22), lab, w->extra[1] == i ? 7 : 3);
+        ui_button(ID_SET_ROW + i, x, y, bw, sc(22), lab, w->extra[1] == i ? 7 : 3);
         y += sc(24);
-        shown++;
+
     }
     y += sc(6);
     field(w->ed[0], x, &y, bw, loft_t("split.add.name"));
     field(w->ed[1], x, &y, bw, loft_t("split.add.net"));
+    y = draw_footer(y, sc(70));
     ui_button(ID_ADD, x, y, bw / 2 - sc(4), sc(28), loft_t("split.add.go"), 1);
     ui_button(ID_DELETE, x + bw / 2 + sc(4), y, bw / 2 - sc(4), sc(28), loft_t("split.del"), 0);
     y += sc(34);
@@ -714,8 +757,11 @@ void ui_create(HWND hwnd, Win *w) {
         ed_set(w->ed[0], port);
         ed_set(w->ed[1], g.prefs.ext_ip_url);
     } else if (w->kind == WK_JOURNAL) {
-        w->ed[0] = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, 0, 0, 0, 0, hwnd, (HMENU)(INT_PTR)710, g.inst, NULL);
-        if (w->ed[0]) SendMessageW(w->ed[0], WM_SETFONT, (WPARAM)g.f_mono, TRUE);
+        w->ed[0] = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | ES_AUTOHSCROLL | WS_HSCROLL, 0, 0, 0, 0, hwnd, (HMENU)(INT_PTR)710, g.inst, NULL);
+        if (w->ed[0]) {
+            SendMessageW(w->ed[0], WM_SETFONT, (WPARAM)g.f_mono, TRUE);
+            SendMessageW(w->ed[0], EM_SETLIMITTEXT, LOFT_JOURNAL * 244, 0);
+        }
     } else if (w->kind == WK_ROUTES) {
         w->ed[0] = make_edit(hwnd, 710, 0);
         w->ed[1] = make_edit(hwnd, 711, 0);
@@ -728,6 +774,7 @@ void ui_create(HWND hwnd, Win *w) {
    paints, hit-tests or measures, depending on the mode set in draw.c. */
 void ui_layout(HWND hwnd, Win *w, int ww, int hh) {
     if (!w || ww <= 0) return;
+    draw_view(w, ww, hh);
     switch (w->kind) {
     case WK_MAIN: layout_main(hwnd, w, ww, hh); break;
     case WK_FLY: layout_fly(ww); break;
@@ -743,6 +790,7 @@ void ui_layout(HWND hwnd, Win *w, int ww, int hh) {
     case WK_FIRST: layout_first(hwnd, w, ww, hh); break;
     default: break;
     }
+    draw_end();
 }
 
 /* ui_measure runs the layout in measure mode and returns the content
@@ -767,44 +815,66 @@ int ui_click(HWND hwnd, Win *w, int x, int y, int ww, int hh) {
     return id;
 }
 
-/* ui_capture saves the settings window's text fields (SOCKS port and
-   external IP URL) into prefs. Called when a field loses focus and before
-   any settings command, so typed values are not lost. Invalid ports and an
-   empty URL are ignored. */
-void ui_capture(Win *w) {
-    char b[64], u[LOFT_URL];
-    int p;
-    if (!w || w->kind != WK_SET) return;
-    ed_get(w->ed[0], b, (int)sizeof b);
-    p = atoi(b);
-    if (p > 0 && p < 65536) g.prefs.socks_port = p;
-    ed_get(w->ed[1], u, (int)sizeof u);
-    if (u[0]) loft_strlcpy(g.prefs.ext_ip_url, sizeof g.prefs.ext_ip_url, u);
-    store_save_prefs();
+void ui_error(HWND owner, const char *key) {
+    wchar_t text[512];
+    const char *msg = loft_t(key);
+    journal_add(msg);
+    widen(msg, text, 512);
+    MessageBoxW(owner, text, L"Loft", MB_OK | MB_ICONWARNING);
+}
+
+static int commit_prefs(HWND owner, LoftPrefs previous) {
+    if (store_save_prefs()) return 1;
+    g.prefs = previous;
+    ui_error(owner, "save.error");
+    return 0;
+}
+
+/* Validate once on a command or close. Losing focus while showing a
+   warning must not re-enter this function. */
+int ui_capture(Win *w) {
+    char port[16], url[LOFT_URL];
+    if (!w || w->kind != WK_SET || w->tab != 2 || g.quit) return 1;
+    if (!ed_get(w->ed[0], port, sizeof port) || !ed_get(w->ed[1], url, sizeof url)) {
+        ui_error(w->hwnd, "field.long");
+        return 0;
+    }
+    long n = strtol(port, NULL, 10);
+    int prefix = loft_starts(url, "https://") ? 8 : loft_starts(url, "http://") ? 7 : 0;
+    if (n <= 0 || n > 65535 || port[strspn(port, "0123456789")] ||
+        !prefix || !url[prefix] || url[prefix] == '/' || strpbrk(url, " \t\r\n")) {
+        ui_error(w->hwnd, "settings.invalid");
+        return 0;
+    }
+    if (g.prefs.socks_port == n && loft_streq(g.prefs.ext_ip_url, url)) return 1;
+    LoftPrefs prev = g.prefs;
+    g.prefs.socks_port = (int)n;
+    loft_strlcpy(g.prefs.ext_ip_url, sizeof g.prefs.ext_ip_url, url);
+    return commit_prefs(w->hwnd, prev);
 }
 
 /* cycle_dock steps the taskbar preference always -> window -> never and
    applies it. */
-static void cycle_dock(void) {
+static void cycle_dock(HWND hwnd) {
+    LoftPrefs prev = g.prefs;
     if (loft_streq(g.prefs.taskbar, "always")) loft_strlcpy(g.prefs.taskbar, sizeof g.prefs.taskbar, "window");
     else if (loft_streq(g.prefs.taskbar, "window")) loft_strlcpy(g.prefs.taskbar, sizeof g.prefs.taskbar, "never");
     else loft_strlcpy(g.prefs.taskbar, sizeof g.prefs.taskbar, "always");
-    store_save_prefs();
-    chrome_taskbar();
+    if (commit_prefs(hwnd, prev)) chrome_taskbar();
 }
 
-/* do_connect is the main button: it disconnects when something is up or
-   connecting, otherwise connects the active profile (or the first one), or
-   opens the editor when there are no profiles. */
-static void do_connect(void) {
-    int ph = session_phase();
-    if (ph == PH_ON || ph == PH_CONNECTING) {
-        session_disconnect_active();
-        return;
-    }
-    if (g.active < 0 && g.nprof > 0) g.active = 0;
-    if (g.active >= 0) session_connect(g.active);
+static void run_profile(int profile) {
+    Sess *s = session_for(profile);
+    if (s && (s->phase == PH_ON || s->phase == PH_CONNECTING))
+        session_disconnect_slot((int)(s - g.sess));
+    else if (profile >= 0) session_connect(profile);
     else open_edit(-1);
+}
+
+static void do_connect(void) {
+    Sess *s = session_primary();
+    if (s && (s->phase == PH_ON || s->phase == PH_CONNECTING)) session_disconnect_active();
+    else run_profile(s ? s->profile : g.active);
 }
 
 /* drop_profile deletes profile i after a confirmation. Its sessions are
@@ -817,6 +887,7 @@ static void drop_profile(HWND owner, int i) {
     widen(loft_t("delete"), title, 64);
     widen(pname(i), msg, 256);
     if (MessageBoxW(owner, msg, title, MB_OKCANCEL | MB_ICONWARNING) != IDOK) return;
+    if (!store_delete_profile(i)) { ui_error(owner, "save.error"); return; }
     for (s = 0; s < LOFT_SESS; s++) {
         if (!g.sess[s].used) continue;
         if (g.sess[s].profile == i) {
@@ -824,104 +895,87 @@ static void drop_profile(HWND owner, int i) {
             g.sess[s].profile = -1;
         } else if (g.sess[s].profile > i) g.sess[s].profile--;
     }
-    store_delete_profile(i);
-    redraw_all();
+    SetWindowTextW(g.wins[WK_EDIT].ed[3], L"");
+    ShowWindow(owner, SW_HIDE);
 }
 
-/* save_edit stores the profile editor. A new profile needs a URL and a key
-   and is added through store_add_parsed. For an existing profile the fields
-   are copied over; the key box is shown empty, so a key is only replaced
-   when the user typed a new one. An empty SOCKS field means "auto". */
-static void save_edit(Win *w) {
-    int idx = w->extra[0];
-    int ki = w->extra[1];
-    char key[LOFT_KEY];
-    if (ki < 0 || ki > 8) ki = 0;
-    if (idx < 0) {
-        LoftParsed ps;
-        memset(&ps, 0, sizeof ps);
-        loft_profile_clear(&ps.p);
-        ed_get(w->ed[0], ps.p.name, (int)sizeof ps.p.name);
-        ed_get(w->ed[1], ps.p.url, (int)sizeof ps.p.url);
-        ed_get(w->ed[2], ps.p.path, (int)sizeof ps.p.path);
-        ed_get(w->ed[3], ps.key, (int)sizeof ps.key);
-        ed_get(w->ed[4], ps.p.socks, (int)sizeof ps.p.socks);
-        ed_get(w->ed[5], ps.p.dns, (int)sizeof ps.p.dns);
-        ed_get(w->ed[6], ps.p.sni, (int)sizeof ps.p.sni);
-        ed_get(w->ed[7], ps.p.user, (int)sizeof ps.p.user);
-        if (!ps.p.socks[0]) loft_strlcpy(ps.p.socks, sizeof ps.p.socks, "auto");
-        loft_strlcpy(ps.p.kind, sizeof ps.p.kind, kinds[ki]);
-        ps.p.tun = w->extra[2] ? 1 : 0;
-        if (!ps.p.name[0]) loft_strlcpy(ps.p.name, sizeof ps.p.name, "loft");
-        if (!ps.p.url[0] || !ps.key[0]) {
-            journal_add(loft_t("need_key"));
-            loft_wipe(ps.key, sizeof ps.key);
-            return;
+/* Stage edits outside g.prof. The welcome form uses the same validation
+   and persistence as the editor, with only three fields. */
+static int save_edit(Win *w) {
+    int first = w->kind == WK_FIRST;
+    int idx = first ? -1 : w->extra[0];
+    int ki = first ? 0 : w->extra[1];
+    if (idx >= g.nprof || ki < 0 || ki >= (int)ARRAYSIZE(kinds)) return 0;
+    LoftParsed ps = {0};
+    LoftProfile *p = &ps.p;
+    if (idx < 0) loft_profile_clear(p);
+    else *p = g.prof[idx];
+    int key_field = first ? 2 : 3;
+    const char *error = NULL;
+    if (!ed_get(w->ed[0], p->name, sizeof p->name) ||
+        !ed_get(w->ed[1], p->url, sizeof p->url) ||
+        !ed_get(w->ed[key_field], ps.key, sizeof ps.key) ||
+        (!first && (!ed_get(w->ed[2], p->path, sizeof p->path) ||
+                    !ed_get(w->ed[4], p->socks, sizeof p->socks) ||
+                    !ed_get(w->ed[5], p->dns, sizeof p->dns) ||
+                    !ed_get(w->ed[6], p->sni, sizeof p->sni) ||
+                    !ed_get(w->ed[7], p->user, sizeof p->user)))) error = "field.long";
+    else if (!p->url[0] || (!ps.key[0] && (idx < 0 || !g.key[idx][0]))) error = "need_key";
+    else if (idx < 0 && g.nprof == LOFT_PROFILES) error = "profiles.full";
+    if (!error) {
+        if (!p->name[0]) loft_strlcpy(p->name, sizeof p->name, "Loft");
+        if (!p->socks[0]) loft_strlcpy(p->socks, sizeof p->socks, "auto");
+        if (!loft_streq(p->kind, kinds[ki])) {
+            p->fronts[0] = p->ws_path[0] = p->h2_path[0] = p->h3_path[0] = 0;
+            p->quic = loft_streq(kinds[ki], "quic");
         }
-        idx = store_add_parsed(&ps);
-        loft_wipe(ps.key, sizeof ps.key);
-        if (idx >= 0) w->extra[0] = idx;
-        return;
+        loft_strlcpy(p->kind, sizeof p->kind, kinds[ki]);
+        if (loft_streq(p->kind, "ws")) loft_strlcpy(p->ws_path, sizeof p->ws_path, p->path);
+        if (loft_streq(p->kind, "h2")) loft_strlcpy(p->h2_path, sizeof p->h2_path, p->path);
+        if (loft_streq(p->kind, "h3")) loft_strlcpy(p->h3_path, sizeof p->h3_path, p->path);
+        p->tun = first || w->extra[2];
+        if (idx < 0) idx = store_add_parsed(&ps);
+        else if (!store_update_profile(idx, &ps)) idx = -1;
+        if (idx < 0) error = "save.error";
     }
-    if (idx >= g.nprof) return;
-    ed_get(w->ed[0], g.prof[idx].name, (int)sizeof g.prof[idx].name);
-    ed_get(w->ed[1], g.prof[idx].url, (int)sizeof g.prof[idx].url);
-    ed_get(w->ed[2], g.prof[idx].path, (int)sizeof g.prof[idx].path);
-    ed_get(w->ed[4], g.prof[idx].socks, (int)sizeof g.prof[idx].socks);
-    ed_get(w->ed[5], g.prof[idx].dns, (int)sizeof g.prof[idx].dns);
-    ed_get(w->ed[6], g.prof[idx].sni, (int)sizeof g.prof[idx].sni);
-    ed_get(w->ed[7], g.prof[idx].user, (int)sizeof g.prof[idx].user);
-    if (!g.prof[idx].socks[0]) loft_strlcpy(g.prof[idx].socks, sizeof g.prof[idx].socks, "auto");
-    loft_strlcpy(g.prof[idx].kind, sizeof g.prof[idx].kind, kinds[ki]);
-    g.prof[idx].tun = w->extra[2] ? 1 : 0;
-    ed_get(w->ed[3], key, (int)sizeof key);
-    if (key[0]) {
-        key_save(g.prof[idx].id, key);
-        loft_strlcpy(g.key[idx], LOFT_KEY, key);
-        g.prof[idx].has_key = 1;
-        loft_wipe(key, sizeof key);
-        ed_set(w->ed[3], "");
-    }
-    store_save_profile(idx);
+    loft_wipe(ps.key, sizeof ps.key);
+    if (error) { ui_error(w->hwnd, error); return 0; }
+    ed_set(w->ed[key_field], "");
+    w->extra[0] = idx;
+    tray_update();
+    return 1;
 }
 
-/* first_continue finishes the first-run window: when URL and key are
-   filled in it adds the profile, then marks first run done and opens the
-   main window. */
 static void first_continue(HWND hwnd, Win *w) {
-    char name[LOFT_NAME], url[LOFT_URL], key[LOFT_KEY];
-    ed_get(w->ed[0], name, (int)sizeof name);
-    ed_get(w->ed[1], url, (int)sizeof url);
-    ed_get(w->ed[2], key, (int)sizeof key);
-    if (key[0] && url[0]) {
-        LoftParsed ps;
-        memset(&ps, 0, sizeof ps);
-        loft_profile_clear(&ps.p);
-        loft_strlcpy(ps.p.name, sizeof ps.p.name, name[0] ? name : "loft");
-        loft_strlcpy(ps.p.url, sizeof ps.p.url, url);
-        loft_strlcpy(ps.key, sizeof ps.key, key);
-        store_add_parsed(&ps);
-        loft_wipe(ps.key, sizeof ps.key);
-    }
-    loft_wipe(key, sizeof key);
+    if (!save_edit(w)) return;
     g.prefs.first_done = 1;
-    store_save_prefs();
-    chrome_hide(hwnd);
+    if (!store_save_prefs()) ui_error(hwnd, "save.error");
+    ShowWindow(hwnd, SW_HIDE);
     open_main();
 }
 
-/* delete_set removes the selected address set from the split lists, saves
-   them and re-applies routes. */
+static int commit_routes(HWND owner, const LoftRoutes *next) {
+    if (!session_can_apply(&g.prefs, next)) { ui_error(owner, "routes.invalid"); return 0; }
+    if (!store_save_routes(next)) { ui_error(owner, "save.error"); return 0; }
+    g.routes = *next;
+    /* Indices from the previous list may now belong to another zone. */
+    Win *editor = &g.wins[WK_ROUTES];
+    editor->extra[1] = -1;
+    editor->focus = editor->pressed = 0;
+    session_apply_split();
+    redraw_all();
+    return 1;
+}
+
 static void delete_set(Win *w) {
     int idx = w->extra[1];
-    int i;
-    if (idx < 0 || idx >= g.routes.ns) return;
-    for (i = idx; i < g.routes.ns - 1; i++) g.routes.sets[i] = g.routes.sets[i + 1];
-    g.routes.ns--;
-    memset(&g.routes.sets[g.routes.ns], 0, sizeof g.routes.sets[0]);
-    w->extra[1] = -1;
-    store_save_routes();
-    session_apply_split();
+    if (idx < 0 || idx >= g.routes.ns || w->extra[0] < 0 || w->extra[0] >= g.routes.nz ||
+        !loft_streq(g.routes.sets[idx].zone, g.routes.zones[w->extra[0]].id)) return;
+    LoftRoutes next = g.routes;
+    next.ns--;
+    memmove(next.sets + idx, next.sets + idx + 1, (size_t)(next.ns - idx) * sizeof next.sets[0]);
+    memset(&next.sets[next.ns], 0, sizeof next.sets[0]);
+    commit_routes(w->hwnd, &next);
 }
 
 /* Pull is the job for pull_worker: which zone to refresh and from what URL. */
@@ -945,21 +999,14 @@ static DWORD WINAPI pull_worker(LPVOID arg) {
     return 0;
 }
 
-/* routes_pulled receives a pulled list on the UI thread and imports it into
-   the zone. The list is a .bat file of "route ADD ... MASK ..." lines; it
-   replaces the zone's earlier repository entries. Then the lists are saved,
-   routes re-applied and the import result (1 or 0) logged. Frees body. */
 void routes_pulled(int zone, char *body) {
-    int n = 0;
-    char line[64];
-    if (body && zone >= 0 && zone < g.routes.nz) {
-        n = loft_routes_import_bat(&g.routes, g.routes.zones[zone].id, body);
-        store_save_routes();
-        session_apply_split();
-    } else journal_add(loft_t("err_no_reply"));
+    HWND owner = chrome_find(WK_ROUTES);
+    LoftRoutes next = g.routes;
+    if (!body) ui_error(owner, "err_no_reply");
+    else if (zone < 0 || zone >= next.nz ||
+             !loft_routes_import_bat(&next, next.zones[zone].id, body)) ui_error(owner, "routes.invalid");
+    else commit_routes(owner, &next);
     free(body);
-    snprintf(line, sizeof line, "routes %d", n);
-    journal_add(line);
 }
 
 /* import_bat imports a .bat file of "route ADD" commands into the selected
@@ -980,32 +1027,42 @@ static void import_bat(HWND owner, Win *w) {
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
     if (!GetOpenFileNameW(&ofn)) return;
     text = file_read(file);
-    if (!text) return;
     zi = w->extra[0];
-    if (zi < 0 || zi >= g.routes.nz) zi = 0;
-    loft_routes_import_bat(&g.routes, g.routes.zones[zi].id, text);
-    free(text);
-    store_save_routes();
-    session_apply_split();
-    redraw_all();
+    if (!text) ui_error(owner, "routes.invalid");
+    else routes_pulled(zi, text);
 }
 
 /* defaults_apply resets prefs to defaults but keeps the language and the
    active profile and leaves first run marked as done, then re-applies the settings that
    touch Windows (file associations, start with Windows, taskbar). */
-static void defaults_apply(void) {
-    char lang[8], active[LOFT_ID];
-    loft_strlcpy(lang, sizeof lang, g.prefs.lang);
-    loft_strlcpy(active, sizeof active, g.prefs.active);
+static void defaults_apply(Win *w) {
+    LoftPrefs prev = g.prefs;
     loft_prefs_default(&g.prefs);
-    loft_strlcpy(g.prefs.lang, sizeof g.prefs.lang, lang[0] ? lang : "en");
-    loft_strlcpy(g.prefs.active, sizeof g.prefs.active, active);
+    loft_strlcpy(g.prefs.lang, sizeof g.prefs.lang, prev.lang[0] ? prev.lang : "en");
+    loft_strlcpy(g.prefs.active, sizeof g.prefs.active, prev.active);
     g.prefs.first_done = 1;
-    store_save_prefs();
+    if (!commit_prefs(w->hwnd, prev)) return;
+    char port[16];
+    snprintf(port, sizeof port, "%d", g.prefs.socks_port);
+    ed_set(w->ed[0], port);
+    ed_set(w->ed[1], g.prefs.ext_ip_url);
+#ifndef LOFT_STORE
     assoc_apply();
     login_apply();
+    if (prev.hold != g.prefs.hold || g.held) session_hold_changed();
+    if (prev.split != g.prefs.split || prev.defroute != g.prefs.defroute) session_apply_split();
+#endif
     chrome_taskbar();
     loft_l10n_set(g.prefs.lang);
+}
+
+static void toggle_routes(HWND hwnd, int *setting) {
+    LoftPrefs prev = g.prefs;
+    *setting = !*setting;
+    if (!session_can_apply(&g.prefs, &g.routes)) {
+        g.prefs = prev;
+        ui_error(hwnd, "routes.invalid");
+    } else if (commit_prefs(hwnd, prev)) session_apply_split();
 }
 
 /* ui_command performs the action of a clicked control in any window.
@@ -1015,27 +1072,50 @@ static void defaults_apply(void) {
    repainting the window and the tray icon. */
 void ui_command(HWND hwnd, Win *w, int id) {
     if (!w) return;
-    if (w->kind == WK_SET) ui_capture(w);
+    if (id != ID_DEFAULTS && !ui_capture(w)) return;
+    LoftPrefs prev = g.prefs;
     /* A session row in multi mode: retry a failed one, stop any other. */
-    if (id >= 100 && id < 100 + LOFT_SESS) {
-        int slot = id - 100;
+    if (id >= ID_SESSION && id < ID_SESSION + LOFT_SESS) {
+        int slot = id - ID_SESSION;
         if (g.sess[slot].phase == PH_ERR && g.sess[slot].profile >= 0) session_connect(g.sess[slot].profile);
         else session_disconnect_slot(slot);
         return;
     }
     if (id >= ID_PROF && id < ID_PROF + LOFT_PROFILES) {
+        if (id - ID_PROF >= g.nprof) return;
+        int previous = g.active;
         g.active = id - ID_PROF;
-        store_save_active();
-        session_connect(g.active);
+        if (!store_save_active()) {
+            g.active = previous;
+            g.prefs = prev;
+            ui_error(hwnd, "save.error");
+        }
+        redraw_status();
+        tray_update();
+        pop_close();
+        return;
+    }
+    if (id >= ID_RUN && id < ID_RUN + g.nprof) {
+        pop_close();
+        run_profile(id - ID_RUN);
+        return;
+    }
+    if (id >= ID_EDIT_ROW && id < ID_EDIT_ROW + g.nprof) {
+        pop_close();
+        open_edit(id - ID_EDIT_ROW);
+        return;
+    }
+    if (id == ID_STOP_ALL) {
+        session_disconnect_all();
         pop_close();
         return;
     }
     if (id >= ID_LANGI && id < ID_LANGI + LOFT_LANGS) {
         if (!loft_lang_available(id - ID_LANGI)) return;
         loft_strlcpy(g.prefs.lang, sizeof g.prefs.lang, loft_lang_code(id - ID_LANGI));
+        if (!commit_prefs(hwnd, prev)) return;
         loft_l10n_set(g.prefs.lang);
         tray_update();
-        store_save_prefs();
         pop_close();
         redraw_all();
         return;
@@ -1043,21 +1123,23 @@ void ui_command(HWND hwnd, Win *w, int id) {
     if (id >= ID_ZONE && id < ID_ZONE + LOFT_ZONES) {
         w->extra[0] = id - ID_ZONE;
         w->extra[1] = -1;
+        chrome_fit(w);
         InvalidateRect(hwnd, NULL, FALSE);
         return;
     }
-    if (id >= 520 && id < 520 + LOFT_SETS) {
-        w->extra[1] = id - 520;
+    if (id >= ID_SET_ROW && id < ID_SET_ROW + LOFT_SETS) {
+        w->extra[1] = id - ID_SET_ROW;
         InvalidateRect(hwnd, NULL, FALSE);
         return;
     }
     switch (id) {
-    case ID_CONNECT: do_connect(); pop_close(); break;
+    case ID_CONNECT: do_connect(); pop_close(); return;
+    case ID_SELECTED: pop_close(); session_connect(g.active); return;
     case ID_RESET: session_reset_routes(); break;
     case ID_OPEN: pop_close(); open_main(); break;
     case ID_SETTINGS: pop_close(); open_settings(); break;
-    case ID_QUIT: quit_app(); break;
-    case ID_IMPORT: import_dialog(hwnd); break;
+    case ID_QUIT: quit_app(); return;
+    case ID_IMPORT: pop_close(); import_dialog(pop_kind(w->kind) ? NULL : hwnd); break;
     case ID_EXPORT:
         if (w->kind == WK_JOURNAL) {
             char *t = journal_text();
@@ -1065,7 +1147,7 @@ void ui_command(HWND hwnd, Win *w, int id) {
             free(t);
         } else export_profile(hwnd, w->kind == WK_EDIT ? w->extra[0] : g.active);
         break;
-    case ID_SAVE: save_edit(w); redraw_all(); break;
+    case ID_SAVE: if (save_edit(w)) ShowWindow(hwnd, SW_HIDE); break;
     case ID_DELETE:
         if (w->kind == WK_JOURNAL) {
             g.nj = 0;
@@ -1074,9 +1156,7 @@ void ui_command(HWND hwnd, Win *w, int id) {
         } else if (w->kind == WK_ROUTES) delete_set(w);
         else if (w->kind == WK_EDIT) {
             drop_profile(hwnd, w->extra[0]);
-            chrome_hide(hwnd);
         }
-        redraw_all();
         break;
     case ID_INSTALL:
         session_install_service();
@@ -1086,26 +1166,21 @@ void ui_command(HWND hwnd, Win *w, int id) {
         if (w->kind == WK_ABOUT && !g.update_ver[0]) net_update_check();
         else net_download();
         break;
-    case ID_DEFAULTS: defaults_apply(); break;
-    case ID_ABOUT: open_about(); break;
-    case ID_JOURNAL: open_journal(); break;
+    case ID_DEFAULTS: defaults_apply(w); break;
+    case ID_ABOUT: pop_close(); open_about(); break;
+    case ID_JOURNAL: pop_close(); open_journal(); break;
     case ID_ROUTES: pop_close(); open_routes(); break;
-    case ID_SPLIT_GO:
-        g.prefs.split = !g.prefs.split;
-        store_save_prefs();
-        session_apply_split();
-        break;
+    case ID_SPLIT_GO: toggle_routes(hwnd, &g.prefs.split); break;
     case ID_ADD:
         if (w->kind == WK_ROUTES) {
             char name[64], cidr[80];
             int zi = w->extra[0];
-            ed_get(w->ed[0], name, (int)sizeof name);
-            ed_get(w->ed[1], cidr, (int)sizeof cidr);
-            if (zi < 0 || zi >= g.routes.nz) zi = 0;
-            if (cidr[0]) {
-                loft_routes_add(&g.routes, g.routes.zones[zi].id, name[0] ? name : cidr, cidr, "me");
-                store_save_routes();
-                session_apply_split();
+            LoftRoutes next = g.routes;
+            if (!ed_get(w->ed[0], name, sizeof name) || !ed_get(w->ed[1], cidr, sizeof cidr))
+                ui_error(hwnd, "field.long");
+            else if (zi < 0 || zi >= next.nz || !loft_routes_add(&next, next.zones[zi].id, name, cidr, "me"))
+                ui_error(hwnd, "routes.invalid");
+            else if (commit_routes(hwnd, &next)) {
                 ed_set(w->ed[0], "");
                 ed_set(w->ed[1], "");
             }
@@ -1120,23 +1195,24 @@ void ui_command(HWND hwnd, Win *w, int id) {
         HANDLE th;
         if (zi < 0 || zi >= g.routes.nz || !g.routes.zones[zi].repo[0]) break;
         p = (Pull *)calloc(1, sizeof *p);
-        if (!p) break;
+        if (!p) { ui_error(hwnd, "err_no_reply"); break; }
         p->zone = zi;
         loft_strlcpy(p->url, sizeof p->url, g.routes.zones[zi].repo);
         th = CreateThread(NULL, 0, pull_worker, p, 0, NULL);
         if (th) CloseHandle(th);
-        else free(p);
+        else { free(p); ui_error(hwnd, "err_no_reply"); }
         break;
     }
     case ID_BAT: import_bat(hwnd, w); break;
-    case ID_TAB0: w->tab = 0; break;
-    case ID_TAB1: w->tab = 1; break;
-    case ID_TAB2: w->tab = 2; break;
+    case ID_TAB0: case ID_TAB1: case ID_TAB2:
+        w->scroll = 0;
+        w->tab = id - ID_TAB0;
+        break;
     case ID_LANG: lang_popup(hwnd); break;
-    case ID_DOCK: cycle_dock(); break;
+    case ID_DOCK: cycle_dock(hwnd); break;
     case ID_RATE:
         g.prefs.rate_bits = !g.prefs.rate_bits;
-        store_save_prefs();
+        if (!commit_prefs(hwnd, prev)) return;
         break;
     case ID_KIND:
         w->extra[1] = (w->extra[1] + 1) % 9;
@@ -1147,58 +1223,49 @@ void ui_command(HWND hwnd, Win *w, int id) {
         break;
     case ID_QUIET:
         g.prefs.update_check = 0;
-        store_save_prefs();
+        if (!commit_prefs(hwnd, prev)) return;
         chrome_hide(hwnd);
         break;
     case ID_DIR:
         if (w->extra[0] >= 0 && w->extra[0] < g.routes.nz) {
-            g.routes.zones[w->extra[0]].def_via = !g.routes.zones[w->extra[0]].def_via;
-            store_save_routes();
-            session_apply_split();
+            LoftRoutes next = g.routes;
+            next.zones[w->extra[0]].def_via = !next.zones[w->extra[0]].def_via;
+            commit_routes(hwnd, &next);
         }
         break;
     case ID_LOGIN:
         g.prefs.login = !g.prefs.login;
-        store_save_prefs();
+        if (!commit_prefs(hwnd, prev)) return;
         login_apply();
         break;
-    case ID_SIMPLE: g.prefs.simple = !g.prefs.simple; store_save_prefs(); break;
-    case ID_UPD: g.prefs.update_check = !g.prefs.update_check; store_save_prefs(); break;
-    case ID_DIAG: g.prefs.diag = !g.prefs.diag; store_save_prefs(); break;
+    case ID_SIMPLE: g.prefs.simple = !g.prefs.simple; commit_prefs(hwnd, prev); break;
+    case ID_UPD: g.prefs.update_check = !g.prefs.update_check; commit_prefs(hwnd, prev); break;
+    case ID_DIAG: g.prefs.diag = !g.prefs.diag; commit_prefs(hwnd, prev); break;
     case ID_ASSOC_F:
         g.prefs.assoc_file = !g.prefs.assoc_file;
-        store_save_prefs();
+        if (!commit_prefs(hwnd, prev)) return;
         assoc_apply();
         break;
     case ID_ASSOC_L:
         g.prefs.assoc_link = !g.prefs.assoc_link;
-        store_save_prefs();
+        if (!commit_prefs(hwnd, prev)) return;
         assoc_apply();
         break;
-    case ID_DEFROUTE:
-        g.prefs.defroute = !g.prefs.defroute;
-        store_save_prefs();
-        session_apply_split();
-        break;
-    case ID_FAILOVER: g.prefs.failover = !g.prefs.failover; store_save_prefs(); break;
+    case ID_DEFROUTE: toggle_routes(hwnd, &g.prefs.defroute); break;
+    case ID_FAILOVER: g.prefs.failover = !g.prefs.failover; commit_prefs(hwnd, prev); break;
     case ID_HOLD:
         g.prefs.hold = !g.prefs.hold;
-        session_hold_changed();
-        store_save_prefs();
+        if (commit_prefs(hwnd, prev)) session_hold_changed();
         break;
-    case ID_AUTO: g.prefs.auto_connect = !g.prefs.auto_connect; store_save_prefs(); break;
-    case ID_RECONN: g.prefs.reconnect = !g.prefs.reconnect; store_save_prefs(); break;
-    case ID_MULTI: g.prefs.multi = !g.prefs.multi; store_save_prefs(); break;
-    case ID_SOCKSHR: g.prefs.socks_share = !g.prefs.socks_share; store_save_prefs(); break;
-    case ID_EXTIP: g.prefs.ext_ip = !g.prefs.ext_ip; store_save_prefs(); break;
+    case ID_AUTO: g.prefs.auto_connect = !g.prefs.auto_connect; commit_prefs(hwnd, prev); break;
+    case ID_RECONN: g.prefs.reconnect = !g.prefs.reconnect; commit_prefs(hwnd, prev); break;
+    case ID_MULTI: g.prefs.multi = !g.prefs.multi; commit_prefs(hwnd, prev); break;
+    case ID_SOCKSHR: g.prefs.socks_share = !g.prefs.socks_share; commit_prefs(hwnd, prev); break;
+    case ID_EXTIP: g.prefs.ext_ip = !g.prefs.ext_ip; commit_prefs(hwnd, prev); break;
     case ID_CONN_ROW: list_popup(hwnd); break;
-    case ID_MENU:
-        pop_close();
-        open_edit(g.active);
-        break;
     default: break;
     }
-    InvalidateRect(hwnd, NULL, FALSE);
+    redraw_all();
     tray_update();
 }
 
@@ -1206,7 +1273,7 @@ void ui_command(HWND hwnd, Win *w, int id) {
    functions below follow the same pattern for the other window kinds. */
 void open_main(void) {
     HWND h = chrome_find(WK_MAIN);
-    if (!h) h = chrome_open(WK_MAIN, sc(400), sc(g.prefs.simple ? 460 : 592));
+    if (!h) h = chrome_open(WK_MAIN, sc(440), sc(592));
     show_wnd(h);
 }
 
@@ -1249,6 +1316,7 @@ void open_edit(int profile) {
     if (!h) h = chrome_open(WK_EDIT, sc(440), sc(700));
     w = chrome_win(h);
     if (!w) return;
+    w->scroll = w->focus = 0;
     w->extra[0] = profile;
     w->extra[1] = 0;
     w->extra[2] = 1;
@@ -1262,7 +1330,7 @@ void open_edit(int profile) {
         ed_set(w->ed[1], p->url);
         ed_set(w->ed[2], p->path);
         ed_set(w->ed[3], "");
-        ed_set(w->ed[4], p->socks);
+        ed_set(w->ed[4], p->socks[0] ? p->socks : "off");
         ed_set(w->ed[5], p->dns);
         ed_set(w->ed[6], p->sni);
         ed_set(w->ed[7], p->user);

@@ -4,110 +4,76 @@
    list and language list. */
 #include "common.h"
 
-/* Light taskbar (Windows 10+): ink body. Dark taskbar and Windows 7: snow body. */
-static int light;
+#ifdef LOFT_UI_TEST
+BOOL test_notify(DWORD op, NOTIFYICONDATAW *data);
+#define Shell_NotifyIconW test_notify
+#endif
 
-/* taskbar_light reads the Windows 10+ "SystemUsesLightTheme" setting.
-   Missing (Windows 7) counts as a dark taskbar. */
-static int taskbar_light(void) {
+/* Aero and Classic have no SystemUsesLightTheme. Use an outlined copper
+   mark there so it remains legible over both glass and solid taskbars. */
+enum { CLASSIC, DARK, LIGHT };
+static int theme, size_px, blinking;
+
+static int taskbar_theme(void) {
     DWORD v = 0, n = sizeof v;
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                      L"SystemUsesLightTheme", RRF_RT_REG_DWORD, NULL, &v, &n) != ERROR_SUCCESS)
-        return 0;
-    return v != 0;
+        return CLASSIC;
+    return v ? LIGHT : DARK;
 }
 
-/* icon_dib draws the fallback tray icon in code when the PNGs are missing:
-   the Loft sign (a block with a window) px pixels square, with a transparent
-   margin. The body colour follows the taskbar (dark sign on a light taskbar);
-   the window is plain for state 0, lamp yellow for 1 (connected) and red for
-   2 (error). */
-static HICON icon_dib(int px, int state) {
-    BITMAPINFO bi;
-    HDC dc, mem;
-    HBITMAP color;
-    HBITMAP mask;
-    DWORD *pix;
-    unsigned char *mbit;
-    ICONINFO ii;
-    HICON ic = NULL;
-    int x, y, s = px;
-    int br = light ? 0x1A : 0xF3, bg = light ? 0x17 : 0xED, bb = light ? 0x14 : 0xE4;
-    int lr = br, lg = bg, lb = bb;
-    if (s < 16) s = 16;
-    if (state == 1) {
-        lr = 0xE8;
-        lg = 0xB8;
-        lb = 0x4A;
-    } else if (state == 2) {
-        lr = 0xE2;
-        lg = 0x4B;
-        lb = 0x4B;
-    }
-    memset(&bi, 0, sizeof bi);
+/* Pixel-hinted L and roof from docs/brand/generate.py (PIX16), with a
+   contrasting window, even while offline. The AND mask uses word-aligned
+   rows and matches the alpha channel for non-composited desktops. */
+static int mark_pixel(int x, int y) {
+    if (y < 1 || y > 12 || x < 4 || x > 14) return 0;
+    if (y >= 10) return 1;
+    if (x > 11 || x < 8 - y || x > 7 + y) return 0;
+    return x >= 6 && x < 10 && y >= 4 && y < 8 ? 2 : 1;
+}
+
+HICON tray_classic_icon(int px, int state) {
+    static const DWORD window[] = {0xff30251e, 0xffffe27a, 0xffe22f36};
+    if (px < 16 || px > 32 || state < 0 || state > 2) return NULL;
+    BITMAPINFO bi = {0};
     bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bi.bmiHeader.biWidth = s;
-    bi.bmiHeader.biHeight = -s;
+    bi.bmiHeader.biWidth = px;
+    bi.bmiHeader.biHeight = -px;
     bi.bmiHeader.biPlanes = 1;
     bi.bmiHeader.biBitCount = 32;
-    bi.bmiHeader.biCompression = BI_RGB;
-    dc = GetDC(NULL);
-    mem = CreateCompatibleDC(dc);
-    color = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, (void **)&pix, NULL, 0);
-    if (!color || !pix) {
-        if (color) DeleteObject(color);
-        DeleteDC(mem);
-        ReleaseDC(NULL, dc);
-        return NULL;
-    }
-    for (y = 0; y < s; y++) {
-        for (x = 0; x < s; x++) {
-            int m = s / 8;
-            int body, lamp, r = 0, g = 0, b = 0, a = 0;
-            int x0, y0, x1, y1;
-            if (m < 1) m = 1;
-            body = x >= m && y >= m && x < s - m && y < s - m;
-            x0 = s * 3 / 8;
-            y0 = s * 5 / 16;
-            x1 = x0 + s / 4;
-            y1 = y0 + s / 5;
-            if (x1 <= x0) x1 = x0 + 2;
-            if (y1 <= y0) y1 = y0 + 2;
-            lamp = x >= x0 && x < x1 && y >= y0 && y < y1;
-            if (lamp) {
-                r = lr;
-                g = lg;
-                b = lb;
-                a = 255;
-            } else if (body) {
-                r = br;
-                g = bg;
-                b = bb;
-                a = 255;
-            }
-            pix[y * s + x] = ((DWORD)a << 24) | ((DWORD)r << 16) | ((DWORD)g << 8) | (DWORD)b;
+    DWORD *pixels = NULL;
+    HBITMAP color = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void **)&pixels, NULL, 0);
+    if (!color) return NULL;
+    BYTE bits[32 * 4] = {0};
+    int stride = (px + 15) / 16 * 2;
+    for (int y = 0; y < px; y++) {
+        for (int x = 0; x < px; x++) {
+            /* Centre the outlined bounds within the notification slot. */
+            int u = (x * 16 + 8) / px + 1, v = (y * 16 + 8) / px - 1;
+            int k = mark_pixel(u, v);
+            DWORD c = 0;
+            if (k == 2) c = window[state];
+            else if (k) c = 0xffd88b45;
+            else if (mark_pixel(u-1,v) || mark_pixel(u+1,v) ||
+                     mark_pixel(u,v-1) || mark_pixel(u,v+1)) c = 0xff37251a;
+            else bits[y * stride + x / 8] |= (BYTE)(0x80 >> (x % 8));
+            pixels[y * px + x] = c;
         }
     }
-    mbit = (unsigned char *)calloc((size_t)((s * s + 7) / 8), 1);
-    mask = CreateBitmap(s, s, 1, 1, mbit);
-    free(mbit);
-    memset(&ii, 0, sizeof ii);
-    ii.fIcon = TRUE;
-    ii.hbmColor = color;
-    ii.hbmMask = mask;
-    ic = CreateIconIndirect(&ii);
-    DeleteObject(color);
+    HBITMAP mask = CreateBitmap(px, px, 1, 1, bits);
+    ICONINFO ii = {TRUE, 0, 0, mask, color};
+    HICON icon = mask ? CreateIconIndirect(&ii) : NULL;
     if (mask) DeleteObject(mask);
-    DeleteDC(mem);
-    ReleaseDC(NULL, dc);
-    return ic;
+    DeleteObject(color);
+    return icon;
 }
 
 /* icon_px picks the tray icon size for the screen DPI (16 px at 100%). */
 static int icon_px(void) {
-    if (g.dpi >= 192) return 32;
-    if (g.dpi >= 144) return 24;
-    if (g.dpi >= 120) return 20;
+    int dpi = dpi_window(FindWindowW(L"Shell_TrayWnd", NULL));
+    if (dpi >= 192) return 32;
+    if (dpi >= 144) return 24;
+    if (dpi >= 120) return 20;
     return 16;
 }
 
@@ -118,35 +84,26 @@ static HICON tray_resource(int px, int state) {
     wchar_t name[48];
     DWORD size;
     const BYTE *png;
-    swprintf(name, 48, L"IDR_%ls_%ls_%d", light ? L"LIGHT" : L"DARK", states[state], px);
+    swprintf(name, 48, L"IDR_%ls_%ls_%d", theme == LIGHT ? L"LIGHT" : L"DARK", states[state], px);
     png = app_resource(name, &size);
     if (!png) return NULL;
     return CreateIconFromResourceEx((PBYTE)png, size, TRUE, 0x00030000, px, px, LR_DEFAULTCOLOR);
 }
 
-/* tip_set writes the tray tooltip in the UI language: "Loft - Connected
-   <profile name>" or "Loft - No active connections". */
 static void tip_set(void) {
-    wchar_t line[128], a[80], name[80];
+    wchar_t label[96], name[LOFT_NAME];
     Sess *s = session_primary();
-    const wchar_t *pfx = L"Loft \x2014 ";
-    int i = 0, j = 0;
+    int ph = session_phase();
+    const char *key = ph == PH_ON ? "pill_on" : ph == PH_CONNECTING ? "connecting" :
+                      ph == PH_ERR ? "err" : ph == PH_HELD ? "route.held" : "pop_off";
+    widen(loft_t(key), label, 96);
     name[0] = 0;
-    if (s && s->phase == PH_ON && s->profile >= 0 && s->profile < g.nprof) {
-        widen(loft_t("pill_on"), a, 80);
-        widen(g.prof[s->profile].name[0] ? g.prof[s->profile].name : g.prof[s->profile].id, name, 80);
-    } else {
-        widen(loft_t("pop_off"), a, 80);
+    if (s && s->profile >= 0 && s->profile < g.nprof && ph != PH_HELD) {
+        const LoftProfile *p = &g.prof[s->profile];
+        widen(p->name[0] ? p->name : p->id, name, LOFT_NAME);
     }
-    while (pfx[j] && i < 120) line[i++] = pfx[j++];
-    j = 0;
-    while (a[j] && i < 120) line[i++] = a[j++];
-    if (name[0]) {
-        if (i < 126) line[i++] = L' ';
-        j = 0;
-        while (name[j] && i < 127) line[i++] = name[j++];
-    }
-    line[i] = 0;
+    wchar_t line[256];
+    swprintf(line, 256, L"Loft \x2014 %ls%ls%ls", label, name[0] ? L" " : L"", name);
     lstrcpynW(g.nid.szTip, line, 128);
 }
 
@@ -161,65 +118,84 @@ static int icon_which(void) {
     return 0;
 }
 
-/* icons_load (re)loads the three tray icons (off, on, error) for the current
-   DPI and taskbar colour, from resources or drawn by icon_dib. */
 static void icons_load(void) {
-    int i, px = icon_px();
-    light = taskbar_light();
-    for (i = 0; i < 3; i++) {
-        if (g.icon[i]) DestroyIcon(g.icon[i]);
-        g.icon[i] = tray_resource(px, i);
-        if (!g.icon[i]) g.icon[i] = icon_dib(px, i);
+    size_px = icon_px();
+    theme = taskbar_theme();
+    for (int i = 0; i < 3; i++) {
+        HICON next = theme == CLASSIC ? NULL : tray_resource(size_px, i);
+        if (!next) next = tray_classic_icon(size_px, i);
+        if (next) {
+            if (g.icon[i]) DestroyIcon(g.icon[i]);
+            g.icon[i] = next;
+        }
     }
 }
 
-/* tray_init adds the icon to the notification area. Clicks arrive at the
-   hidden message window as WM_LOFT_TRAY. A failed add leaves tray_on 0, and
-   the other tray calls then do nothing. */
-void tray_init(void) {
-    icons_load();
+static void tray_retry(void) {
+    g.tray_on = 0;
+    KillTimer(g.msg, T_BLINK);
+    blinking = 0;
+    if (!g.quit) SetTimer(g.msg, T_TRAY, 2000, NULL);
+}
+
+void tray_restore(void) {
+    if (g.quit) return;
+    KillTimer(g.msg, T_TRAY);
     memset(&g.nid, 0, sizeof g.nid);
     g.nid.cbSize = NOTIFYICONDATAW_V3_SIZE;
     g.nid.hWnd = g.msg;
     g.nid.uID = 1;
     g.nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     g.nid.uCallbackMessage = WM_LOFT_TRAY;
-    g.nid.hIcon = g.icon[0] ? g.icon[0] : g.icon[1];
-    tip_set();
-    g.tray_on = Shell_NotifyIconW(NIM_ADD, &g.nid) ? 1 : 0;
-    if (g.tray_on) {
-        g.nid.uVersion = NOTIFYICON_VERSION;
-        Shell_NotifyIconW(NIM_SETVERSION, &g.nid);
-    }
-}
-
-/* tray_update refreshes icon and tooltip after a state change, and runs the
-   blink timer only while a session is connecting. */
-void tray_update(void) {
-    if (!g.tray_on) return;
-    g.nid.cbSize = NOTIFYICONDATAW_V3_SIZE;
-    g.nid.uFlags = NIF_ICON | NIF_TIP;
     g.nid.hIcon = g.icon[icon_which()];
-    if (!g.nid.hIcon) g.nid.hIcon = g.icon[0];
     tip_set();
-    Shell_NotifyIconW(NIM_MODIFY, &g.nid);
-    if (session_phase() == PH_CONNECTING) SetTimer(g.msg, T_BLINK, 450, NULL);
-    else KillTimer(g.msg, T_BLINK);
-}
-
-/* The taskbar switched between light and dark: swap the icon set. */
-void tray_theme(void) {
-    if (taskbar_light() == light) return;
-    icons_load();
+    /* A failed modify may leave the original registration intact. */
+    if (!Shell_NotifyIconW(NIM_ADD, &g.nid) && !Shell_NotifyIconW(NIM_MODIFY, &g.nid)) {
+        tray_retry();
+        return;
+    }
+    g.tray_on = 1;
+    g.nid.uVersion = NOTIFYICON_VERSION;
+    Shell_NotifyIconW(NIM_SETVERSION, &g.nid);
     tray_update();
 }
 
-/* tray_remove deletes the tray icon on exit. */
+void tray_init(void) {
+    g.taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
+    icons_load();
+    tray_restore();
+}
+
+void tray_update(void) {
+    if (!g.tray_on || g.quit) return;
+    int connecting = session_phase() == PH_CONNECTING;
+    if (connecting != blinking) {
+        blinking = connecting;
+        g.blink = 0;
+        if (connecting) SetTimer(g.msg, T_BLINK, 450, NULL);
+        else KillTimer(g.msg, T_BLINK);
+    }
+    HICON icon = g.icon[icon_which()];
+    wchar_t before[128];
+    lstrcpynW(before, g.nid.szTip, 128);
+    tip_set();
+    if (icon == g.nid.hIcon && !wcscmp(before, g.nid.szTip)) return;
+    g.nid.uFlags = NIF_ICON | NIF_TIP;
+    g.nid.hIcon = icon;
+    if (!Shell_NotifyIconW(NIM_MODIFY, &g.nid)) tray_retry();
+}
+
+void tray_theme(void) {
+    if (taskbar_theme() == theme && size_px == icon_px()) return;
+    icons_load();
+    g.nid.hIcon = NULL;
+    tray_update();
+}
+
 void tray_remove(void) {
-    if (!g.tray_on) return;
-    g.nid.cbSize = NOTIFYICONDATAW_V3_SIZE;
-    g.nid.uFlags = 0;
-    Shell_NotifyIconW(NIM_DELETE, &g.nid);
+    KillTimer(g.msg, T_TRAY);
+    KillTimer(g.msg, T_BLINK);
+    if (g.tray_on) Shell_NotifyIconW(NIM_DELETE, &g.nid);
     g.tray_on = 0;
 }
 
@@ -257,101 +233,61 @@ static void show_pop(HWND h) {
     if (g.msg) SetTimer(g.msg, T_FOCUS, 250, NULL);
 }
 
-/* fly_toggle opens the flyout (the small status panel shown by a left click
-   on the tray icon) next to the icon, or closes it if it is open. */
-void fly_toggle(void) {
-    HWND h = chrome_find(WK_FLY);
-    int w = sc(300), hh;
-    if (h && IsWindowVisible(h)) {
-        pop_close();
+/* Reposition a popup on its own monitor, including monitors with negative
+   coordinates. Clamp both axes after choosing which side has more room. */
+void popup_place(Win *w, int width, int height) {
+    if (w->kind == WK_FLY) {
+        place_fly(w->hwnd, width, height);
         return;
     }
-    pop_close();
-    if (!h) h = chrome_open(WK_FLY, w, 0);
-    if (!h) return;
-    hh = ui_measure(chrome_win(h), w);
-    if (hh < sc(80)) hh = sc(80);
-    place_fly(h, w, hh);
-    show_pop(h);
-}
-
-/* menu_popup opens the tray menu (right click) at the mouse pointer, kept
-   inside the work area. */
-void menu_popup(void) {
-    HWND h;
-    POINT pt;
-    MONITORINFO mi;
-    RECT work = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
-    int w = sc(260), hh;
-    pop_close();
-    h = chrome_find(WK_MENU);
-    if (!h) h = chrome_open(WK_MENU, w, 0);
-    if (!h) return;
-    hh = ui_measure(chrome_win(h), w);
-    if (!GetCursorPos(&pt)) {
-        place_fly(h, w, hh);
-        show_pop(h);
-        return;
+    RECT anchor, work;
+    if (!w->anchor || !GetWindowRect(w->anchor, &anchor)) {
+        POINT p = {w->menu_x, w->menu_y};
+        SetRect(&anchor, p.x, p.y, p.x + 1, p.y + 1);
     }
-    mi.cbSize = sizeof mi;
-    if (GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mi)) work = mi.rcWork;
-    else SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    if (pt.x + w > work.right) pt.x = work.right - w;
-    if (pt.y + hh > work.bottom) pt.y = min(pt.y, work.bottom) - hh;
-    if (pt.y < work.top) pt.y = work.top;
-    if (pt.x < work.left) pt.x = work.left;
-    SetWindowPos(h, HWND_TOPMOST, pt.x, pt.y, w, hh, SWP_NOACTIVATE);
-    show_pop(h);
+    chrome_work(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &work);
+    width = min(width, work.right - work.left);
+    height = min(height, work.bottom - work.top);
+    int x = anchor.left, y = anchor.top;
+    if (w->kind == WK_LIST) {
+        x = anchor.left - width - 4;
+        if (x < work.left) x = anchor.right + 4;
+    } else if (w->kind == WK_LANG) {
+        y = anchor.bottom + 4;
+        if (y + height > work.bottom) y = anchor.top - height - 4;
+    } else if (y + height > work.bottom) y -= height;
+    x = max(work.left, min(x, work.right - width));
+    y = max(work.top, min(y, work.bottom - height));
+    SetWindowPos(w->hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
 }
 
-/* list_popup opens the connection list beside anchor (by default the flyout,
-   else the menu): to its left, or to its right when there is no room. */
-void list_popup(HWND anchor) {
-    HWND h;
-    RECT fr, work;
-    int w = sc(240), hh, x, y;
-    if (!anchor) anchor = chrome_find(WK_FLY);
-    if (!anchor) anchor = chrome_find(WK_MENU);
-    h = chrome_find(WK_LIST);
-    if (!h) h = chrome_open(WK_LIST, w, 0);
-    if (!h) return;
-    hh = ui_measure(chrome_win(h), w);
-    if (anchor) GetWindowRect(anchor, &fr);
-    else fr.left = fr.right = fr.top = 80;
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    x = fr.left - w - 4;
-    y = fr.top;
-    if (x < work.left) x = fr.right + 4;
-    if (y + hh > work.bottom) y = work.bottom - hh;
-    if (y < work.top) y = work.top;
-    SetWindowPos(h, HWND_TOPMOST, x, y, w, hh, SWP_NOACTIVATE);
-    show_pop(h);
-}
-
-/* lang_popup opens the language list below anchor (or the mouse pointer),
-   above it when there is no room below. */
-void lang_popup(HWND anchor) {
-    HWND h;
-    RECT fr, work;
-    int w = sc(180), hh, x, y;
-    h = chrome_find(WK_LANG);
-    if (!h) h = chrome_open(WK_LANG, w, 0);
-    if (!h) return;
-    hh = ui_measure(chrome_win(h), w);
-    if (anchor) GetWindowRect(anchor, &fr);
-    else {
-        POINT pt;
+static void popup(int kind, int width, HWND anchor) {
+    HWND h = chrome_open(kind, sc(width), 0);
+    Win *w = chrome_win(h);
+    if (!w) return;
+    w->anchor = anchor;
+    if (kind == WK_MENU) {
+        POINT pt = {0};
         GetCursorPos(&pt);
-        fr.left = fr.right = pt.x;
-        fr.top = fr.bottom = pt.y;
+        w->menu_x = pt.x;
+        w->menu_y = pt.y;
     }
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    x = fr.left;
-    y = fr.bottom + 4;
-    if (y + hh > work.bottom) y = fr.top - hh - 4;
-    if (x + w > work.right) x = work.right - w;
-    if (x < work.left) x = work.left;
-    if (y < work.top) y = work.top;
-    SetWindowPos(h, HWND_TOPMOST, x, y, w, hh, SWP_NOACTIVATE);
+    w->scroll = w->focus = w->hot = 0;
+    chrome_fit(w);
     show_pop(h);
+    InvalidateRect(h, NULL, FALSE);
 }
+
+void fly_toggle(void) {
+    int visible = IsWindowVisible(chrome_find(WK_FLY));
+    pop_close();
+    if (!visible) popup(WK_FLY, 320, NULL);
+}
+
+void menu_popup(void) {
+    pop_close();
+    popup(WK_MENU, 290, NULL);
+}
+
+void list_popup(HWND anchor) { popup(WK_LIST, 350, anchor); }
+void lang_popup(HWND anchor) { popup(WK_LANG, 190, anchor); }

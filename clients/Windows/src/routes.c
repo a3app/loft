@@ -3,6 +3,7 @@
    macOS client writes. Loads, saves, adds rows and imports Keenetic .bat lists.
    win/store.c reads and writes the file; win/session.c applies the routes. */
 #include "routes.h"
+#include "tunnel.h"
 
 #include "util.h"
 
@@ -160,10 +161,11 @@ int loft_routes_save(const LoftRoutes *r, char *dst, size_t n) {
 
 /* loft_routes_add appends one service for cidr. A missing name uses the cidr,
    a missing zone means "global", a missing src means "me". Returns 0 when the
-   table is full or cidr is empty. */
+   table is full or the network is invalid. */
 int loft_routes_add(LoftRoutes *r, const char *zone, const char *name, const char *cidr, const char *src) {
     LoftSet *s;
-    if (!r || r->ns >= LOFT_SETS || !cidr || !cidr[0]) return 0;
+    TunnelConfig check = {0};
+    if (!r || r->ns >= LOFT_SETS || !tc_route(&check, cidr, TC_VIA)) return 0;
     s = &r->sets[r->ns++];
     memset(s, 0, sizeof *s);
     loft_slug(name && name[0] ? name : cidr, s->id, sizeof s->id);
@@ -177,53 +179,50 @@ int loft_routes_add(LoftRoutes *r, const char *zone, const char *name, const cha
 /* mask_bits turns a dotted netmask such as 255.255.0.0 into a prefix length
    (16), counting leading one bits. Returns -1 for text that is not a mask. */
 static int mask_bits(const char *mask) {
-    unsigned a, b, c, d, n = 0, i;
-    unsigned long v;
-    if (sscanf(mask, "%u.%u.%u.%u", &a, &b, &c, &d) != 4) return -1;
-    if (a > 255 || b > 255 || c > 255 || d > 255) return -1;
-    v = (a << 24) | (b << 16) | (c << 8) | d;
-    for (i = 0; i < 32; i++) {
-        if (v & (1ul << (31 - i))) n++;
-        else break;
-    }
-    return (int)n;
+    uint32_t v;
+    int bits = 0;
+    if (!tc_ipv4(mask, &v)) return -1;
+    while (v & 0x80000000u) { bits++; v <<= 1; }
+    return v ? -1 : bits;
 }
 
 /* loft_routes_import_bat replaces the pulled (src=repo) services of zone with
    the networks in a Keenetic-style .bat route list. Each useful line looks like
    "route ADD 1.2.3.0 MASK 255.255.255.0 ... rem Name"; the text after rem
    becomes the service name. Services the user added by hand stay. */
-int loft_routes_import_bat(LoftRoutes *r, const char *zone, const char *text) {
+int loft_routes_import_bat(LoftRoutes *dest, const char *zone, const char *text) {
     char line[512];
     const char *s = text ? text : "";
     const char *z = zone && zone[0] ? zone : "global";
     int i, w = 0;
-    if (!r) return 0;
+    LoftRoutes staged, *r = &staged;
+    if (!dest) return 0;
+    staged = *dest;
     for (i = 0; i < r->ns; i++) {
         if (loft_streq(r->sets[i].zone, z) && loft_streq(r->sets[i].src, "repo")) continue;
         r->sets[w++] = r->sets[i];
     }
-    /* The old pulled rows of this zone are gone; now read the new list. */
+    /* Publish only after every route fits and validates. */
     r->ns = w;
     while (*s) {
         size_t ln = 0;
         char *rem, *add;
-        unsigned a, b, c, d;
-        char mask[32], name[64], cidr[80];
+        char addr[32], mask[32], name[64], cidr[80];
         int bits;
         while (*s && *s != '\n' && ln + 1 < sizeof line) line[ln++] = *s++;
+        if (*s && *s != '\n') return 0;
         line[ln] = 0;
         if (*s == '\n') s++;
         loft_trim(line);
-        add = strstr(line, "route ADD ");
-        if (!add) add = strstr(line, "ROUTE ADD ");
-        if (!add) continue;
-        if (sscanf(add, "%*s %*s %u.%u.%u.%u MASK %31s", &a, &b, &c, &d, mask) != 5 &&
-            sscanf(add, "route ADD %u.%u.%u.%u MASK %31s", &a, &b, &c, &d, mask) != 5)
-            continue;
+        add = line;
+        if (*add == '@') add++;
+        char command[16], action[16], keyword[16];
+        int fields = sscanf(add, "%15s %15s %31s %15s %31s", command, action, addr, keyword, mask);
+        if (fields < 2 || !loft_strieq(command, "route") || !loft_strieq(action, "add")) continue;
+        if (fields != 5 || !loft_strieq(keyword, "mask")) return 0;
         bits = mask_bits(mask);
-        if (bits < 0) continue;
-        snprintf(cidr, sizeof cidr, "%u.%u.%u.%u/%d", a, b, c, d, bits);
+        if (bits < 0 || strchr(addr, '/')) return 0;
+        snprintf(cidr, sizeof cidr, "%s/%d", addr, bits);
         name[0] = 0;
         rem = strstr(line, "rem ");
         if (!rem) rem = strstr(line, "REM ");
@@ -232,8 +231,10 @@ int loft_routes_import_bat(LoftRoutes *r, const char *zone, const char *text) {
             loft_trim(name);
         }
         if (!name[0]) loft_strlcpy(name, sizeof name, cidr);
-        loft_routes_add(r, z, name, cidr, "repo");
+        if (!loft_routes_add(r, z, name, cidr, "repo")) return 0;
     }
+    if (r->ns == w) return 0;
+    *dest = staged;
     return 1;
 }
 

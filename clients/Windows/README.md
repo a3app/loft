@@ -87,6 +87,20 @@ Double-click `loft.exe`. A second launch passes its command line to the running 
 
 User files live under `%APPDATA%\loft`: profiles, DPAPI keys, prefs, routes, journal, and the per-profile instance file that `loft-core` receives as `-instance-file`. Profile YAML does not contain the key. Export to `.loft` includes the key and asks first.
 
+### Tray and profile controls
+
+Click the tray icon once for the status panel, double-click for the main window, or right-click for the menu. Escape closes popups. Use Tab or the arrow keys to navigate, Enter or Space to activate a button, and the wheel or Page Up and Page Down to scroll. Arrow keys edit text when a text field has focus.
+
+Selecting a profile changes the selection. Use the separate Connect, Disconnect and Edit controls on its row. The main status action targets the named session, with the tunnel owner taking priority. Disconnect all appears when several sessions are connected or connecting. Renaming a profile keeps its existing filename, key and instance ID.
+
+On Windows 7 and other taskbars without a theme preference, the tray uses an outlined copper mark. Its small window is dark when disconnected, yellow when connected, and red on error or hold. The icon blinks during connection. Loft registers it again when Explorer recreates the taskbar.
+
+### Desktop checks
+
+Run `make test` for the portable checks. Build `make test-tray` and run `dist/clients/Windows/obj/x64/test-tray.exe` on Windows for the window, icon, scrolling and profile checks. This test uses a temporary profile folder and a simulated notification area. The Windows service update workflow runs it on the Windows runner.
+
+For a desktop check, restart Explorer with Loft running in the tray, then verify the restored icon and its single and double click actions. Check the classic icon against both light and dark wallpapers on Windows 7. On a system with multiple displays, move the window between monitors with different scales and open the language and profile lists on each.
+
 ## Tunnel lifecycle
 
 Update `loft.exe`, `bin/loft-core.exe` and the installed service together. The tunnel requires control protocol v2. SOCKS can run without the service.

@@ -19,7 +19,7 @@ static Sess *lookup(uint32_t id) {
 
 static void refresh(void) {
     tray_update();
-    redraw_all();
+    redraw_status();
 }
 
 static int command(unsigned op, uint32_t id, const LoftProfile *profile) {
@@ -124,6 +124,18 @@ static void apply_routes(Sess *s) {
     s->phase = PH_CONNECTING;
 }
 
+/* Validate the exact candidate (including the current overlay) before
+   saving a user edit. A rejected edit must leave the running tunnel alone. */
+int session_can_apply(const LoftPrefs *prefs, const LoftRoutes *routes) {
+    TunnelConfig cfg;
+    for (int i = 0; i < LOFT_SESS; i++) {
+        Sess *s = &g.sess[i];
+        if (s->used && s->owns_tun && !s->user_stop && s->overlay[0] &&
+            !tunnel_config(&cfg, s->overlay, s->gateway, s->routes, s->dns, s->mtu, prefs, routes)) return 0;
+    }
+    return 1;
+}
+
 void session_apply_split(void) {
     for (int i = 0; i < LOFT_SESS; i++) {
         Sess *s = &g.sess[i];
@@ -207,6 +219,8 @@ static void restart_as(Sess *s, int tun) {
 
 void session_connect(int profile) {
     if (profile < 0 || profile >= g.nprof) return;
+    Sess *existing = session_for(profile);
+    if (existing && (existing->phase == PH_ON || existing->phase == PH_CONNECTING)) return;
     if (!g.key[profile][0]) {
         journal_add(loft_t("need_key"));
         open_edit(profile);
@@ -249,6 +263,11 @@ void session_disconnect_slot(int slot) {
 }
 
 void session_disconnect_active(void) {
+    Sess *s = session_primary();
+    if (s) session_disconnect_slot((int)(s - g.sess));
+}
+
+void session_disconnect_all(void) {
     for (int i = 0; i < LOFT_SESS; i++)
         if (g.sess[i].used) session_disconnect_slot(i);
 }
@@ -258,12 +277,12 @@ void session_reset_routes(void) {
     g.prefs.hold = 0;
     for (int i = 0; i < LOFT_SESS; i++) {
         Sess *s = &g.sess[i];
-        if (s->used && s->owns_tun) {
-            id = s->id;
+        if (s->used && (s->owns_tun || s->want_tun)) {
+            if (s->owns_tun) id = s->id;
             s->owns_tun = 0;
+            session_disconnect_slot(i);
         }
     }
-    session_disconnect_active();
     command(TC_RESET, id, NULL);
     store_save_prefs();
     refresh();
@@ -292,6 +311,7 @@ void session_on_status(int id, char *line) {
         abort_attempt(s, "Invalid core status");
         return;
     }
+    int previous = s->phase;
     if (st.msg[0] && !loft_streq(st.msg, s->msg)) {
         journal_add(st.msg);
         loft_strlcpy(s->msg, sizeof s->msg, st.msg);
@@ -322,7 +342,8 @@ void session_on_status(int id, char *line) {
     } else if (loft_streq(st.state, "connecting") && s->phase != PH_ON) {
         s->phase = PH_CONNECTING;
     }
-    refresh();
+    if (s->phase != previous) refresh();
+    else if (s == session_primary()) redraw_rates();
 }
 
 static int failover(Sess *lost) {
@@ -396,7 +417,7 @@ void session_extip(int id, const char *ip) {
     if (!s || s->user_stop || s->want_spawn || !s->proc) return;
     s->ext_busy = 0;
     if (ip && *ip) loft_strlcpy(s->ext_ip, sizeof s->ext_ip, ip);
-    redraw_all();
+    if (s == session_primary()) redraw_rates();
 }
 
 void session_boot(void) {
@@ -482,38 +503,39 @@ void session_service_done(const SvcJob *job) {
     refresh();
 }
 
-/* Show the tunnel owner first so a SOCKS session cannot hide a failed tunnel. */
-int session_phase(void) {
-    int i, on = 0, conn = 0, err = 0, held = 0;
-    for (i = 0; i < LOFT_SESS; i++) {
-        if (!g.sess[i].used) continue;
-        if (g.sess[i].phase == PH_ON) on = 1;
-        else if (g.sess[i].phase == PH_CONNECTING) conn = 1;
-        else if (g.sess[i].phase == PH_ERR) err = 1;
-        else if (g.sess[i].phase == PH_HELD) held = 1;
+Sess *session_for(int profile) {
+    for (int i = 0; i < LOFT_SESS; i++) {
+        Sess *s = &g.sess[i];
+        if (s->used && s->profile == profile && s->phase != PH_OFF) return s;
     }
-    for (int i = 0; i < LOFT_SESS; i++)
-        if (g.sess[i].used && (g.sess[i].owns_tun || g.sess[i].want_tun)) return g.sess[i].phase;
-    if (g.held && !conn) return PH_HELD;
-    if (on) return PH_ON;
-    if (conn) return PH_CONNECTING;
-    if (err) return PH_ERR;
-    if (held || g.held) return PH_HELD;
-    return PH_OFF;
+    return NULL;
 }
 
-/* session_primary picks the session the UI shows as the main one: the TUN
-   owner, otherwise a session that is up or connecting, otherwise any used
-   slot. Returns NULL when there are no sessions. */
+int session_count(void) {
+    int count = 0;
+    for (int i = 0; i < LOFT_SESS; i++)
+        if (g.sess[i].used && (g.sess[i].phase == PH_ON || g.sess[i].phase == PH_CONNECTING)) count++;
+    return count;
+}
+
+/* The tray, status panel and their commands share one target. TUN has
+   priority. Among SOCKS sessions prefer connected, then connecting. */
 Sess *session_primary(void) {
-    int i, conn = -1, any = -1;
-    for (i = 0; i < LOFT_SESS; i++) {
-        if (!g.sess[i].used) continue;
-        if (any < 0) any = i;
-        if (g.sess[i].owns_tun || g.sess[i].want_tun) return &g.sess[i];
-        if (g.sess[i].phase == PH_ON || g.sess[i].phase == PH_CONNECTING) conn = i;
+    Sess *best = NULL;
+    int score = 0;
+    for (int i = 0; i < LOFT_SESS; i++) {
+        Sess *s = &g.sess[i];
+        if (!s->used || s->profile < 0 || s->phase == PH_OFF) continue;
+        if (s->owns_tun || s->want_tun) return s;
+        int rank = s->phase == PH_ON ? 6 : s->phase == PH_CONNECTING ? 4 : 2;
+        if (s->profile == g.active) rank++;
+        if (rank > score) { best = s; score = rank; }
     }
-    if (conn >= 0) return &g.sess[conn];
-    if (any >= 0) return &g.sess[any];
-    return NULL;
+    return best;
+}
+
+int session_phase(void) {
+    Sess *s = session_primary();
+    if (g.held && (!s || (!s->owns_tun && !s->want_tun))) return PH_HELD;
+    return s ? s->phase : PH_OFF;
 }

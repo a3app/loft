@@ -90,20 +90,26 @@ int file_write(const wchar_t *path, const char *s) {
     return file_write_bin(path, s, (int)strlen(s));
 }
 
-/* file_write_bin creates or truncates path and writes n bytes from p.
-   Returns 1 only when everything was written. */
+/* Stage writes in the destination directory. A short write or a failed
+   rename leaves the last complete file in place. */
 int file_write_bin(const wchar_t *path, const void *p, int n) {
-    HANDLE h;
-    DWORD w = 0;
-    if (n < 0) return 0;
-    h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE) return 0;
-    if (n && !WriteFile(h, p, (DWORD)n, &w, NULL)) {
+    wchar_t dir[MAX_PATH], temp[MAX_PATH];
+    DWORD written = 0;
+    if (n < 0 || !path || wcslen(path) >= MAX_PATH) return 0;
+    wcscpy(dir, path);
+    wchar_t *slash = wcsrchr(dir, L'\\');
+    if (!slash) return 0;
+    slash[1] = 0;
+    if (!GetTempFileNameW(dir, L"lft", 0, temp)) return 0;
+    HANDLE h = CreateFileW(temp, GENERIC_WRITE, 0, NULL, TRUNCATE_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    int ok = h != INVALID_HANDLE_VALUE;
+    if (ok) {
+        ok = WriteFile(h, p, (DWORD)n, &written, NULL) && written == (DWORD)n && FlushFileBuffers(h);
         CloseHandle(h);
-        return 0;
     }
-    CloseHandle(h);
-    return w == (DWORD)n || n == 0;
+    if (ok && MoveFileExW(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return 1;
+    DeleteFileW(temp);
+    return 0;
 }
 
 /* file_read_bin loads a small binary file (up to 1 MB, such as an encrypted

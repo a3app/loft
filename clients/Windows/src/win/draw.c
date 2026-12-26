@@ -11,6 +11,75 @@
 static HDC pdc;
 static HWND phwnd;
 static int mode, hx, hy, hid, bottom;
+static Win *view;
+static int height, fixed, saved;
+
+int draw_mode(void) { return mode; }
+int draw_offset(void) { return mode == 2 || !view ? 0 : view->scroll; }
+
+static void clip_body(void) {
+    if (mode != 0 || !pdc || !view) return;
+    saved = SaveDC(pdc);
+    IntersectClipRect(pdc, 0, view->top, 32767, view->bottom);
+}
+
+void draw_view(Win *w, int width, int hh) {
+    view = w;
+    height = hh;
+    fixed = saved = 0;
+    if (mode == 2) { w->footer = 0; return; }
+    w->top = pop_kind(w->kind) ? 0 : sc(32);
+    w->bottom = max(w->top + sc(48), hh - w->footer);
+    if (mode == 0) {
+        w->nitems = 0;
+        if (w->limit > 0) {
+            int track = w->bottom - w->top;
+            int thumb = max(sc(16), MulDiv(track, track, track + w->limit));
+            int y = w->top + MulDiv(w->scroll, track - thumb, w->limit);
+            ui_fill(width - sc(6), w->top, sc(4), track, g.br_slate);
+            ui_fill(width - sc(6), y, sc(4), thumb, g.br_copper);
+        }
+    }
+    if (!w->top) clip_body();
+}
+
+int draw_footer(int y, int space) {
+    if (mode == 2) {
+        view->footer = space;
+        bottom = max(bottom, y + space - sc(10));
+        return y;
+    }
+    if (saved) RestoreDC(pdc, saved);
+    saved = 0;
+    fixed = 1;
+    return view->limit ? height - space : y;
+}
+
+void draw_end(void) {
+    if (saved) RestoreDC(pdc, saved);
+    saved = fixed = 0;
+    view = NULL;
+}
+
+void draw_item(int id, int y, int h) {
+    if (mode != 0 || !view || view->nitems >= (int)ARRAYSIZE(view->items)) return;
+    int i = view->nitems++;
+    view->items[i].id = id;
+    view->items[i].y = y;
+    view->items[i].h = h;
+    view->items[i].fixed = fixed;
+}
+
+static void highlight(int id, int x, int y, int w, int h) {
+    if (!view || !pdc) return;
+    RECT r = {x, y, x + w, y + h};
+    if (view->focus == id && GetFocus() == view->hwnd) FrameRect(pdc, &r, g.br_lamp);
+    else if (view->hot == id) FrameRect(pdc, &r, g.br_copper);
+}
+
+static int in_body(void) {
+    return fixed || !view || (hy >= view->top && hy < view->bottom);
+}
 
 /* paint_begin starts a paint pass of window hwnd into device context dc. */
 void paint_begin(HWND hwnd, HDC dc) {
@@ -154,7 +223,7 @@ int ui_bar(int ww, int buttons) {
         if (inside(ww - bw, 0, bw, h)) hid = HIT_CLOSE;
         else if (inside(ww - 2 * bw, 0, bw, h)) hid = HIT_MIN;
     }
-    if (mode != 0 || !pdc) return h;
+    if (mode != 0 || !pdc) return h - draw_offset();
     ui_fill(0, 0, ww, h, g.br_ink2);
     mark(sc(10), sc(8), sc(16), 1);
     widen("Loft", title, 32);
@@ -177,7 +246,8 @@ int ui_bar(int ww, int buttons) {
         DrawTextW(pdc, L"\x2013", -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(pdc, old);
     }
-    return h;
+    clip_body();
+    return h - draw_offset();
 }
 
 /* ui_button draws a button and makes it clickable as id. style: 0 field
@@ -189,7 +259,8 @@ int ui_button(int id, int x, int y, int w, int h, const char *label, int style) 
     COLORREF fg = C_SNOW;
     unsigned fmt = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
     span(y, h);
-    if (mode == 1 && hid == 0 && inside(x, y, w, h)) hid = id;
+    draw_item(id, y, h);
+    if (mode == 1 && hid == 0 && in_body() && inside(x, y, w, h)) hid = id;
     if (mode != 0 || !pdc) return id;
     if (style == 1) {
         br = g.br_copper;
@@ -211,6 +282,7 @@ int ui_button(int id, int x, int y, int w, int h, const char *label, int style) 
     }
     if (br) ui_fill(x, y, w, h, br);
     ui_text(x + sc(8), y, w - sc(16), h, label, fg, g.f_med, fmt);
+    highlight(id, x, y, w, h);
     return id;
 }
 
@@ -222,7 +294,8 @@ int ui_toggle(int id, int x, int y, int w, int on, const char *title, const char
     int sh = sc(18);
     RECT track, knob;
     span(y, h);
-    if (mode == 1 && hid == 0 && inside(x, y, w, h)) hid = id;
+    draw_item(id, y, h);
+    if (mode == 1 && hid == 0 && in_body() && inside(x, y, w, h)) hid = id;
     if (mode != 0 || !pdc) return id;
     ui_text(x, y + sc(4), w - sw - sc(12), sc(18), title, C_SNOW, g.f_ui, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
     if (sub && sub[0]) ui_text(x, y + sc(22), w - sw - sc(12), sc(18), sub, C_MUTE, g.f_small, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -236,6 +309,7 @@ int ui_toggle(int id, int x, int y, int w, int on, const char *title, const char
     knob.left = on ? track.right - (knob.bottom - knob.top) - sc(2) : track.left + sc(2);
     knob.right = knob.left + (knob.bottom - knob.top);
     FillRect(pdc, &knob, g.br_ink);
+    highlight(id, x, y, w, h);
     return id;
 }
 
@@ -243,6 +317,7 @@ int ui_toggle(int id, int x, int y, int w, int on, const char *title, const char
    rows whose look is drawn by other calls. */
 int ui_hit_row(int id, int x, int y, int w, int h) {
     span(y, h);
-    if (mode == 1 && hid == 0 && inside(x, y, w, h)) hid = id;
+    draw_item(id, y, h);
+    if (mode == 1 && hid == 0 && in_body() && inside(x, y, w, h)) hid = id;
     return id;
 }

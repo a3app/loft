@@ -73,10 +73,16 @@ int key_load(const char *id, char *key, int n) {
     return key[0] != 0;
 }
 
-/* key_delete removes the key file of profile id, when a profile is deleted. */
-void key_delete(const char *id) {
+/* Reserve orphaned key names as well as loaded profiles. */
+int key_exists(const char *id) {
     wchar_t path[MAX_PATH];
-    if (!id || !id[0]) return;
     key_path(id, path, MAX_PATH);
-    DeleteFileW(path);
+    return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND;
+}
+
+int key_delete(const char *id) {
+    wchar_t path[MAX_PATH];
+    if (!id || !id[0]) return 0;
+    key_path(id, path, MAX_PATH);
+    return DeleteFileW(path) || GetLastError() == ERROR_FILE_NOT_FOUND;
 }

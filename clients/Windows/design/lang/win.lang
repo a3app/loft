@@ -4,6 +4,14 @@
 var WIN_PACKS = {};
 
 WIN_PACKS["en"] = {
+  "stop.all": "Disconnect all",
+  "save.error": "Could not save changes.",
+  "save.rollback": "Could not restore the previous profile.",
+  "profiles.full": "Not enough room for these profiles.",
+  "routes.invalid": "Check the address list, masks and available space. The previous routes are unchanged.",
+  "field.long": "The field is too long.",
+  "settings.invalid": "Enter a port from 1 to 65535 and an HTTP or HTTPS URL.",
+  "profile.pick": "Choose a profile",
   "board.sub": "Tray agent. Windows 7 and later, the same look on every version.",
   "nav.off": "Tray · closed",
   "nav.on": "Tray · open",
@@ -32,6 +40,14 @@ WIN_PACKS["en"] = {
 };
 
 WIN_PACKS["ru"] = {
+  "stop.all": "Отключить все",
+  "save.error": "Не удалось сохранить изменения.",
+  "save.rollback": "Не удалось восстановить прежний профиль.",
+  "profiles.full": "Для этих профилей не хватает места в списке.",
+  "routes.invalid": "Проверьте сети, маски и размер списка. Прежние маршруты сохранены.",
+  "field.long": "Слишком длинное значение поля.",
+  "settings.invalid": "Укажите порт от 1 до 65535 и адрес HTTP или HTTPS.",
+  "profile.pick": "Выбрать профиль",
   "board.sub": "Агент в трее. Windows 7 и новее, на всех версиях один вид.",
   "nav.off": "Трей · закрыто",
   "nav.on": "Трей · открыто",
@@ -60,6 +76,14 @@ WIN_PACKS["ru"] = {
 };
 
 WIN_PACKS["zh"] = {
+  "stop.all": "全部断开",
+  "save.error": "无法保存更改。",
+  "save.rollback": "无法恢复原配置。",
+  "profiles.full": "配置数量超出限制。",
+  "routes.invalid": "请检查网络、掩码和列表大小。原路由未变更。",
+  "field.long": "输入内容过长。",
+  "settings.invalid": "请输入 1 到 65535 的端口和 HTTP 或 HTTPS 地址。",
+  "profile.pick": "选择配置",
   "board.sub": "托盘代理。Windows 7 及更高版本，各版本外观一致。",
   "nav.off": "托盘 · 关闭",
   "nav.on": "托盘 · 打开",

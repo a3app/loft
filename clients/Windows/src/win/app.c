@@ -9,8 +9,25 @@
    worker threads post window messages instead. */
 App g;
 
-/* sc scales a size given in 96-DPI pixels to the screen DPI read at start.
-   Windows 7 has no per-monitor DPI API, so one system DPI is used everywhere. */
+/* Keep the Win7 import table intact. Select per-monitor awareness for
+   this GUI thread when available, retaining the manifest's system DPI on 7. */
+typedef UINT (WINAPI *DpiForWindow)(HWND);
+typedef HANDLE (WINAPI *SetDpiContext)(HANDLE);
+static DpiForWindow get_dpi;
+static int system_dpi;
+
+void dpi_init(void) {
+    HMODULE user = GetModuleHandleW(L"user32.dll");
+    SetDpiContext set = (SetDpiContext)(void *)GetProcAddress(user, "SetThreadDpiAwarenessContext");
+    if (set && (set((HANDLE)(INT_PTR)-4) || set((HANDLE)(INT_PTR)-3)))
+        get_dpi = (DpiForWindow)(void *)GetProcAddress(user, "GetDpiForWindow");
+}
+
+int dpi_window(HWND hwnd) {
+    int dpi = get_dpi && hwnd ? (int)get_dpi(hwnd) : 0;
+    return dpi > 0 ? dpi : system_dpi > 0 ? system_dpi : 96;
+}
+
 int sc(int px) {
     int d = g.dpi > 0 ? g.dpi : 96;
     return MulDiv(px, d, 96);
@@ -125,8 +142,29 @@ void journal_add(const char *line) {
     loft_strlcpy(g.journal[g.nj % LOFT_JOURNAL], 240, line);
     g.nj++;
     journal_file(line);
-    journal_sync();
-    redraw_all();
+    if (IsWindowVisible(chrome_find(WK_JOURNAL))) journal_sync();
+}
+
+/* Different top-level windows may be on different monitors. Native edits
+   retain the assigned font, so keep each set alive until shutdown. */
+typedef struct Fonts {
+    struct Fonts *next;
+    int dpi;
+    HFONT ui, med, semi, mono, small;
+} Fonts;
+static Fonts *cache;
+
+void dpi_select(int dpi) {
+    if (dpi <= 0 || (g.dpi == dpi && g.f_ui)) return;
+    g.dpi = dpi;
+    for (Fonts *f = cache; f; f = f->next) {
+        if (f->dpi != dpi) continue;
+        g.f_ui = f->ui; g.f_med = f->med; g.f_semi = f->semi;
+        g.f_mono = f->mono; g.f_small = f->small;
+        return;
+    }
+    g.f_ui = NULL;
+    fonts_make();
 }
 
 /* fonts_make creates the shared fonts once, sized for the current DPI:
@@ -135,6 +173,8 @@ void journal_add(const char *line) {
 void fonts_make(void) {
     LOGFONTW lf;
     if (g.f_ui) return;
+    Fonts *f = calloc(1, sizeof *f);
+    if (!f) return;
     memset(&lf, 0, sizeof lf);
     lf.lfHeight = -sc(13);
     lf.lfWeight = FW_NORMAL;
@@ -155,6 +195,8 @@ void fonts_make(void) {
     lf.lfHeight = -sc(11);
     wcscpy(lf.lfFaceName, L"Segoe UI");
     g.f_small = CreateFontIndirectW(&lf);
+    *f = (Fonts){cache, g.dpi, g.f_ui, g.f_med, g.f_semi, g.f_mono, g.f_small};
+    cache = f;
 }
 
 /* brushes_make creates the shared brushes and the edge pen once, one per
@@ -176,11 +218,13 @@ void brushes_make(void) {
 
 /* fonts_free deletes all shared fonts, brushes and the pen and clears them. */
 void fonts_free(void) {
-    if (g.f_ui) DeleteObject(g.f_ui);
-    if (g.f_med) DeleteObject(g.f_med);
-    if (g.f_semi) DeleteObject(g.f_semi);
-    if (g.f_mono) DeleteObject(g.f_mono);
-    if (g.f_small) DeleteObject(g.f_small);
+    while (cache) {
+        Fonts *f = cache;
+        cache = f->next;
+        DeleteObject(f->ui); DeleteObject(f->med); DeleteObject(f->semi);
+        DeleteObject(f->mono); DeleteObject(f->small);
+        free(f);
+    }
     if (g.br_ink) DeleteObject(g.br_ink);
     if (g.br_ink2) DeleteObject(g.br_ink2);
     if (g.br_field) DeleteObject(g.br_field);
@@ -206,6 +250,7 @@ void app_boot(void) {
     g.dpi = dc ? GetDeviceCaps(dc, LOGPIXELSX) : 96;
     if (g.dpi < 96) g.dpi = 96;
     if (dc) ReleaseDC(NULL, dc);
+    system_dpi = g.dpi;
     g.active = -1;
     loft_prefs_default(&g.prefs);
     store_load();
@@ -220,6 +265,8 @@ void app_boot(void) {
 void app_shutdown(void) {
     int i;
     tray_remove();
+    for (i = WK_MAIN; i < WK_COUNT; i++)
+        if (g.wins[i].hwnd) DestroyWindow(g.wins[i].hwnd);
     for (i = 0; i < LOFT_SESS; i++) {
         g.sess[i].user_stop = 1;
         if (g.sess[i].proc) TerminateProcess(g.sess[i].proc, 0);

@@ -8,6 +8,12 @@
    d, creating the folder if it is missing. Returns 0 when the AppData path
    cannot be found. */
 int store_root(wchar_t *d, int n) {
+#ifdef LOFT_UI_TEST
+    extern wchar_t test_store[MAX_PATH];
+    if (!test_store[0]) abort();
+    lstrcpynW(d, test_store, n);
+    return 1;
+#else
     wchar_t app[MAX_PATH];
     if (!d || n <= 0) return 0;
     d[0] = 0;
@@ -15,6 +21,7 @@ int store_root(wchar_t *d, int n) {
     path_join(d, n, app, L"loft");
     CreateDirectoryW(d, NULL);
     return d[0] != 0;
+#endif
 }
 
 /* subdir builds the path of a folder inside the data folder (for example
@@ -26,37 +33,6 @@ static void subdir(const wchar_t *name, wchar_t *d, int n) {
     CreateDirectoryW(d, NULL);
 }
 
-/* id_taken reports whether a loaded profile other than index skip already
-   uses this id. */
-static int id_taken(const char *id, int skip) {
-    int i;
-    for (i = 0; i < g.nprof; i++) {
-        if (i != skip && loft_streq(g.prof[i].id, id)) return 1;
-    }
-    return 0;
-}
-
-/* unique_id makes sure a new profile has an id no other profile uses. The
-   id is the profile's file name and the name of its stored key, so two
-   profiles must never share one. A missing id is made from the profile name;
-   a taken id gets a "-2", "-3", ... suffix (tried up to 99). */
-static void unique_id(LoftProfile *p) {
-    char base[LOFT_ID], tryid[LOFT_ID];
-    int n = 2;
-    if (!p->id[0]) loft_slug(p->name[0] ? p->name : "loft", p->id, sizeof p->id);
-    if (!p->id[0]) loft_strlcpy(p->id, sizeof p->id, "loft");
-    if (!id_taken(p->id, -1)) return;
-    loft_strlcpy(base, sizeof base, p->id);
-    while (n < 100) {
-        snprintf(tryid, sizeof tryid, "%.36s-%d", base, n);
-        if (!id_taken(tryid, -1)) {
-            loft_strlcpy(p->id, sizeof p->id, tryid);
-            return;
-        }
-        n++;
-    }
-}
-
 /* profile_path builds the file path profiles\<id>.yaml for a profile. */
 static void profile_path(const char *id, wchar_t *d, int n) {
     wchar_t dir[MAX_PATH], wname[96];
@@ -65,6 +41,35 @@ static void profile_path(const char *id, wchar_t *d, int n) {
     snprintf(name, sizeof name, "%s.yaml", id);
     widen(name, wname, 96);
     path_join(d, n, dir, wname);
+}
+
+/* The filename is also the DPAPI key name. Never derive it again from
+   an editable label, even for files written by earlier releases. */
+static int profile_id(const wchar_t *file, char *id) {
+    size_t n = wcslen(file);
+    if (n <= 5 || n - 5 >= LOFT_ID || _wcsicmp(file + n - 5, L".yaml")) return 0;
+    for (size_t i = 0; i < n - 5; i++) {
+        wchar_t c = file[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '-' || c == '_')) return 0;
+        id[i] = (char)c;
+    }
+    id[n-5] = 0;
+    return 1;
+}
+
+static int unique_id(LoftProfile *p) {
+    char base[LOFT_ID];
+    wchar_t path[MAX_PATH];
+    loft_slug(p->name, base, sizeof base);
+    for (int n = 1; n <= 99; n++) {
+        if (n == 1) loft_strlcpy(p->id, sizeof p->id, base);
+        else snprintf(p->id, sizeof p->id, "%.36s-%d", base, n);
+        profile_path(p->id, path, MAX_PATH);
+        if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND &&
+            !key_exists(p->id)) return 1;
+    }
+    return 0;
 }
 
 /* store_load reads everything from disk into the global state g at start-up:
@@ -112,11 +117,12 @@ void store_load(void) {
             memset(&ps, 0, sizeof ps);
             n = loft_parse_blob(text, NULL, &ps, 1);
             free(text);
-            if (n <= 0 || !ps.p.id[0]) continue;
+            loft_wipe(ps.key, sizeof ps.key);
+            if (n <= 0 || !profile_id(fd.cFileName, ps.p.id)) continue;
+            ps.p.has_key = 0;
             g.prof[g.nprof] = ps.p;
             g.key[g.nprof][0] = 0;
             if (key_load(ps.p.id, g.key[g.nprof], LOFT_KEY)) g.prof[g.nprof].has_key = 1;
-            loft_wipe(ps.key, sizeof ps.key);
             g.nprof++;
         } while (FindNextFileW(h, &fd));
         FindClose(h);
@@ -147,24 +153,29 @@ int store_save_prefs(void) {
     return file_write(path, buf);
 }
 
-/* store_save_profile writes profile i to profiles\<id>.yaml. The key is
-   never written into this file; it lives in key.c storage. */
-int store_save_profile(int i) {
+/* Keep staged edits separate until both profile and (optional) key are
+   durable. Restore the original YAML verbatim if DPAPI or the key write fails. */
+int store_update_profile(int i, LoftParsed *p) {
     wchar_t path[MAX_PATH];
-    char *yaml;
-    int ok;
-    if (i < 0 || i >= g.nprof) return 0;
-    yaml = (char *)malloc(16384);
-    if (!yaml) return 0;
-    ok = loft_profile_yaml(&g.prof[i], NULL, yaml, 16384);
-    if (!ok) {
-        free(yaml);
-        return 0;
+    char yaml[16384], *previous = NULL;
+    if (!p || i < 0 || i > g.nprof || i >= LOFT_PROFILES || !p->p.url[0]) return 0;
+    if (i < g.nprof) loft_strlcpy(p->p.id, sizeof p->p.id, g.prof[i].id);
+    else if (!unique_id(&p->p)) return 0;
+    if (!loft_profile_yaml(&p->p, NULL, yaml, sizeof yaml)) return 0;
+    profile_path(p->p.id, path, MAX_PATH);
+    if (i < g.nprof && p->key[0] && !(previous = file_read(path))) return 0;
+    int ok = file_write(path, yaml);
+    if (ok && p->key[0] && !key_save(p->p.id, p->key)) {
+        if (!(previous ? file_write(path, previous) : DeleteFileW(path)))
+            journal_add(loft_t("save.rollback"));
+        ok = 0;
     }
-    profile_path(g.prof[i].id, path, MAX_PATH);
-    ok = file_write(path, yaml);
-    free(yaml);
-    return ok;
+    free(previous);
+    if (!ok) return 0;
+    if (p->key[0]) loft_strlcpy(g.key[i], LOFT_KEY, p->key);
+    g.prof[i] = p->p;
+    g.prof[i].has_key = g.key[i][0] != 0;
+    return 1;
 }
 
 /* store_save_active records which profile is active, both in the "active"
@@ -176,17 +187,16 @@ int store_save_active(void) {
     snprintf(line, sizeof line, "%s\n", g.prefs.active);
     if (!store_root(root, MAX_PATH)) return 0;
     path_join(path, MAX_PATH, root, L"active");
-    store_save_prefs();
-    return file_write(path, line);
+    return store_save_prefs() && file_write(path, line);
 }
 
 /* store_save_routes writes the split-routing lists to routes.txt. */
-int store_save_routes(void) {
+int store_save_routes(const LoftRoutes *routes) {
     wchar_t root[MAX_PATH], path[MAX_PATH];
     char *buf = (char *)malloc(256 * 1024);
     int ok;
     if (!buf) return 0;
-    ok = loft_routes_save(&g.routes, buf, 256 * 1024);
+    ok = loft_routes_save(routes, buf, 256 * 1024);
     if (!ok) {
         free(buf);
         return 0;
@@ -209,19 +219,12 @@ int store_add_parsed(LoftParsed *p) {
     int i;
     if (!p || g.nprof >= LOFT_PROFILES) return -1;
     i = g.nprof;
-    g.prof[i] = p->p;
-    unique_id(&g.prof[i]);
-    g.key[i][0] = 0;
-    if (p->key[0]) {
-        key_save(g.prof[i].id, p->key);
-        loft_strlcpy(g.key[i], LOFT_KEY, p->key);
-        g.prof[i].has_key = 1;
-        loft_wipe(p->key, sizeof p->key);
-    }
+    int ok = store_update_profile(i, p);
+    loft_wipe(p->key, sizeof p->key);
+    if (!ok) return -1;
     g.nprof++;
-    store_save_profile(i);
     g.active = i;
-    store_save_active();
+    if (!store_save_active()) journal_add(loft_t("save.error"));
     return i;
 }
 
@@ -229,38 +232,38 @@ int store_add_parsed(LoftParsed *p) {
    deleted, the in-memory key is wiped, and later profiles move up one place.
    The active index is adjusted so it still points at the same profile (or at
    the first one when the active profile was deleted). */
-void store_delete_profile(int i) {
+int store_delete_profile(int i) {
     wchar_t path[MAX_PATH];
     int j;
-    if (i < 0 || i >= g.nprof) return;
+    if (i < 0 || i >= g.nprof) return 0;
     profile_path(g.prof[i].id, path, MAX_PATH);
-    DeleteFileW(path);
-    key_delete(g.prof[i].id);
+    if (!DeleteFileW(path) && GetLastError() != ERROR_FILE_NOT_FOUND) return 0;
+    if (!key_delete(g.prof[i].id)) journal_add(loft_t("save.error"));
     loft_wipe(g.key[i], sizeof g.key[i]);
     for (j = i + 1; j < g.nprof; j++) {
         g.prof[j - 1] = g.prof[j];
         memcpy(g.key[j - 1], g.key[j], LOFT_KEY);
     }
     g.nprof--;
-    if (g.nprof > 0) {
-        loft_wipe(g.key[g.nprof], LOFT_KEY);
-        memset(&g.prof[g.nprof], 0, sizeof g.prof[0]);
-    }
+    loft_wipe(g.key[g.nprof], LOFT_KEY);
+    memset(&g.prof[g.nprof], 0, sizeof g.prof[0]);
     if (g.active == i) g.active = g.nprof ? 0 : -1;
     else if (g.active > i) g.active--;
-    store_save_active();
+    if (g.active < 0) g.prefs.active[0] = 0;
+    if (!store_save_active()) journal_add(loft_t("save.error"));
+    return 1;
 }
 
 /* import_path imports profiles from a share link (loft://, vless://,
    trojan://, sstp://) or from a file such as a .loft file. One link or file
-   may hold several profiles (up to 8 here). An import that yields nothing
+   may hold several profiles (up to LOFT_PROFILES). An import that yields nothing
    logs an error to the journal. The first successful import also marks the
    first-run screen as done, then the main window opens. */
 void import_path(const wchar_t *path) {
     char *text = NULL;
     char narrow_path[2048];
     char name[256];
-    LoftParsed ps[8];
+    LoftParsed ps[LOFT_PROFILES + 1];
     int n = 0, i;
     const wchar_t *base;
     if (!path || !path[0]) return;
@@ -268,21 +271,26 @@ void import_path(const wchar_t *path) {
     if (wcsncmp(path, L"loft://", 7) == 0 || wcsncmp(path, L"vless://", 8) == 0 || wcsncmp(path, L"trojan://", 9) == 0 ||
         wcsncmp(path, L"sstp://", 7) == 0) {
         narrow(path, narrow_path, (int)sizeof narrow_path);
-        n = loft_parse_share(narrow_path, NULL, ps, 8);
+        n = loft_parse_share(narrow_path, NULL, ps, LOFT_PROFILES + 1);
     } else {
         text = file_read(path);
-        if (!text) return;
+        if (!text) { ui_error(NULL, "import.body"); return; }
         base = wcsrchr(path, L'\\');
         base = base ? base + 1 : path;
         narrow(base, name, (int)sizeof name);
-        n = loft_parse_share(text, name, ps, 8);
+        n = loft_parse_share(text, name, ps, LOFT_PROFILES + 1);
         free(text);
     }
-    if (n <= 0) {
-        journal_add(loft_t("import.body"));
+    if (n <= 0 || n > LOFT_PROFILES - g.nprof) {
+        loft_wipe(ps, sizeof ps);
+        ui_error(NULL, n <= 0 ? "import.body" : "profiles.full");
         return;
     }
-    for (i = 0; i < n; i++) store_add_parsed(&ps[i]);
+    for (i = 0; i < n; i++) if (store_add_parsed(&ps[i]) < 0) break;
+    loft_wipe(ps, sizeof ps);
+    if (i != n) ui_error(NULL, "save.error");
+    if (!i) return;
+    if (chrome_find(WK_FIRST)) ShowWindow(chrome_find(WK_FIRST), SW_HIDE);
     if (!g.prefs.first_done) {
         g.prefs.first_done = 1;
         store_save_prefs();
@@ -339,7 +347,7 @@ void export_profile(HWND owner, int idx) {
         free(yaml);
         return;
     }
-    file_write(file, yaml);
+    if (!file_write(file, yaml)) ui_error(owner, "save.error");
     loft_wipe(yaml, strlen(yaml));
     free(yaml);
 }

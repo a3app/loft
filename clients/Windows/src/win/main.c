@@ -10,28 +10,56 @@
 
 #include <wchar.h>
 
-/* click_pending and click_ms tell a single left click on the tray icon from
-   a double click: a single click waits for the double-click time (timer
-   T_CLICK) before it opens the small flyout; a second click in that time opens
-   the main window instead. */
-static int click_pending;
-static DWORD click_ms;
+/* NOTIFYICON_VERSION reports mouse releases and keyboard activation
+   separately. Ignore the final release of a double click. */
+static int pending, skip_up;
+static DWORD click_ms, context_ms;
+static UINT context_event;
 
-/* on_tray_left handles a left click on the tray icon. Clicks closer than
-   40 ms are ignored, because Windows can report one click twice
-   (WM_LBUTTONUP and NIN_SELECT). */
-static void on_tray_left(void) {
+static void cancel_click(void) {
+    KillTimer(g.msg, T_CLICK);
+    pending = 0;
+}
+
+void tray_click_timer(void) {
+    if (!pending) return;
+    cancel_click();
+    fly_toggle();
+}
+
+void tray_click(UINT msg) {
     DWORD now = GetTickCount();
-    if (now - click_ms < 40) return;
-    click_ms = now;
-    if (click_pending) {
-        click_pending = 0;
-        KillTimer(g.msg, T_CLICK);
+    if (msg == WM_RBUTTONUP || msg == WM_CONTEXTMENU) {
+        cancel_click();
+        skip_up = 0;
+        /* Some Explorer versions deliver both notifications for one click. */
+        if (context_event && context_event != msg && now - context_ms < 100) {
+            context_event = 0;
+            return;
+        }
+        context_ms = now;
+        context_event = msg;
+        menu_popup();
+    } else if (msg == WM_LBUTTONDBLCLK || msg == NIN_KEYSELECT) {
+        cancel_click();
+        skip_up = msg == WM_LBUTTONDBLCLK;
+        click_ms = now;
+        pop_close();
         open_main();
-        return;
+    } else if (msg == WM_LBUTTONDOWN) {
+        skip_up = 0;
+    } else if (msg == WM_LBUTTONUP) {
+        if (skip_up) { skip_up = 0; return; }
+        if (pending && now - click_ms <= GetDoubleClickTime()) {
+            cancel_click();
+            pop_close();
+            open_main();
+        } else {
+            click_ms = now;
+            pending = 1;
+            if (!SetTimer(g.msg, T_CLICK, GetDoubleClickTime(), NULL)) tray_click_timer();
+        }
     }
-    click_pending = 1;
-    SetTimer(g.msg, T_CLICK, GetDoubleClickTime(), NULL);
 }
 
 /* handle_cmd acts on a command line: every argument except --tray is a .loft
@@ -79,26 +107,21 @@ void quit_app(void) {
    lists and command lines from second launches. Strings passed in lp were
    malloc'd by the sender and are freed here. */
 static LRESULT CALLBACK msg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (g.taskbar_created && msg == g.taskbar_created) {
+        cancel_click();
+        pop_close();
+        tray_theme();
+        tray_restore();
+        return 0;
+    }
     switch (msg) {
     case WM_LOFT_TRAY:
-        if (lp == WM_RBUTTONUP || lp == WM_CONTEXTMENU) {
-            click_pending = 0;
-            KillTimer(hwnd, T_CLICK);
-            menu_popup();
-        } else if (lp == WM_LBUTTONDBLCLK) {
-            click_pending = 0;
-            KillTimer(hwnd, T_CLICK);
-            open_main();
-        } else if (lp == NIN_KEYSELECT) open_main();
-        else if (lp == WM_LBUTTONUP || lp == NIN_SELECT) on_tray_left();
+        tray_click((UINT)lp);
         return 0;
     case WM_TIMER:
-        if (wp == T_CLICK) {
-            KillTimer(hwnd, T_CLICK);
-            if (click_pending) {
-                click_pending = 0;
-                fly_toggle();
-            }
+        if (wp == T_CLICK) tray_click_timer();
+        else if (wp == T_TRAY) {
+            tray_restore();
         } else if (wp == T_BLINK) {
             g.blink ^= 1;
             tray_update();
@@ -125,8 +148,10 @@ static LRESULT CALLBACK msg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LOFT_EXIT:
         session_on_exit((int)wp);
         return 0;
+    case WM_DISPLAYCHANGE:
     case WM_SETTINGCHANGE:
-        if (lp && lstrcmpiW((const wchar_t *)lp, L"ImmersiveColorSet") == 0) tray_theme();
+        tray_theme();
+        redraw_all();
         return 0;
     case WM_LOFT_EXTIP: {
         char *ip = (char *)lp;
@@ -218,7 +243,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show) {
     }
     /* 3. First copy: create the hidden message window and boot. */
     g.inst = inst;
-    SetProcessDPIAware();
+    dpi_init();
     WSAStartup(MAKEWORD(2, 2), &wsa);
     memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = msg_proc;
@@ -244,6 +269,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show) {
     if (g.prefs.update_check) net_update_check();
 #endif
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        if (chrome_key(&msg)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }

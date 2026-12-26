@@ -50,7 +50,8 @@ static DWORD ticks;
 #define open_edit(i) ((void)0)
 #define journal_add(s) ((void)(s))
 #define tray_update() ((void)0)
-#define redraw_all() ((void)0)
+#define redraw_status() ((void)0)
+#define redraw_rates() ((void)0)
 #define net_extip(i) ((void)0)
 #define loft_t(k) (k)
 #include "../src/win/session.c"
@@ -195,6 +196,48 @@ int main(void) {
         if (retry < 8) assert(last.op == TC_OPEN && last.id != id);
         else assert(last.id == id && lookup(id)->phase == PH_ERR && !lookup(id)->want_tun);
     }
+    init();
+    g.prefs.multi = 1;
+    for (int i = 0; i < LOFT_SESS; i++) {
+        g.prof[i].tun = 0;
+        session_connect(i);
+        if (i) assert(session_phase() == PH_ON && session_primary()->phase == PH_ON);
+        session_on_status(g.sess[i].id, "STATUS state=on tun=0 msg=");
+    }
+    assert(session_count() == 8 && session_primary()->profile == 7);
+    id = g.sess[7].id;
+    session_connect(7);
+    assert(g.sess[7].id == id && !g.sess[7].want_spawn);
+    session_disconnect_active();
+    assert(g.sess[7].user_stop && session_count() == 7);
+    for (int i = 0; i < 7; i++) assert(!g.sess[i].user_stop);
+    session_disconnect_all();
+    assert(!session_primary() && session_count() == 0);
+
+    init();
+    id = open_tun(0);
+    session_on_status(id, UP);
+    reply_to(TC_APPLY, id, 0, 1, 0);
+    LoftRoutes candidate = {0};
+    candidate.ns = 1;
+    strcpy(candidate.sets[0].cidr, "10.0.0.0/33");
+    g.prefs.split = 1;
+    assert(!session_can_apply(&g.prefs, &candidate));
+    assert(session_phase() == PH_ON && jobs == 2);
+    strcpy(candidate.sets[0].cidr, "10.0.0.0/8");
+    assert(session_can_apply(&g.prefs, &candidate));
+    /* Resetting a held route must not close independent SOCKS sessions. */
+    init();
+    g.prefs.multi = 1;
+    g.prefs.hold = 1;
+    g.prof[1].tun = 0;
+    id = open_tun(0);
+    session_connect(1);
+    uint32_t socks_id = session_for(1)->id;
+    session_on_status(socks_id, "STATUS state=on tun=0 msg=");
+    session_reset_routes();
+    assert(last.op == TC_RESET && last.id == id && !g.prefs.hold);
+    assert(session_count() == 1 && session_primary()->id == socks_id && session_phase() == PH_ON);
     puts("sessions: readiness, delayed ACK, coalescing, DNS, rapid switch, reset, all profiles, failover OK");
     return 0;
 }

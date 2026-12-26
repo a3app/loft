@@ -37,15 +37,145 @@ static void round_hwnd(HWND hwnd) {
     RECT rc;
     int rad = sc(16);
     GetWindowRect(hwnd, &rc);
-    SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, (rc.right - rc.left) + 1, (rc.bottom - rc.top) + 1, rad, rad), TRUE);
+    HRGN region = CreateRoundRectRgn(0, 0, (rc.right - rc.left) + 1, (rc.bottom - rc.top) + 1, rad, rad);
+    if (region && !SetWindowRgn(hwnd, region, TRUE)) DeleteObject(region);
 }
 
-/* redraw_all asks every open window to repaint, after state changes. */
-void redraw_all(void) {
-    int i;
-    for (i = WK_MAIN; i < WK_COUNT; i++) {
-        if (g.wins[i].hwnd) InvalidateRect(g.wins[i].hwnd, NULL, FALSE);
+void chrome_work(HMONITOR monitor, RECT *work) {
+    MONITORINFO mi = {0};
+    mi.cbSize = sizeof mi;
+    if (GetMonitorInfoW(monitor, &mi)) *work = mi.rcWork;
+    else if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, work, 0))
+        SetRect(work, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+}
+
+/* Layout is measured at the window's DPI. Cap the viewport, never the data. */
+void chrome_fit(Win *w) {
+    if (!w || !w->hwnd || w->fitting || IsIconic(w->hwnd)) return;
+    w->fitting = 1;
+    int prev = g.dpi;
+    RECT rect, work;
+    GetWindowRect(w->hwnd, &rect);
+    HMONITOR mon = MonitorFromWindow(w->anchor ? w->anchor : w->hwnd, MONITOR_DEFAULTTONEAREST);
+    if (w->kind == WK_MENU) {
+        POINT p = {w->menu_x, w->menu_y};
+        mon = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
+    } else if (w->kind == WK_FLY) {
+        HWND taskbar = FindWindowW(L"Shell_TrayWnd", NULL);
+        mon = MonitorFromWindow(taskbar, MONITOR_DEFAULTTOPRIMARY);
     }
+    chrome_work(mon, &work);
+    dpi_select(w->dpi);
+    int width = min(sc(w->width), work.right - work.left - 8);
+    int full = w->kind == WK_JOURNAL ? sc(w->height) : ui_measure(w, width);
+    int desired = full;
+    if (!is_pop(w->kind)) {
+        if (w->kind == WK_MAIN) desired = max(sc(256), min(full, sc(720)));
+        else if (w->kind == WK_ROUTES) desired = max(sc(380), min(full, sc(700)));
+        else if (w->kind == WK_SET || w->kind == WK_EDIT || w->kind == WK_FIRST)
+            desired = max(sc(256), full);
+        else desired = max(sc(w->height), full);
+    }
+    int height = min(desired, work.bottom - work.top - 8);
+    w->limit = w->kind == WK_JOURNAL ? 0 : max(0, full - height);
+    w->scroll = min(w->scroll, w->limit);
+    if (is_pop(w->kind)) {
+        popup_place(w, width, height);
+    } else {
+        int x = max(work.left, min(rect.left, work.right - width));
+        int y = max(work.top, min(rect.top, work.bottom - height));
+        if (rect.left != x || rect.top != y || rect.right - x != width || rect.bottom - y != height)
+            SetWindowPos(w->hwnd, NULL, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    dpi_select(prev);
+    w->fitting = 0;
+}
+
+static void refresh_window(int kind) {
+    Win *w = &g.wins[kind];
+    if (!w->hwnd || !IsWindowVisible(w->hwnd) || IsIconic(w->hwnd)) return;
+    chrome_fit(w);
+    InvalidateRect(w->hwnd, NULL, FALSE);
+}
+
+/* Pure counter updates do not change layout, menus or shell state. */
+void redraw_rates(void) {
+    for (int kind = WK_MAIN; kind <= WK_FLY; kind++) {
+        HWND h = chrome_find(kind);
+        if (h && IsWindowVisible(h) && !IsIconic(h)) InvalidateRect(h, NULL, FALSE);
+    }
+}
+
+void redraw_status(void) {
+    refresh_window(WK_MAIN);
+    refresh_window(WK_FLY);
+    refresh_window(WK_LIST);
+    refresh_window(WK_MENU);
+}
+
+void redraw_all(void) {
+    for (int i = WK_MAIN; i < WK_COUNT; i++) refresh_window(i);
+}
+
+void chrome_scroll(Win *w, int delta) {
+    int pos = max(0, min(w->limit, w->scroll + delta));
+    if (pos == w->scroll) return;
+    w->scroll = pos;
+    w->hot = 0;
+    InvalidateRect(w->hwnd, NULL, FALSE);
+}
+
+static void scroll_to(Win *w, int y) {
+    int track = max(1, w->bottom - w->top);
+    int thumb = max(sc(16), MulDiv(track, track, track + w->limit));
+    int pos = MulDiv(y - w->top - thumb / 2, w->limit, max(1, track - thumb));
+    chrome_scroll(w, pos - w->scroll);
+}
+
+/* Follow visual order, including native edit children. Keep text editing
+   keys native and bring a scrolled target into view before giving it focus. */
+int chrome_key(MSG *msg) {
+    if (msg->message != WM_KEYDOWN) return 0;
+    Win *w = chrome_win(msg->hwnd);
+    int child = !w;
+    if (child) w = chrome_win(GetParent(msg->hwnd));
+    if (!w) return 0;
+    int key = (int)msg->wParam;
+    if (key == VK_ESCAPE && is_pop(w->kind)) { pop_close(); return 1; }
+    if (child && key != VK_TAB) return 0;
+    if (key == VK_PRIOR || key == VK_NEXT) {
+        chrome_scroll(w, (key == VK_NEXT ? 1 : -1) * (w->bottom - w->top));
+        return 1;
+    }
+    if (key != VK_TAB && key != VK_UP && key != VK_DOWN && key != VK_LEFT &&
+        key != VK_RIGHT && key != VK_RETURN && key != VK_SPACE && key != VK_HOME && key != VK_END) return 0;
+    UpdateWindow(w->hwnd);
+    if (!w->nitems) return 0;
+    int current = child ? ID_NATIVE + GetDlgCtrlID(msg->hwnd) - 710 : w->focus;
+    int i = 0, n = w->nitems;
+    while (i < n && w->items[i].id != current) i++;
+    if (key == VK_RETURN || key == VK_SPACE) {
+        if (i < n && current < ID_NATIVE && !(msg->lParam & (1L << 30)) &&
+            (w->items[i].fixed || (w->items[i].y >= w->top && w->items[i].y + w->items[i].h <= w->bottom)))
+            ui_command(w->hwnd, w, current);
+        return 1;
+    }
+    int back = key == VK_UP || key == VK_LEFT || (key == VK_TAB && GetKeyState(VK_SHIFT) < 0);
+    if (key == VK_HOME) i = 0;
+    else if (key == VK_END) i = n - 1;
+    else if (i == n) i = back ? n - 1 : 0;
+    else i = (i + (back ? n - 1 : 1)) % n;
+    int id = w->items[i].id;
+    if (!w->items[i].fixed) {
+        int y = w->items[i].y, h = w->items[i].h;
+        if (y < w->top) chrome_scroll(w, y - w->top);
+        else if (y + h > w->bottom) chrome_scroll(w, y + h - w->bottom);
+    }
+    w->focus = id;
+    InvalidateRect(w->hwnd, NULL, FALSE);
+    UpdateWindow(w->hwnd);
+    SetFocus(id >= ID_NATIVE ? w->ed[id - ID_NATIVE] : w->hwnd);
+    return 1;
 }
 
 /* place_center sizes hwnd to w x h and centres it in the primary work area. */
@@ -97,6 +227,8 @@ void place_fly(HWND hwnd, int w, int h) {
         x = ir.left - w - 4;
         y = ir.bottom - h;
     }
+    w = min(w, work.right - work.left - 8);
+    h = min(h, work.bottom - work.top - 8);
     if (x < work.left + 4) x = work.left + 4;
     if (y < work.top + 4) y = work.top + 4;
     if (x + w > work.right - 4) x = work.right - w - 4;
@@ -114,11 +246,12 @@ void chrome_hide(HWND hwnd) {
         ShowWindow(hwnd, SW_HIDE);
         return;
     }
-    ui_capture(w);
+    if (!ui_capture(w)) return;
     if (!is_pop(w->kind) && loft_streq(g.prefs.taskbar, "always")) {
         ShowWindow(hwnd, SW_MINIMIZE);
         return;
     }
+    if (w->kind == WK_EDIT && w->ed[3]) SetWindowTextW(w->ed[3], L"");
     ShowWindow(hwnd, SW_HIDE);
 }
 
@@ -136,13 +269,52 @@ void chrome_taskbar(void) {
     }
 }
 
+static void free_buffer(Win *w) {
+    if (!w || !w->buffer) return;
+    SelectObject(w->buffer, w->original);
+    DeleteObject(w->bitmap);
+    DeleteDC(w->buffer);
+    w->buffer = NULL;
+}
+
+static HDC back_buffer(Win *w, HDC dc, int width, int height) {
+    if (!w || !width || !height) return dc;
+    if (w->buffer && w->bw == width && w->bh == height) return w->buffer;
+    free_buffer(w);
+    HDC mem = CreateCompatibleDC(dc);
+    if (!mem) return dc;
+    w->bitmap = CreateCompatibleBitmap(dc, width, height);
+    if (!w->bitmap) { DeleteDC(mem); return dc; }
+    w->original = SelectObject(mem, w->bitmap);
+    w->bw = width;
+    w->bh = height;
+    return w->buffer = mem;
+}
+
+/* Cancel a click if the same rectangle now represents a different action. */
+static int same_target(Win *w, int id, int remember) {
+    Sess *s = NULL;
+    if (id == ID_CONNECT || id == ID_RESET) s = session_primary();
+    else if (id >= ID_SESSION && id < ID_SESSION + LOFT_SESS) s = &g.sess[id - ID_SESSION];
+    else if (id >= ID_RUN && id < ID_RUN + LOFT_PROFILES) s = session_for(id - ID_RUN);
+    int profile = s ? s->profile : g.active, phase = s ? s->phase : PH_OFF;
+    uint32_t attempt = s ? s->id : 0;
+    if (remember) {
+        w->press_id = attempt;
+        w->press_phase = phase;
+        w->press_profile = profile;
+        return 1;
+    }
+    return w->press_id == attempt && w->press_phase == phase && w->press_profile == profile;
+}
+
 /* wnd_proc is the window procedure shared by all our borderless windows. The
    window has no system frame, so this code does the frame's work: paints
    the whole window off-screen and copies it in one go (no flicker), drags
    the window by its top 32 px, tracks the close button highlight, turns
    clicks into commands through ui.c, closes popups on Esc or loss of focus,
    and imports .loft files dropped on the main, welcome and edit windows. */
-static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     Win *w = chrome_win(hwnd);
     switch (msg) {
     case WM_CREATE: {
@@ -150,12 +322,37 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         w = (Win *)cs->lpCreateParams;
         if (!w || w->hwnd) return -1;
         w->hwnd = hwnd;
+        w->dpi = dpi_window(hwnd);
+        dpi_select(w->dpi);
         ui_create(hwnd, w);
         if (w->kind == WK_MAIN || w->kind == WK_FIRST || w->kind == WK_EDIT) DragAcceptFiles(hwnd, TRUE);
         return 0;
     }
+    case 0x02E0: /* WM_DPICHANGED on Windows 8.1+ */
+        if (w && lp && HIWORD(wp)) {
+            RECT *rc = (RECT *)lp;
+            w->dpi = HIWORD(wp);
+            dpi_select(w->dpi);
+            for (int i = 0; i < 8; i++) if (w->ed[i])
+                SendMessageW(w->ed[i], WM_SETFONT, (WPARAM)(w->kind == WK_JOURNAL ? g.f_mono : g.f_ui), TRUE);
+            SetWindowPos(hwnd, NULL, rc->left, rc->top, rc->right - rc->left, rc->bottom - rc->top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            PostMessageW(hwnd, WM_LOFT_SHOW, 0, 0);
+        }
+        return 0;
+    case WM_LOFT_SHOW:
+        if (IsWindowVisible(hwnd)) chrome_fit(w);
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    case WM_EXITSIZEMOVE:
+        chrome_fit(w);
+        return 0;
     case WM_SIZE:
-        round_hwnd(hwnd);
+        if (wp != SIZE_MINIMIZED) {
+            round_hwnd(hwnd);
+            if (w && wp == SIZE_RESTORED && !w->fitting && IsWindowVisible(hwnd))
+                PostMessageW(hwnd, WM_LOFT_SHOW, 0, 0);
+        }
         return 0;
     case WM_ERASEBKGND:
         return 1;
@@ -164,7 +361,6 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc, mem;
-        HBITMAP bmp, old;
         RECT rc;
         int ww, hh;
         HBRUSH bg;
@@ -173,9 +369,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         GetClientRect(hwnd, &rc);
         ww = rc.right;
         hh = rc.bottom;
-        mem = CreateCompatibleDC(dc);
-        bmp = CreateCompatibleBitmap(dc, ww > 0 ? ww : 1, hh > 0 ? hh : 1);
-        old = (HBITMAP)SelectObject(mem, bmp);
+        mem = back_buffer(w, dc, ww, hh);
         bg = (w && is_pop(w->kind)) ? g.br_fly : g.br_ink;
         FillRect(mem, &rc, bg ? bg : g.br_ink);
         paint_begin(hwnd, mem);
@@ -184,10 +378,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SelectObject(mem, GetStockObject(NULL_BRUSH));
         Rectangle(mem, 0, 0, ww, hh);
         SelectObject(mem, pen);
-        BitBlt(dc, 0, 0, ww, hh, mem, 0, 0, SRCCOPY);
-        SelectObject(mem, old);
-        DeleteObject(bmp);
-        DeleteDC(mem);
+        if (mem != dc) BitBlt(dc, 0, 0, ww, hh, mem, 0, 0, SRCCOPY);
         EndPaint(hwnd, &ps);
         return 0;
     }
@@ -198,6 +389,15 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetBkColor(dc, C_FIELD);
         return (LRESULT)g.br_field;
     }
+    case WM_MOUSEWHEEL:
+        if (w && w->limit) {
+            w->wheel += GET_WHEEL_DELTA_WPARAM(wp);
+            int steps = w->wheel / WHEEL_DELTA;
+            w->wheel %= WHEEL_DELTA;
+            chrome_scroll(w, -steps * sc(72));
+            return 0;
+        }
+        break;
     case WM_MOUSEMOVE: {
         int x = GET_X_LPARAM(lp);
         int y = GET_Y_LPARAM(lp);
@@ -206,6 +406,11 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         TRACKMOUSEEVENT ev;
         GetClientRect(hwnd, &rc);
         ww = rc.right;
+        if (w && w->dragging) { scroll_to(w, y); return 0; }
+        if (w) {
+            int hot = ui_click(hwnd, w, x, y, ww, rc.bottom);
+            if (hot != w->hot) { w->hot = hot; InvalidateRect(hwnd, NULL, FALSE); }
+        }
         on = w && !is_pop(w->kind) && y < sc(32) && x >= ww - sc(46);
         if (on != chrome_close_hot(hwnd)) {
             chrome_set_close_hot(on ? hwnd : NULL, on);
@@ -219,23 +424,40 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_MOUSELEAVE:
+        if (w && w->hot) { w->hot = 0; InvalidateRect(hwnd, NULL, FALSE); }
         if (hot_hw == hwnd) {
             hot_hw = NULL;
             hot_on = 0;
             InvalidateRect(hwnd, NULL, FALSE);
         }
         return 0;
+    case WM_CAPTURECHANGED:
+    case WM_CANCELMODE:
+        if (w) w->pressed = w->dragging = 0;
+        return 0;
+    case WM_LBUTTONDBLCLK:
     case WM_LBUTTONDOWN:
-        if (w && !is_pop(w->kind)) {
+        if (w) {
             int x = GET_X_LPARAM(lp);
             int y = GET_Y_LPARAM(lp);
             RECT rc;
             GetClientRect(hwnd, &rc);
-            if (y < sc(32) && x < rc.right - sc(92)) {
+            if (!is_pop(w->kind) && y < sc(32) && x < rc.right - sc(92)) {
                 ReleaseCapture();
                 SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
                 return 0;
             }
+            SetFocus(hwnd);
+            w->focus = 0;
+            SetCapture(hwnd);
+            if (w->limit && x >= rc.right - sc(8) && y >= w->top && y < w->bottom) {
+                w->dragging = 1;
+                scroll_to(w, y);
+            } else {
+                w->pressed = ui_click(hwnd, w, x, y, rc.right, rc.bottom);
+                same_target(w, w->pressed, 1);
+            }
+            InvalidateRect(hwnd, NULL, FALSE);
         }
         return 0;
     case WM_LBUTTONUP:
@@ -244,6 +466,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int id;
             GetClientRect(hwnd, &rc);
             id = ui_click(hwnd, w, GET_X_LPARAM(lp), GET_Y_LPARAM(lp), rc.right, rc.bottom);
+            int accepted = id && id == w->pressed && !w->dragging && same_target(w, id, 0);
+            w->pressed = w->dragging = 0;
+            if (GetCapture() == hwnd) ReleaseCapture();
+            if (!accepted) return 0;
             if (id == HIT_MIN) ShowWindow(hwnd, SW_MINIMIZE);
             else if (id == HIT_CLOSE) chrome_hide(hwnd);
             else if (id) ui_command(hwnd, w, id);
@@ -266,7 +492,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_COMMAND:
-        if (w && HIWORD(wp) == EN_KILLFOCUS) ui_capture(w);
+        if (w && HIWORD(wp) == EN_SETFOCUS) { w->focus = 0; InvalidateRect(hwnd, NULL, FALSE); }
         return 0;
     case WM_DROPFILES: {
         HDROP drop = (HDROP)wp;
@@ -285,12 +511,22 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         DragAcceptFiles(hwnd, FALSE);
         return 0;
     case WM_NCDESTROY:
+        free_buffer(w);
         if (w) w->hwnd = NULL;
         break;
     default:
         break;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    Win *w = chrome_win(hwnd);
+    int previous = g.dpi;
+    if (w) dpi_select(w->dpi);
+    LRESULT result = handle_window(hwnd, msg, wp, lp);
+    dpi_select(previous);
+    return result;
 }
 
 /* register_cls registers the "LoftWnd" class used by every window, once. */
@@ -326,6 +562,8 @@ HWND chrome_open(int kind, int w, int h) {
     register_cls();
     memset(wp, 0, sizeof *wp);
     wp->kind = kind;
+    wp->width = MulDiv(w, 96, max(1, g.dpi));
+    wp->height = MulDiv(h, 96, max(1, g.dpi));
     wp->extra[0] = -1;
     if (hh == 0) {
         hh = ui_measure(wp, ww);

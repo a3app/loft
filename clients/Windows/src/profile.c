@@ -168,6 +168,8 @@ int loft_parse_blob(const char *text, const char *file_name, LoftParsed *out, in
     /* A share link is not YAML. share.c handles those before this is called
        for mixed blobs; a single-line URI still lands here from the file importer. */
     loft_profile_clear(&head);
+    /* Defer defaults until after the first outbound has been read. */
+    head.kind[0] = head.path[0] = 0;
     memset(key, 0, sizeof key);
     memset(ob_name, 0, sizeof ob_name);
     memset(ob_type, 0, sizeof ob_type);
@@ -206,6 +208,7 @@ int loft_parse_blob(const char *text, const char *file_name, LoftParsed *out, in
         if (in_conn && dashed && !in_out) {
             if (n < max && finish_one(&out[n], &head, key, file_name)) n++;
             loft_profile_clear(&head);
+            head.kind[0] = head.path[0] = 0;
             loft_wipe(key, sizeof key);
             in_out = 0;
         }
@@ -240,13 +243,15 @@ int loft_parse_blob(const char *text, const char *file_name, LoftParsed *out, in
             else if (loft_streq(k, "username") || loft_streq(k, "user")) loft_strlcpy(ob_user, sizeof ob_user, v);
             else if ((loft_streq(k, "password") || loft_streq(k, "uuid")) && !key[0]) loft_strlcpy(key, sizeof key, v);
             saw_ob = 1;
-            if (ob_type[0] && !head.kind[0]) loft_strlcpy(head.kind, sizeof head.kind, ob_type);
+            if (!head.kind[0] && known_kind(ob_type)) loft_strlcpy(head.kind, sizeof head.kind, ob_type);
             if (ob_url[0] && !head.url[0]) loft_strlcpy(head.url, sizeof head.url, ob_url);
             if (ob_path[0]) {
+                if (!head.path[0] && loft_strieq(head.kind, ob_type))
+                    loft_strlcpy(head.path, sizeof head.path, ob_path);
                 if (loft_strieq(ob_type, "ws")) loft_strlcpy(head.ws_path, sizeof head.ws_path, ob_path);
                 else if (loft_strieq(ob_type, "h2")) loft_strlcpy(head.h2_path, sizeof head.h2_path, ob_path);
                 else if (loft_strieq(ob_type, "h3")) loft_strlcpy(head.h3_path, sizeof head.h3_path, ob_path);
-                else if (!head.path[0] || loft_strieq(ob_type, "get") || !ob_type[0])
+                else if (!head.path[0] && !ob_type[0])
                     loft_strlcpy(head.path, sizeof head.path, ob_path);
             }
             if (ob_cdn[0] && !head.cdn[0]) loft_strlcpy(head.cdn, sizeof head.cdn, ob_cdn);

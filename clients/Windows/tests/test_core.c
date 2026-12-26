@@ -152,6 +152,28 @@ static void test_profile(void) {
     expect(p[0].key[0] == 0, "wiped");
 }
 
+static void test_roundtrip(void) {
+    const char *kinds[] = {"get","ws","h2","h3","quic","l3","vless","trojan","sstp"};
+    for (int i = 0; i < 9; i++) {
+        LoftProfile p;
+        LoftParsed copy;
+        char yaml[16384];
+        loft_profile_clear(&p);
+        strcpy(p.kind, kinds[i]);
+        strcpy(p.name, "Работа");
+        strcpy(p.url, "https://example.org");
+        strcpy(p.path, "/test");
+        expect(loft_profile_yaml(&p, NULL, yaml, sizeof yaml), "serialize profile");
+        expect(loft_parse_blob(yaml, NULL, &copy, 1) == 1, "read stored profile");
+        expect(!strcmp(copy.p.kind, kinds[i]), "retain selected transport");
+        expect(!strcmp(copy.p.name, p.name), "retain name");
+        if (strcmp(kinds[i], "quic")) expect(!strcmp(copy.p.path, p.path), "retain path");
+    }
+    LoftParsed copy;
+    expect(loft_parse_blob("kind: ws\noutbounds:\n  - type: get\n    url: example\n",
+                           NULL, &copy, 1) && !strcmp(copy.p.kind, "ws"), "explicit type wins");
+}
+
 /* test_share checks share links: a loft:// link with key, name, type and
    public key; a loft:// link listing several fronts; and a vless:// link. */
 static void test_share(void) {
@@ -210,6 +232,24 @@ static void test_routes(void) {
     expect(loft_streq(r.sets[0].cidr, "10.0.0.0/8") && loft_streq(r.sets[0].zone, "local"), "set");
     expect(!r.zones[0].def_via && r.zones[1].def_via, "def");
     expect(loft_routes_add(&r, "global", "YouTube", "142.250.0.0/16", "me"), "add");
+    expect(loft_routes_import_bat(&r, "global", "route ADD 192.0.2.0 MASK 255.255.255.0 rem test"),
+           "valid import");
+    LoftRoutes before = r;
+    const char *bad[] = {"", "no entries", "route add 10.1.1.0 mask 255.0.255.0",
+                         "route ADD 1.2.3.4 MASK 255.255.255.255\nroute ADD 256.0.0.1 MASK 255.0.0.0"};
+    for (int i = 0; i < 4; i++) {
+        expect(!loft_routes_import_bat(&r, "global", bad[i]), "reject invalid import");
+        expect(!memcmp(&r, &before, sizeof r), "retain previous routes");
+    }
+    expect(!loft_routes_add(&r, "global", "bad", "10.0.0.0/33", "me"), "reject invalid prefix");
+    expect(!memcmp(&r, &before, sizeof r), "invalid edit has no effect");
+    LoftRoutes full = r;
+    full.ns = LOFT_SETS;
+    expect(!loft_routes_import_bat(&full, "global",
+            "route add 10.1.1.0 mask 255.255.255.0\nroute add 10.2.2.0 mask 255.255.255.0"),
+            "reject partial import when full");
+    expect(full.ns == LOFT_SETS && !memcmp(full.sets, r.sets, sizeof r.sets),
+           "preserve all rows on overflow");
     expect(loft_routes_save(&r, buf, sizeof buf) && strstr(buf, "142.250.0.0/16") != 0, "save");
 
 }
@@ -231,6 +271,7 @@ int main(void) {
     test_l10n();
     test_packs();
     test_profile();
+    test_roundtrip();
     test_share();
     test_status();
     test_prefs();

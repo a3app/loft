@@ -1,4 +1,4 @@
-/* Shared Win32 state. Minimum OS is Windows 7: no Win8.1 DPI APIs. */
+/* Shared Win32 state. Minimum OS is Windows 7. Resolve newer APIs at runtime. */
 #ifndef LOFT_WIN_COMMON_H
 #define LOFT_WIN_COMMON_H
 
@@ -75,16 +75,13 @@
 
 #define HIT_MIN 1001
 #define HIT_CLOSE 1002
-#define WM_LOFT_PULL (WM_APP + 16)
-
-#define HIT_MIN 1001
-#define HIT_CLOSE 1002
 
 /* Timer ids on the message window: tray single-click delay, connecting
    blink, popup focus watch, and T_RETRY + attempt ID for per-session reconnect. */
 #define T_CLICK 1
 #define T_BLINK 2
 #define T_FOCUS 3
+#define T_TRAY 5
 
 /* Window kinds (Win.kind). WK_FLY, WK_LIST, WK_MENU and WK_LANG are popups;
    WK_FIRST is the welcome window shown on first run. */
@@ -105,8 +102,7 @@ enum {
 };
 
 /* Control ids returned by hit tests and handled in ui_command. Ranges from
-   ID_PROF, ID_ZONE, ID_MENU and ID_LANGI add an index (profile, zone, menu
-   item, language). */
+   ID_PROF, ID_ZONE and ID_LANGI add an index (profile, zone, language). */
 enum {
     ID_CONNECT = 1,
     ID_RESET,
@@ -154,24 +150,41 @@ enum {
     ID_SOCKSHR,
     ID_EXTIP,
     ID_CONN_ROW,
+    ID_STOP_ALL,
+    ID_SELECTED,
+    ID_SESSION = 100,
     ID_PROF = 200,
     ID_ZONE = 260,
-    ID_MENU = 300,
-    ID_LANGI = 400
+    ID_LANGI = 400,
+    ID_SET_ROW = 520,
+    ID_RUN = 800,
+    ID_EDIT_ROW = 850,
+    ID_NATIVE = 900
 };
 
 #include "session.h"
 
 /* Win is attached to each of our windows: its kind, child edit controls,
    the selected tab, extra per-kind ints (for example which profile an edit
-   window shows) and a title. */
+   window shows), viewport, keyboard order and backing bitmap. */
 typedef struct Win {
     HWND hwnd;
     int kind;
     HWND ed[8];
     int tab;
     int extra[8];
-    wchar_t title[96];
+    int dpi, width, height, scroll, limit, wheel, top, bottom, footer;
+    int pressed, focus, hot, dragging, fitting;
+    uint32_t press_id;
+    int press_phase, press_profile;
+    int menu_x, menu_y;
+    int nitems;
+    struct { int id, y, h, fixed; } items[LOFT_SETS + LOFT_ZONES + 64];
+    HDC buffer;
+    HBITMAP bitmap, original;
+    int bw, bh;
+    int journal_seen;
+    HWND anchor;
 } Win;
 
 /* App is all global state (one instance, g, in app.c): message window,
@@ -184,6 +197,7 @@ typedef struct App {
     HWND msg;
     int dpi;
     int tray_on;
+    UINT taskbar_created;
     int blink;
     int need_svc;
     int held;
@@ -231,16 +245,17 @@ void path_join(wchar_t *d, int n, const wchar_t *a, const wchar_t *b);
 int store_root(wchar_t *d, int n);
 void store_load(void);
 int store_save_prefs(void);
-int store_save_profile(int i);
+int store_update_profile(int i, LoftParsed *p);
 int store_save_active(void);
-int store_save_routes(void);
+int store_save_routes(const LoftRoutes *routes);
 int store_add_parsed(LoftParsed *p);
-void store_delete_profile(int i);
+int store_delete_profile(int i);
 
 /* key.c: per-profile secret keys encrypted with DPAPI. */
 int key_save(const char *id, const char *key);
 int key_load(const char *id, char *key, int n);
-void key_delete(const char *id);
+int key_exists(const char *id);
+int key_delete(const char *id);
 
 /* assoc.c: .loft and loft:// association, start at sign-in. */
 void assoc_apply(void);
@@ -264,10 +279,24 @@ HWND chrome_open(int kind, int w, int h);
 HWND chrome_find(int kind);
 void chrome_hide(HWND hwnd);
 void redraw_all(void);
+void redraw_status(void);
+void redraw_rates(void);
+void chrome_fit(Win *w);
+int chrome_key(MSG *msg);
+void chrome_scroll(Win *w, int delta);
+void chrome_work(HMONITOR monitor, RECT *work);
+int dpi_window(HWND hwnd);
+void dpi_select(int dpi);
+void dpi_init(void);
 void place_center(HWND hwnd, int w, int h);
 
 /* tray.c: the tray icon and the popups opened from it. */
 void tray_init(void);
+void tray_restore(void);
+void tray_click(UINT msg);
+void tray_click_timer(void);
+HICON tray_classic_icon(int px, int state);
+void popup_place(Win *w, int width, int height);
 void tray_update(void);
 void tray_theme(void);
 void tray_remove(void);
@@ -296,7 +325,8 @@ void ui_layout(HWND hwnd, Win *w, int ww, int hh);
 void ui_command(HWND hwnd, Win *w, int id);
 int ui_click(HWND hwnd, Win *w, int x, int y, int ww, int hh);
 int ui_measure(Win *w, int ww);
-void ui_capture(Win *w);
+int ui_capture(Win *w);
+void ui_error(HWND owner, const char *key);
 
 Win *chrome_win(HWND hwnd);
 void place_fly(HWND hwnd, int w, int h);
@@ -304,20 +334,12 @@ int chrome_close_hot(HWND hwnd);
 void chrome_set_close_hot(HWND hwnd, int on);
 void chrome_taskbar(void);
 void draw_set_mode(int mode);
-int draw_bottom(void);
-
-void journal_sync(void);
-void routes_pulled(int zone, char *body);
-void quit_app(void);
-int ui_measure(Win *w, int ww);
-void ui_capture(Win *w);
-
-Win *chrome_win(HWND hwnd);
-void place_fly(HWND hwnd, int w, int h);
-int chrome_close_hot(HWND hwnd);
-void chrome_set_close_hot(HWND hwnd, int on);
-void chrome_taskbar(void);
-void draw_set_mode(int mode);
+void draw_view(Win *w, int width, int height);
+int draw_footer(int y, int space);
+int draw_offset(void);
+void draw_end(void);
+int draw_mode(void);
+void draw_item(int id, int y, int h);
 int draw_bottom(void);
 
 void journal_sync(void);

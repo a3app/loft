@@ -137,7 +137,7 @@ $(DIST)/obj/x64/test-hold.exe: tests/test_hold.c service/hold.c service/hold.h s
 test-tray: $(DIST)/obj/x64/test-tray.exe
 
 $(DIST)/obj/x64/test-tray.exe: tests/test_tray.c $(GUI_SRC) $(HDR) $(DIST)/obj/version $(DIST)/obj/x64/app.res
-	$(CC64) $(CFLAGS) -mconsole -o $@ tests/test_tray.c $(GUI_SRC) $(DIST)/obj/x64/app.res $(GUI_LIBS)
+	$(CC64) $(CFLAGS) -DLOFT_UI_TEST -mconsole -o $@ tests/test_tray.c $(filter-out src/win/assoc.c,$(GUI_SRC)) $(DIST)/obj/x64/app.res $(GUI_LIBS)
 
 # Build a previous service that accepts the current release.
 test-service: $(DIST)/obj/x64/service.res
@@ -211,7 +211,7 @@ endif
 
 test:
 	clang -std=c11 -Wall -Wextra -Isrc -o /tmp/loft-core-test tests/test_core.c \
-		src/util.c src/json.c src/l10n.c src/profile.c src/share.c src/routes.c
+		src/util.c src/json.c src/l10n.c src/profile.c src/share.c src/routes.c src/tunnel.c
 	/tmp/loft-core-test
 	clang -std=c11 -Wall -Wextra -Itests/mock -Isrc/win -o /tmp/loft-install-test tests/test_install.c \
 		src/win/layout.c src/win/service_control.c src/win/transaction.c
