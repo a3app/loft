@@ -39,10 +39,10 @@ clients/Sailfish/
   sailfish/          harbour-loft desktop and spec
   aurora/            app.loft.aurora desktop and spec (OMP)
   CMakeLists.txt     -DLOFT_OS=sailfish|aurora
-  ../go/cmd/loft-front
+  ../go/cmd/loft-core
 ```
 
-The session is [`loft-front`](../go/cmd/loft-front/), same helper the macOS app launches. There is no gomobile bind. iOS/Android keep `clients/mobile`.
+The session is [`loft-front`](../go/cmd/loft-core/), same helper the macOS app launches. There is no gomobile bind. iOS/Android keep `clients/mobile`.
 
 ## Requires
 

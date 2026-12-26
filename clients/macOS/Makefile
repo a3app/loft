@@ -146,7 +146,7 @@ $(MACOS)/loft-front: $(OBJ)/target-arch $(OVERLAY_JSON) $(OVERLAY_SRC) $(ROOT)/g
 		$(GOTAGS) \
 		-overlay $(OVERLAY_JSON) \
 		-ldflags="-s -w -X github.com/a3app/loft/internal/version.Version=$(ROOTVER)" \
-		-o $(MACOS)/loft-front ./clients/go/cmd/loft-front
+		-o $(MACOS)/loft-front ./clients/go/cmd/loft-core
 	@if nm -u $(MACOS)/loft-front | grep -E 'SecTrustCopyCertificateChain|SecTrustEvaluateWithError'; then \
 		echo 'loft-front: still binds 10.14+/12.0 Security APIs' >&2; exit 1; \
 	fi

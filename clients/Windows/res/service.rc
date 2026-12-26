@@ -1,0 +1,3 @@
+1 ICON "loft-service.ico"
+1 24 "app.manifest"
+IDR_UPDATE_KEY RCDATA "loft-trust.pem"

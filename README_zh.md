@@ -187,7 +187,7 @@ clients/NDMS      Entware / OpkgTun（loft-ndms）
 clients/MikroTik  RouterOS 7 容器（镜像 + .rsc）
 clients/iOS       Packet Tunnel（薄宿主 + appex）
 clients/Android   VpnService（薄 Java 宿主）
-clients/Windows   托盘客户端（Win7 SP1+，Win32 + loft-svc）
+clients/Windows   托盘客户端（Win7 SP1+，Win32 + loft-service）
 clients/Sailfish  ConnMan 覆盖网（Silica；Aurora 是 OMP RPM）
 clients/mobile    共用 Go 引擎（gomobile bind）
 ```

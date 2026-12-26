@@ -1,7 +1,7 @@
-/* Windows client GUI: connection sessions. Each session runs loft-front.exe
+/* Windows client GUI: connection sessions. Each session runs loft-core.exe
    (the protocol engine) as a child process, reads its STATUS lines, and asks
-   loft-svc (the LocalSystem service with the Wintun adapter, see svc/) through
-   svcclient.c to open the TUN and set addresses and routes. Also handles
+   loft-service (the LocalSystem service with the Wintun adapter, see service/) through
+   service_client.c to open the TUN and set addresses and routes. Also handles
    automatic retry and disconnect.
    A session is one running connection for one profile; sessions live in
    g.sess[] and are addressed by slot number. All functions here run on the
@@ -73,7 +73,7 @@ static void fill_excl(Sess *s) {
     freeaddrinfo(res);
 }
 
-/* svc_ok sends one command to loft-svc (the service that owns the TUN
+/* svc_ok sends one command to loft-service (the service that owns the TUN
    adapter) and returns 1 on success. On failure the service's reply text
    goes to the journal, the in-app log the user can open. */
 static int svc_ok(const char *cmd) {
@@ -165,7 +165,7 @@ static int socks_owner_slot(void) {
     return own >= 0 ? own : first;
 }
 
-/* socks_arg builds the -socks value for loft-front (the local SOCKS5 proxy
+/* socks_arg builds the -socks value for loft-core (the local SOCKS5 proxy
    address, or "off").
    - The profile may turn SOCKS off or give its own port or host:port.
    - Otherwise, with shared SOCKS off, each slot gets the base port plus its
@@ -212,14 +212,14 @@ static void cmd_put(wchar_t *d, int *len, int cap, const wchar_t *s) {
     d[*len] = 0;
 }
 
-/* RdArg is what spawn_front hands to reader_thread: the session slot and
+/* RdArg is what spawn_core hands to reader_thread: the session slot and
    the read end of the child's output pipe. The thread frees it. */
 typedef struct RdArg {
     int slot;
     HANDLE pipe;
 } RdArg;
 
-/* reader_thread runs on its own thread for each loft-front process. It
+/* reader_thread runs on its own thread for each loft-core process. It
    reads the child's stdout and stderr, splits the bytes into lines (dropping
    a trailing CR) and posts each non-empty line to the message window as
    WM_LOFT_STATUS with a heap copy that the receiver frees. Over-long lines
@@ -255,14 +255,13 @@ static DWORD WINAPI reader_thread(LPVOID arg) {
     return 0;
 }
 
-/* spawn_front starts loft-front.exe (the Go protocol engine, called the
-   "front") for one session. with_tun makes the front use the service's
-   packet pipe \\.\pipe\loft-tun instead of running only as SOCKS. The
+/* spawn_core starts loft-core.exe for one session. with_tun makes the Go
+   process use the service's packet pipe \\.\pipe\loft-tun instead of running only as SOCKS. The
    profile key goes on the command line and every copy of it is wiped from
    memory right after use. The child is placed in a job object with
    kill-on-close, so it dies together with loft.exe. Returns 1 when the
    process is running. */
-static int spawn_front(Sess *s, int with_tun) {
+static int spawn_core(Sess *s, int with_tun) {
     wchar_t exe[MAX_PATH], dir[MAX_PATH], cmd[8192], ipath[MAX_PATH];
     char socks[64], ipath_u[MAX_PATH * 3];
     char inst_dir_u[16];
@@ -278,16 +277,16 @@ static int spawn_front(Sess *s, int with_tun) {
     wchar_t warg[1024];
     (void)inst_dir_u;
     if (!s || s->profile < 0 || s->profile >= g.nprof) return 0;
-    exe_file(exe, MAX_PATH, L"loft-front.exe");
+    exe_file(exe, MAX_PATH, LOFT_CORE_PATH);
     if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) {
         s->phase = PH_ERR;
-        journal_add(loft_t("err.front"));
+        journal_add(loft_t("err.core"));
         tray_update();
         redraw_all();
         return 0;
     }
     /* 1. Find the per-profile instance file %APPDATA%\loft\sessions\<id>.
-          The front keeps its state there between runs. */
+          The core keeps its state there between runs. */
     exe_dir(dir, MAX_PATH);
     {
         wchar_t sdir[MAX_PATH];
@@ -305,7 +304,7 @@ static int spawn_front(Sess *s, int with_tun) {
     /* 2. Build the argument list and turn it into one quoted command line. */
     socks_arg(s, socks, (int)sizeof socks);
     key = g.key[s->profile];
-    if (!loft_build_argv(&av, "loft-front.exe", &g.prof[s->profile], key, socks, with_tun ? "\\\\.\\pipe\\loft-tun" : NULL, ipath_u))
+    if (!loft_build_argv(&av, "loft-core.exe", &g.prof[s->profile], key, socks, with_tun ? "\\\\.\\pipe\\loft-tun" : NULL, ipath_u))
         return 0;
     cmd[0] = 0;
     for (i = 0; i < av.n; i++) {
@@ -336,7 +335,7 @@ static int spawn_front(Sess *s, int with_tun) {
           runs any code, then resume it. */
     memset(&pi, 0, sizeof pi);
     if (!CreateProcessW(exe, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, NULL, dir, &si, &pi)) {
-        journal_add("loft-front");
+        journal_add("loft-core");
         CloseHandle(rd);
         CloseHandle(wr);
         if (nul) CloseHandle(nul);
@@ -374,7 +373,7 @@ static int spawn_front(Sess *s, int with_tun) {
     return 1;
 }
 
-/* tun_worker asks loft-svc to open the TUN adapter. It runs on a
+/* tun_worker asks loft-service to open the TUN adapter. It runs on a
    background thread because "tun-open" may take up to 30 seconds (driver
    and adapter setup) and must not freeze the UI. The result goes back as
    WM_LOFT_TUN: wParam packs the slot (high bits) and the ok flag (bit 0),
@@ -420,9 +419,9 @@ static int alloc_slot(int profile) {
 /* session_connect starts (or restarts) the connection for a profile. A
    profile without a key opens the edit window instead. For a TUN profile
    only one session may own the adapter, so any other owner gives it up and
-   is restarted as SOCKS-only. If a front is already running for this slot it
+   is restarted as SOCKS-only. If a core process is already running for this slot it
    is killed and session_on_exit spawns the new one (want_spawn). A TUN
-   session first opens the adapter through tun_worker; the front starts when
+   session first opens the adapter through tun_worker; the core starts when
    session_tun_ready gets the answer. The Store build has no service, so
    there it always runs SOCKS-only. */
 void session_connect(int profile) {
@@ -454,7 +453,7 @@ void session_connect(int profile) {
         journal_add(loft_t("store.tun"));
         s->want_tun = 0;
         s->owns_tun = 0;
-        spawn_front(s, 0);
+        spawn_core(s, 0);
 #else
         s->want_tun = 1;
         for (i = 0; i < LOFT_SESS; i++) {
@@ -482,7 +481,7 @@ void session_connect(int profile) {
             s->want_spawn = 1;
             TerminateProcess(s->proc, 0);
         } else {
-            spawn_front(s, 0);
+            spawn_core(s, 0);
         }
     }
     tray_update();
@@ -490,7 +489,7 @@ void session_connect(int profile) {
 }
 
 /* session_disconnect_slot stops one session at the user's request. A
-   running front is killed and session_on_exit finishes the job. Otherwise
+   running core process is killed and session_on_exit finishes the job. Otherwise
    the TUN is either kept closed with hold on (phase "held": the network
    stays blocked instead of falling back to the direct Internet) or closed
    for real. */
@@ -545,7 +544,7 @@ void session_disconnect_active(void) {
 }
 
 /* session_reset_routes is the "Reset routes" action. It turns hold off (and
-   saves that), stops every session and asks loft-svc to "reset", which
+   saves that), stops every session and asks loft-service to "reset", which
    removes the tunnel routes and restores the saved default route and DNS so
    the user gets direct Internet back. */
 void session_reset_routes(void) {
@@ -580,7 +579,7 @@ static int secret_line(const char *line) {
     return 0;
 }
 
-/* session_on_status handles one output line of a front. STATUS lines update
+/* session_on_status handles one line from the core. STATUS lines update
    the session: message, front name, traffic counters, phase and, when the
    state is "on", the overlay address and DNS. A TUN session applies routes
    once it is on, and the external IP lookup starts if enabled. Any other
@@ -630,10 +629,10 @@ void session_on_status(int slot, char *line) {
     redraw_all();
 }
 
-/* session_on_exit runs when a front process has ended (posted by
+/* session_on_exit runs when a core process has ended (posted by
    reader_thread). It releases the process handles and then decides what
    comes next, in this order:
-   - a pending restart (want_spawn) spawns the front again, opening the TUN
+   - a pending restart (want_spawn) restarts the core, opening the TUN
      first when needed;
    - a session that lost the TUN to another one restarts as SOCKS-only;
    - a user stop closes the TUN or keeps it held;
@@ -677,13 +676,13 @@ void session_on_exit(int slot) {
             s->tun_wait = 1;
             CloseHandle(CreateThread(NULL, 0, tun_worker, (LPVOID)(intptr_t)slot, 0, NULL));
         } else {
-            spawn_front(s, 0);
+            spawn_core(s, 0);
         }
         return;
     }
     if (restart) {
         s->owns_tun = 0;
-        spawn_front(s, 0);
+        spawn_core(s, 0);
         return;
     }
     if (s->user_stop) {
@@ -733,7 +732,7 @@ void session_on_exit(int slot) {
    stopped meanwhile, the adapter just opened is closed again (unless hold is
    on). On failure the session goes to the error phase; an "err pipe" reply
    means the service is not reachable, so need_svc tells the UI to offer
-   installing it. On success the front starts with the TUN. */
+   installing it. On success the core starts with the TUN. */
 void session_tun_ready(int slot, int ok, char *resp) {
     Sess *s;
     if (slot < 0 || slot >= LOFT_SESS) return;
@@ -753,12 +752,12 @@ void session_tun_ready(int slot, int ok, char *resp) {
         return;
     }
     g.need_svc = 0;
-    spawn_front(s, 1);
+    spawn_core(s, 1);
 }
 
 /* session_retry runs when a slot's retry timer fires. It starts the session
    again the same way as the first connect, unless the user stopped it or a
-   front is already running. */
+   core process is already running. */
 void session_retry(int slot) {
     Sess *s;
     if (slot < 0 || slot >= LOFT_SESS) return;
@@ -768,7 +767,7 @@ void session_retry(int slot) {
         s->tun_wait = 1;
         CloseHandle(CreateThread(NULL, 0, tun_worker, (LPVOID)(intptr_t)slot, 0, NULL));
     } else {
-        spawn_front(s, 0);
+        spawn_core(s, 0);
     }
 }
 

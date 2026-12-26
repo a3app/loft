@@ -38,7 +38,7 @@ go build -ldflags "-s -w -X github.com/a3app/loft/internal/version.Version=$(cat
 `make client` собирает `dist/clients/go/loft`, `make probe` — `loft-probe`. Приложению macOS нужен ещё `loft-front`:
 
 ```bash
-go build -ldflags "-s -w -X github.com/a3app/loft/internal/version.Version=$(cat VERSION)" -o dist/clients/go/loft-front ./clients/go/cmd/loft-front
+go build -ldflags "-s -w -X github.com/a3app/loft/internal/version.Version=$(cat VERSION)" -o dist/clients/go/loft-front ./clients/go/cmd/loft-core
 ```
 
 ---

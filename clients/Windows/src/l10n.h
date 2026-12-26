@@ -15,6 +15,7 @@ int loft_lang_index(const char *code);
 void loft_l10n_reset(void);
 int loft_l10n_add_macos(const char *code, const char *text);
 int loft_l10n_add_win(const char *code, const char *text);
+int loft_lang_available(int i);
 void loft_l10n_set(const char *code);
 const char *loft_l10n_lang(void);
 /* Underscore keys also try the dotted form. Missing keys return the key. */

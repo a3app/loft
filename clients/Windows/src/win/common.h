@@ -26,6 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "layout.h"
 #include "util.h"
 #include "l10n.h"
 #include "profile.h"
@@ -36,7 +37,7 @@
 #define LOFT_VERSION "1.0.0"
 #endif
 
-/* Table sizes: running sessions (one loft-front process each), journal
+/* Table sizes: running sessions (one loft-core process each), journal
    lines kept in memory, and windows open at once. */
 #define LOFT_SESS 8
 #define LOFT_JOURNAL 400
@@ -165,8 +166,8 @@ enum {
 };
 
 /* Sess is one running connection slot: which profile, its phase, the
-   loft-front process (in a job object so it dies with the app) and the
-   thread reading its output, plus what loft-front last reported (overlay
+   loft-core process (in a job object so it dies with the app) and the
+   thread reading its output, plus what loft-core last reported (overlay
    address, DNS, front, message, traffic counters). Only one session owns
    the TUN adapter (owns_tun); the others run as SOCKS only. The want_ and
    restart_ flags tell session.c what to do when the process exits. */
@@ -253,6 +254,7 @@ void app_shutdown(void);
 void journal_add(const char *line);
 void exe_dir(wchar_t *d, int n);
 void exe_file(wchar_t *d, int n, const wchar_t *name);
+const BYTE *app_resource(const wchar_t *name, DWORD *size);
 char *dupstr(const char *s);
 
 /* utf.c: UTF-8/UTF-16 conversion and whole-file helpers. */
@@ -278,7 +280,7 @@ int key_save(const char *id, const char *key);
 int key_load(const char *id, char *key, int n);
 void key_delete(const char *id);
 
-/* svcclient.c: commands to the loft service over its control pipe. */
+/* service_client.c: commands to the loft service over its control pipe. */
 int svc_call(const char *cmd, char *resp, int n);
 int svc_call_to(const char *cmd, char *resp, int n, DWORD ms);
 int svc_install_interactive(void);
@@ -382,6 +384,7 @@ void net_update_check(void);
 void net_download(void);
 int upd_sha256_hex(const wchar_t *path, char *dst, int n);
 int upd_sums_match(const char *text, const char *name, const char *hex);
+int upd_workspace(wchar_t *src);
 int upd_stage(const wchar_t *zip);
 int upd_apply(const wchar_t *src, unsigned long pid, const wchar_t *dst);
 void net_extip(int slot);

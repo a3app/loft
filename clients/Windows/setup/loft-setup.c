@@ -3,11 +3,10 @@
    asInvoker: UAC runs only when the user presses Install.
 
    How it is built: the Makefile compiles this file into loft-setup-stub.exe, then
-   setup/pack_setup.py appends a zip of the payload (loft.exe, loft-svc.exe,
-   wintun.dll, lang, tray, ...) and a 16-byte footer. At run time the exe reads that
-   zip from its own file. The service itself is registered by running
-   "loft-svc.exe --install" (svc/loft-svc.c). After install, a copy of this exe stays
-   in the install folder as loft-setup.exe and serves as the uninstaller. */
+   setup/pack_setup.py appends a zip of the payload (loft.exe, bin/, lang/)
+   and a 16-byte footer. At run time the exe reads that
+   zip from its own file. Both setup and the updater call install_run.
+   The stub is installed in bin/loft-setup.exe for uninstall. */
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0601
 #endif
@@ -24,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include "install.h"
 
 #ifndef LOFT_VERSION
 #define LOFT_VERSION "1.0.0"
@@ -51,6 +51,7 @@ static int g_open = 1;
 static int g_assoc = 1;
 static int g_busy;
 static int g_fail;
+static DWORD g_launcher;
 static wchar_t g_dir[MAX_PATH];
 static wchar_t g_status[400];
 static HWND g_edit;
@@ -68,11 +69,12 @@ static const wchar_t *tr(const wchar_t *en, const wchar_t *ru, const wchar_t *zh
     return en;
 }
 
-/* set_status replaces the status line and asks the window to repaint. */
+/* Only the window thread owns the displayed text. SendMessage keeps
+   temporary strings alive until they have been copied. */
+#define WM_SETUP_STATUS (WM_APP + 1)
+#define WM_SETUP_DONE (WM_APP + 2)
 static void set_status(HWND hwnd, const wchar_t *s) {
-    wcsncpy(g_status, s ? s : L"", 399);
-    g_status[399] = 0;
-    if (hwnd) InvalidateRect(hwnd, NULL, FALSE);
+    SendMessageW(hwnd, WM_SETUP_STATUS, 0, (LPARAM)s);
 }
 
 /* u32 and u16 read little-endian integers, the byte order of zip headers. */
@@ -125,12 +127,6 @@ static void self_path(wchar_t *d, int n) {
     d[0] = 0;
     GetModuleFileNameW(NULL, d, n);
     if (n > 0) d[n - 1] = 0;
-}
-
-/* parent_dir cuts a path back to its folder, in place. */
-static void parent_dir(wchar_t *path) {
-    wchar_t *s = wcsrchr(path, L'\\');
-    if (s) *s = 0;
 }
 
 /* payload finds the zip appended to this exe. The last 16 bytes of the file are
@@ -219,7 +215,7 @@ static int write_stored(HANDLE h, unsigned long long off, unsigned n, unsigned e
     wcsncpy(copy, path, MAX_PATH - 1);
     copy[MAX_PATH - 1] = 0;
     mkdir_parents(copy);
-    out = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    out = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     if (out == INVALID_HANDLE_VALUE) return 0;
     while (left) {
         DWORD wr = 0;
@@ -282,334 +278,83 @@ static int extract(HWND hwnd, const wchar_t *dest) {
             continue;
         }
         if (method != 0 || comp != uncomp) break;
-        if (!safe_path(dest, name, path, MAX_PATH)) break;
+        if (!safe_path(dest, name, path, MAX_PATH) || !layout_allowed(path + wcslen(dest) + 1, 1)) break;
         MultiByteToWideChar(CP_UTF8, 0, name, -1, shown, 120);
         set_status(hwnd, shown);
         UpdateWindow(hwnd);
-        if (comp == 0) {
-            HANDLE empty = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-            if (empty == INVALID_HANDLE_VALUE || crc != 0) {
-                if (empty != INVALID_HANDLE_VALUE) CloseHandle(empty);
-                break;
-            }
-            CloseHandle(empty);
-        } else if (!write_stored(h, base + pos, comp, crc, path)) {
-            break;
-        }
+        if (!comp || !write_stored(h, base + pos, comp, crc, path)) break;
         pos += comp;
     }
     CloseHandle(h);
-    set_status(hwnd, tr(L"The payload is damaged.", L"Данные установщика повреждены.", L"安装包数据已损坏。"));
+    set_status(hwnd, tr(L"Could not extract setup files. Check disk space and the package.", L"Не удалось распаковать файлы. Проверьте свободное место и установщик.", L"无法解压文件，请检查磁盘空间和安装包。"));
     return 0;
 }
 
-/* run_wait starts exe with args, hidden, and waits up to 2 minutes.
-   Returns 1 only when it exits with code 0. */
-static int run_wait(const wchar_t *exe, const wchar_t *args, const wchar_t *dir) {
-    wchar_t cmd[MAX_PATH * 2];
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
-    DWORD code = 1;
-    _snwprintf(cmd, sizeof cmd / sizeof cmd[0], L"\"%s\" %s", exe, args);
-    cmd[(sizeof cmd / sizeof cmd[0]) - 1] = 0;
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-    memset(&pi, 0, sizeof pi);
-    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, dir, &si, &pi)) return 0;
-    WaitForSingleObject(pi.hProcess, 120000);
-    GetExitCodeProcess(pi.hProcess, &code);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return code == 0;
-}
-
-/* shortcut creates "Loft" in the Start menu for all users, pointing at loft.exe
-   in dir. It uses the shell's COM link object; the CLSID and IIDs are spelled
-   out here. */
-static int shortcut(const wchar_t *dir) {
-    static const CLSID clsid = {0x00021401, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
-    static const IID iid_link = {0x000214F9, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
-    static const IID iid_file = {0x0000010b, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
-    IShellLinkW *sl = NULL;
-    IPersistFile *pf = NULL;
-    wchar_t exe[MAX_PATH], menu[MAX_PATH], lnk[MAX_PATH];
-    int ok = 0;
-    _snwprintf(exe, MAX_PATH, L"%s\\loft.exe", dir);
-    exe[MAX_PATH - 1] = 0;
-    if (SHGetFolderPathW(NULL, CSIDL_COMMON_PROGRAMS, NULL, 0, menu) != S_OK) return 0;
-    _snwprintf(lnk, MAX_PATH, L"%s\\Loft.lnk", menu);
-    lnk[MAX_PATH - 1] = 0;
-    CoInitialize(NULL);
-    if (CoCreateInstance(&clsid, NULL, CLSCTX_INPROC_SERVER, &iid_link, (void **)&sl) != S_OK) return 0;
-    sl->lpVtbl->SetPath(sl, exe);
-    sl->lpVtbl->SetWorkingDirectory(sl, dir);
-    sl->lpVtbl->SetDescription(sl, L"Loft");
-    if (sl->lpVtbl->QueryInterface(sl, &iid_file, (void **)&pf) == S_OK) {
-        ok = pf->lpVtbl->Save(pf, lnk, TRUE) == S_OK;
-        pf->lpVtbl->Release(pf);
-    }
-    sl->lpVtbl->Release(sl);
-    return ok;
-}
-
-/* remove_shortcut deletes the all-users Start menu shortcut. */
-static void remove_shortcut(void) {
-    wchar_t menu[MAX_PATH], lnk[MAX_PATH];
-    if (SHGetFolderPathW(NULL, CSIDL_COMMON_PROGRAMS, NULL, 0, menu) != S_OK) return;
-    _snwprintf(lnk, MAX_PATH, L"%s\\Loft.lnk", menu);
-    lnk[MAX_PATH - 1] = 0;
-    DeleteFileW(lnk);
-}
-
-/* write_uninstall_key adds Loft to "Programs and Features": name, version,
-   publisher, folder, icon and the command that runs loft-setup.exe --uninstall. */
-static void write_uninstall_key(const wchar_t *dir) {
-    HKEY k = NULL;
-    wchar_t setup[MAX_PATH], exe[MAX_PATH], cmd[MAX_PATH + 32], ver[32];
-    DWORD one = 1;
-    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Loft", 0, NULL, 0, KEY_SET_VALUE, NULL, &k, NULL) != ERROR_SUCCESS)
-        return;
-    _snwprintf(setup, MAX_PATH, L"%s\\loft-setup.exe", dir);
-    setup[MAX_PATH - 1] = 0;
-    _snwprintf(exe, MAX_PATH, L"%s\\loft.exe", dir);
-    exe[MAX_PATH - 1] = 0;
-    _snwprintf(cmd, MAX_PATH + 32, L"\"%s\" --uninstall", setup);
-    cmd[MAX_PATH + 31] = 0;
-    MultiByteToWideChar(CP_UTF8, 0, LOFT_VERSION, -1, ver, 32);
-    RegSetValueExW(k, L"DisplayName", 0, REG_SZ, (const BYTE *)L"Loft", 5 * sizeof(wchar_t));
-    RegSetValueExW(k, L"DisplayVersion", 0, REG_SZ, (const BYTE *)ver, (DWORD)((wcslen(ver) + 1) * sizeof(wchar_t)));
-    RegSetValueExW(k, L"Publisher", 0, REG_SZ, (const BYTE *)L"a3app", 6 * sizeof(wchar_t));
-    RegSetValueExW(k, L"InstallLocation", 0, REG_SZ, (const BYTE *)dir, (DWORD)((wcslen(dir) + 1) * sizeof(wchar_t)));
-    RegSetValueExW(k, L"UninstallString", 0, REG_SZ, (const BYTE *)cmd, (DWORD)((wcslen(cmd) + 1) * sizeof(wchar_t)));
-    RegSetValueExW(k, L"DisplayIcon", 0, REG_SZ, (const BYTE *)exe, (DWORD)((wcslen(exe) + 1) * sizeof(wchar_t)));
-    RegSetValueExW(k, L"NoModify", 0, REG_DWORD, (const BYTE *)&one, sizeof one);
-    RegSetValueExW(k, L"NoRepair", 0, REG_DWORD, (const BYTE *)&one, sizeof one);
-    RegCloseKey(k);
-}
-
-/* read_install_dir reads the install folder back from the uninstall key.
-   Returns 0 when Loft is not registered. */
-static int read_install_dir(wchar_t *dir, int n) {
-    HKEY k = NULL;
-    DWORD nb = (DWORD)n * sizeof(wchar_t), typ = 0;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Loft", 0, KEY_QUERY_VALUE, &k) != ERROR_SUCCESS)
-        return 0;
-    if (RegQueryValueExW(k, L"InstallLocation", NULL, &typ, (BYTE *)dir, &nb) != ERROR_SUCCESS || typ != REG_SZ) {
-        RegCloseKey(k);
-        return 0;
-    }
-    RegCloseKey(k);
-    dir[n - 1] = 0;
-    return dir[0] != 0;
-}
-
-/* launch_user starts exe as the signed-in user, not as administrator.
-   The installer runs elevated, but Loft must run as the normal user: its
-   profiles and keys live in that user's AppData. The token is borrowed from the
-   desktop shell (Explorer), which runs unelevated. Returns 0 if that fails. */
-static int launch_user(const wchar_t *exe, const wchar_t *dir) {
-    HWND shell = GetShellWindow();
-    DWORD pid = 0;
-    HANDLE proc = NULL, tok = NULL, dup = NULL;
-    LPVOID env = NULL;
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
-    wchar_t cmd[MAX_PATH + 8];
-    int ok = 0;
-    if (!shell) return 0;
-    GetWindowThreadProcessId(shell, &pid);
-    proc = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pid);
-    if (!proc || !OpenProcessToken(proc, TOKEN_DUPLICATE | TOKEN_QUERY, &tok)) goto done;
-    if (!DuplicateTokenEx(tok, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID, NULL, SecurityImpersonation, TokenPrimary, &dup))
-        goto done;
-    if (!CreateEnvironmentBlock(&env, dup, FALSE)) env = NULL;
-    _snwprintf(cmd, MAX_PATH + 8, L"\"%s\"", exe);
-    cmd[MAX_PATH + 7] = 0;
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_SHOWNORMAL;
-    memset(&pi, 0, sizeof pi);
-    if (CreateProcessAsUserW(dup, exe, cmd, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT, env, dir, &si, &pi)) {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-        ok = 1;
-    }
-done:
-    if (env) DestroyEnvironmentBlock(env);
-    if (dup) CloseHandle(dup);
-    if (tok) CloseHandle(tok);
-    if (proc) CloseHandle(proc);
-    return ok;
-}
-
-/* has_loft_exe tells whether dir contains loft.exe. Used as a safety check
-   before deleting a folder, so a wrong path never wipes an unrelated folder. */
-static int has_loft_exe(const wchar_t *dir) {
-    wchar_t p[MAX_PATH];
-    _snwprintf(p, MAX_PATH, L"%s\\loft.exe", dir);
-    p[MAX_PATH - 1] = 0;
-    return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES;
-}
-
-/* delete_dir deletes a folder and everything inside it. It does not follow
-   junctions or symbolic links (reparse points) into other places, and refuses
-   very short paths such as a drive root. */
-static int delete_dir(const wchar_t *dir) {
-    wchar_t spec[MAX_PATH], path[MAX_PATH];
-    WIN32_FIND_DATAW fd;
-    HANDLE f;
-    if (!dir || !dir[0] || wcslen(dir) < 4) return 0;
-    _snwprintf(spec, MAX_PATH, L"%s\\*", dir);
-    spec[MAX_PATH - 1] = 0;
-    f = FindFirstFileW(spec, &fd);
-    if (f == INVALID_HANDLE_VALUE) return RemoveDirectoryW(dir);
-    do {
-        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
-        _snwprintf(path, MAX_PATH, L"%s\\%s", dir, fd.cFileName);
-        path[MAX_PATH - 1] = 0;
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) delete_dir(path);
-            RemoveDirectoryW(path);
-        } else {
-            SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL);
-            DeleteFileW(path);
+static int work(HWND hwnd) {
+    wchar_t error[512];
+    wchar_t temp[MAX_PATH], stage[MAX_PATH] = L"";
+    if (g_uninstall) {
+        set_status(hwnd, tr(L"Removing Loft.", L"Удаление Loft.", L"正在卸载 Loft。"));
+    } else {
+        DWORD n = GetTempPathW(MAX_PATH, temp);
+        if (n && n < MAX_PATH && temp[n - 1] == L'\\') temp[n - 1] = 0;
+        if (!n || n >= MAX_PATH || !layout_workspace(stage, temp)) {
+            install_error(INSTALL_STAGE, error, 512);
+            set_status(hwnd, error);
+            return 0;
         }
-    } while (FindNextFileW(f, &fd));
-    FindClose(f);
-    return RemoveDirectoryW(dir);
-}
-
-/* purge_tree deletes dir only if it looks like a Loft folder. */
-static int purge_tree(const wchar_t *dir) {
-    if (!has_loft_exe(dir)) return 0;
-    return delete_dir(dir);
-}
-
-/* do_purge is the last uninstall step, run from a copy of this exe in %TEMP%
-   (--purge). It waits up to 20 s for the uninstaller process pid to exit,
-   because Windows cannot delete a running exe. Then it removes the uninstall
-   key, the shortcut and the install folder. Exit code 0 means the folder is gone. */
-static int do_purge(const wchar_t *dir, unsigned pid) {
-    if (pid) {
-        HANDLE ph = OpenProcess(SYNCHRONIZE, FALSE, pid);
-        if (ph) {
-            WaitForSingleObject(ph, 20000);
-            CloseHandle(ph);
+        if (!extract(hwnd, stage)) {
+            layout_clear_stage(stage);
+            return 0;
         }
+        set_status(hwnd, tr(L"Installing Loft.", L"Установка Loft.", L"正在安装 Loft。"));
     }
-    Sleep(300);
-    RegDeleteKeyW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Loft");
-    remove_shortcut();
-    return purge_tree(dir) ? 0 : 1;
-}
-
-/* copy_self copies this exe into the install folder as loft-setup.exe, which
-   the uninstall key points to. */
-static int copy_self(const wchar_t *dir) {
-    wchar_t src[MAX_PATH], dst[MAX_PATH];
-    self_path(src, MAX_PATH);
-    _snwprintf(dst, MAX_PATH, L"%s\\loft-setup.exe", dir);
-    dst[MAX_PATH - 1] = 0;
-    if (wcsicmp(src, dst) == 0) return 1;
-    return CopyFileW(src, dst, FALSE);
-}
-
-/* schedule_purge copies this exe to %TEMP% and starts it with --purge.
-   An exe cannot delete the folder it runs from, so the copy finishes the job
-   after this process exits. */
-static void schedule_purge(const wchar_t *dir) {
-    wchar_t src[MAX_PATH], tmp[MAX_PATH], cmd[MAX_PATH * 2];
-    wchar_t temp[MAX_PATH];
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
-    self_path(src, MAX_PATH);
-    if (!GetTempPathW(MAX_PATH, temp)) return;
-    _snwprintf(tmp, MAX_PATH, L"%sloft-setup-purge.exe", temp);
-    tmp[MAX_PATH - 1] = 0;
-    if (!CopyFileW(src, tmp, FALSE)) return;
-    _snwprintf(cmd, sizeof cmd / sizeof cmd[0], L"\"%s\" --purge \"%s\" %lu", tmp, dir, GetCurrentProcessId());
-    cmd[(sizeof cmd / sizeof cmd[0]) - 1] = 0;
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    memset(&pi, 0, sizeof pi);
-    if (CreateProcessW(tmp, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-    }
-}
-
-/* install_work does the install itself. It must run as administrator.
-   Returns 1 on full success. */
-static int install_work(HWND hwnd) {
-    wchar_t svc[MAX_PATH], exe[MAX_PATH], mark[MAX_PATH];
-    GetWindowTextW(g_edit, g_dir, MAX_PATH);
-    if (!g_dir[0] || wcslen(g_dir) < 4) return 0;
-    /* 1. Unpack the payload and keep this exe as the uninstaller. */
-    set_status(hwnd, tr(L"Copying files.", L"Копирование файлов.", L"正在复制文件。"));
-    if (!extract(hwnd, g_dir) || !has_loft_exe(g_dir)) return 0;
-    if (!copy_self(g_dir)) {
-        set_status(hwnd, tr(L"Could not write loft-setup.exe.", L"Не удалось записать loft-setup.exe.", L"无法写入 loft-setup.exe。"));
-        return 0;
-    }
-    /* 2. If file links were turned off, leave an "assoc.off" marker; loft.exe reads
-          it on its first start (src/win/assoc.c) and turns the associations off. */
-    if (!g_assoc) {
-        _snwprintf(mark, MAX_PATH, L"%s\\assoc.off", g_dir);
-        mark[MAX_PATH - 1] = 0;
-        {
-            HANDLE mk = CreateFileW(mark, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-            if (mk != INVALID_HANDLE_VALUE) CloseHandle(mk);
-        }
-    }
-    /* 3. Register and start the loft service. On failure the files stay, with a
-          shortcut and an uninstall entry, so the user can still remove them. */
-    _snwprintf(svc, MAX_PATH, L"%s\\loft-svc.exe", g_dir);
-    svc[MAX_PATH - 1] = 0;
-    set_status(hwnd, tr(L"Registering the loft service.", L"Регистрация службы loft.", L"正在注册 loft 服务。"));
     UpdateWindow(hwnd);
-    if (!run_wait(svc, L"--install", g_dir)) {
-        set_status(hwnd, tr(L"The service was not registered. Files are in place.", L"Служба не зарегистрирована. Файлы уже на месте.", L"服务没有注册。文件已经就位。"));
-        write_uninstall_key(g_dir);
-        shortcut(g_dir);
+    InstallResult result = install_run(g_uninstall ? LOFT_REMOVE : LOFT_SETUP, g_dir,
+                                       stage, 0, g_open, g_assoc);
+    layout_clear_stage(stage);
+    if (result != INSTALL_OK) {
+        install_error(result, error, 512);
+        set_status(hwnd, error);
+        if (result == INSTALL_CLEANUP) {
+            MessageBoxW(hwnd, error, L"Loft", MB_ICONWARNING);
+            return 1;
+        }
         return 0;
     }
-    /* 4. Shortcut, uninstall entry, and start Loft if asked. */
-    shortcut(g_dir);
-    write_uninstall_key(g_dir);
-    if (g_open) {
-        _snwprintf(exe, MAX_PATH, L"%s\\loft.exe", g_dir);
-        exe[MAX_PATH - 1] = 0;
-        if (!launch_user(exe, g_dir))
-            set_status(hwnd, tr(L"Installed. Open Loft from the Start menu.", L"Установлено. Откройте Loft из меню Пуск.", L"已安装。请从开始菜单打开 Loft。"));
-    }
-    set_status(hwnd, tr(L"Installed.", L"Установлено.", L"已安装。"));
     return 1;
 }
 
-/* uninstall_work removes the service and the shortcut, then hands deletion
-   of the folder to the --purge copy. Must run as administrator. */
-static int uninstall_work(HWND hwnd) {
-    wchar_t svc[MAX_PATH];
-    if (!g_dir[0] && !read_install_dir(g_dir, MAX_PATH)) {
-        self_path(g_dir, MAX_PATH);
-        parent_dir(g_dir);
-    }
-    if (!has_loft_exe(g_dir)) {
-        set_status(hwnd, tr(L"Loft is not in this folder.", L"В этой папке нет Loft.", L"此文件夹里没有 Loft。"));
-        return 0;
-    }
-    _snwprintf(svc, MAX_PATH, L"%s\\loft-svc.exe", g_dir);
-    svc[MAX_PATH - 1] = 0;
-    set_status(hwnd, tr(L"Removing the service.", L"Удаление службы.", L"正在删除服务。"));
-    UpdateWindow(hwnd);
-    if (GetFileAttributesW(svc) != INVALID_FILE_ATTRIBUTES) run_wait(svc, L"--uninstall", g_dir);
-    remove_shortcut();
-    schedule_purge(g_dir);
-    set_status(hwnd, tr(L"Removed.", L"Удалено.", L"已删除。"));
-    return 1;
+static DWORD WINAPI work_thread(LPVOID arg) {
+    HWND hwnd = (HWND)arg;
+    int ok = work(hwnd);
+    PostMessageW(hwnd, WM_SETUP_DONE, ok, 0);
+    return 0;
+}
+
+/* Release the installed uninstaller before touching its files. The temporary
+   copy owns the UI, checks every step and reports the final result itself. */
+static int start_removal(const wchar_t *dir) {
+    wchar_t own[MAX_PATH], temp[MAX_PATH], helper[MAX_PATH], params[MAX_PATH + 100];
+    SHELLEXECUTEINFOW sei = {0};
+    DWORD n = GetTempPathW(MAX_PATH, temp);
+    if (!n || n >= MAX_PATH) return 0;
+    self_path(own, MAX_PATH);
+    n = _snwprintf(helper, MAX_PATH, L"%lsloft-remove-%lu-%lu.exe", temp,
+                    (unsigned long)GetCurrentProcessId(), (unsigned long)GetTickCount());
+    if (n >= MAX_PATH || !CopyFileW(own, helper, TRUE)) return 0;
+    swprintf(params, MAX_PATH + 100, L"--do-uninstall --dir \"%ls\" --wait-launcher %lu",
+             dir, (unsigned long)GetCurrentProcessId());
+    sei.cbSize = sizeof sei;
+    sei.fMask = SEE_MASK_NOASYNC;
+    sei.lpVerb = L"runas";
+    sei.lpFile = helper;
+    sei.lpDirectory = temp;
+    sei.lpParameters = params;
+    sei.nShow = SW_SHOWNORMAL;
+    if (ShellExecuteExW(&sei)) return 1;
+    DeleteFileW(helper);
+    return 0;
 }
 
 /* elevate re-runs this exe with parameters through UAC and waits for it.
@@ -634,46 +379,42 @@ static int elevate(const wchar_t *parameters, DWORD *code) {
     return 1;
 }
 
-/* quote_dir takes the folder from the edit box and wraps it in quotes for a
-   command line. */
-static void quote_dir(wchar_t *d, int n) {
-    wchar_t tmp[MAX_PATH];
-    GetWindowTextW(g_edit, g_dir, MAX_PATH);
-    wcsncpy(tmp, g_dir, MAX_PATH - 1);
-    tmp[MAX_PATH - 1] = 0;
-    _snwprintf(d, (size_t)n, L"\"%s\"", tmp);
-    if (n > 0) d[n - 1] = 0;
-}
-
-/* on_go handles the Install / Uninstall button. As administrator it does the
-   work here. Otherwise it hides the window, starts an elevated copy with the
-   same choices (--do or --do-uninstall plus --dir and options), and exits with
-   that copy's exit code. */
 static void on_go(HWND hwnd) {
-    wchar_t params[MAX_PATH + 80], qdir[MAX_PATH + 2];
+    wchar_t params[MAX_PATH + 80], input[MAX_PATH];
     DWORD code = 1;
     if (g_busy) return;
+    if (GetWindowTextLengthW(g_edit) >= MAX_PATH || !GetWindowTextW(g_edit, input, MAX_PATH)
+        || !install_normalize(input, g_dir)) {
+        install_error(INSTALL_LOCATION, g_status, 400);
+        InvalidateRect(hwnd, NULL, FALSE);
+        return;
+    }
     g_busy = 1;
-    if (is_admin()) {
-        int ok = g_uninstall ? uninstall_work(hwnd) : install_work(hwnd);
-        g_fail = !ok;
-        g_busy = 0;
-        if (ok) PostQuitMessage(0);
+    if (g_uninstall && !g_launcher) {
+        if (start_removal(g_dir)) {
+            PostQuitMessage(0);
+            return;
+        }
+    } else if (is_admin()) {
+        g_fail = 0;
+        EnableWindow(g_edit, FALSE);
+        HANDLE thread = CreateThread(NULL, 0, work_thread, hwnd, 0, NULL);
+        if (thread) CloseHandle(thread);
+        else {
+            install_error(INSTALL_STAGE, g_status, 400);
+            PostMessageW(hwnd, WM_SETUP_DONE, 0, 0);
+        }
         return;
-    }
-    quote_dir(qdir, MAX_PATH + 2);
-    if (g_uninstall) _snwprintf(params, sizeof params / sizeof params[0], L"--do-uninstall --dir %s", qdir);
-    else
-        _snwprintf(params, sizeof params / sizeof params[0], L"--do --dir %s%s%s", qdir, g_open ? L"" : L" --no-open", g_assoc ? L"" : L" --no-assoc");
-    params[(sizeof params / sizeof params[0]) - 1] = 0;
-    ShowWindow(hwnd, SW_HIDE);
-    if (!elevate(params, &code)) {
+    } else if (!g_uninstall) {
+        swprintf(params, MAX_PATH + 80, L"--do --dir \"%ls\"%ls%ls", g_dir,
+                 g_open ? L"" : L" --no-open", g_assoc ? L"" : L" --no-assoc");
+        ShowWindow(hwnd, SW_HIDE);
+        if (elevate(params, &code)) ExitProcess(code);
         ShowWindow(hwnd, SW_SHOWNORMAL);
-        set_status(hwnd, tr(L"Administrator rights were not granted.", L"Права администратора не даны.", L"没有获得管理员权限。"));
-        g_busy = 0;
-        return;
     }
-    ExitProcess(code);
+    set_status(hwnd, tr(L"Could not start elevated setup.", L"Не удалось запустить установщик с правами администратора.", L"无法启动管理员安装程序。"));
+    g_busy = 0;
+    g_fail = 1;
 }
 
 /* wnd_proc runs the installer window. The window has no standard frame or
@@ -683,12 +424,28 @@ static void on_go(HWND hwnd) {
 static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CREATE:
-        g_edit = CreateWindowExW(0, L"EDIT", g_dir, WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, sc(16), sc(78), sc(448), sc(24), hwnd, (HMENU)(INT_PTR)ID_DIR, NULL, NULL);
+        g_edit = CreateWindowExW(0, L"EDIT", g_dir, WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | (g_uninstall ? ES_READONLY : 0), sc(16), sc(78), sc(448), sc(24), hwnd, (HMENU)(INT_PTR)ID_DIR, NULL, NULL);
         SendMessageW(g_edit, WM_SETFONT, (WPARAM)g_font, TRUE);
         if (g_auto) PostMessageW(hwnd, WM_APP, 0, 0);
         return 0;
     case WM_APP:
         on_go(hwnd);
+        return 0;
+    case WM_SETUP_STATUS:
+        lstrcpynW(g_status, (const wchar_t *)lp, 400);
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    case WM_SETUP_DONE:
+        g_fail = !wp;
+        g_busy = 0;
+        if (!g_fail) PostQuitMessage(0);
+        else {
+            EnableWindow(g_edit, TRUE);
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        return 0;
+    case WM_CLOSE:
+        if (!g_busy) DestroyWindow(hwnd);
         return 0;
     case WM_ERASEBKGND:
         return 1;
@@ -699,9 +456,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return (LRESULT)g_field;
     }
     case WM_COMMAND:
-        if (LOWORD(wp) == ID_DIR && HIWORD(wp) == EN_CHANGE) GetWindowTextW(g_edit, g_dir, MAX_PATH);
+        if (!g_busy && LOWORD(wp) == ID_DIR && HIWORD(wp) == EN_CHANGE) GetWindowTextW(g_edit, g_dir, MAX_PATH);
         return 0;
     case WM_LBUTTONUP: {
+        if (g_busy) return 0;
         int x = LOWORD(lp), y = HIWORD(lp);
         RECT go, open, assoc, closeb;
         SetRect(&go, sc(16), sc(210), sc(200), sc(244));
@@ -781,33 +539,19 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
 }
 
-/* default_dir picks the starting folder: for install, "Program Files\Loft";
-   for uninstall, the registered folder, or the folder of this exe. */
 static void default_dir(void) {
     wchar_t pf[MAX_PATH];
-    g_dir[0] = 0;
-    if (g_uninstall) {
-        if (read_install_dir(g_dir, MAX_PATH)) return;
-        self_path(g_dir, MAX_PATH);
-        parent_dir(g_dir);
-        return;
-    }
-    if (SHGetFolderPathW(NULL, CSIDL_PROGRAM_FILES, NULL, SHGFP_TYPE_CURRENT, pf) != S_OK) lstrcpyW(pf, L"C:\\Program Files");
-    _snwprintf(g_dir, MAX_PATH, L"%s\\Loft", pf);
-    g_dir[MAX_PATH - 1] = 0;
+    if (install_location(g_dir) == 1 || g_uninstall) return;
+    if (SHGetFolderPathW(NULL, CSIDL_PROGRAM_FILES, NULL, SHGFP_TYPE_CURRENT, pf) != S_OK)
+        lstrcpyW(pf, L"C:\\Program Files");
+    layout_join(g_dir, pf, L"Loft");
 }
 
-/* wWinMain reads the command line and either runs --purge without a window or
-   shows the installer window.
-   Flags: --uninstall, --do / --do-uninstall (start at once), --dir PATH,
-   --no-open, --no-assoc, --purge DIR PID. */
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmd, int show) {
     WNDCLASSW wc;
     HWND hwnd;
     MSG msg;
-    int argc = 0, i, purge = 0;
-    unsigned purge_pid = 0;
-    wchar_t purge_dir[MAX_PATH];
+    int argc = 0, i;
     LPWSTR *argv;
     HDC dc;
     (void)prev;
@@ -824,7 +568,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmd, int show) {
     default:
         break;
     }
-    purge_dir[0] = 0;
     argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (i = 1; argv && i < argc; i++) {
         if (wcscmp(argv[i], L"--uninstall") == 0) g_uninstall = 1;
@@ -835,18 +578,34 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmd, int show) {
         } else if (wcscmp(argv[i], L"--no-open") == 0) g_open = 0;
         else if (wcscmp(argv[i], L"--no-assoc") == 0) g_assoc = 0;
         else if (wcscmp(argv[i], L"--dir") == 0 && i + 1 < argc) {
-            wcsncpy(g_dir, argv[++i], MAX_PATH - 1);
-            g_dir[MAX_PATH - 1] = 0;
-        } else if (wcscmp(argv[i], L"--purge") == 0 && i + 1 < argc) {
-            purge = 1;
-            wcsncpy(purge_dir, argv[++i], MAX_PATH - 1);
-            purge_dir[MAX_PATH - 1] = 0;
-            if (i + 1 < argc) purge_pid = (unsigned)_wtoi(argv[++i]);
+            if (!install_normalize(argv[++i], g_dir)) return 1;
+        } else if (wcscmp(argv[i], L"--wait-launcher") == 0 && i + 1 < argc) {
+            g_launcher = wcstoul(argv[++i], NULL, 10);
         }
     }
     if (argv) LocalFree(argv);
-    if (purge) return do_purge(purge_dir, purge_pid);
     if (!g_dir[0]) default_dir();
+    if (g_uninstall) {
+        wchar_t registered[MAX_PATH];
+        if (install_location(registered) != 1 || wcsicmp(registered, g_dir)) {
+            install_error(INSTALL_LOCATION, g_status, 400);
+            MessageBoxW(NULL, g_status, L"Loft", MB_ICONERROR);
+            return 1;
+        }
+        if (g_launcher) {
+            HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, g_launcher);
+            if (h) {
+                DWORD wait = WaitForSingleObject(h, 30000);
+                CloseHandle(h);
+                if (wait != WAIT_OBJECT_0) return 1;
+            }
+            wchar_t own[MAX_PATH], temp[MAX_PATH];
+            self_path(own, MAX_PATH);
+            DWORD n = GetTempPathW(MAX_PATH, temp);
+            if (n && n < MAX_PATH && !wcsnicmp(own, temp, n) && !wcsncmp(own + n, L"loft-remove-", 12))
+                MoveFileExW(own, NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
+        }
+    }
     /* Window setup: DPI, font, dark field brush, centred borderless window. */
     SetProcessDPIAware();
     dc = GetDC(NULL);

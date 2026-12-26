@@ -3,52 +3,15 @@
    downloads the zip and checks its SHA-256; this file verifies hashes,
    unpacks the zip (with puff.c for deflate) and swaps the files in two
    steps: upd_stage unpacks into a temp folder and starts the new exe, which
-   then runs upd_apply to copy itself over the old install. */
+   then calls the same install_run transaction as setup. */
 #include "common.h"
-#include "puff.h"
+#include "update.h"
+#include "service_control.h"
+#include "install.h"
 
 #include <bcrypt.h>
 #include <userenv.h>
 #include <wchar.h>
-
-/* UPD_MAX caps the zip size and every unpacked file (32 MB) so a broken or
-   hostile archive cannot exhaust memory. */
-#define UPD_MAX (32u * 1024u * 1024u)
-
-/* Lookup table for CRC-32 (the checksum zip stores per file), built once on
-   first use. */
-static unsigned long crc_table[256];
-static int crc_ready;
-
-/* crc_init fills crc_table for the standard zip CRC-32 polynomial. */
-static void crc_init(void) {
-    unsigned long n, c;
-    int k;
-    if (crc_ready) return;
-    for (n = 0; n < 256; n++) {
-        c = n;
-        for (k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320ul ^ (c >> 1)) : (c >> 1);
-        crc_table[n] = c;
-    }
-    crc_ready = 1;
-}
-
-/* crc32_bytes computes the zip CRC-32 of a buffer. */
-static unsigned long crc32_bytes(const unsigned char *p, unsigned long n) {
-    unsigned long c = 0xfffffffful;
-    crc_init();
-    while (n--) c = crc_table[(c ^ *p++) & 0xff] ^ (c >> 8);
-    return c ^ 0xfffffffful;
-}
-
-/* ru16 and ru32 read little-endian integers from zip headers. */
-static unsigned short ru16(const unsigned char *p) {
-    return (unsigned short)(p[0] | (p[1] << 8));
-}
-
-static unsigned long ru32(const unsigned char *p) {
-    return (unsigned long)p[0] | ((unsigned long)p[1] << 8) | ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
-}
 
 /* hex_eq compares two 64-character SHA-256 hex strings, ignoring letter
    case. a may be followed by whitespace or the end of the string. */
@@ -141,489 +104,188 @@ int upd_sums_match(const char *text, const char *name, const char *hex) {
     return 0;
 }
 
-/* name_ok accepts only safe relative paths from inside the zip: no drive
-   letter, no leading slash or dot, no "." or ".." folder parts and no final
-   "..", no backslash,
-   and only letters, digits, '_', '-', '.' and '/'. This stops an archive
-   from writing outside the staging folder. */
-static int name_ok(const char *name) {
-    const char *p;
-    int dot = 0;
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\') return 0;
-    if ((name[0] >= 'A' && name[0] <= 'Z' && name[1] == ':') || name[0] == '.') return 0;
-    for (p = name; *p; p++) {
-        unsigned char c = (unsigned char)*p;
-        if (c == '\\' || c < 0x20 || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') return 0;
-        if (c == '/') {
-            if (dot == 1 || dot == 2) return 0;
-            dot = 0;
-            continue;
-        }
-        if (c == '.') {
-            dot++;
-            continue;
-        }
-        dot = 0;
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return 0;
-    }
-    return dot != 2;
-}
-
-/* mkdir_one creates one folder; an existing folder counts as success. */
-static int mkdir_one(const wchar_t *path) {
-    if (CreateDirectoryW(path, NULL)) return 1;
-    return GetLastError() == ERROR_ALREADY_EXISTS;
-}
-
-/* ensure_parent creates every missing folder above path, one level at a
-   time (like "mkdir -p" on the parent). */
-static int ensure_parent(const wchar_t *path) {
-    wchar_t buf[MAX_PATH];
-    wchar_t *s;
-    size_t n = wcslen(path);
-    if (n == 0 || n >= MAX_PATH) return 0;
-    memcpy(buf, path, (n + 1) * sizeof(wchar_t));
-    s = wcsrchr(buf, L'\\');
-    if (!s) return 1;
-    *s = 0;
-    for (s = buf; *s; s++) {
-        if (*s != L'\\') continue;
-        if (s == buf) continue;
-        if (s == buf + 2 && buf[1] == L':') continue;
-        *s = 0;
-        if (!mkdir_one(buf)) return 0;
-        *s = L'\\';
-    }
-    return mkdir_one(buf);
-}
-
-/* write_bytes writes a buffer to a new file, creating parent folders.
-   A failed write deletes the partial file. */
-static int write_bytes(const wchar_t *path, const unsigned char *data, unsigned long n) {
-    HANDLE h;
-    DWORD wr = 0, off = 0;
-    if (!ensure_parent(path)) return 0;
-    h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE) return 0;
-    while (off < n) {
-        DWORD chunk = n - off > 1u << 20 ? 1u << 20 : (DWORD)(n - off);
-        if (!WriteFile(h, data + off, chunk, &wr, NULL) || wr == 0) {
-            CloseHandle(h);
-            DeleteFileW(path);
-            return 0;
-        }
-        off += wr;
-    }
-    CloseHandle(h);
-    return 1;
-}
-
-/* to_wide checks a zip entry name with name_ok and converts it to a UTF-16
-   Windows relative path with backslashes. Invalid UTF-8 is rejected. */
-static int to_wide(const char *name, wchar_t *dst, int n) {
-    wchar_t *w;
-    int k;
-    if (name[0] == '.' && name[1] == '/') name += 2;
-    if (!name_ok(name)) return 0;
-    k = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, dst, n);
-    if (k <= 0) return 0;
-    for (w = dst; *w; w++)
-        if (*w == L'/') *w = L'\\';
-    return 1;
-}
-
-/* unzip_to extracts a zip archive into dest. It is a small, strict reader
-   for the release zips only: stored or deflated entries (inflated with
-   puff.c), no encryption, at most 256 entries, every size capped by
-   UPD_MAX, every CRC checked and every name checked by name_ok. Any problem
-   stops the whole extraction and returns 0. */
 static int unzip_to(const wchar_t *zip, const wchar_t *dest) {
-    HANDLE h;
-    DWORD sz, rd = 0;
-    unsigned char *buf = NULL;
-    const unsigned char *eocd, *cd, *end;
-    unsigned long n, off, count, i;
-    int ok = 0;
-    h = CreateFileW(zip, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    HANDLE h = CreateFileW(zip, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) return 0;
-    sz = GetFileSize(h, NULL);
-    if (sz < 22 || sz > UPD_MAX) {
-        CloseHandle(h);
-        return 0;
-    }
-    buf = (unsigned char *)malloc(sz);
-    if (!buf || !ReadFile(h, buf, sz, &rd, NULL) || rd != sz) {
-        CloseHandle(h);
-        free(buf);
-        return 0;
-    }
+    LARGE_INTEGER size;
+    DWORD rd;
+    BYTE *buf = NULL;
+    int ok = GetFileSizeEx(h, &size) && size.QuadPart >= 22 && size.QuadPart <= UPDATE_MAX_ZIP
+          && (buf = malloc(size.LowPart)) && ReadFile(h, buf, size.LowPart, &rd, NULL) && rd == size.LowPart;
     CloseHandle(h);
-    /* 1. Find the end-of-central-directory record by scanning back from the end
-          (it sits within the last 64 KB plus 22 bytes, after an optional comment). */
-    n = sz;
-    eocd = NULL;
-    off = n - 22;
-    for (;;) {
-        if (buf[off] == 0x50 && buf[off + 1] == 0x4b && buf[off + 2] == 0x05 && buf[off + 3] == 0x06) {
-            eocd = buf + off;
-            break;
-        }
-        if (off == 0 || n - off > 65557) break;
-        off--;
-    }
-    if (!eocd) goto done;
-    count = ru16(eocd + 10);
-    off = ru32(eocd + 16);
-    if (count == 0 || count > 256 || off >= n) goto done;
-    /* 2. Walk the central directory, one entry per file or folder. */
-    cd = buf + off;
-    end = eocd;
-    for (i = 0; i < count; i++) {
-        unsigned short method, flag, nlen, elen, clen;
-        unsigned long crc, comp, uncomp, local, dlen, slen;
-        const unsigned char *data, *lh;
-        char name[260];
-        wchar_t rel[260], path[MAX_PATH];
-        unsigned char *out = NULL;
-        int dir;
-        if (cd + 46 > end || ru32(cd) != 0x02014b50ul) goto done;
-        flag = ru16(cd + 8);
-        method = ru16(cd + 10);
-        crc = ru32(cd + 16);
-        comp = ru32(cd + 20);
-        uncomp = ru32(cd + 24);
-        nlen = ru16(cd + 28);
-        elen = ru16(cd + 30);
-        clen = ru16(cd + 32);
-        local = ru32(cd + 42);
-        if (flag & 1) goto done;
-        if (nlen == 0 || nlen >= sizeof name || cd + 46 + nlen > end) goto done;
-        memcpy(name, cd + 46, nlen);
-        name[nlen] = 0;
-        cd += 46 + nlen + elen + clen;
-        dir = name[nlen - 1] == '/';
-        if (name[0] == '.' && name[1] == '/') {
-            memmove(name, name + 2, strlen(name + 2) + 1);
-        }
-        if (!name[0]) continue;
-        if (dir && name[strlen(name) - 1] == '/') name[strlen(name) - 1] = 0;
-        if (!name_ok(name)) goto done;
-        if (!to_wide(name, rel, 260)) goto done;
-        if (wcslen(dest) + wcslen(rel) + 2 >= MAX_PATH) goto done;
-        path_join(path, MAX_PATH, dest, rel);
-        if (dir) {
-            if (!ensure_parent(path) || !mkdir_one(path)) goto done;
-            continue;
-        }
-        /* 3. The file data follows its local header; store it or inflate it. */
-        if (local + 30 > n || ru32(buf + local) != 0x04034b50ul) goto done;
-        lh = buf + local;
-        if (ru16(lh + 6) & 1) goto done;
-        data = lh + 30 + ru16(lh + 26) + ru16(lh + 28);
-        if (data + comp > buf + n) goto done;
-        if (comp > UPD_MAX || uncomp > UPD_MAX) goto done;
-        if (method == 0) {
-            if (comp != uncomp) goto done;
-            if (uncomp && crc32_bytes(data, uncomp) != crc) goto done;
-            if (!write_bytes(path, data, uncomp)) goto done;
-            continue;
-        }
-        if (method != 8) goto done;
-        out = (unsigned char *)malloc(uncomp ? uncomp : 1);
-        if (!out) goto done;
-        dlen = uncomp;
-        slen = comp;
-        if (puff(out, &dlen, data, &slen) != 0 || dlen != uncomp || crc32_bytes(out, uncomp) != crc) {
-            free(out);
-            goto done;
-        }
-        if (!write_bytes(path, out, uncomp)) {
-            free(out);
-            goto done;
-        }
-        free(out);
-    }
-    ok = 1;
-done:
+    if (ok) ok = update_extract(buf, rd, dest);
     free(buf);
     return ok;
 }
 
-/* under_stage reports whether a path is the staging folder "loft-update"
-   (or inside it) and has no "..". It guards rm_tree and upd_apply so they
-   only ever delete or copy from the staging area. */
-static int under_stage(const wchar_t *dir) {
-    if (!dir || wcsstr(dir, L"..")) return 0;
-    if (wcsrchr(dir, L'\\') && wcscmp(wcsrchr(dir, L'\\') + 1, L"loft-update") == 0) return 1;
-    return wcsstr(dir, L"\\loft-update\\") != NULL;
+/* Keep the portable ZIP free of an on-disk uninstaller. An installed copy
+   gets the matching stub embedded in the new GUI's Win32 resources. */
+static int stage_stub(const wchar_t *src) {
+    wchar_t path[MAX_PATH];
+    HMODULE module = GetModuleHandleW(NULL);
+    HRSRC res = FindResourceW(module, L"IDR_MAINTENANCE", RT_RCDATA);
+    if (!res || !layout_join(path, src, LOFT_SETUP_PATH)) return 0;
+    HGLOBAL data = LoadResource(module, res);
+    DWORD size = SizeofResource(module, res);
+    const BYTE *bytes = data ? LockResource(data) : NULL;
+    return bytes && size && update_write_file(path, bytes, size);
 }
 
-/* rm_tree deletes a folder and everything in it, but only inside the
-   staging area. A path that does not exist counts as removed. */
-static int rm_tree(const wchar_t *dir) {
-    wchar_t spec[MAX_PATH], path[MAX_PATH];
-    WIN32_FIND_DATAW fd;
-    HANDLE h;
-    DWORD attr;
-    if (!under_stage(dir)) return 0;
-    attr = GetFileAttributesW(dir);
-    if (attr == INVALID_FILE_ATTRIBUTES) return 1;
-    if (!(attr & FILE_ATTRIBUTE_DIRECTORY)) return DeleteFileW(dir);
-    _snwprintf(spec, MAX_PATH, L"%s\\*", dir);
-    spec[MAX_PATH - 1] = 0;
-    h = FindFirstFileW(spec, &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
-            path_join(path, MAX_PATH, dir, fd.cFileName);
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-                if (!rm_tree(path)) {
-                    FindClose(h);
-                    return 0;
-                }
-            } else if (!DeleteFileW(path)) {
-                FindClose(h);
-                return 0;
-            }
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
-    }
-    return RemoveDirectoryW(dir) || GetFileAttributesW(dir) == INVALID_FILE_ATTRIBUTES;
+/* Session zero cannot see the desktop. This pipe is inherited only from
+   the service, and survives stop/start of the original server. */
+static HANDLE desktop_pipe;
+
+static int desktop_action(const wchar_t *dir, DWORD pid, int request) {
+    BYTE ack;
+    if (request == DESKTOP_CLOSE && update_service_pid(dir, 0) != pid) return 0;
+    return update_send(desktop_pipe, (BYTE)request)
+        && update_read(desktop_pipe, &ack, 1, GetTickCount() + 45000) && ack == 1;
 }
 
-/* copy_one copies one file over another. If the target is locked or cannot
-   be overwritten, it is first renamed to "<name>.bak" (Windows allows
-   renaming a file that is in use), the new file is copied in, and the
-   backup is deleted when possible. */
-static int copy_one(const wchar_t *src, const wchar_t *dst) {
-    wchar_t bak[MAX_PATH];
-    if (CopyFileW(src, dst, FALSE)) return 1;
-    if (wcslen(dst) + 5 >= MAX_PATH) return 0;
-    _snwprintf(bak, MAX_PATH, L"%s.bak", dst);
-    bak[MAX_PATH - 1] = 0;
-    if (!MoveFileExW(dst, bak, MOVEFILE_REPLACE_EXISTING) && GetFileAttributesW(dst) != INVALID_FILE_ATTRIBUTES) return 0;
-    if (!CopyFileW(src, dst, FALSE)) return 0;
-    DeleteFileW(bak);
-    return 1;
-}
-
-/* copy_tree copies a folder tree file by file with copy_one. */
-static int copy_tree(const wchar_t *src, const wchar_t *dst) {
-    wchar_t spec[MAX_PATH];
-    WIN32_FIND_DATAW fd;
-    HANDLE h;
-    if (!mkdir_one(dst)) return 0;
-    if (wcslen(src) + 3 >= MAX_PATH) return 0;
-    _snwprintf(spec, MAX_PATH, L"%s\\*", src);
-    spec[MAX_PATH - 1] = 0;
-    h = FindFirstFileW(spec, &fd);
-    if (h == INVALID_HANDLE_VALUE) return 0;
-    do {
-        wchar_t from[MAX_PATH], to[MAX_PATH];
-        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
-        if (wcsstr(fd.cFileName, L"..")) {
-            FindClose(h);
-            return 0;
-        }
-        path_join(from, MAX_PATH, src, fd.cFileName);
-        path_join(to, MAX_PATH, dst, fd.cFileName);
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            if (!copy_tree(from, to)) {
-                FindClose(h);
-                return 0;
-            }
-        } else if (!copy_one(from, to)) {
-            FindClose(h);
-            return 0;
-        }
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
-    return 1;
-}
-
-/* elevated reports whether this process runs with administrator rights
-   (UAC elevation). */
-static int elevated(void) {
-    HANDLE tok = NULL;
-    TOKEN_ELEVATION el;
-    DWORD n = 0;
-    int on = 0;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return 0;
-    if (GetTokenInformation(tok, TokenElevation, &el, sizeof el, &n)) on = el.TokenIsElevated ? 1 : 0;
-    CloseHandle(tok);
-    return on;
-}
-
-/* launch_user starts exe as the normal desktop user while this process is
-   elevated. It copies the token of the shell process (Explorer) so the
-   restarted app does not keep admin rights. */
-static int launch_user(const wchar_t *exe, const wchar_t *dir) {
-    HWND shell = GetShellWindow();
-    DWORD pid = 0;
-    HANDLE proc = NULL, tok = NULL, dup = NULL;
-    LPVOID env = NULL;
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
-    wchar_t cmd[MAX_PATH + 8];
-    int ok = 0, n;
-    if (!shell) return 0;
-    GetWindowThreadProcessId(shell, &pid);
-    proc = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pid);
-    if (!proc || !OpenProcessToken(proc, TOKEN_DUPLICATE | TOKEN_QUERY, &tok)) goto done;
-    if (!DuplicateTokenEx(tok, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID, NULL, SecurityImpersonation, TokenPrimary, &dup))
-        goto done;
-    if (!CreateEnvironmentBlock(&env, dup, FALSE)) env = NULL;
-    n = _snwprintf(cmd, MAX_PATH + 8, L"\"%s\"", exe);
-    if (n < 0 || n >= MAX_PATH + 8) goto done;
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_SHOWNORMAL;
-    memset(&pi, 0, sizeof pi);
-    if (CreateProcessAsUserW(dup, exe, cmd, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT, env, dir, &si, &pi)) {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-        ok = 1;
-    }
-done:
-    if (env) DestroyEnvironmentBlock(env);
-    if (dup) CloseHandle(dup);
-    if (tok) CloseHandle(tok);
-    if (proc) CloseHandle(proc);
+static int system_account(void) {
+    HANDLE token;
+    BYTE user[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    DWORD size;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 0;
+    int ok = GetTokenInformation(token, TokenUser, user, sizeof user, &size)
+        && IsWellKnownSid(((TOKEN_USER *)user)->User.Sid, WinLocalSystemSid);
+    CloseHandle(token);
     return ok;
 }
 
-/* writable checks whether this process may create files in dir by creating
-   and deleting a hidden temp file. */
-static int writable(const wchar_t *dir) {
-    wchar_t p[MAX_PATH];
-    HANDLE h;
-    path_join(p, MAX_PATH, dir, L"loft-upd.tmp");
-    h = CreateFileW(p, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_HIDDEN, NULL);
-    if (h == INVALID_HANDLE_VALUE) return 0;
-    CloseHandle(h);
-    DeleteFileW(p);
-    return 1;
-}
-
-/* relaunch_elevated runs this exe again with --apply-update through the UAC
-   "runas" prompt, for an install folder (such as Program Files) that the
-   user cannot write to. */
-static int relaunch_elevated(const wchar_t *src, unsigned long pid, const wchar_t *dst) {
-    SHELLEXECUTEINFOW si;
-    wchar_t self[MAX_PATH], params[2048];
-    int n;
-    if (wcschr(src, L'"') || wcschr(dst, L'"')) return 0;
-    if (!GetModuleFileNameW(NULL, self, MAX_PATH)) return 0;
-    n = _snwprintf(params, 2048, L"--apply-update \"%s\" %lu \"%s\"", src, pid, dst);
-    if (n < 0 || n >= 2048) return 0;
-    memset(&si, 0, sizeof si);
-    si.cbSize = sizeof si;
-    si.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
-    si.lpVerb = L"runas";
-    si.lpFile = self;
-    si.lpParameters = params;
-    si.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&si)) return 0;
-    if (si.hProcess) CloseHandle(si.hProcess);
-    return 1;
-}
-
-/* launch_explorer asks explorer.exe to open exe. The program then starts as
-   the normal user; this is the fallback when launch_user fails. */
-static int launch_explorer(const wchar_t *exe) {
-    wchar_t params[MAX_PATH + 8];
-    SHELLEXECUTEINFOW si;
-    int n;
-    n = _snwprintf(params, MAX_PATH + 8, L"\"%s\"", exe);
-    if (n < 0 || n >= MAX_PATH + 8) return 0;
-    memset(&si, 0, sizeof si);
-    si.cbSize = sizeof si;
-    si.fMask = SEE_MASK_FLAG_NO_UI;
-    si.lpFile = L"explorer.exe";
-    si.lpParameters = params;
-    si.nShow = SW_SHOWNORMAL;
-    return ShellExecuteExW(&si) ? 1 : 0;
-}
-
-/* start_app starts the updated loft.exe from dir. When the update ran
-   elevated, the app is started as the normal user instead. */
-static int start_app(const wchar_t *dir) {
-    wchar_t exe[MAX_PATH], cmd[MAX_PATH + 8];
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
-    int n;
-    path_join(exe, MAX_PATH, dir, L"loft.exe");
-    if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) return 0;
-    if (elevated()) {
-        if (launch_user(exe, dir)) return 1;
-        return launch_explorer(exe);
+int update_replace(HANDLE pipe, DWORD pid, const wchar_t *dir) {
+    wchar_t src[MAX_PATH], registered[MAX_PATH], exe[MAX_PATH], base[MAX_PATH];
+    DWORD flags;
+    BYTE reply;
+    InstallResult result = INSTALL_STAGE;
+    exe_dir(src, MAX_PATH);
+    if (!system_account() || !pid || !GetNamedPipeInfo(pipe, &flags, NULL, NULL, NULL)
+        || !(flags & PIPE_SERVER_END) || SHGetFolderPathW(NULL, CSIDL_COMMON_APPDATA, NULL, 0, base) != S_OK
+        || wcsnicmp(base, src, wcslen(base)) || wcsnicmp(src + wcslen(base), L"\\Loft-{", 7)
+        || wcschr(src + wcslen(base) + 1, L'\\') || !layout_join(exe, src, L"loft.exe")) return 0;
+    desktop_pipe = pipe;
+    int known = install_location(registered);
+    if (known >= 0 && (!known || wcsicmp(registered, dir) || stage_stub(src))
+        && layout_complete(src, 0) && update_service_pid(dir, 0) == pid
+        && update_send(pipe, UPDATE_ACCEPTED)
+        && update_read(pipe, &reply, 1, GetTickCount() + 30000) && reply == UPDATE_SEND)
+        result = install_service_update(dir, src, pid, desktop_action);
+    SetCurrentDirectoryW(base);
+    layout_clear_stage(src);
+    /* Our own mapped PE may only be deletable after process exit. */
+    if (GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES) {
+        MoveFileExW(exe, NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
+        MoveFileExW(src, NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
     }
-    n = _snwprintf(cmd, MAX_PATH + 8, L"\"%s\"", exe);
-    if (n < 0 || n >= MAX_PATH + 8) return 0;
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    memset(&pi, 0, sizeof pi);
-    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, dir, &si, &pi)) return 0;
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return 1;
+    if (update_send(pipe, (BYTE)result) && (result == INSTALL_ROLLBACK || result == INSTALL_CLEANUP))
+        update_write(pipe, install_backup_path, sizeof install_backup_path);
+    return result == INSTALL_OK || result == INSTALL_CLEANUP;
 }
 
-/* upd_apply is the second half of an update, run by the new loft.exe from
-   the staging folder with --apply-update <src> <pid> <dst>. It waits (up to
-   30 s) for the old process pid to exit so its files are free, copies the
-   staged files over the install folder dst, and starts the new version.
-   If dst is not writable it retries once elevated. */
+/* Only the running executable can remain after a successful handoff. On
+   the next update discard leftover workers, never a directory tree. */
+static void discard_old_workers(const wchar_t *root) {
+    wchar_t spec[MAX_PATH], dir[MAX_PATH], path[MAX_PATH];
+    WIN32_FIND_DATAW data;
+    if (!layout_join(spec, root, L"loft-*")) return;
+    HANDLE h = FindFirstFileW(spec, &data);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        static const wchar_t hex[] = L"0123456789abcdef";
+        const wchar_t *name = data.cFileName;
+        if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            || (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+            || wcslen(name) != 22 || wcsspn(name + 5, hex) != 8
+            || name[13] != L'-' || wcsspn(name + 14, hex) != 8
+            || !layout_join(dir, root, data.cFileName) || !layout_join(path, dir, L"loft.exe")) continue;
+        DeleteFileW(path);
+        RemoveDirectoryW(dir);
+    } while (FindNextFileW(h, &data));
+    FindClose(h);
+}
+
+static int run_updater(const wchar_t *src, DWORD pid, const wchar_t *dst, int admin) {
+    SHELLEXECUTEINFOW si = {0};
+    wchar_t exe[MAX_PATH], params[2048];
+    DWORD code = 1;
+    if (!layout_join(exe, src, L"loft.exe") || wcschr(src, L'"') || wcschr(dst, L'"')) return 0;
+    int n = _snwprintf(params, 2048, L"--apply-update \"%ls\" %lu \"%ls\"", src, (unsigned long)pid, dst);
+    if (n < 0 || n >= 2048) return 0;
+    si.cbSize = sizeof si;
+    si.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    si.lpVerb = admin ? L"runas" : L"open";
+    si.lpFile = exe;
+    si.lpDirectory = src;
+    si.lpParameters = params;
+    si.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&si) || !si.hProcess) return 0;
+    /* The current app normally exits while the worker is waiting. On a
+       cancelled/failed preflight it survives, so release the download lock. */
+    if (WaitForSingleObject(si.hProcess, INFINITE) == WAIT_OBJECT_0) GetExitCodeProcess(si.hProcess, &code);
+    CloseHandle(si.hProcess);
+    return code == 0;
+}
+
 int upd_apply(const wchar_t *src, unsigned long pid, const wchar_t *dst) {
-    HANDLE ph;
-    wchar_t exe[MAX_PATH];
-    if (!src || !dst || !under_stage(src) || wcsstr(dst, L"..")) return 0;
-    if (wcschr(src, L'"') || wcschr(dst, L'"')) return 0;
-    ph = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)pid);
-    if (ph) {
-        WaitForSingleObject(ph, 30000);
-        CloseHandle(ph);
+    wchar_t self[MAX_PATH], text[512], installed[MAX_PATH], dir[MAX_PATH];
+    exe_dir(self, MAX_PATH);
+    if (!pid || !src || !dst || wcsicmp(src, self) || !wcsicmp(src, dst) || wcsstr(src, L"..")
+        || !install_normalize(dst, dir) || !wcsicmp(self, dir) || !layout_complete(src, 0)) return 0;
+    /* Older clients stage directly in loft-update. New clients use a unique
+       child, so an unfinished previous download cannot be overwritten. */
+    const wchar_t *tail = wcsrchr(src, L'\\');
+    if (!tail || (wcsicmp(tail, L"\\loft-update") && !wcsstr(src, L"\\loft-update\\loft-"))) return 0;
+    /* Do not switch to unsigned maintenance if an owned service appeared
+       while downloading or an old client invoked the legacy entry point. */
+    if (service_owned(dir) != 0) {
+        install_error(INSTALL_SERVICE, text, 512);
+        MessageBoxW(NULL, text, L"Loft", MB_ICONERROR);
+        return 0;
     }
-    Sleep(200);
-    if (!writable(dst)) {
-        if (elevated()) return 0;
-        return relaunch_elevated(src, pid, dst);
+    if (!install_elevated() && install_needs_admin(dir)) {
+        int ok = run_updater(src, pid, dir, 1);
+        if (!ok && !FindWindowW(L"LoftMsg", L"Loft")) {
+            /* The previous generation exited before requesting UAC. */
+            wchar_t old[MAX_PATH];
+            if (layout_join(old, dir, L"loft.exe")) ShellExecuteW(NULL, L"open", old, NULL, dir, SW_SHOWNORMAL);
+        }
+        layout_clear_stage(src);
+        return ok;
     }
-    if (!copy_tree(src, dst)) return 0;
-    path_join(exe, MAX_PATH, dst, L"loft.exe");
-    if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) return 0;
-    return start_app(dst);
+    InstallResult result = INSTALL_STAGE;
+    int registered = install_location(installed);
+    if (registered >= 0 && (!registered || wcsicmp(installed, dir) || stage_stub(src)))
+        result = install_run(LOFT_UPDATE, dir, src, pid, 1, 1);
+    layout_clear_stage(src);
+    if (result != INSTALL_OK) {
+        install_error(result, text, 512);
+        MessageBoxW(NULL, text, L"Loft", result == INSTALL_CLEANUP ? MB_ICONWARNING : MB_ICONERROR);
+    }
+    return result == INSTALL_OK || result == INSTALL_CLEANUP;
 }
 
-/* upd_stage is the first half of an update, run by the current app after a
-   verified download. It unpacks the zip into %TEMP%\loft-update, checks
-   that loft.exe is there, and starts that new loft.exe with --apply-update
-   so it can replace this copy after this process exits. */
+int upd_workspace(wchar_t *src) {
+    wchar_t temp[MAX_PATH], root[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, temp);
+    if (!n || n >= MAX_PATH) return 0;
+    if (temp[n - 1] == L'\\') temp[n - 1] = 0;
+    if (!layout_join(root, temp, L"loft-update") || (!CreateDirectoryW(root, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)) return 0;
+    DWORD attr = GetFileAttributesW(root);
+    if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_REPARSE_POINT)
+        || !(attr & FILE_ATTRIBUTE_DIRECTORY)) return 0;
+    discard_old_workers(root);
+    return layout_workspace(src, root);
+}
+
 int upd_stage(const wchar_t *zip) {
-    wchar_t tmp[MAX_PATH], dir[MAX_PATH], exe[MAX_PATH], dest[MAX_PATH], cmd[2048];
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
-    int n;
-    if (!zip || !GetTempPathW(MAX_PATH, tmp)) return 0;
-    path_join(dir, MAX_PATH, tmp, L"loft-update");
-    if (!under_stage(dir)) return 0;
-    rm_tree(dir);
-    if (!mkdir_one(dir) || !unzip_to(zip, dir)) return 0;
-    path_join(exe, MAX_PATH, dir, L"loft.exe");
-    if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) return 0;
-    exe_dir(dest, MAX_PATH);
-    if (!dest[0] || wcschr(dir, L'"') || wcschr(dest, L'"')) return 0;
-    n = _snwprintf(cmd, 2048, L"\"%s\" --apply-update \"%s\" %lu \"%s\"", exe, dir, GetCurrentProcessId(), dest);
-    if (n < 0 || n >= 2048) return 0;
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-    memset(&pi, 0, sizeof pi);
-    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, dir, &si, &pi)) return 0;
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return 1;
+    wchar_t src[MAX_PATH], dst[MAX_PATH];
+    exe_dir(dst, MAX_PATH);
+    if (!zip || !dst[0] || service_owned(dst) != 0 || !upd_workspace(src)) return 0;
+    int ok = 0;
+    if (dst[0] && unzip_to(zip, src) && layout_complete(src, 0)) {
+        DeleteFileW(zip);
+        ok = run_updater(src, GetCurrentProcessId(), dst, !install_elevated() && install_needs_admin(dst));
+    }
+    layout_clear_stage(src);
+    return ok;
 }
-

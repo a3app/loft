@@ -39,7 +39,7 @@ server/
   panel/              loft-panel web admin (plan and mock: panel/design); HTTP /api: docs/panel-api.yaml
 clients/
   go/cmd/loft         CLI: SOCKS5, TUN, kill-switch
-  go/cmd/loft-front   session helper (macOS bundle; Sailfish RPM libexec)
+  go/cmd/loft-core    session helper (Windows builds loft-core.exe, other platforms build loft-front)
   go/cmd/loft-probe   overlay ICMP/TCP/UDP/DNS/HTTP without rewriting routes
   go/cmd/loft-bench   GET/WS throughput vs the macOS connect path
   go/tools/wsprobe    one-shot GET handshake (manual; not in dist)

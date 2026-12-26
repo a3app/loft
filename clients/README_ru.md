@@ -5,7 +5,7 @@
 | | |
 |--|--|
 | [`go/cmd/loft`](go/cmd/loft/) | CLI: SOCKS5, TUN. Эталонная реализация протокола 1.0 |
-| [`go/cmd/loft-front`](go/cmd/loft-front/) | Процесс сессии, его запускают клиенты для macOS и Sailfish |
+| [`go/cmd/loft-core`](go/cmd/loft-core/) | Процесс сессии. В Windows собирается как `loft-core.exe`, на остальных платформах как `loft-front` |
 | [`go/cmd/loft-probe`](go/cmd/loft-probe/) | ICMP/TCP/UDP/DNS/HTTP через сессию |
 | [`go/cmd/loft-bench`](go/cmd/loft-bench/) | Автоматический замер пропускной способности GET/WS в сравнении с путём connect на macOS |
 | [`macOS/`](macOS/) | Приложение в строке меню. UX: [`macOS/design/DESIGN_ru.md`](macOS/design/DESIGN_ru.md) |
@@ -13,7 +13,7 @@
 | [`MikroTik/`](MikroTik/) | Контейнер RouterOS 7. Макет: [`MikroTik/design/index.html`](MikroTik/design/index.html) |
 | [`iOS/`](iOS/) | Packet Tunnel. Тонкое приложение-хост + appex. Макет: [`iOS/design/index.html`](iOS/design/index.html). Apple TV: [`iOS/PLAN.md`](iOS/PLAN.md), фаза 6 |
 | [`Android/`](Android/) | VpnService. Тонкий хост на Java. Flavor для телефона и для TV. Макет: [`Android/design/index.html`](Android/design/index.html) |
-| [`Windows/`](Windows/) | Клиент в трее. x86/x64 Win7 SP1+; arm64 Win10/11 ARM. Оболочка Win32 + loft-svc. UX: [`Windows/design/DESIGN_ru.md`](Windows/design/DESIGN_ru.md) |
+| [`Windows/`](Windows/) | Клиент в трее. x86/x64 Win7 SP1+; arm64 Win10/11 ARM. Оболочка Win32 + loft-service. UX: [`Windows/design/DESIGN_ru.md`](Windows/design/DESIGN_ru.md) |
 | [`Sailfish/`](Sailfish/) | Оверлей ConnMan. Тонкий хост на QML + loft-front. Для ОС Аврора — RPM-пакет OMP. Макет: [`Sailfish/design/index.html`](Sailfish/design/index.html) |
 | [`mobile/`](mobile/) | Общий движок Go (`gomobile bind`). Без GUI. |
 

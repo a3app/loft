@@ -1,16 +1,16 @@
-/* loft-svc: Wintun adapter, IP Helper address and routes, packet pipe for loft-front.
+/* loft-service: Wintun adapter, IP Helper address and routes, packet pipe for loft-core.
    Windows 7 and later. The GUI is asInvoker; this process is LocalSystem.
    WintunDeleteDriver runs only on --uninstall-driver.
 
    Why it exists: loft.exe (the tray app in src/win/) runs as the normal user and is
    not allowed to change network settings. It asks this Windows service to do that
    over the control pipe \\.\pipe\loft-ctl: one short text command per connection,
-   one text reply (see on_cmd; the client side is src/win/svcclient.c).
-   loft-front.exe, the separate Go process that carries the tunnel session, moves raw
+   one text reply (see on_cmd; the client side is src/win/service_client.c).
+   loft-core.exe, the separate Go process that carries the tunnel session, moves raw
    IP packets through a second pipe, \\.\pipe\loft-tun (see rx_thread / tx_thread).
    Wintun is a small virtual network adapter driver; wintun.dll sits next to this exe.
    The same exe also installs and removes the service (--install, --uninstall);
-   setup/loft-setup.c runs it that way. */
+   setup uses the same service_control.c routines directly. */
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0601
 #endif
@@ -28,9 +28,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include "service_control.h"
+#include "update.h"
 
 /* LOFT_RTS caps how many routes the service remembers (and removes later).
-   The two pipe names are shared with src/win/ and with loft-front. */
+   The two pipe names are shared with src/win/ and with loft-core. */
 #define LOFT_RTS 280
 #define LOFT_PIPE_CTL L"\\\\.\\pipe\\loft-ctl"
 #define LOFT_PIPE_TUN L"\\\\.\\pipe\\loft-tun"
@@ -244,7 +246,7 @@ static int read_full(HANDLE h, void *b, int n) {
     return 1;
 }
 
-/* write_client sends bytes to the connected loft-front, if any.
+/* write_client sends bytes to the connected loft-core, if any.
    The handle is duplicated under the lock, so stop_threads may close T.client at
    the same moment without this write landing on a closed handle. */
 static int write_client(const BYTE *b, int n) {
@@ -260,7 +262,7 @@ static int write_client(const BYTE *b, int n) {
     return ok;
 }
 
-/* rx_thread: packets Windows routes into the Loft adapter -> loft-front.
+/* rx_thread: packets Windows routes into the Loft adapter -> loft-core.
    Each packet is framed as a 4-byte little-endian length plus the raw IP packet
    and written to the loft-tun pipe. Anything shorter than an IPv4 header
    (20 bytes) is dropped. The thread waits on Wintun's read event when the ring
@@ -304,7 +306,7 @@ static DWORD WINAPI rx_thread(LPVOID unused) {
     return 0;
 }
 
-/* tx_packets: loft-front -> Windows. Reads length-framed packets (same framing as
+/* tx_packets: loft-core -> Windows. Reads length-framed packets (same framing as
    rx_thread) from one connected pipe client and hands each to Wintun, which
    delivers it to the Windows network stack as if it arrived on the adapter.
    A bad length or a closed pipe ends the loop; the client must reconnect. */
@@ -330,7 +332,7 @@ static void tx_packets(HANDLE pipe) {
 
 /* tx_thread serves the loft-tun pipe: one client at a time, recreated after each
    disconnect while the tunnel runs. pipe_ready is set once a pipe instance exists
-   (or creating it failed), so tun_open answers only when loft-front can connect. */
+   (or creating it failed), so tun_open answers only when loft-core can connect. */
 static DWORD WINAPI tx_thread(LPVOID unused) {
     SECURITY_ATTRIBUTES sa;
     PSECURITY_DESCRIPTOR sd = NULL;
@@ -869,12 +871,17 @@ static HANDLE ctl_pipe(SECURITY_ATTRIBUTES *sa) {
 /* ctrl_thread is the control-pipe server. For each client it reads one command,
    answers it and disconnects. Commands run one after another on this thread,
    so the tunnel state never sees two commands at once. */
-static DWORD WINAPI ctrl_thread(LPVOID unused) {
+static DWORD WINAPI ctrl_thread(LPVOID ready) {
     SECURITY_ATTRIBUTES sa;
     PSECURITY_DESCRIPTOR sd = NULL;
     HANDLE next = INVALID_HANDLE_VALUE;
-    (void)unused;
-    if (!pipe_sd(&sa, &sd)) return 0;
+    if (!pipe_sd(&sa, &sd)) return 1;
+    next = ctl_pipe(&sa);
+    if (next == INVALID_HANDLE_VALUE) {
+        LocalFree(sd);
+        return 1;
+    }
+    SetEvent((HANDLE)ready);
     while (SvcRun) {
         HANDLE p = next;
         char req[512], resp[256];
@@ -898,6 +905,13 @@ static DWORD WINAPI ctrl_thread(LPVOID unused) {
         next = ctl_pipe(&sa);
         memset(req, 0, sizeof req);
         if (ReadFile(p, req, sizeof req - 1, &got, NULL) && got > 0) {
+            if (got == sizeof UPDATE_COMMAND - 1 && !memcmp(req, UPDATE_COMMAND, got)) {
+                if (!update_accept(p)) {
+                    update_send(p, UPDATE_UNAVAILABLE);
+                    CloseHandle(p);
+                }
+                continue;
+            }
             req[got] = 0;
             resp[0] = 0;
             on_cmd(req, resp, (int)sizeof resp);
@@ -918,7 +932,7 @@ static void report(DWORD state) {
     Svc.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
     Svc.dwCurrentState = state;
     Svc.dwControlsAccepted = (state == SERVICE_RUNNING) ? (SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN) : 0;
-    Svc.dwWin32ExitCode = NO_ERROR;
+    Svc.dwWin32ExitCode = (state == SERVICE_STOPPED && !SvcStop) ? ERROR_SERVICE_NOT_ACTIVE : NO_ERROR;
     Svc.dwCheckPoint = 0;
     Svc.dwWaitHint = (state == SERVICE_START_PENDING || state == SERVICE_STOP_PENDING) ? 4000 : 0;
     SetServiceStatus(SvcStatus, &Svc);
@@ -959,8 +973,20 @@ static void WINAPI ServiceMain(DWORD argc, LPWSTR *argv) {
         WSAStartup(MAKEWORD(2, 2), &wsa);
     }
     SvcStop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    HANDLE ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     SvcRun = 1;
-    CtrlThread = CreateThread(NULL, 0, ctrl_thread, NULL, 0, NULL);
+    if (SvcStop && ready) CtrlThread = CreateThread(NULL, 0, ctrl_thread, ready, 0, NULL);
+    HANDLE startup[2] = {ready, CtrlThread};
+    if (!CtrlThread || WaitForMultipleObjects(2, startup, FALSE, 10000) != WAIT_OBJECT_0) {
+        SvcRun = 0;
+        if (CtrlThread) CloseHandle(CtrlThread);
+        if (ready) CloseHandle(ready);
+        if (SvcStop) CloseHandle(SvcStop);
+        SvcStop = NULL;
+        report(SERVICE_STOPPED);
+        return;
+    }
+    CloseHandle(ready);
     report(SERVICE_RUNNING);
     slog("service up");
     /* Stop requested: end the control thread first, so no command races the cleanup. */
@@ -999,67 +1025,38 @@ static int elevate(const WCHAR *params) {
         CloseHandle(sei.hProcess);
         return (int)c;
     }
-    return 0;
+    return 1;
 }
 
-/* do_install registers loft-svc as the auto-start service "loft" (it depends on
-   Tcpip) and starts it. An existing registration is updated to point at this
-   exe. Returns 0 on success; the process exit code is what loft-setup checks. */
-static int do_install(void) {
-    SC_HANDLE scm, svc;
-    WCHAR path[MAX_PATH], bin[MAX_PATH + 8];
-    SERVICE_DESCRIPTIONW desc;
-    if (!is_admin()) return elevate(L"--install");
-    if (!GetModuleFileNameW(NULL, path, MAX_PATH)) return 1;
-    _snwprintf(bin, MAX_PATH + 8, L"\"%s\"", path);
-    bin[MAX_PATH + 7] = 0;
-    scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_ALL_ACCESS);
-    if (!scm) {
-        MessageBoxW(NULL, L"OpenSCManager failed", L"Loft", MB_ICONERROR);
-        return 1;
+/* The standalone commands use the same path checks and SCM waits as setup.
+   Never take ownership of a different portable copy's service. */
+static int manage_service(InstallMode mode, int driver) {
+    wchar_t path[MAX_PATH], *tail;
+    ServiceChange change = {0};
+    int ok = 0;
+    if (!is_admin()) return elevate(mode == LOFT_SETUP ? L"--install" :
+                                   driver ? L"--uninstall-driver" : L"--uninstall");
+    DWORD n = GetModuleFileNameW(NULL, path, MAX_PATH);
+    if (!n || n >= MAX_PATH || !(tail = wcsrchr(path, L'\\')) || wcsicmp(tail + 1, L"loft-service.exe")) return 1;
+    *tail = 0;
+    if (!(tail = wcsrchr(path, L'\\')) || wcsicmp(tail + 1, L"bin")) return 1;
+    *tail = 0;
+    if (mode == LOFT_REMOVE && service_owned(path) != 1) return 1;
+    if (!service_open(&change, path, mode)) goto done;
+    if (mode == LOFT_SETUP && change.running && !wcsicmp(change.path, change.previous)) {
+        ok = 1;
+        goto done;
     }
-    svc = CreateServiceW(scm, L"loft", L"Loft", SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, bin, NULL, NULL, L"Tcpip\0", NULL, NULL);
-    if (!svc && GetLastError() == ERROR_SERVICE_EXISTS) {
-        svc = OpenServiceW(scm, L"loft", SERVICE_ALL_ACCESS);
-        if (svc) ChangeServiceConfigW(svc, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, bin, NULL, NULL, L"Tcpip\0", NULL, NULL, L"Loft");
+    if (!service_stop(&change)) goto done;
+    ok = service_apply(&change, mode, 1);
+    if (!ok) {
+        if (change.start_requested) service_stop(&change);
+        service_restore(&change);
     }
-    if (!svc) {
-        MessageBoxW(NULL, L"CreateService failed", L"Loft", MB_ICONERROR);
-        CloseServiceHandle(scm);
-        return 1;
-    }
-    desc.lpDescription = L"Loft tunnel: Wintun adapter, routes, and the packet pipe for loft-front.";
-    ChangeServiceConfig2W(svc, SERVICE_CONFIG_DESCRIPTION, &desc);
-    if (!StartServiceW(svc, 0, NULL) && GetLastError() != ERROR_SERVICE_ALREADY_RUNNING) {
-        MessageBoxW(NULL, L"StartService failed", L"Loft", MB_ICONERROR);
-        CloseServiceHandle(svc);
-        CloseServiceHandle(scm);
-        return 1;
-    }
-    CloseServiceHandle(svc);
-    CloseServiceHandle(scm);
-    return 0;
-}
-
-/* do_uninstall stops and deletes the "loft" service. With del_driver it also
-   removes the Wintun driver from Windows (other Wintun users would lose it too,
-   so plain --uninstall keeps it). */
-static int do_uninstall(int del_driver) {
-    SC_HANDLE scm, svc;
-    SERVICE_STATUS st;
-    if (!is_admin()) return elevate(del_driver ? L"--uninstall-driver" : L"--uninstall");
-    scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_ALL_ACCESS);
-    if (!scm) return 1;
-    svc = OpenServiceW(scm, L"loft", SERVICE_ALL_ACCESS);
-    if (svc) {
-        ControlService(svc, SERVICE_CONTROL_STOP, &st);
-        Sleep(400);
-        DeleteService(svc);
-        CloseServiceHandle(svc);
-    }
-    CloseServiceHandle(scm);
-    if (del_driver && load_wintun() && W.del_drv) W.del_drv();
-    return 0;
+done:
+    service_close(&change);
+    if (ok && driver && load_wintun() && W.del_drv) W.del_drv();
+    return ok ? 0 : 1;
 }
 
 /* wWinMain: --install, --uninstall and --uninstall-driver do that job and exit.
@@ -1083,14 +1080,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmd, int show) {
         }
     }
     if (argv) LocalFree(argv);
-    if (install) return do_install();
-    if (uninstall) return do_uninstall(driver);
+    if (install) return manage_service(LOFT_SETUP, 0);
+    if (uninstall) return manage_service(LOFT_REMOVE, driver);
     table[0].lpServiceName = L"loft";
     table[0].lpServiceProc = ServiceMain;
     table[1].lpServiceName = NULL;
     table[1].lpServiceProc = NULL;
     if (!StartServiceCtrlDispatcherW(table)) {
-        if (GetLastError() == ERROR_FAILED_SERVICE_CONTROLLER_CONNECT) return do_install();
+        if (GetLastError() == ERROR_FAILED_SERVICE_CONTROLLER_CONNECT) return manage_service(LOFT_SETUP, 0);
         return 1;
     }
     return 0;

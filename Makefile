@@ -108,7 +108,7 @@ client:
 
 front:
 	mkdir -p $(CLIENTS)/go
-	go build -ldflags "$(LDFLAGS)" -o $(CLIENTS)/go/loft-front ./clients/go/cmd/loft-front
+	go build -ldflags "$(LDFLAGS)" -o $(CLIENTS)/go/loft-front ./clients/go/cmd/loft-core
 
 probe:
 	mkdir -p $(CLIENTS)/go
@@ -166,8 +166,9 @@ dist-clients:
 		rm -rf $$dest; \
 		mkdir -p $$dest; \
 		for b in $(CLIENT_CMDS); do \
+			src=$$b; if [ "$$b" = loft-front ]; then src=loft-core; fi; \
 			CGO_ENABLED=0 GOOS=$$goos GOARCH=$$goarch go build -trimpath -ldflags "$(LDFLAGS)" \
-				-o $$dest/$$b ./clients/go/cmd/$$b || exit 1; \
+				-o $$dest/$$b ./clients/go/cmd/$$src || exit 1; \
 		done; \
 		tar -C $$dest -czf $(CLIENTS)/go/$$name.tar.gz $(CLIENT_CMDS); \
 		echo $(CLIENTS)/go/$$name.tar.gz; \

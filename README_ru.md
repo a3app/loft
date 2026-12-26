@@ -187,7 +187,7 @@ clients/NDMS      Entware / OpkgTun (loft-ndms)
 clients/MikroTik  контейнер RouterOS 7 (образ + .rsc)
 clients/iOS       Packet Tunnel (хост + appex)
 clients/Android   VpnService (хост на Java)
-clients/Windows   клиент в трее (Win7 SP1+, Win32 + loft-svc)
+clients/Windows   клиент в трее (Win7 SP1+, Win32 + loft-service)
 clients/Sailfish  оверлей ConnMan (Silica; Аврора — RPM OMP)
 clients/mobile    общий движок на Go (gomobile bind)
 ```

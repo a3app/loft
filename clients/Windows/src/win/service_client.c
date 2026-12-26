@@ -1,9 +1,9 @@
-/* Windows client GUI: the client side of the loft service (loft-svc.exe, a
+/* Windows client GUI: the client side of the loft service (loft-service.exe, a
    Windows service running as LocalSystem that owns the Wintun tunnel adapter,
    its address, routes and DNS). loft.exe runs as the normal user and cannot
    change network settings itself, so it sends one-line text commands such as
    "tun-open" or "route CIDR" over the control pipe \\.\pipe\loft-ctl and
-   reads one text reply. The command list is in svc/loft-svc.c (on_cmd).
+   reads one text reply. The command list is in service/loft-service.c (on_cmd).
    Also installs the service on demand. Callers: session.c and app.c. */
 #include "common.h"
 
@@ -63,15 +63,15 @@ int svc_call(const char *cmd, char *resp, int n) {
     return svc_call_to(cmd, resp, n, ms);
 }
 
-/* svc_install_interactive runs "loft-svc.exe --install" from the app folder
+/* svc_install_interactive runs "bin\\loft-service.exe --install" from the app folder
    with the "runas" verb, so Windows shows the administrator (UAC) prompt.
    Waits up to two minutes and returns 1 when the installer exited with 0.
-   Returns 0 when loft-svc.exe is missing or the user declined the prompt. */
+   Returns 0 when loft-service.exe is missing or the user declined the prompt. */
 int svc_install_interactive(void) {
     wchar_t path[MAX_PATH];
     SHELLEXECUTEINFOW sei;
     DWORD code = 1;
-    exe_file(path, MAX_PATH, L"loft-svc.exe");
+    exe_file(path, MAX_PATH, LOFT_SERVICE_PATH);
     if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return 0;
     memset(&sei, 0, sizeof sei);
     sei.cbSize = sizeof sei;

@@ -69,8 +69,7 @@ static void profile_path(const char *id, wchar_t *d, int n) {
 
 /* store_load reads everything from disk into the global state g at start-up:
    prefs, split-routing lists, all profiles with their keys (from key.c),
-   and which profile is active. Missing files leave the defaults in place.
-   It also switches the UI language to the one in prefs. */
+   and which profile is active. Missing files leave the defaults in place. */
 void store_load(void) {
     wchar_t root[MAX_PATH], path[MAX_PATH], dir[MAX_PATH];
     char *text;
@@ -134,7 +133,6 @@ void store_load(void) {
         if (g.prefs.active[0] && loft_streq(g.prof[i].id, g.prefs.active)) g.active = i;
     }
     if (g.active < 0 && g.nprof > 0) g.active = 0;
-    loft_l10n_set(g.prefs.lang);
 }
 
 /* store_save_prefs writes prefs.yaml, including the id of the active

@@ -2,7 +2,7 @@
 
 [English](README.md) · [Русский](README_ru.md) · **中文**
 
-托盘客户端。x86 和 x86-64：Windows 7 SP1 及更高。arm64：Windows 10 on ARM / Windows 11 ARM。窗口是次要的。产品、配置、路由和文案与 macOS 客户端一致。本目录是 Windows 部分：Win32 外壳、持有 Wintun 的服务，以及已有的 `loft-front` 会话。
+托盘客户端。x86 和 x86-64：Windows 7 SP1 及更高。arm64：Windows 10 on ARM / Windows 11 ARM。窗口是次要的。产品、配置、路由和文案与 macOS 客户端一致。本目录是 Windows 部分：Win32 外壳、持有 Wintun 的服务，以及已有的 `loft-core` 会话。
 
 面向运营方的 overlay，用来维持稳定的管理通道。不是绕过封锁的产品。
 
@@ -10,10 +10,12 @@
 
 | 文件 | 运行身份 | 作用 |
 |------|----------|------|
-| `loft.exe` | 用户 | 托盘、窗口、DPAPI 密钥、启动 `loft-front` |
-| `loft-svc.exe` | LocalSystem | Wintun 适配器 `Loft`、地址、路由、数据包管道 |
-| `loft-front.exe` | 用户 | 会话。独立的 Go 程序，不链进外壳 |
-| `wintun.dll` | 由服务加载 | Wintun 0.14.1，与 `loft-svc.exe` 同目录。不进 git |
+| `loft.exe` | 用户 | 托盘、窗口、DPAPI 密钥、启动 `loft-core` |
+| `bin/loft-service.exe` | LocalSystem | Wintun 适配器 `Loft`、地址、路由、数据包管道 |
+| `bin/loft-core.exe` | 用户 | 会话。独立的 Go 程序，不链进外壳 |
+| `bin/wintun.dll` | 由服务加载 | Wintun 0.14.1，与 `loft-service.exe` 同目录。不进 git |
+
+[Go 会话进程](../go/cmd/loft-core/) 在 Windows 下生成 `loft-core.exe`，其他平台生成 `loft-front`。[Windows 服务](service/loft-service.c) 的系统名称仍为 `loft`。
 
 没有服务时 SOCKS 仍可用。第一次打开隧道时会提议安装服务。没有 MSI。服务清单是 `asInvoker`，这样 SCM 可以启动它。调用者不是管理员时，`--install` 通过 `runas` 提权。
 
@@ -22,16 +24,17 @@
 在 `clients/Windows` 下，需要 mingw-w64：
 
 ```
+make -C wintun-check dist/x64/wintun.dll dist/x86/wintun.dll dist/arm64/wintun.dll
 make
 make test
-make front GO_WIN7=/path/to/go-win7/bin/go GOROOT=/path/to/go-win7
+make core GO_WIN7=/path/to/go-win7/bin/go GOROOT=/path/to/go-win7
 ```
 
-`make` 写入 `dist/clients/Windows/x86` 和 `dist/clients/Windows/x64`：`loft.exe`、`loft-svc.exe`、`lang/`、`tray/`、`wintun.dll`。有 `LLVM_MINGW` 或 `aarch64-w64-mingw32-clang` 时还会写 `arm64`。`dist/` 被 gitignore。`wintun.dll` 从 `wintun-check/dist` 复制。该测试的 Makefile 下载 `wintun-0.14.1.zip`，并核对 SHA-256 `07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51`。zip 里还有 `wintun/bin/arm64/wintun.dll`。
+`make` 写入 `dist/clients/Windows/x86` 和 `dist/clients/Windows/x64`：`loft.exe`、`bin/loft-service.exe`、`bin/wintun.dll`、`lang/`。有 `LLVM_MINGW` 或 `aarch64-w64-mingw32-clang` 时还会写 `arm64`。`dist/` 被 gitignore。`wintun.dll` 从 `wintun-check/dist` 复制。该测试的 Makefile 下载 `wintun-0.14.1.zip`，并核对 SHA-256 `07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51`。zip 里还有 `wintun/bin/arm64/wintun.dll`。
 
-`make test` 用主机编译器编译可移植解析器并运行。不打开窗口。
+`make test` 检查解析器并模拟文件替换和服务管理失败。运行 `make release` 后可通过 `python3 tests/check_package.py --setup ../../dist/clients/Windows/github/*.zip` 核对安装包与 ZIP 的内容。
 
-未设置 `GO_WIN7` 时 `make front` 什么也不做。模块是 Go 1.26。官方 Go 1.21 及更新版本不能以 Windows 7 为目标。使用已在 Windows 7 SP1 x64 上通过 `wintun-check` 验证的补丁工具链（go1.27.3）。`GOROOT` 指向那棵树。
+未设置 `GO_WIN7` 时 `make core` 什么也不做。模块是 Go 1.26。官方 Go 1.21 及更新版本不能以 Windows 7 为目标。使用已在 Windows 7 SP1 x64 上通过 `wintun-check` 验证的补丁工具链（go1.27.3）。`GOROOT` 指向那棵树。
 
 客户端版本是 `clients/Windows/VERSION`（1.0.0）。不是仓库根目录的 `VERSION`。
 
@@ -47,7 +50,21 @@ GitHub portable zip：
 | `loft-windows-<版本>-arm64.zip` | Portable。Windows 10 on ARM / Windows 11 ARM。同一套布局。这里没有在真机上跑过。 |
 | `loft-windows-x64-setup.exe` 和 `loft-windows-x86-setup.exe` | 安装程序。Program Files、loft 服务、开始菜单、卸载。没有 MSI。仅 x86-64 和 x86。 |
 
-`make portable` 写出这些 zip 和 `loft-windows-<版本>-SHA256SUMS.txt`。GitHub 版本启动时读取 `a3app/loft` 最新发布。更新的标签若带匹配的 zip，就替换正在运行的 exe 所在目录并重新启动。更新程序仍接受旧名 `loft-<ver>-windows-x86-64.zip` / `x86` / `arm64`。`v*` 标签上的 Dist 用仓库 `VERSION` 作为 `VER` 编译 zip，并挂到 Release。若已执行 `make front`，包内含 `loft-front.exe`。workflow 用固定的 XTLS/go-win7 SDK 编译这个二进制。
+`make portable` 写出这些 zip 和 `loft-windows-<版本>-SHA256SUMS.txt`。GitHub 版本启动时读取 `a3app/loft` 最新发布。更新的标签若带匹配的 zip，就替换正在运行的 exe 所在目录并重新启动。更新程序仍接受旧名 `loft-<ver>-windows-x86-64.zip` / `x86` / `arm64`。`v*` 标签上的 Dist 用仓库 `VERSION` 作为 `VER` 编译 zip，并挂到 Release。打包前，每个选定架构都必须有 `bin/loft-core.exe`。请先使用补丁版 SDK 运行 `make core`，如需 ARM64，请使用标准 SDK 运行 `make core-arm64`。
+
+如果当前副本拥有 Loft 服务，更新将通过该服务完成，无需 UAC 提示。服务在内存中验证 SHA-256 清单的签名和 ZIP 的哈希值，仅接受适用于本机架构的更高版本，并要求安装目录受保护。独立进程替换文件并重启服务，原用户会话中的辅助进程重启客户端。验证失败或服务不可用时，更新终止。没有对应服务的副本仍使用原有的 ZIP 更新流程，只在需要时请求管理员权限。
+
+没有内置公钥的旧版服务首次升级时需要手动安装。服务已停止时，Loft 会尝试以当前权限启动它。如果普通用户可以修改安装目录，请将 Loft 重新安装到 Program Files。更新没有对应服务的副本时不会安装服务。
+
+Dist 在发布标签上用 RSA-3072 和 SHA-256 对完整的校验和文件签名，发布独立签名 `loft-windows-<版本>-update.sig`。服务内置 `res/update-key.pub` 公钥。只有签名任务使用 `windows-release` 环境中的 `WINDOWS_UPDATE_KEY_B64`，其值为 Base64 编码的 PEM 私钥。私钥必须保存在仓库之外。发布前会在 Windows 上测试服务重启和回滚。
+
+如需在本地验证，请把三个 ZIP、校验和清单和签名放入同一目录，在 `clients/Windows` 下执行以下命令。
+
+```sh
+python3 setup/sign_update.py /path/to/release 1.0.49 --require-all
+```
+
+Loft 先在目标磁盘准备文件。替换文件、注册、启动服务或启动客户端失败时，Loft 会尝试恢复原来的文件和设置。如果回滚未完成，错误消息会显示备份路径。卸载只移除清单中的 Loft 文件，保留其他文件、AppData 中的配置和 Wintun 驱动程序。
 
 Microsoft Store，Windows 10 版本 1809 及更高，仅 x64：`dist/clients/Windows/store/x64`。没有 Wintun，也没有服务。SOCKS 可用。隧道留在 GitHub 版本里。这里写出布局和 `AppxManifest.xml`。打包和签名在 Windows 上：
 
@@ -59,17 +76,19 @@ makeappx pack /d dist\clients\Windows\store\x64 /p Loft.msix
 
 ## 运行
 
-Windows 7 需要 KB4474419 和 KB4490628，否则不接受 Wintun 的签名。把一个架构目录拷到机器上。`loft.exe`、`loft-svc.exe`、`loft-front.exe` 和 `wintun.dll` 放在一起，旁边是 `lang` 和 `tray`。
+Windows 7 需要 KB4474419 和 KB4490628，否则不接受 Wintun 的签名。将整个压缩包解压至同一文件夹，运行 `loft.exe`。三个辅助文件保留在 `bin/` 下。安装程序还会将卸载程序 `loft-setup.exe` 放入该目录。
 
-`loft-svc.exe`（或 `--install`）注册服务 `loft`（显示名 `Loft`，自动启动，依赖 Tcpip）。`--uninstall` 停止并删除它。`--uninstall-driver` 还会调用 `WintunDeleteDriver`。普通断开不卸载驱动。
+默认界面语言为英语。英语语言包、Windows 专用字符串和托盘图标内置于 `loft.exe`。语言菜单只显示英语和从 `lang/` 成功加载的语言。如果所选语言文件丢失或损坏，界面会切换至英语。首选语言仍会保留，恢复文件后下次启动时生效。
+
+`bin/loft-service.exe`（或 `--install`）注册服务 `loft`（显示名 `Loft`，自动启动，依赖 Tcpip）。`--uninstall` 停止并删除它。`--uninstall-driver` 还会调用 `WintunDeleteDriver`。普通断开不卸载驱动。
 
 双击 `loft.exe`。第二次启动把命令行交给已经在运行的实例（`Local\LoftClient`）。
 
-用户文件在 `%APPDATA%\loft`：配置、DPAPI 密钥、首选项、路由、日志，以及按配置分开的实例文件（`loft-front` 的 `-instance-file`）。配置 YAML 不含密钥。导出为 `.loft` 会带上密钥，并先询问。
+用户文件在 `%APPDATA%\loft`：配置、DPAPI 密钥、首选项、路由、日志，以及按配置分开的实例文件（`loft-core` 的 `-instance-file`）。配置 YAML 不含密钥。导出为 `.loft` 会带上密钥，并先询问。
 
 ## 限制
 
-- 这台编译机没有运行界面。这里核对的是 `make test`，以及 x86 和 x64 的 mingw 链接（`loft.exe` 和 `loft-svc.exe`）。
+- 这台编译机没有运行界面。这里核对的是 `make test`，以及 x86 和 x64 的 mingw 链接（`loft.exe` 和 `loft-service.exe`）。
 - Wintun 0.14.1 只在 Windows 7 SP1 x64 上做过实机验证。x86 已编译，未在实机上运行。
 - 不删除 IPv6 默认路由，因此 IPv6 路径可以绕过 IPv4 隧道。
 - `%ProgramData%\loft\svc.log` 到 1 MB 停止。服务崩溃后不会自行重启。

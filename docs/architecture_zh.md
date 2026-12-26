@@ -39,7 +39,7 @@ server/
   panel/              loft-panel 网页面板（规划与原型：panel/design）；HTTP /api：docs/panel-api.yaml
 clients/
   go/cmd/loft         CLI：SOCKS5, TUN, kill-switch
-  go/cmd/loft-front   会话助手（macOS bundle；Sailfish RPM libexec）
+  go/cmd/loft-core    会话助手（Windows 为 loft-core.exe，其他平台为 loft-front）
   go/cmd/loft-probe   覆盖网 ICMP/TCP/UDP/DNS/HTTP，不改系统路由
   go/cmd/loft-bench   GET/WS 吞吐，对照 macOS connect 路径
   go/tools/wsprobe    一次性 GET 握手（手动；不进 dist）

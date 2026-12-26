@@ -850,7 +850,7 @@ def tile_img(w: int, h: int, share: float) -> Image.Image:
     return img
 
 
-# Installer box and the badges on loft-svc.exe and loft-front.exe.
+# Installer box and the badges on loft-service.exe and loft-core.exe.
 # 16 px grids: l lid, o ink, c copper; mark from MARK7 goes on the front face.
 BOX16 = [
     "................",
@@ -966,13 +966,13 @@ def build_windows() -> None:
     ico_write(WIN / "loft.ico", [app_img(s) for s in app_sizes])
     ico_write(WIN / "loft-file.ico", [file_img(s) for s in (16, 20, 24, 32, 40, 48, 64, 96, 256)])
     ico_write(WIN / "loft-setup.ico", [setup_img(s) for s in app_sizes])
-    ico_write(WIN / "loft-svc.ico", [badge_img(s, "gear") for s in app_sizes])
-    ico_write(WIN / "loft-front.ico", [badge_img(s, "arrows") for s in app_sizes])
+    ico_write(WIN / "loft-service.ico", [badge_img(s, "gear") for s in app_sizes])
+    ico_write(WIN / "loft-core.ico", [badge_img(s, "arrows") for s in app_sizes])
     for s in (16, 32, 48, 256):
         save(file_img(s), WIN / "png" / f"loft-file-{s}.png")
         save(setup_img(s), WIN / "png" / f"loft-setup-{s}.png")
-        save(badge_img(s, "gear"), WIN / "png" / f"loft-svc-{s}.png")
-        save(badge_img(s, "arrows"), WIN / "png" / f"loft-front-{s}.png")
+        save(badge_img(s, "gear"), WIN / "png" / f"loft-service-{s}.png")
+        save(badge_img(s, "arrows"), WIN / "png" / f"loft-core-{s}.png")
 
     # Tray: default snow (Win7, dark taskbar), light = ink body for a light taskbar.
     tray_sizes = (16, 20, 24, 32, 40, 48)

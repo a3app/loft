@@ -4,6 +4,7 @@
    "start at sign-in" entry. Both follow the switches in the settings window
    (g.prefs) and are called at start-up and when those switches change. */
 #include "common.h"
+#include "install.h"
 
 /* reg_sz creates key root\sub if needed and sets its default value to the
    string value. Returns 1 on success. */
@@ -35,21 +36,30 @@ static void exe_cmd(wchar_t *d, int n) {
     if (n > 0) d[n - 1] = 0;
 }
 
-/* assoc_apply registers or removes the .loft file type (Loft.Profile) and the
-   loft:// URL protocol under HKCU\Software\Classes, following
-   g.prefs.assoc_file and g.prefs.assoc_link. Registration always points at the
-   running exe, so a moved portable copy fixes itself on the next start. If the
-   installer left an "assoc.off" file next to the exe (the user unticked the
-   association box), both switches are turned off once and the marker is
-   deleted. */
+/* The machine-wide choice is consumed once per user. A normal process
+   does not need write access to Program Files to acknowledge the choice. */
+static int associations_off(void) {
+    FILETIME stamp, seen;
+    wchar_t dir[MAX_PATH], registered[MAX_PATH];
+    DWORD size = sizeof stamp;
+    const wchar_t *key = L"Software\\a3app\\Loft";
+    exe_dir(dir, MAX_PATH);
+    if (install_location(registered) != 1 || wcsicmp(registered, dir)
+        || RegGetValueW(HKEY_LOCAL_MACHINE, LOFT_UNINSTALL_KEY, L"AssocOff", RRF_RT_REG_BINARY,
+                        NULL, &stamp, &size) || size != sizeof stamp) return 0;
+    size = sizeof seen;
+    if (!RegGetValueW(HKEY_CURRENT_USER, key, L"AssocOff", RRF_RT_REG_BINARY, NULL, &seen, &size)
+        && size == sizeof seen && !CompareFileTime(&stamp, &seen)) return 0;
+    RegSetKeyValueW(HKEY_CURRENT_USER, key, L"AssocOff", REG_BINARY, &stamp, sizeof stamp);
+    return 1;
+}
+
 void assoc_apply(void) {
-    wchar_t cmd[MAX_PATH + 32], mark[MAX_PATH], icon[MAX_PATH + 16];
-    exe_file(mark, MAX_PATH, L"assoc.off");
-    if (GetFileAttributesW(mark) != INVALID_FILE_ATTRIBUTES) {
+    wchar_t cmd[MAX_PATH + 32], icon[MAX_PATH + 16];
+    if (associations_off()) {
         g.prefs.assoc_file = 0;
         g.prefs.assoc_link = 0;
         store_save_prefs();
-        DeleteFileW(mark);
     }
     exe_cmd(cmd, MAX_PATH + 32);
     if (g.prefs.assoc_file) {

@@ -11,7 +11,7 @@
 
 /* kinds lists the protocol kinds the edit window cycles through with its
    "Protocol" button. The first six are loft transports; sstp, vless and
-   trojan are other protocols that loft-front also speaks. */
+   trojan are other protocols that loft-core also speaks. */
 static const char *kinds[9] = {"get", "ws", "h2", "quic", "h3", "l3", "sstp", "vless", "trojan"};
 
 /* show_wnd brings a window to the front, restoring it if it is minimized. */
@@ -396,9 +396,10 @@ static void layout_list(int ww) {
 /* layout_lang draws the language picker popup. */
 static void layout_lang(int ww) {
     int i, x = sc(8), y = sc(8), w = ww - sc(16);
-    int cur = loft_lang_index(g.prefs.lang);
+    int cur = loft_lang_index(loft_l10n_lang());
     for (i = 0; i < LOFT_LANGS; i++) {
         char lab[80];
+        if (!loft_lang_available(i)) continue;
         snprintf(lab, sizeof lab, "%s%s", i == cur ? "\xE2\x9C\x93 " : "   ", loft_lang_native(i));
         ui_button(ID_LANGI + i, x, y, w, sc(24), lab, i == cur ? 7 : 3);
         y += sc(26);
@@ -484,7 +485,7 @@ static void layout_settings(HWND hwnd, Win *w, int ww, int hh) {
         ui_button(ID_RATE, x + bw / 2, y, bw / 2, sc(28), loft_t(g.prefs.rate_bits ? "u_kbit" : "u_kb"), 0);
         y += sc(34);
         ui_text(x, y, bw / 2, sc(28), loft_t("lang"), C_SNOW, g.f_ui, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        ui_button(ID_LANG, x + bw / 2, y, bw / 2, sc(28), loft_lang_native(loft_lang_index(g.prefs.lang) < 0 ? 5 : loft_lang_index(g.prefs.lang)), 0);
+        ui_button(ID_LANG, x + bw / 2, y, bw / 2, sc(28), loft_lang_native(loft_lang_index(loft_l10n_lang())), 0);
         y += sc(36);
 #ifndef LOFT_STORE
         toggle_row(ID_UPD, x, &y, bw, g.prefs.update_check, loft_t("pref.upd"), loft_t("pref.upd.d"));
@@ -607,8 +608,10 @@ static void layout_about(int ww) {
     y += sc(28);
     ui_text(x, y, bw, sc(48), blurb, C_PAPER, g.f_ui, DT_CENTER | DT_WORDBREAK);
     y += sc(56);
+#ifndef LOFT_STORE
     ui_button(ID_DOWNLOAD, x, y, bw, sc(30), g.update_ver[0] ? g.update_ver : loft_t("pref.upd"), g.update_ver[0] ? 1 : 0);
     y += sc(48);
+#endif
     ui_text(x, y, bw, sc(20), loft_t("about.sig"), C_MUTE, g.f_small, DT_CENTER | DT_SINGLELINE);
 }
 
@@ -995,7 +998,7 @@ static void defaults_apply(void) {
     loft_strlcpy(lang, sizeof lang, g.prefs.lang);
     loft_strlcpy(active, sizeof active, g.prefs.active);
     loft_prefs_default(&g.prefs);
-    loft_strlcpy(g.prefs.lang, sizeof g.prefs.lang, lang[0] ? lang : "ru");
+    loft_strlcpy(g.prefs.lang, sizeof g.prefs.lang, lang[0] ? lang : "en");
     loft_strlcpy(g.prefs.active, sizeof g.prefs.active, active);
     g.prefs.first_done = 1;
     store_save_prefs();
@@ -1028,8 +1031,10 @@ void ui_command(HWND hwnd, Win *w, int id) {
         return;
     }
     if (id >= ID_LANGI && id < ID_LANGI + LOFT_LANGS) {
+        if (!loft_lang_available(id - ID_LANGI)) return;
         loft_strlcpy(g.prefs.lang, sizeof g.prefs.lang, loft_lang_code(id - ID_LANGI));
         loft_l10n_set(g.prefs.lang);
+        tray_update();
         store_save_prefs();
         pop_close();
         redraw_all();

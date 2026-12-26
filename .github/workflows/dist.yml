@@ -250,11 +250,11 @@ jobs:
           echo "LLVM_MINGW=/opt/llvm-mingw-${ver}-ucrt-ubuntu-22.04-x86_64" >> "$GITHUB_ENV"
       - name: Wintun 0.14.1
         run: make -C clients/Windows/wintun-check dist/x64/wintun.dll dist/x86/wintun.dll dist/arm64/wintun.dll
-      - name: loft-front Windows ARM64
-        run: make -C clients/Windows front-arm64 LLVM_MINGW="${LLVM_MINGW}"
+      - name: loft-core Windows ARM64
+        run: make -C clients/Windows core-arm64 LLVM_MINGW="${LLVM_MINGW}"
       # Pinned XTLS/go-win7. Official Go 1.21+ cannot target Windows 7.
       # The zip is the SDK itself (bin/, src/, pkg/) or a top-level go/ directory.
-      # ARM64 front already built: this overwrites GOROOT.
+      # Build the ARM64 core first because this step overwrites GOROOT.
       - name: Patched Go for Windows 7
         run: |
           set -eu
@@ -269,16 +269,18 @@ jobs:
           fi
           GOTOOLCHAIN=local "$sdk/bin/go" version
           echo "LOFT_GOROOT=$sdk" >> "$GITHUB_ENV"
-      - name: loft-front Win7
+      - name: loft-core Win7
         run: |
           set -eu
           test -x "${LOFT_GOROOT}/bin/go"
-          make -C clients/Windows front GO_WIN7="${LOFT_GOROOT}/bin/go" GOROOT="${LOFT_GOROOT}"
-      - name: Portable zips
+          make -C clients/Windows core GO_WIN7="${LOFT_GOROOT}/bin/go" GOROOT="${LOFT_GOROOT}"
+      - name: Windows core tests
+        run: make -C clients/Windows test
+      - name: Windows portable zips and installers
         run: |
           set -eu
           ver=$(tr -d ' \n' < VERSION)
-          make -C clients/Windows portable VER="$ver" LLVM_MINGW="${LLVM_MINGW}"
+          make -C clients/Windows github VER="$ver" LLVM_MINGW="${LLVM_MINGW}"
       - name: Smoke
         run: |
           set -eu
@@ -290,10 +292,7 @@ jobs:
             z="dist/clients/Windows/github/loft-windows-${ver}-${a}.zip"
             test -f "$z"
             unzip -t "$z" >/dev/null
-            unzip -l "$z" | grep -q 'loft.exe'
-            unzip -l "$z" | grep -q 'loft-svc.exe'
-            unzip -l "$z" | grep -q 'wintun.dll'
-            unzip -l "$z" | grep -q 'loft-front.exe'
+            python3 clients/Windows/tests/check_package.py --setup "$z"
           done
       - uses: actions/upload-artifact@v7
         with:
@@ -303,6 +302,71 @@ jobs:
           path: |
             dist/clients/Windows/github/loft-windows-*.zip
             dist/clients/Windows/github/loft-windows-*-SHA256SUMS.txt
+
+      - name: Build previous service for the Windows upgrade test
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: make -C clients/Windows test-service
+      - uses: actions/upload-artifact@v7
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: windows-test-service
+          if-no-files-found: error
+          retention-days: 1
+          path: dist/clients/Windows/obj/x64/previous-service.exe
+
+  # Only this job can access the windows-release environment. Do not
+  # expose the signing key to cross-compilers, tests, or the release job.
+  windows-sign:
+    needs: windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: windows-release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows
+          path: packages
+      - name: Sign Windows update checksums
+        shell: bash
+        env:
+          KEY_B64: ${{ secrets.WINDOWS_UPDATE_KEY_B64 }}
+        run: |
+          set -euo pipefail
+          test -n "$KEY_B64" || { echo "Missing WINDOWS_UPDATE_KEY_B64 in windows-release" >&2; exit 1; }
+          ver=$(tr -d ' \n' < VERSION)
+          prefix="packages/loft-windows-$ver"
+          openssl dgst -sha256 -sign <(printf '%s' "$KEY_B64" | base64 --decode) \
+            -out "$prefix-update.sig" "$prefix-SHA256SUMS.txt"
+      - name: Check signature, packaged keys and all ZIP digests
+        run: python3 clients/Windows/setup/sign_update.py packages "$(cat VERSION)" --require-all
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-signature
+          if-no-files-found: error
+          retention-days: 14
+          path: packages/loft-windows-*-update.sig
+
+  windows-upgrade:
+    needs: [windows, windows-sign]
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: windows*
+          path: packages
+          merge-multiple: true
+      - name: Exercise the signed update and rollback on Windows
+        env:
+          LOFT_TEST_RUNNER: ${{ runner.environment }}
+        run: python clients/Windows/tests/service_update.py
 
   # MikroTik RouterOS container (clients/MikroTik). Two outputs:
   #   - docker-save tarballs for amd64, arm64 and armv7 plus SHA256SUMS, for
@@ -474,7 +538,7 @@ jobs:
             dist/ndms/loft-ndms-*-SHA256SUMS.txt
 
   release:
-    needs: [linux, macos, android, windows, mikrotik, ndms]
+    needs: [linux, macos, android, windows, windows-sign, windows-upgrade, mikrotik, ndms]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -506,14 +570,14 @@ jobs:
             "loft-ndms-${ver}-aarch64.ipk" "loft-ndms-${ver}-armv7.ipk" "loft-ndms-${ver}-mipsel.ipk" \
             "loft-ndms-${ver}-aarch64.ipk.sha256" "loft-ndms-${ver}-armv7.ipk.sha256" "loft-ndms-${ver}-mipsel.ipk.sha256" \
             "loft-ndms-${ver}-SHA256SUMS.txt" \
-            "loft-windows-${ver}-SHA256SUMS.txt" \
+            "loft-windows-${ver}-SHA256SUMS.txt" "loft-windows-${ver}-update.sig" \
             "loft-clients-${ver}-SHA256SUMS.txt" "loft-node-${ver}-SHA256SUMS.txt" "loft-panel-${ver}-SHA256SUMS.txt" \
             "loft-android-${ver}.apk" "loft-androidtv-${ver}.apk" "loft-android-${ver}-SHA256SUMS.txt"
           do
             found "$need"
           done
           find artifacts -type f \( \
-            -name '*.tar.gz' -o -name '*.tar' -o -name '*.deb' -o -name '*.dmg' -o -name '*.apk' -o -name '*.zip' -o -name '*.ipk' -o -name '*.sha256' -o -name '*SHA256SUMS.txt' \
+            -name '*.tar.gz' -o -name '*.tar' -o -name '*.deb' -o -name '*.dmg' -o -name '*.apk' -o -name '*.zip' -o -name '*.ipk' -o -name '*.sha256' -o -name 'loft-windows-*-update.sig' -o -name '*SHA256SUMS.txt' \
           \) | sort
       - name: Publish GitHub Release
         shell: bash
@@ -523,7 +587,7 @@ jobs:
           set -eu
           ver=$(tr -d ' \n' < VERSION)
           mapfile -t files < <(find artifacts -type f \( \
-            -name '*.tar.gz' -o -name '*.tar' -o -name '*.deb' -o -name '*.dmg' -o -name '*.apk' -o -name '*.zip' -o -name '*.ipk' -o -name '*.sha256' -o -name '*SHA256SUMS.txt' \
+            -name '*.tar.gz' -o -name '*.tar' -o -name '*.deb' -o -name '*.dmg' -o -name '*.apk' -o -name '*.zip' -o -name '*.ipk' -o -name '*.sha256' -o -name 'loft-windows-*-update.sig' -o -name '*SHA256SUMS.txt' \
           \) | grep -E -- "-${ver}(-|\\.)|_${ver}_" | sort)
           [ "${#files[@]}" -gt 0 ]
           notes=GH_RELEASE.md

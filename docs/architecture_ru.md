@@ -39,7 +39,7 @@ server/
   panel/              веб-панель loft-panel (план и макет: panel/design); HTTP /api: docs/panel-api.yaml
 clients/
   go/cmd/loft         CLI: SOCKS5, TUN, kill-switch
-  go/cmd/loft-front   помощник сессии (бандл macOS; RPM Sailfish, libexec)
+  go/cmd/loft-core    процесс сессии (Windows — loft-core.exe, другие платформы — loft-front)
   go/cmd/loft-probe   ICMP/TCP/UDP/DNS/HTTP оверлея без переписывания маршрутов
   go/cmd/loft-bench   пропускная способность GET/WS против пути connect на macOS
   go/tools/wsprobe    одноразовое GET-рукопожатие (вручную; не в dist)

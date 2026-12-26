@@ -39,10 +39,10 @@ clients/Sailfish/
   sailfish/          desktop и spec harbour-loft
   aurora/            desktop и spec app.loft.aurora (OMP)
   CMakeLists.txt     -DLOFT_OS=sailfish|aurora
-  ../go/cmd/loft-front
+  ../go/cmd/loft-core
 ```
 
-Сессию ведёт [`loft-front`](../go/cmd/loft-front/) — тот же помощник, который запускает приложение macOS. gomobile bind не используется. iOS/Android по-прежнему работают через `clients/mobile`.
+Сессию ведёт [`loft-front`](../go/cmd/loft-core/) — тот же помощник, который запускает приложение macOS. gomobile bind не используется. iOS/Android по-прежнему работают через `clients/mobile`.
 
 ## Нужно
 

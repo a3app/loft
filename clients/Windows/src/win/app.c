@@ -33,37 +33,54 @@ void exe_file(wchar_t *d, int n, const wchar_t *name) {
     path_join(d, n, dir, name);
 }
 
-/* load_lang reads the language packs from the lang folder next to the exe:
-   one <code>.lang per language with the texts shared with the macOS client,
-   plus win.lang with the Windows-only texts for all languages. Missing files
-   are skipped (keys then show as is). Finally selects the language from the
-   settings. */
+/* Resource storage belongs to the module and is not NUL-terminated. */
+const BYTE *app_resource(const wchar_t *name, DWORD *size) {
+    HRSRC res = FindResourceW(g.inst, name, RT_RCDATA);
+    HGLOBAL data;
+    if (!res || !(*size = SizeofResource(g.inst, res))) return NULL;
+    data = LoadResource(g.inst, res);
+    return data ? LockResource(data) : NULL;
+}
+
+static char *resource_text(const wchar_t *name) {
+    DWORD size;
+    const BYTE *bytes = app_resource(name, &size);
+    char *text;
+    if (!bytes) return NULL;
+    text = malloc((size_t)size + 1);
+    if (!text) return NULL;
+    memcpy(text, bytes, size);
+    text[size] = 0;
+    return text;
+}
+
+/* The executable contains English and the Windows-specific overrides.
+   Keep the preferred language in prefs even when its file is temporarily
+   unavailable. Only the effective UI language falls back to English. */
 static void load_lang(void) {
     wchar_t dir[MAX_PATH], path[MAX_PATH];
-    static const char *codes[] = {"en", "fr", "de", "it", "pt", "ru", "vi", "zh", "ja", "ko"};
+    char *english = resource_text(L"IDR_ENGLISH");
+    char *win = resource_text(L"IDR_WINDOWS");
     int i;
-    exe_dir(dir, MAX_PATH);
-    path_join(dir, MAX_PATH, dir, L"lang");
-    for (i = 0; i < 10; i++) {
-        wchar_t name[32];
-        char *text;
-        char fn[32];
-        snprintf(fn, sizeof fn, "%s.lang", codes[i]);
-        widen(fn, name, 32);
-        path_join(path, MAX_PATH, dir, name);
-        text = file_read(path);
-        if (!text) continue;
-        loft_l10n_add_macos(codes[i], text);
-        free(text);
-    }
-    path_join(path, MAX_PATH, dir, L"win.lang");
-    {
-        char *text = file_read(path);
-        if (text) {
-            for (i = 0; i < 10; i++) loft_l10n_add_win(codes[i], text);
+    loft_l10n_add_macos("en", english);
+    free(english);
+    exe_file(dir, MAX_PATH, L"lang");
+    for (i = 0; i < LOFT_LANGS; i++) {
+        const char *code = loft_lang_code(i);
+        if (!loft_streq(code, "en")) {
+            wchar_t name[32];
+            char *text;
+            widen(code, name, 32);
+            wcscat(name, L".lang");
+            path_join(path, MAX_PATH, dir, name);
+            text = file_read(path);
+            if (text && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, NULL, 0))
+                loft_l10n_add_macos(code, text);
             free(text);
         }
+        if (win && loft_lang_available(i)) loft_l10n_add_win(code, win);
     }
+    free(win);
     loft_l10n_set(g.prefs.lang);
 }
 
@@ -198,7 +215,7 @@ void app_boot(void) {
 }
 
 /* app_shutdown cleans up on exit: removes the tray icon, stops every
-   loft-front process, wipes keys from memory and frees GDI objects. Unless
+   loft-core process, wipes keys from memory and frees GDI objects. Unless
    "hold" is on (block traffic while disconnected), it also tells the service
    to release the hold and close the tunnel adapter. */
 void app_shutdown(void) {

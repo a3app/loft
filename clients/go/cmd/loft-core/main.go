@@ -1,8 +1,9 @@
-// Command loft-front is the GUI helper: GET/WS/H2/QUIC/H3/L3 front, SOCKS5, and
+// Command loft-core is the GUI helper: GET/WS/H2/QUIC/H3/L3 front, SOCKS5, and
 // in-process or loft-priv TUN. It prints STATUS lines on stdout.
 //
-// The desktop apps start loft-front as a child process: it connects to the
-// server over one or more "fronts" (ways of packing loft traffic into HTTPS:
+// The desktop apps start loft-core.exe on Windows and loft-front elsewhere.
+// The process connects to the server over one or more "fronts" (ways of
+// packing loft traffic into HTTPS:
 // get, ws, h2, quic, h3, l3), or speaks SSTP, VLESS or Trojan to a foreign
 // server, and gives the apps a local SOCKS5 port and optionally a TUN device
 // (a virtual network card that captures all traffic). loft-priv is the small
@@ -18,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,6 +53,10 @@ var frontH2MaxAgeMS int
 
 // main connects a loft front and serves SOCKS5 and optional TUN for the GUI.
 func main() {
+	prefix := "loft-front:"
+	if runtime.GOOS == "windows" {
+		prefix = "loft-core:"
+	}
 	token := flag.String("token", "", "member key")
 	rawURL := flag.String("url", "", "front URL")
 	kind := flag.String("type", "auto", "get | ws | h2 | quic | h3 | l3 | all | get,ws,h2 | sstp | vless | trojan | auto")
@@ -93,7 +99,7 @@ func main() {
 		frontH2MaxAgeMS = int(h2MaxAge.Milliseconds())
 	}
 	if err := protect.BindUplink(*ifName); err != nil {
-		fmt.Fprintf(os.Stderr, "loft-front: -if: %v\n", err)
+		fmt.Fprintln(os.Stderr, prefix, "-if:", err)
 		os.Exit(2)
 	}
 	if s := protect.Bound(); s != "" {
@@ -111,7 +117,7 @@ func main() {
 		var err error
 		drv, err = transport.OpenDriveLog(logPath)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "loft-front: -trace: %v\n", err)
+			fmt.Fprintln(os.Stderr, prefix, "-trace:", err)
 			os.Exit(2)
 		}
 		defer func() {
@@ -143,11 +149,11 @@ func main() {
 	}
 	if strings.EqualFold(*kind, "vless") || strings.EqualFold(*kind, "trojan") {
 		if *rawURL == "" {
-			fmt.Fprintln(os.Stderr, "loft-front: -url required")
+			fmt.Fprintln(os.Stderr, prefix, "-url required")
 			os.Exit(2)
 		}
 	} else if *token == "" || *rawURL == "" {
-		fmt.Fprintln(os.Stderr, "loft-front: -token and -url required")
+		fmt.Fprintln(os.Stderr, prefix, "-token and -url required")
 		os.Exit(2)
 	}
 	if *instanceFile == "" && *rawURL != "" &&
@@ -185,10 +191,10 @@ func main() {
 	cfg := frontConfig(*token, *rawURL, *kind, *path, *muxOn, *cdnName)
 	cfg.Inner = strings.TrimSpace(*innerName)
 	if set, id, err := cfg.InnerAsk(); err != nil {
-		fmt.Fprintf(os.Stderr, "loft-front: %v\n", err)
+		fmt.Fprintln(os.Stderr, prefix, err)
 		os.Exit(2)
 	} else if id == wire.InnerHiAE && !ecrypto.HiAEEnabled() {
-		fmt.Fprintf(os.Stderr, "loft-front: inner hiae: compile with -tags hiae\n")
+		fmt.Fprintln(os.Stderr, prefix, "inner hiae: compile with -tags hiae")
 		os.Exit(2)
 	} else {
 		transport.SetClientInner(set, id)
@@ -196,7 +202,7 @@ func main() {
 	cfg.CC, cfg.CCUpMbps, cfg.CCDownMbps = strings.TrimSpace(*ccName), uint32(*ccUp), uint32(*ccDown)
 	cfg.Disorder, cfg.L3Shape = *disorder, *l3Shape
 	if _, _, _, err := cfg.CCAsk(); err != nil {
-		fmt.Fprintf(os.Stderr, "loft-front: %v\n", err)
+		fmt.Fprintln(os.Stderr, prefix, err)
 		os.Exit(2)
 	}
 	if s := strings.TrimSpace(*helloFronts); s != "" {
@@ -206,7 +212,7 @@ func main() {
 	// front of that set. WS, H2, QUIC, H3 and the fallback GET keep -url.
 	addEnabledFronts(cfg)
 	if err := config.PinEdgeGET(cfg, *edgeURL); err != nil {
-		fmt.Fprintf(os.Stderr, "loft-front: %v\n", err)
+		fmt.Fprintln(os.Stderr, prefix, err)
 		os.Exit(2)
 	}
 	// -url is the node. Edge GET dials the CDN; ws/h2/quic/h3 and mask_pub

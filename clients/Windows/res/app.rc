@@ -1,3 +1,40 @@
 1 24 "app.manifest"
 1 ICON "loft.ico"
 2 ICON "loft-file.ico"
+
+#ifdef LOFT_SETUP_RESOURCE
+IDR_MAINTENANCE RCDATA "loft-setup-stub.exe"
+#endif
+
+IDR_ENGLISH RCDATA "en.lang"
+IDR_WINDOWS RCDATA "win.lang"
+
+IDR_DARK_OFF_16 RCDATA "loft-tray-off-16.png"
+IDR_DARK_OFF_20 RCDATA "loft-tray-off-20.png"
+IDR_DARK_OFF_24 RCDATA "loft-tray-off-24.png"
+IDR_DARK_OFF_32 RCDATA "loft-tray-off-32.png"
+
+IDR_DARK_ON_16 RCDATA "loft-tray-16.png"
+IDR_DARK_ON_20 RCDATA "loft-tray-20.png"
+IDR_DARK_ON_24 RCDATA "loft-tray-24.png"
+IDR_DARK_ON_32 RCDATA "loft-tray-32.png"
+
+IDR_DARK_ERR_16 RCDATA "loft-tray-err-16.png"
+IDR_DARK_ERR_20 RCDATA "loft-tray-err-20.png"
+IDR_DARK_ERR_24 RCDATA "loft-tray-err-24.png"
+IDR_DARK_ERR_32 RCDATA "loft-tray-err-32.png"
+
+IDR_LIGHT_OFF_16 RCDATA "loft-tray-light-off-16.png"
+IDR_LIGHT_OFF_20 RCDATA "loft-tray-light-off-20.png"
+IDR_LIGHT_OFF_24 RCDATA "loft-tray-light-off-24.png"
+IDR_LIGHT_OFF_32 RCDATA "loft-tray-light-off-32.png"
+
+IDR_LIGHT_ON_16 RCDATA "loft-tray-light-16.png"
+IDR_LIGHT_ON_20 RCDATA "loft-tray-light-20.png"
+IDR_LIGHT_ON_24 RCDATA "loft-tray-light-24.png"
+IDR_LIGHT_ON_32 RCDATA "loft-tray-light-32.png"
+
+IDR_LIGHT_ERR_16 RCDATA "loft-tray-light-err-16.png"
+IDR_LIGHT_ERR_20 RCDATA "loft-tray-light-err-20.png"
+IDR_LIGHT_ERR_24 RCDATA "loft-tray-light-err-24.png"
+IDR_LIGHT_ERR_32 RCDATA "loft-tray-light-err-32.png"

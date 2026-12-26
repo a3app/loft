@@ -3,11 +3,15 @@
      lists from a zone's repository URL.
    - Update check and download from the GitHub releases of a3app/loft
      (not in the Store build); the verified zip goes to upd.c to install.
-   - External IP lookup through the local SOCKS5 proxy of loft-front, so the
+   - External IP lookup through the local SOCKS5 proxy of loft-core, so the
      answer shows the address the tunnel exits from.
    Workers report back by posting WM_LOFT_* messages to the hidden message
    window (main.c), which frees the posted strings. */
 #include "common.h"
+#ifndef LOFT_STORE
+#include "update.h"
+#include "service_control.h"
+#endif
 
 /* url_unescape turns JSON-escaped slashes ("\/") back into "/" in place. */
 static void url_unescape(char *s) {
@@ -153,7 +157,7 @@ static int http_save(const char *url, const wchar_t *path) {
     slen = sizeof status;
     WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &slen, WINHTTP_NO_HEADER_INDEX);
     if (status >= 400) goto out;
-    file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file == INVALID_HANDLE_VALUE) goto out;
     for (;;) {
         DWORD avail = 0, got = 0, wr = 0;
@@ -208,9 +212,9 @@ static int find_url(const char *body, const char *part, char *dst, int n) {
     const char *p = body;
     if (!body || !part || !dst || n <= 0) return 0;
     dst[0] = 0;
-    while ((p = strstr(p, "browser_download_url")) != NULL) {
+    while ((p = strstr(p, "\"browser_download_url\"")) != NULL) {
         char url[1024];
-        if (json_str(p, "browser_download_url", url, (int)sizeof url) && strstr(url, part)) {
+        if (json_str(p, "browser_download_url", url, (int)sizeof url) && strstr(url, "windows") && strstr(url, part)) {
             loft_strlcpy(dst, (size_t)n, url);
             return 1;
         }
@@ -225,7 +229,7 @@ static int find_sums(const char *body, char *dst, int n) {
     const char *p = body;
     if (!body || !dst || n <= 0) return 0;
     dst[0] = 0;
-    while ((p = strstr(p, "browser_download_url")) != NULL) {
+    while ((p = strstr(p, "\"browser_download_url\"")) != NULL) {
         char url[1024];
         if (json_str(p, "browser_download_url", url, (int)sizeof url) && strstr(url, "SHA256SUMS") && strstr(url, "windows")) {
             loft_strlcpy(dst, (size_t)n, url);
@@ -255,13 +259,15 @@ static const char *url_name(const char *url) {
     return s;
 }
 
-/* post_upd sends an update result to the UI thread as WM_LOFT_UPD with a
-   heap copy of text. kind 0: a newer version (text is the tag); 2: a
-   failure to log; 3: the update is staged and the app should quit. */
+/* Checks and downloads share one worker slot. Keep the URLs from the
+   offer together, so clicking Download installs exactly the offered tag. */
+static LONG updating;
+static char offered_zip[1024], offered_sums[1024], offered_sig[1024], offered_version[64];
+
 static void post_upd(WPARAM kind, const char *text) {
     char *d = dupstr(text ? text : "");
-    if (!d) return;
-    if (!g.msg || !PostMessageW(g.msg, WM_LOFT_UPD, kind, (LPARAM)d)) free(d);
+    if (d && (!g.msg || !PostMessageW(g.msg, WM_LOFT_UPD, kind, (LPARAM)d))) free(d);
+    InterlockedExchange(&updating, 0);
 }
 
 /* find_zip picks the portable zip for this architecture.
@@ -270,7 +276,7 @@ static void post_upd(WPARAM kind, const char *text) {
    llvm-mingw clang defines __aarch64__, not MSVC _M_ARM64. */
 static int find_zip(const char *body, char *dst, int n) {
 #if defined(_M_ARM64) || defined(__aarch64__)
-    return find_url(body, "-windows-arm64.zip", dst, n);
+    return find_url(body, "-arm64.zip", dst, n);
 #elif defined(_WIN64)
     if (find_url(body, "-amd64.zip", dst, n)) return 1;
     if (find_url(body, "-windows-x86-64.zip", dst, n)) return 1;
@@ -281,73 +287,72 @@ static int find_zip(const char *body, char *dst, int n) {
 #endif
 }
 
-/* update_worker asks GitHub for the latest release and, when its tag is
-   newer than this build and has a zip for this architecture, reports the
-   tag so the UI can offer the update. Nothing is reported when already up
-   to date. */
 static DWORD WINAPI update_worker(LPVOID arg) {
     char *body = NULL;
-    char tag[64], url[1024];
+    char tag[64], url[1024], sums[1024];
     (void)arg;
-    if (!http_get("https://api.github.com/repos/a3app/loft/releases/latest", &body, 20000) || !body) {
-        post_upd(2, "update");
-        return 0;
-    }
-    if (!json_str(body, "tag_name", tag, (int)sizeof tag) || !loft_newer(tag, LOFT_VERSION) || !find_zip(body, url, (int)sizeof url)) {
-        free(body);
-        return 0;
+    if (!http_get("https://api.github.com/repos/a3app/loft/releases/latest", &body, 20000)
+        || !body || !json_str(body, "tag_name", tag, (int)sizeof tag)) {
+        post_upd(2, "update: release lookup failed");
+    } else if (!loft_newer(tag, LOFT_VERSION)) {
+        post_upd(2, "update: current version is up to date");
+    } else if (!find_zip(body, url, (int)sizeof url) || !find_sums(body, sums, (int)sizeof sums)) {
+        post_upd(2, "update: package or checksum list missing");
+    } else {
+        loft_strlcpy(offered_zip, sizeof offered_zip, url);
+        loft_strlcpy(offered_sums, sizeof offered_sums, sums);
+        offered_sig[0] = 0;
+        find_url(body, "-update.sig", offered_sig, sizeof offered_sig);
+        loft_strlcpy(offered_version, sizeof offered_version, tag[0] == 'v' ? tag + 1 : tag);
+        post_upd(0, tag);
     }
     free(body);
-    post_upd(0, tag);
     return 0;
 }
 
-/* download_worker installs the latest release: it downloads the zip and the
-   SHA256SUMS file to %TEMP%, checks the zip's hash against the list, and
-   hands the zip to upd_stage. Any failure deletes the downloads and is
-   reported. After a successful stage the app is told to quit so the new
-   version can replace it. */
 static DWORD WINAPI download_worker(LPVOID arg) {
-    char *body = NULL;
-    char url[1024], sums_url[1024], hex[80], line[1100];
-    wchar_t path[MAX_PATH], sums_path[MAX_PATH], dir[MAX_PATH];
-    const char *name;
-    char *sums = NULL;
+    wchar_t path[MAX_PATH], sums_path[MAX_PATH], sig_path[MAX_PATH], work[MAX_PATH], dir[MAX_PATH];
+    char *sums = NULL, hex[80];
+    const char *error = NULL;
     (void)arg;
-    if (!http_get("https://api.github.com/repos/a3app/loft/releases/latest", &body, 20000) || !body || !find_zip(body, url, (int)sizeof url)) {
-        free(body);
-        post_upd(2, "update");
+    exe_dir(dir, MAX_PATH);
+    int own = dir[0] ? service_owned(dir) : -1;
+    if (own < 0 || (own && !offered_sig[0])) {
+        post_upd(2, own < 0 ? "update: unable to determine service ownership" : "update: missing release signature");
         return 0;
     }
-    find_sums(body, sums_url, (int)sizeof sums_url);
-    free(body);
-    if (!sums_url[0] || !GetTempPathW(MAX_PATH, dir)) {
-        post_upd(2, "update");
+    if (!upd_workspace(work)) {
+        post_upd(2, "update: temporary directory unavailable");
         return 0;
     }
-    path_join(path, MAX_PATH, dir, L"loft-update.zip");
-    path_join(sums_path, MAX_PATH, dir, L"loft-update.sums");
-    if (!http_save(url, path)) {
-        post_upd(2, "update");
+    if (!layout_join(path, work, L"update.zip") || !layout_join(sums_path, work, L"update.sums")
+        || !layout_join(sig_path, work, L"update.sig")) {
+        RemoveDirectoryW(work);
+        post_upd(2, "update: temporary path too long");
         return 0;
     }
-    name = url_name(url);
-    sums = NULL;
-    if (!http_save(sums_url, sums_path) || !(sums = file_read(sums_path)) || !upd_sha256_hex(path, hex, (int)sizeof hex) || !upd_sums_match(sums, name, hex)) {
-        free(sums);
-        DeleteFileW(path);
-        DeleteFileW(sums_path);
-        post_upd(2, "update");
-        return 0;
-    }
+    if (own && !http_save(offered_sig, sig_path)) error = "update: signature download failed";
+    else if (!http_save(offered_sums, sums_path) || !(sums = file_read(sums_path)))
+        error = "update: checksum download failed";
+    else if (!http_save(offered_zip, path)) error = "update: ZIP download failed";
+    else if (!upd_sha256_hex(path, hex, (int)sizeof hex) || !upd_sums_match(sums, url_name(offered_zip), hex))
+        error = "update: package checksum mismatch";
     free(sums);
-    if (!upd_stage(path)) {
-        post_upd(2, "update");
-        return 0;
-    }
-    narrow(path, line, (int)sizeof line);
-    post_upd(3, line);
+    if (!error && own) error = update_submit(dir, work, offered_version);
+    DeleteFileW(sums_path);
+    DeleteFileW(sig_path);
+    if (!own && !error && !upd_stage(path)) error = "update: cancelled or could not apply the package";
+    DeleteFileW(path);
+    layout_clear_stage(work);
+    post_upd(2, error ? error : "update: applied");
     return 0;
+}
+
+static void start_update_worker(LPTHREAD_START_ROUTINE fn) {
+    if (!g.msg || InterlockedCompareExchange(&updating, 1, 0)) return;
+    HANDLE h = CreateThread(NULL, 0, fn, NULL, 0, NULL);
+    if (h) CloseHandle(h);
+    else post_upd(2, "update: cannot start worker");
 }
 #endif
 
@@ -359,14 +364,12 @@ static void thread_detach(LPTHREAD_START_ROUTINE fn, void *arg) {
     else free(arg);
 }
 
-/* net_update_check starts a background update check, if the user allows
-   update checks. The Store build never checks. */
+/* Startup respects the preference in main.c. A manual check is always allowed. */
 void net_update_check(void) {
 #ifdef LOFT_STORE
     return;
 #else
-    if (!g.prefs.update_check || !g.msg) return;
-    thread_detach(update_worker, NULL);
+    start_update_worker(update_worker);
 #endif
 }
 
@@ -376,8 +379,7 @@ void net_download(void) {
 #ifdef LOFT_STORE
     return;
 #else
-    if (!g.msg) return;
-    thread_detach(download_worker, NULL);
+    start_update_worker(download_worker);
 #endif
 }
 

@@ -1,6 +1,6 @@
 /* Host-side checks for the pieces that do not need Windows: the portable
    core in src/ (version compare, translations, profiles, share links,
-   STATUS lines from loft-front, prefs, split routes, quoting). Built and run
+   STATUS lines from loft-core, prefs, split routes, quoting). Built and run
    with the host clang by "make test", so no Windows machine is needed. */
 #include "l10n.h"
 #include "profile.h"
@@ -47,19 +47,69 @@ static void test_l10n(void) {
     expect(loft_l10n_add_win("en", win), "win en");
     expect(loft_l10n_add_win("ru", win), "win ru");
     expect(loft_l10n_add_macos("en", mac), "mac en");
+    expect(loft_streq(loft_l10n_lang(), "en"), "default English");
+    expect(loft_streq(loft_lang_code(-1), "en") && loft_streq(loft_lang_native(-1), "English"), "invalid index");
+    expect(!loft_lang_available(loft_lang_index("ru")), "Windows overrides alone are insufficient");
+    loft_l10n_set("ru");
+    expect(loft_streq(loft_l10n_lang(), "en") && loft_streq(loft_t("login"), "Start with Windows"), "missing pack");
+    expect(!loft_l10n_add_macos("ru", "L10N_PACKS[\"ru\"] = {};"), "empty pack");
+    expect(!loft_l10n_add_macos("ru", "L10N_PACKS[\"ru\"] = {\"connect\":\"bad\", bad};"), "broken pack");
+    expect(!loft_lang_available(loft_lang_index("ru")), "discard partial parse");
     expect(loft_l10n_add_macos("ru", mac), "mac ru");
     loft_l10n_set("ru");
     expect(loft_streq(loft_t("login"), "Запускать вместе с Windows"), "ru win wins");
     expect(loft_streq(loft_t("dock"), "Taskbar button"), "win en fallback");
     expect(loft_streq(loft_t("connect"), "Подключить"), "macos ru");
-    loft_l10n_set("de");
+    expect(loft_l10n_add_macos("de", "L10N_PACKS[\"de\"] = {\"one\":\"eins\"};"), "partial translation");
+    loft_l10n_set("DE");
+    expect(loft_streq(loft_l10n_lang(), "de") && loft_streq(loft_t("one"), "eins"), "known language");
+    expect(loft_streq(loft_t("connect"), "Connect"), "English for an untranslated key");
+    loft_l10n_set("xx");
+    expect(loft_streq(loft_l10n_lang(), "en"), "unsupported language");
     expect(loft_streq(loft_t("login"), "Start with Windows"), "unknown lang uses en win");
     expect(loft_streq(loft_t("missing"), "missing"), "key itself");
+    loft_l10n_reset();
 }
 
-/* test_profile parses a loft-front YAML config into a profile and checks
+/* Exercise the actual resource inputs with no external language installed,
+   then verify every language shipped alongside the executable. */
+static void test_packs(void) {
+    char text[65536], path[128];
+    int i;
+    for (i = -1; i < LOFT_LANGS; i++) {
+        const char *code = loft_lang_code(i);
+        FILE *file;
+        size_t n;
+        if (i < 0) snprintf(path, sizeof path, "design/lang/win.lang");
+        else snprintf(path, sizeof path, "../macOS/lang/%s.lang", code);
+        file = fopen(path, "rb");
+        expect(file != NULL, path);
+        if (!file) continue;
+        n = fread(text, 1, sizeof text - 1, file);
+        expect(feof(file), "language pack size");
+        fclose(file);
+        text[n] = 0;
+        if (i < 0) {
+            expect(loft_l10n_add_win("en", text), "embedded Windows strings");
+            continue;
+        }
+        expect(loft_l10n_add_macos(code, text), path);
+        expect(loft_lang_available(i), code);
+        if (i == 0) {
+            loft_l10n_set("ru");
+            expect(loft_streq(loft_l10n_lang(), "en"), "English when lang/ is missing");
+            expect(loft_streq(loft_t("settings"), "Settings"), "built-in shared string");
+            expect(loft_streq(loft_t("login"), "Start with Windows"), "built-in Windows string");
+        }
+    }
+    loft_l10n_set("ru");
+    expect(loft_streq(loft_t("settings"), "Настройки"), "restored external translation");
+    loft_l10n_reset();
+}
+
+/* test_profile parses a loft-core YAML config into a profile and checks
    that the stored YAML never contains the key, the export does, the
-   loft-front argument list carries the token, and wiping clears the key. */
+   loft-core argument list carries the token, and wiping clears the key. */
 static void test_profile(void) {
     const char *yaml =
         "name: Office\n"
@@ -93,8 +143,9 @@ static void test_profile(void) {
     expect(strstr(out, "name: \"Office\"") != 0, "name quoted");
     expect(loft_profile_yaml(&p[0].p, p[0].key, out, sizeof out), "export");
     expect(strstr(out, "lt_abc") != 0, "export has the key");
-    expect(loft_build_argv(&argv, "loft-front", &p[0].p, "lt_abc", "127.0.0.1:1080",
+    expect(loft_build_argv(&argv, NULL, &p[0].p, "lt_abc", "127.0.0.1:1080",
                            "\\\\.\\pipe\\loft-tun", "C:\\s\\id") > 4, "argv");
+    expect(loft_streq(argv.store[0], "loft-core.exe"), "core executable");
     expect(loft_streq(argv.store[1], "-token"), "argv token flag");
     expect(loft_streq(argv.store[2], "lt_abc"), "argv token");
     loft_wipe(p[0].key, sizeof p[0].key);
@@ -119,7 +170,7 @@ static void test_share(void) {
     expect(loft_streq(p[0].p.name, "Home"), "vless name");
 }
 
-/* test_status parses a loft-front STATUS line; msg is the last field and
+/* test_status parses a loft-core STATUS line; msg is the last field and
    keeps its spaces. */
 static void test_status(void) {
     LoftStatus st;
@@ -135,6 +186,8 @@ static void test_status(void) {
 static void test_prefs(void) {
     LoftPrefs p;
     char buf[1024];
+    loft_prefs_load(&p, NULL);
+    expect(loft_streq(p.lang, "en"), "new profile language");
     loft_prefs_load(&p, "lang: en\nhold: true\nsocks_port: 1088\ntaskbar: never\nassoc_file: false\n");
     expect(loft_streq(p.lang, "en") && p.hold == 1 && p.socks_port == 1088, "prefs");
     expect(loft_streq(p.taskbar, "never") && p.assoc_file == 0 && p.assoc_link == 1, "defaults stay");
@@ -174,6 +227,7 @@ int main(void) {
     test_semver();
     test_quote();
     test_l10n();
+    test_packs();
     test_profile();
     test_share();
     test_status();

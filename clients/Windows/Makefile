@@ -5,16 +5,16 @@
 #   make                         x86 and x64; arm64 too if LLVM_MINGW or clang is set
 #   make portable                GitHub portable zips and SHA256SUMS
 #   make release                 portable zips, setup exes, Store layout
-#   make test                    host clang tests of the portable parsers
+#   make test                    host parser and maintenance transaction tests
 #
 # Dist passes VER from the repository VERSION so the GitHub build matches the
 # release tag. A local make keeps clients/Windows/VERSION.
-#   make front GO_WIN7=/path/to/go-win7/bin/go GOROOT=/path/to/go-win7
-#   make front-arm64             loft-front.exe for arm64 with official Go
+#   make core GO_WIN7=/path/to/go-win7/bin/go GOROOT=/path/to/go-win7
+#   make core-arm64             loft-core.exe for arm64 with official Go
 #
 # GO_WIN7 is a patched Go (XTLS/go-win7). Official Go 1.21+ cannot target Windows 7.
-# arm64 front uses stock Go (GOOS=windows GOARCH=arm64). With GO_WIN7 unset,
-# x86/x64 loft-front.exe is skipped. wintun.dll is not in git.
+# arm64 core uses stock Go (GOOS=windows GOARCH=arm64). With GO_WIN7 unset,
+# x86/x64 loft-core.exe is skipped. wintun.dll is not in git.
 #
 # Dist zip names: loft-windows-$(VER)-{amd64,386,arm64}.zip.
 # Build dirs stay x64 / x86 / arm64.
@@ -40,131 +40,172 @@ CFLAGS := -std=c11 -Wall -Wextra -O2 -DUNICODE -D_UNICODE \
 	-DLOFT_VERSION=\"$(VER)\" \
 	-mwindows -static -municode -Isrc -Isrc/win
 
+UPDATE_KEY ?= res/update-key.pub
+UPDATE_COMMON := src/win/update_pipe.c src/win/update_zip.c src/win/puff.c
+UPDATE_GUI := src/win/upd.c src/win/update_client.c $(UPDATE_COMMON)
+SERVICE_SRC := service/loft-service.c service/update.c service/verify.c src/win/update_manifest.c \
+	src/win/layout.c src/win/service_control.c $(UPDATE_COMMON)
+INSTALL_SRC := src/win/layout.c src/win/service_control.c src/win/registration.c src/win/install.c src/win/transaction.c
+INSTALL_HDR := src/win/layout.h src/win/service_control.h src/win/registration.h src/win/install.h
 GUI_SRC := src/util.c src/json.c src/l10n.c src/profile.c src/share.c src/routes.c \
-	src/win/utf.c src/win/key.c src/win/svcclient.c src/win/assoc.c \
-	src/win/store.c src/win/app.c src/win/session.c src/win/net.c \
-	src/win/draw.c src/win/chrome.c src/win/tray.c src/win/ui.c src/win/upd.c src/win/puff.c src/win/main.c
-HDR := src/util.h src/json.h src/l10n.h src/profile.h src/share.h src/routes.h src/win/common.h
+	src/win/utf.c src/win/key.c src/win/service_client.c src/win/assoc.c \
+	$(INSTALL_SRC) src/win/store.c src/win/app.c src/win/session.c src/win/net.c \
+	src/win/draw.c src/win/chrome.c src/win/tray.c src/win/ui.c $(UPDATE_GUI) src/win/main.c
+HDR := src/util.h src/json.h src/l10n.h src/profile.h src/share.h src/routes.h src/win/common.h src/win/update.h $(INSTALL_HDR)
 
 GUI_LIBS := -lws2_32 -lcrypt32 -lwinhttp -lshell32 -lcomdlg32 -lole32 -luuid -lgdi32 -luser32 -ladvapi32 -luserenv -lbcrypt
-SVC_LIBS := -liphlpapi -ladvapi32 -lws2_32 -luser32 -lshell32
+SERVICE_LIBS := -liphlpapi -ladvapi32 -lws2_32 -luser32 -lshell32 -lole32 -lcrypt32 -lbcrypt
 
-.PHONY: all test front front-arm64 assets clean release github portable store payload
+.PHONY: all test core core-arm64 front front-arm64 assets clean release github portable store payload
 
 ARM_OK := $(if $(and $(CCARM),$(WRARM)),1,)
+ARCHES := x64 x86 $(if $(ARM_OK),arm64)
+LANGS := fr de it pt ru vi zh ja ko
+LANG_FILES := $(addsuffix .lang,$(LANGS))
+TRAY := $(ROOT)/docs/brand/tray
+TRAY_FILES := $(foreach state,tray tray-off tray-err tray-light tray-light-off tray-light-err,\
+    $(foreach px,16 20 24 32,$(TRAY)/loft-$(state)-$(px).png))
 
-all: $(DIST)/x64/loft.exe $(DIST)/x86/loft.exe $(DIST)/x64/loft-svc.exe $(DIST)/x86/loft-svc.exe assets front
+all: $(DIST)/x64/loft.exe $(DIST)/x86/loft.exe $(DIST)/x64/bin/loft-service.exe $(DIST)/x86/bin/loft-service.exe assets core
 ifeq ($(ARM_OK),1)
-all: $(DIST)/arm64/loft.exe $(DIST)/arm64/loft-svc.exe
+all: $(DIST)/arm64/loft.exe $(DIST)/arm64/bin/loft-service.exe
 endif
 
 ICONS := $(ROOT)/docs/brand/windows
+APP_RES := res/app.rc res/app.manifest $(ICONS)/loft.ico $(ICONS)/loft-file.ico \
+    $(TRAY_FILES) ../macOS/lang/en.lang design/lang/win.lang
+APP_INCLUDES := -I res -I $(ICONS) -I $(TRAY) -I ../macOS/lang -I design/lang
 
-$(DIST)/x64/app.res: res/app.rc res/app.manifest $(ICONS)/loft.ico $(ICONS)/loft-file.ico
+$(DIST)/obj/x64/app.res: $(APP_RES) $(DIST)/obj/x64/loft-setup-stub.exe
 	mkdir -p $(@D)
-	$(WR64) -O coff -I $(ICONS) -o $@ res/app.rc
+	$(WR64) -O coff $(APP_INCLUDES) -I $(@D) -DLOFT_SETUP_RESOURCE=1 -o $@ res/app.rc
 
-$(DIST)/x86/app.res: res/app.rc res/app.manifest $(ICONS)/loft.ico $(ICONS)/loft-file.ico
+$(DIST)/obj/x86/app.res: $(APP_RES) $(DIST)/obj/x86/loft-setup-stub.exe
 	mkdir -p $(@D)
-	$(WR86) -O coff -I $(ICONS) -o $@ res/app.rc
+	$(WR86) -O coff $(APP_INCLUDES) -I $(@D) -DLOFT_SETUP_RESOURCE=1 -o $@ res/app.rc
 
-$(DIST)/x64/setup.res: res/setup.rc res/app.manifest $(ICONS)/loft-setup.ico
+$(DIST)/obj/x64/setup.res: res/setup.rc res/app.manifest $(ICONS)/loft-setup.ico
 	mkdir -p $(@D)
 	$(WR64) -O coff -I $(ICONS) -o $@ res/setup.rc
 
-$(DIST)/x86/setup.res: res/setup.rc res/app.manifest $(ICONS)/loft-setup.ico
+$(DIST)/obj/x86/setup.res: res/setup.rc res/app.manifest $(ICONS)/loft-setup.ico
 	mkdir -p $(@D)
 	$(WR86) -O coff -I $(ICONS) -o $@ res/setup.rc
 
-$(DIST)/x64/loft.exe: $(GUI_SRC) $(HDR) $(DIST)/x64/app.res VERSION
-	$(CC64) $(CFLAGS) -o $@ $(GUI_SRC) $(DIST)/x64/app.res $(GUI_LIBS)
-
-$(DIST)/x86/loft.exe: $(GUI_SRC) $(HDR) $(DIST)/x86/app.res VERSION
-	$(CC86) $(CFLAGS) -o $@ $(GUI_SRC) $(DIST)/x86/app.res $(GUI_LIBS)
-
-$(DIST)/x64/svc.res: res/svc.rc res/app.manifest $(ROOT)/docs/brand/windows/loft-svc.ico
+$(DIST)/x64/loft.exe: $(GUI_SRC) $(HDR) $(DIST)/obj/version $(DIST)/obj/x64/app.res VERSION
 	mkdir -p $(@D)
-	$(WR64) -O coff -I $(ROOT)/docs/brand/windows -o $@ res/svc.rc
+	$(CC64) $(CFLAGS) -o $@ $(GUI_SRC) $(DIST)/obj/x64/app.res $(GUI_LIBS)
 
-$(DIST)/x86/svc.res: res/svc.rc res/app.manifest $(ROOT)/docs/brand/windows/loft-svc.ico
+$(DIST)/x86/loft.exe: $(GUI_SRC) $(HDR) $(DIST)/obj/version $(DIST)/obj/x86/app.res VERSION
 	mkdir -p $(@D)
-	$(WR86) -O coff -I $(ROOT)/docs/brand/windows -o $@ res/svc.rc
+	$(CC86) $(CFLAGS) -o $@ $(GUI_SRC) $(DIST)/obj/x86/app.res $(GUI_LIBS)
 
-$(DIST)/x64/loft-svc.exe: svc/loft-svc.c $(DIST)/x64/svc.res
-	$(CC64) $(CFLAGS) -o $@ svc/loft-svc.c $(DIST)/x64/svc.res $(SVC_LIBS)
+# Track command-line VER and UPDATE_KEY changes in incremental builds.
+.PHONY: FORCE
+FORCE:
+$(DIST)/obj/loft-trust.pem: FORCE $(UPDATE_KEY)
+	@mkdir -p $(@D)
+	@openssl pkey -in "$(UPDATE_KEY)" -pubin -pubout -out "$@.tmp"
+	@if cmp -s "$@.tmp" "$@"; then rm -f "$@.tmp"; else mv -f "$@.tmp" "$@"; fi
 
-$(DIST)/x86/loft-svc.exe: svc/loft-svc.c $(DIST)/x86/svc.res
-	$(CC86) $(CFLAGS) -o $@ svc/loft-svc.c $(DIST)/x86/svc.res $(SVC_LIBS)
+$(DIST)/obj/version: FORCE
+	@mkdir -p $(@D)
+	@printf '%s\n' "$(VER)" > "$@.tmp"
+	@if cmp -s "$@.tmp" "$@"; then rm -f "$@.tmp"; else mv -f "$@.tmp" "$@"; fi
 
-$(DIST)/arm64/app.res: res/app.rc res/app.manifest $(ICONS)/loft.ico $(ICONS)/loft-file.ico
+$(DIST)/obj/x64/service.res: $(DIST)/obj/loft-trust.pem res/service.rc res/app.manifest $(ROOT)/docs/brand/windows/loft-service.ico
 	mkdir -p $(@D)
-	$(WRARM) -O coff -I $(ICONS) -o $@ res/app.rc
+	$(WR64) -O coff -I $(ROOT)/docs/brand/windows -I $(DIST)/obj -o $@ res/service.rc
 
-$(DIST)/arm64/svc.res: res/svc.rc res/app.manifest $(ROOT)/docs/brand/windows/loft-svc.ico
+$(DIST)/obj/x86/service.res: $(DIST)/obj/loft-trust.pem res/service.rc res/app.manifest $(ROOT)/docs/brand/windows/loft-service.ico
 	mkdir -p $(@D)
-	$(WRARM) -O coff -I $(ROOT)/docs/brand/windows -o $@ res/svc.rc
+	$(WR86) -O coff -I $(ROOT)/docs/brand/windows -I $(DIST)/obj -o $@ res/service.rc
 
-$(DIST)/arm64/loft.exe: $(GUI_SRC) $(HDR) $(DIST)/arm64/app.res VERSION
-	$(CCARM) $(CFLAGS) -o $@ $(GUI_SRC) $(DIST)/arm64/app.res $(GUI_LIBS)
+$(DIST)/x64/bin/loft-service.exe: $(SERVICE_SRC) $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/x64/service.res
+	mkdir -p $(@D)
+	$(CC64) $(CFLAGS) -o $@ $(SERVICE_SRC) $(DIST)/obj/x64/service.res $(SERVICE_LIBS)
 
-$(DIST)/arm64/loft-svc.exe: svc/loft-svc.c $(DIST)/arm64/svc.res
-	$(CCARM) $(CFLAGS) -o $@ svc/loft-svc.c $(DIST)/arm64/svc.res $(SVC_LIBS)
+# Exercise the real upgrade path on a disposable Windows runner. This
+# fixture accepts the current release and never enters a release archive.
+.PHONY: test-service
+test-service: $(DIST)/obj/x64/service.res
+	$(CC64) $(CFLAGS) -ULOFT_VERSION -DLOFT_VERSION=\"0.0.0\" -o $(DIST)/obj/x64/previous-service.exe \
+		$(SERVICE_SRC) $< $(SERVICE_LIBS)
+
+$(DIST)/x86/bin/loft-service.exe: $(SERVICE_SRC) $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/x86/service.res
+	mkdir -p $(@D)
+	$(CC86) $(CFLAGS) -o $@ $(SERVICE_SRC) $(DIST)/obj/x86/service.res $(SERVICE_LIBS)
+
+$(DIST)/obj/arm64/app.res: $(APP_RES)
+	mkdir -p $(@D)
+	$(WRARM) -O coff $(APP_INCLUDES) -o $@ res/app.rc
+
+$(DIST)/obj/arm64/service.res: $(DIST)/obj/loft-trust.pem res/service.rc res/app.manifest $(ROOT)/docs/brand/windows/loft-service.ico
+	mkdir -p $(@D)
+	$(WRARM) -O coff -I $(ROOT)/docs/brand/windows -I $(DIST)/obj -o $@ res/service.rc
+
+$(DIST)/arm64/loft.exe: $(GUI_SRC) $(HDR) $(DIST)/obj/version $(DIST)/obj/arm64/app.res VERSION
+	mkdir -p $(@D)
+	$(CCARM) $(CFLAGS) -o $@ $(GUI_SRC) $(DIST)/obj/arm64/app.res $(GUI_LIBS)
+
+$(DIST)/arm64/bin/loft-service.exe: $(SERVICE_SRC) $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/arm64/service.res
+	mkdir -p $(@D)
+	$(CCARM) $(CFLAGS) -o $@ $(SERVICE_SRC) $(DIST)/obj/arm64/service.res $(SERVICE_LIBS)
 
 assets:
 	@set -e; \
-	arches="x64 x86"; \
-	if [ -f $(DIST)/arm64/loft.exe ] || [ "$(ARM_OK)" = 1 ]; then arches="$$arches arm64"; fi; \
-	for a in $$arches; do \
-	  mkdir -p $(DIST)/$$a/lang $(DIST)/$$a/tray; \
-	  cp ../macOS/lang/*.lang $(DIST)/$$a/lang/; \
-	  cp design/lang/win.lang $(DIST)/$$a/lang/win.lang; \
-	  for p in 16 20 24 32; do \
-	    for t in tray tray-off tray-err tray-light tray-light-off tray-light-err; do \
-	      cp ../../docs/brand/tray/loft-$$t-$$p.png $(DIST)/$$a/tray/; \
-	    done; \
-	  done; \
-	  cp wintun-check/dist/$$a/wintun.dll $(DIST)/$$a/wintun.dll; \
+	for a in $(ARCHES); do \
+	  mkdir -p $(DIST)/$$a/lang $(DIST)/$$a/bin; \
+	  cp $(addprefix ../macOS/lang/,$(LANG_FILES)) $(DIST)/$$a/lang/; \
+	  cp wintun-check/dist/$$a/wintun.dll $(DIST)/$$a/bin/wintun.dll; \
 	done
 
-front:
+# Compatibility with existing Windows build scripts.
+front: core
+front-arm64: core-arm64
+
+core:
 ifeq ($(strip $(GO_WIN7)),)
-	@echo "skip loft-front.exe (set GO_WIN7 to a patched go-win7)"
+	@echo "skip loft-core.exe (set GO_WIN7 to a patched go-win7)"
 else
 	@set -e; \
-	front=$(ROOT)/clients/go/cmd/loft-front; \
-	trap 'rm -f "$$front"/rsrc_windows_amd64.syso "$$front"/rsrc_windows_386.syso' EXIT; \
-	mkdir -p $(DIST)/x64 $(DIST)/x86; \
-	$(WR64) -O coff -I $(ROOT)/docs/brand/windows -o "$$front"/rsrc_windows_amd64.syso res/front.rc; \
-	$(WR86) -O coff -I $(ROOT)/docs/brand/windows -o "$$front"/rsrc_windows_386.syso res/front.rc; \
+	trap 'rm -f "$(CURDIR)/res/rsrc_windows_amd64.syso" "$(CURDIR)/res/rsrc_windows_386.syso"' EXIT; \
+	mkdir -p $(DIST)/x64/bin $(DIST)/x86/bin; \
+	$(WR64) -O coff -I $(ICONS) -o res/rsrc_windows_amd64.syso res/core.rc; \
+	$(WR86) -O coff -I $(ICONS) -o res/rsrc_windows_386.syso res/core.rc; \
 	cd $(ROOT) && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOTOOLCHAIN=local \
 		$(if $(GOROOT),GOROOT=$(GOROOT),) \
 		$(GO_WIN7) build -trimpath -ldflags="-s -w" \
-		-o $(DIST)/x64/loft-front.exe ./clients/go/cmd/loft-front; \
+		-o $(DIST)/x64/bin/loft-core.exe ./clients/go/cmd/loft-core; \
 	cd $(ROOT) && GOOS=windows GOARCH=386 CGO_ENABLED=0 GOTOOLCHAIN=local \
 		$(if $(GOROOT),GOROOT=$(GOROOT),) \
 		$(GO_WIN7) build -trimpath -ldflags="-s -w" \
-		-o $(DIST)/x86/loft-front.exe ./clients/go/cmd/loft-front
+		-o $(DIST)/x86/bin/loft-core.exe ./clients/go/cmd/loft-core
 endif
 
 # Official Go. Dist runs this before overwriting GOROOT with go-win7.
-front-arm64:
+core-arm64:
 ifeq ($(ARM_OK),1)
 	@set -e; \
-	front=$(ROOT)/clients/go/cmd/loft-front; \
-	trap 'rm -f "$$front"/rsrc_windows_arm64.syso' EXIT; \
-	mkdir -p $(DIST)/arm64; \
-	$(WRARM) -O coff -I $(ROOT)/docs/brand/windows -o "$$front"/rsrc_windows_arm64.syso res/front.rc; \
+	trap 'rm -f "$(CURDIR)/res/rsrc_windows_arm64.syso"' EXIT; \
+	mkdir -p $(DIST)/arm64/bin; \
+	$(WRARM) -O coff -I $(ICONS) -o res/rsrc_windows_arm64.syso res/core.rc; \
 	cd $(ROOT) && GOOS=windows GOARCH=arm64 CGO_ENABLED=0 \
 		go build -trimpath -ldflags="-s -w" \
-		-o $(DIST)/arm64/loft-front.exe ./clients/go/cmd/loft-front
+		-o $(DIST)/arm64/bin/loft-core.exe ./clients/go/cmd/loft-core
 else
-	@echo "skip arm64 loft-front.exe (set LLVM_MINGW or aarch64-w64-mingw32-clang)"
+	@echo "skip arm64 loft-core.exe (set LLVM_MINGW or aarch64-w64-mingw32-clang)"
 endif
 
 test:
 	clang -std=c11 -Wall -Wextra -Isrc -o /tmp/loft-core-test tests/test_core.c \
 		src/util.c src/json.c src/l10n.c src/profile.c src/share.c src/routes.c
 	/tmp/loft-core-test
+	clang -std=c11 -Wall -Wextra -Itests/mock -Isrc/win -o /tmp/loft-install-test tests/test_install.c \
+		src/win/layout.c src/win/service_control.c src/win/transaction.c
+	/tmp/loft-install-test
+	clang -std=c11 -Wall -Wextra -Isrc/win -o /tmp/loft-update-test tests/test_update.c src/win/update_manifest.c
+	/tmp/loft-update-test
 
 clean:
 	rm -rf $(DIST)
@@ -180,8 +221,7 @@ portable: payload
 	@set -e; \
 	mkdir -p $(DIST)/github; \
 	zips=""; \
-	for a in x64 x86 arm64; do \
-	  [ -f $(DIST)/payload/$$a/loft.exe ] || continue; \
+	for a in $(ARCHES); do \
 	  case $$a in x64) tag=amd64 ;; x86) tag=386 ;; arm64) tag=arm64 ;; esac; \
 	  z=$(DIST)/github/loft-windows-$(VER)-$$tag.zip; \
 	  rm -f "$$z"; \
@@ -191,51 +231,58 @@ portable: payload
 	[ -n "$$zips" ]; \
 	cd $(DIST)/github && \
 	( command -v sha256sum >/dev/null && sha256sum $$zips || shasum -a 256 $$zips ) \
-	  > loft-windows-$(VER)-SHA256SUMS.txt
+	  > loft-windows-$(VER)-SHA256SUMS.txt && rm -f loft-windows-$(VER)-update.sig
 
 github: portable \
 	$(DIST)/github/loft-windows-x64-setup.exe $(DIST)/github/loft-windows-x86-setup.exe
 
-payload: $(DIST)/x64/loft.exe $(DIST)/x86/loft.exe $(DIST)/x64/loft-svc.exe $(DIST)/x86/loft-svc.exe assets
+payload: $(DIST)/x64/loft.exe $(DIST)/x86/loft.exe $(DIST)/x64/bin/loft-service.exe $(DIST)/x86/bin/loft-service.exe assets
 ifeq ($(ARM_OK),1)
-payload: $(DIST)/arm64/loft.exe $(DIST)/arm64/loft-svc.exe
+payload: $(DIST)/arm64/loft.exe $(DIST)/arm64/bin/loft-service.exe
 endif
 	@set -e; \
-	arches="x64 x86"; \
-	if [ -f $(DIST)/arm64/loft.exe ]; then arches="$$arches arm64"; fi; \
-	for a in $$arches; do \
-	  rm -rf $(DIST)/payload/$$a; \
-	  mkdir -p $(DIST)/payload/$$a; \
-	  cp $(DIST)/$$a/loft.exe $(DIST)/$$a/loft-svc.exe $(DIST)/$$a/wintun.dll $(DIST)/payload/$$a/; \
-	  cp -R $(DIST)/$$a/lang $(DIST)/$$a/tray $(DIST)/payload/$$a/; \
-	  if [ -f $(DIST)/$$a/loft-front.exe ]; then cp $(DIST)/$$a/loft-front.exe $(DIST)/payload/$$a/; fi; \
+	for a in $(ARCHES); do \
+	  src=$(DIST)/$$a; dst=$(DIST)/payload/$$a; \
+	  test -s "$$src/bin/loft-core.exe" || { echo "Missing $$a/bin/loft-core.exe (build core or core-arm64 first)" >&2; exit 1; }; \
+	  rm -rf "$$dst"; \
+	  mkdir -p "$$dst/bin" "$$dst/lang"; \
+	  cp "$$src/loft.exe" "$$dst/"; \
+	  cp "$$src/bin/loft-core.exe" "$$src/bin/loft-service.exe" "$$src/bin/wintun.dll" "$$dst/bin/"; \
+	  for f in $(LANG_FILES); do cp "$$src/lang/$$f" "$$dst/lang/"; done; \
 	done
 
-$(DIST)/x64/loft-setup-stub.exe: setup/loft-setup.c VERSION $(DIST)/x64/setup.res
-	$(CC64) $(CFLAGS) -o $@ setup/loft-setup.c $(DIST)/x64/setup.res -luser32 -lgdi32 -lshell32 -lole32 -luuid -ladvapi32 -luserenv
+$(DIST)/obj/x64/loft-setup-stub.exe: setup/loft-setup.c $(INSTALL_SRC) $(INSTALL_HDR) VERSION $(DIST)/obj/version $(DIST)/obj/x64/setup.res
+	$(CC64) $(CFLAGS) -o $@ setup/loft-setup.c $(INSTALL_SRC) $(DIST)/obj/x64/setup.res -luser32 -lgdi32 -lshell32 -lole32 -luuid -ladvapi32 -luserenv
 
-$(DIST)/x86/loft-setup-stub.exe: setup/loft-setup.c VERSION $(DIST)/x86/setup.res
-	$(CC86) $(CFLAGS) -o $@ setup/loft-setup.c $(DIST)/x86/setup.res -luser32 -lgdi32 -lshell32 -lole32 -luuid -ladvapi32 -luserenv
+$(DIST)/obj/x86/loft-setup-stub.exe: setup/loft-setup.c $(INSTALL_SRC) $(INSTALL_HDR) VERSION $(DIST)/obj/version $(DIST)/obj/x86/setup.res
+	$(CC86) $(CFLAGS) -o $@ setup/loft-setup.c $(INSTALL_SRC) $(DIST)/obj/x86/setup.res -luser32 -lgdi32 -lshell32 -lole32 -luuid -ladvapi32 -luserenv
 
-$(DIST)/github/loft-windows-x64-setup.exe $(DIST)/github/loft-windows-x86-setup.exe: $(DIST)/x64/loft-setup-stub.exe $(DIST)/x86/loft-setup-stub.exe payload setup/pack_setup.py
-	@set -e; \
-	mkdir -p $(DIST)/github; \
-	python3 setup/pack_setup.py $(DIST)/payload/x64 $(DIST)/x64/loft-setup-stub.exe $(DIST)/github/loft-windows-x64-setup.exe; \
-	python3 setup/pack_setup.py $(DIST)/payload/x86 $(DIST)/x86/loft-setup-stub.exe $(DIST)/github/loft-windows-x86-setup.exe
-
-$(DIST)/store/x64/loft.exe: $(GUI_SRC) $(HDR) $(DIST)/x64/app.res VERSION
+$(DIST)/github/loft-windows-%-setup.exe: $(DIST)/obj/%/loft-setup-stub.exe payload setup/pack_setup.py
 	mkdir -p $(@D)
-	$(CC64) $(CFLAGS) -DLOFT_STORE=1 -o $@ $(GUI_SRC) $(DIST)/x64/app.res $(GUI_LIBS)
+	python3 setup/pack_setup.py $(DIST)/payload/$* $< $@
 
-store: $(DIST)/store/x64/loft.exe assets
+# Store gets its updates from Windows. Do not embed the GitHub uninstaller.
+$(DIST)/obj/x64/store.res: $(APP_RES)
+	mkdir -p $(@D)
+	$(WR64) -O coff $(APP_INCLUDES) -o $@ res/app.rc
+
+STORE_SRC := $(filter-out $(UPDATE_GUI),$(GUI_SRC))
+$(DIST)/store/x64/loft.exe: $(STORE_SRC) $(HDR) $(DIST)/obj/version $(DIST)/obj/x64/store.res VERSION
+	mkdir -p $(@D)
+	$(CC64) $(CFLAGS) -DLOFT_STORE=1 -o $@ $(STORE_SRC) $(DIST)/obj/x64/store.res $(GUI_LIBS)
+
+store: $(DIST)/store/x64/loft.exe
 	@set -e; \
-	mkdir -p $(DIST)/store/x64/lang $(DIST)/store/x64/tray; \
-	cp $(DIST)/x64/lang/* $(DIST)/store/x64/lang/; \
-	cp $(DIST)/x64/tray/* $(DIST)/store/x64/tray/; \
-	if [ -f $(DIST)/x64/loft-front.exe ]; then cp $(DIST)/x64/loft-front.exe $(DIST)/store/x64/; fi; \
+	dst=$(DIST)/store/x64; \
+	test -s $(DIST)/x64/bin/loft-core.exe || { echo "Build the x64 core first" >&2; exit 1; }; \
+	rm -rf "$$dst/lang" "$$dst/tray"; \
+	rm -f "$$dst/loft-front.exe" "$$dst/bin/loft-front.exe"; \
+	mkdir -p "$$dst/lang" "$$dst/bin"; \
+	cp $(addprefix ../macOS/lang/,$(LANG_FILES)) "$$dst/lang/"; \
+	cp $(DIST)/x64/bin/loft-core.exe "$$dst/bin/"; \
 	rm -rf $(DIST)/store/x64/assets; mkdir -p $(DIST)/store/x64/assets; \
 	cp $(ICONS)/store/*.png $(DIST)/store/x64/assets/; \
-	ver=$$(python3 -c 'v=open("VERSION").read().strip().split("."); v += ["0"]*(4-len(v)); print(".".join(v[:4]))'); \
+	ver=$$(python3 -c 'v="$(VER)".split("."); v += ["0"]*(4-len(v)); print(".".join(v[:4]))'); \
 	printf '%s\n' \
 	'<?xml version="1.0" encoding="utf-8"?>' \
 	'<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap rescap">' \

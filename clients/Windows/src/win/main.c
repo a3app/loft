@@ -4,6 +4,9 @@
    The message window routes tray, status, update and timer messages to the
    other src/win files. */
 #include "common.h"
+#ifndef LOFT_STORE
+#include "update.h"
+#endif
 
 #include <wchar.h>
 
@@ -71,7 +74,7 @@ void quit_app(void) {
 
 /* msg_proc is the window procedure of the hidden message window. It is the
    hub where events from other threads and from Windows arrive on the GUI
-   thread: tray icon clicks, timers, status lines from loft-front, process exit,
+   thread: tray icon clicks, timers, status lines from loft-core, process exit,
    external IP, update results, service replies for the tunnel, pulled route
    lists and command lines from second launches. Strings passed in lp were
    malloc'd by the sender and are freed here. */
@@ -129,16 +132,11 @@ static LRESULT CALLBACK msg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         free(ip);
         return 0;
     }
-    /* Update check results: wp 0 = a newer version (lp) is available,
-       3 = the update is staged and the app must exit so it can be replaced,
-       anything else = a message for the journal. */
+    case WM_CLOSE:
+        quit_app();
+        return 0;
+    /* Only the prepared updater asks us to exit. */
     case WM_LOFT_UPD:
-        if (wp == 3) {
-            if (lp) journal_add((char *)lp);
-            free((void *)lp);
-            quit_app();
-            return 0;
-        }
         if (wp == 0 && lp) {
             loft_strlcpy(g.update_ver, sizeof g.update_ver, (char *)lp);
             open_update();
@@ -182,26 +180,28 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show) {
     MSG msg;
     HANDLE mx;
     WSADATA wsa;
-    int argc = 0, ai;
-    wchar_t **argv;
     (void)prev;
     (void)cmdline;
     (void)show;
-    /* 1. Updater mode: the new loft.exe, run from the staging folder with
-       "--apply-update SRC PID DST", waits for the old process and copies
-       itself over the old install (upd.c), then exits. */
-    argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (argv) {
-        for (ai = 1; ai + 3 < argc; ai++) {
-            if (wcscmp(argv[ai], L"--apply-update") == 0) {
-                unsigned long pid = wcstoul(argv[ai + 2], NULL, 10);
-                int ok = upd_apply(argv[ai + 1], pid, argv[ai + 3]);
-                LocalFree(argv);
-                ExitProcess(ok ? 0 : 1);
-            }
-        }
+#ifndef LOFT_STORE
+    /* Only the GitHub build hands a staged package to the installer. */
+    int argc = 0;
+    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv && argc == 5 && (!wcscmp(argv[1], L"--service-update") || !wcscmp(argv[1], L"--observe-update"))) {
+        HANDLE pipe = (HANDLE)(ULONG_PTR)wcstoull(argv[2], NULL, 10);
+        DWORD pid = wcstoul(argv[3], NULL, 10);
+        int ok = !wcscmp(argv[1], L"--service-update") ? update_replace(pipe, pid, argv[4])
+                                                       : update_observe(pipe, pid, argv[4]);
         LocalFree(argv);
+        return ok ? 0 : 1;
     }
+    if (argv && argc == 5 && !wcscmp(argv[1], L"--apply-update")) {
+        int ok = upd_apply(argv[2], wcstoul(argv[3], NULL, 10), argv[4]);
+        LocalFree(argv);
+        return ok ? 0 : 1;
+    }
+    if (argv) LocalFree(argv);
+#endif
     /* 2. One copy per user session: the named mutex already exists, so pass
        our command line to the running copy via WM_COPYDATA and exit. */
     mx = CreateMutexW(NULL, TRUE, L"Local\\LoftClient");

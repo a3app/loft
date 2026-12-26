@@ -1,58 +1,8 @@
 /* Windows client GUI: the notification-area (tray) icon and its popups.
-   Loads the icon PNGs through GDI+ or draws a fallback, follows the light
+   Loads embedded PNG icons or draws a fallback, follows the light
    or dark taskbar, sets the tooltip, and opens the flyout, menu, connection
    list and language list. */
 #include "common.h"
-
-/* Signatures of the few GDI+ flat-API functions used to turn a PNG into an
-   icon. GDI+ is loaded at run time with LoadLibrary, so the build needs no
-   GDI+ headers or import library. */
-typedef int(WINAPI *GpStartup)(ULONG_PTR *, const void *, void *);
-typedef int(WINAPI *GpFromFile)(const wchar_t *, void **);
-typedef int(WINAPI *GpHicon)(void *, HICON *);
-typedef int(WINAPI *GpDispose)(void *);
-
-/* GpIn mirrors GdiplusStartupInput, the settings passed to GdiplusStartup. */
-typedef struct GpIn {
-    UINT32 GdiplusVersion;
-    void *DebugEventCallback;
-    BOOL SuppressBackgroundThread;
-    BOOL SuppressExternalCodecs;
-} GpIn;
-
-/* png_icon loads a PNG file as an icon through GDI+, starting GDI+ on first
-   use. Returns NULL when GDI+ or the file is not available; the caller then
-   draws the icon itself. */
-static HICON png_icon(const wchar_t *path) {
-    static HMODULE mod;
-    static GpStartup pStart;
-    static GpFromFile pFile;
-    static GpHicon pIcon;
-    static GpDispose pDispose;
-    static ULONG_PTR token;
-    static int ready;
-    GpIn in;
-    void *img = NULL;
-    HICON ic = NULL;
-    if (!path) return NULL;
-    if (!ready) {
-        mod = LoadLibraryW(L"gdiplus.dll");
-        if (!mod) return NULL;
-        pStart = (GpStartup)(void *)GetProcAddress(mod, "GdiplusStartup");
-        pFile = (GpFromFile)(void *)GetProcAddress(mod, "GdipCreateBitmapFromFile");
-        pIcon = (GpHicon)(void *)GetProcAddress(mod, "GdipCreateHICONFromBitmap");
-        pDispose = (GpDispose)(void *)GetProcAddress(mod, "GdipDisposeImage");
-        if (!pStart || !pFile || !pIcon || !pDispose) return NULL;
-        memset(&in, 0, sizeof in);
-        in.GdiplusVersion = 1;
-        if (pStart(&token, &in, NULL) != 0) return NULL;
-        ready = 1;
-    }
-    if (pFile(path, &img) != 0 || !img) return NULL;
-    if (pIcon(img, &ic) != 0) ic = NULL;
-    pDispose(img);
-    return ic;
-}
 
 /* Light taskbar (Windows 10+): ink body. Dark taskbar and Windows 7: snow body. */
 static int light;
@@ -161,17 +111,17 @@ static int icon_px(void) {
     return 16;
 }
 
-/* state: 0 off, 1 on, 2 error. Files: tray/loft-tray[-light][-off|-err]-<px>.png */
-static HICON load_png(int px, int state) {
-    static const char *const tail[3] = {"-off", "", "-err"};
-    wchar_t dir[MAX_PATH], sub[MAX_PATH], path[MAX_PATH], file[64];
-    char name[64];
-    snprintf(name, sizeof name, "loft-tray%s%s-%d.png", light ? "-light" : "", tail[state], px);
-    widen(name, file, 64);
-    exe_dir(dir, MAX_PATH);
-    path_join(sub, MAX_PATH, dir, L"tray");
-    path_join(path, MAX_PATH, sub, file);
-    return png_icon(path);
+/* Choose an exact raster for this theme, state and DPI. Each returned
+   HICON is owned by the caller, just like the fallback drawn above. */
+static HICON tray_resource(int px, int state) {
+    static const wchar_t *const states[] = {L"OFF", L"ON", L"ERR"};
+    wchar_t name[48];
+    DWORD size;
+    const BYTE *png;
+    swprintf(name, 48, L"IDR_%ls_%ls_%d", light ? L"LIGHT" : L"DARK", states[state], px);
+    png = app_resource(name, &size);
+    if (!png) return NULL;
+    return CreateIconFromResourceEx((PBYTE)png, size, TRUE, 0x00030000, px, px, LR_DEFAULTCOLOR);
 }
 
 /* tip_set writes the tray tooltip in the UI language: "Loft - Connected
@@ -212,13 +162,13 @@ static int icon_which(void) {
 }
 
 /* icons_load (re)loads the three tray icons (off, on, error) for the current
-   DPI and taskbar colour, from tray PNGs or drawn by icon_dib. */
+   DPI and taskbar colour, from resources or drawn by icon_dib. */
 static void icons_load(void) {
     int i, px = icon_px();
     light = taskbar_light();
     for (i = 0; i < 3; i++) {
         if (g.icon[i]) DestroyIcon(g.icon[i]);
-        g.icon[i] = load_png(px, i);
+        g.icon[i] = tray_resource(px, i);
         if (!g.icon[i]) g.icon[i] = icon_dib(px, i);
     }
 }

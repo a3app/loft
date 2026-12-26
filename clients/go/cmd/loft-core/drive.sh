@@ -9,7 +9,7 @@ if [[ ! -x "$BIN" ]]; then
 fi
 if [[ ! -x "$BIN" ]]; then
   echo "loft-front binary not found; build with:" >&2
-  echo "  go build -o /tmp/loft-front ./clients/go/cmd/loft-front" >&2
+  echo "  go build -o /tmp/loft-front ./clients/go/cmd/loft-core" >&2
   exit 1
 fi
 PROFILE="${1:-$HOME/Library/Application Support/loft/profiles/node-get.yaml}"

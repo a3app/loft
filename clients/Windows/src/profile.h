@@ -4,7 +4,7 @@
 
 #include <stddef.h>
 
-/* Buffer sizes for profile fields, the profile table and loft-front's argv. */
+/* Buffer sizes for profile fields, the profile table and loft-core's argv. */
 #define LOFT_ID 40
 #define LOFT_NAME 128
 #define LOFT_URL 512
@@ -52,13 +52,13 @@ typedef struct LoftParsed {
     char key[LOFT_KEY];
 } LoftParsed;
 
-/* LoftArgv holds the argument strings for starting loft-front. */
+/* LoftArgv holds the argument strings for starting loft-core. */
 typedef struct LoftArgv {
     char store[LOFT_ARGS][LOFT_ARGN];
     int n;
 } LoftArgv;
 
-/* Profile defaults, YAML import/export and the loft-front command line. */
+/* Profile defaults, YAML import/export and the loft-core command line. */
 void loft_profile_clear(LoftProfile *p);
 int loft_parse_blob(const char *text, const char *file_name, LoftParsed *out, int max);
 /* Canonical YAML. include_key writes the secret; the on-disk profile passes 0. */
@@ -85,7 +85,7 @@ void loft_prefs_default(LoftPrefs *p);
 void loft_prefs_load(LoftPrefs *p, const char *yaml);
 int loft_prefs_save(const LoftPrefs *p, char *dst, size_t n);
 
-/* STATUS line from loft-front. msg keeps its spaces. */
+/* STATUS line from loft-core. msg keeps its spaces. */
 typedef struct LoftStatus {
     char state[24];
     char ip[64];

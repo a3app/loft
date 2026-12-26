@@ -187,7 +187,7 @@ clients/NDMS      Entware / OpkgTun (loft-ndms)
 clients/MikroTik  RouterOS 7 container (image + .rsc)
 clients/iOS       Packet Tunnel (thin host + appex)
 clients/Android   VpnService (thin Java host)
-clients/Windows   tray client (Win7 SP1+, Win32 + loft-svc)
+clients/Windows   tray client (Win7 SP1+, Win32 + loft-service)
 clients/Sailfish  ConnMan overlay (Silica; Aurora is the OMP RPM)
 clients/mobile    shared Go engine (gomobile bind)
 ```

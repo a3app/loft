@@ -1,7 +1,7 @@
 /* Windows client, portable core (also built into the host tests): connection
    profiles and app settings. Parses profile YAML, writes canonical YAML, builds
-   the loft-front command line for a profile, loads and saves prefs, and parses
-   the STATUS lines loft-front prints. share.c handles share links; win/store.c
+   the loft-core command line for a profile, loads and saves prefs, and parses
+   the STATUS lines loft-core prints. share.c handles share links; win/store.c
    and win/session.c use the results. */
 #include "profile.h"
 
@@ -28,7 +28,7 @@ void loft_profile_clear(LoftProfile *p) {
 }
 
 /* known_kind reports whether k is a connection kind the client understands:
-   the loft fronts, the foreign protocols loft-front can also speak (sstp,
+   the loft fronts, the foreign protocols loft-core can also speak (sstp,
    vless, trojan), or "loft" as an alias of get. */
 static int known_kind(const char *k) {
     return loft_strieq(k, "get") || loft_strieq(k, "ws") || loft_strieq(k, "h2") ||
@@ -374,11 +374,11 @@ static void arg2(LoftArgv *v, const char *a, const char *b) {
     arg(v, b);
 }
 
-/* loft_build_argv builds the command line that starts loft-front (the Go
+/* loft_build_argv builds the command line that starts loft-core (the Go
    session engine) for profile p: bin first, then the flags. socks is the
    local SOCKS5 address or "off"; tun_pipe is the named pipe to the loft
    service when the tunnel is used; instance_file is the per-profile file
-   where loft-front keeps its overlay instance_id between runs. Flags that make no sense for the kind are
+   where loft-core keeps its overlay instance_id between runs. Flags that make no sense for the kind are
    left out (for example -fronts for sstp/vless/trojan/l3). Returns the
    argument count. */
 int loft_build_argv(LoftArgv *v, const char *bin, const LoftProfile *p, const char *key,
@@ -387,7 +387,7 @@ int loft_build_argv(LoftArgv *v, const char *bin, const LoftProfile *p, const ch
     if (!v || !p) return 0;
     memset(v, 0, sizeof *v);
     kind = p->kind[0] ? p->kind : "get";
-    arg(v, bin && bin[0] ? bin : "loft-front");
+    arg(v, bin && bin[0] ? bin : "loft-core.exe");
     if (key && key[0]) arg2(v, "-token", key);
     if (p->url[0]) arg2(v, "-url", p->url);
     arg2(v, "-type", kind);
@@ -416,13 +416,13 @@ int loft_build_argv(LoftArgv *v, const char *bin, const LoftProfile *p, const ch
     return v->n;
 }
 
-/* loft_prefs_default fills p with the settings of a fresh install: Russian
+/* loft_prefs_default fills p with the settings of a fresh install: English
    UI, file and link association on, failover and reconnect on, external IP
    shown, update check on, SOCKS share on port 1080, rates in bits. */
 void loft_prefs_default(LoftPrefs *p) {
     if (!p) return;
     memset(p, 0, sizeof *p);
-    loft_strlcpy(p->lang, sizeof p->lang, "ru");
+    loft_strlcpy(p->lang, sizeof p->lang, "en");
     loft_strlcpy(p->ext_ip_url, sizeof p->ext_ip_url, "https://api.ipify.org");
     loft_strlcpy(p->taskbar, sizeof p->taskbar, "window");
     p->assoc_file = 1;
@@ -552,7 +552,7 @@ int loft_prefs_save(const LoftPrefs *p, char *dst, size_t n) {
                     p->socks_port, p->rate_bits ? "true" : "false") < (int)n;
 }
 
-/* loft_parse_status parses one status line printed by loft-front, such as
+/* loft_parse_status parses one status line printed by loft-core, such as
    "STATUS state=on ip=10.0.0.2 tun=1 up=123 down=456 msg=free text". Fields are
    key=value separated by spaces; msg= is always last and keeps its spaces, so
    it is cut off first. Unknown keys are ignored. Returns 1 when a state was

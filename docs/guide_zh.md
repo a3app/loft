@@ -38,7 +38,7 @@ go build -ldflags "-s -w -X github.com/a3app/loft/internal/version.Version=$(cat
 `make client` 是 `dist/clients/go/loft`。`make probe` 是 `loft-probe`。macOS 应用还要 `loft-front`：
 
 ```bash
-go build -ldflags "-s -w -X github.com/a3app/loft/internal/version.Version=$(cat VERSION)" -o dist/clients/go/loft-front ./clients/go/cmd/loft-front
+go build -ldflags "-s -w -X github.com/a3app/loft/internal/version.Version=$(cat VERSION)" -o dist/clients/go/loft-front ./clients/go/cmd/loft-core
 ```
 
 ---

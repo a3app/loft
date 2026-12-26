@@ -39,10 +39,10 @@ clients/Sailfish/
   sailfish/          harbour-loft 的 desktop 和 spec
   aurora/            app.loft.aurora 的 desktop 和 spec（OMP）
   CMakeLists.txt     -DLOFT_OS=sailfish|aurora
-  ../go/cmd/loft-front
+  ../go/cmd/loft-core
 ```
 
-会话是 [`loft-front`](../go/cmd/loft-front/)，跟 macOS 应用拉起的同一个助手。没有 gomobile bind。iOS/Android 继续用 `clients/mobile`。
+会话是 [`loft-front`](../go/cmd/loft-core/)，跟 macOS 应用拉起的同一个助手。没有 gomobile bind。iOS/Android 继续用 `clients/mobile`。
 
 ## 需要
 

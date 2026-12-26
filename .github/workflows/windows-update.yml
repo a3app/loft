@@ -1,0 +1,79 @@
+name: Windows service update
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths:
+      - .github/workflows/windows-update.yml
+      - clients/Windows/**
+      - clients/go/cmd/loft-core/**
+      - clients/macOS/lang/**
+      - docs/brand/windows/**
+      - docs/brand/tray/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-update-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install cross compilers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 zip unzip
+      - name: Build test packages and previous service with an ephemeral key
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/loft-test.pem"
+          trap 'rm -f "$key"' EXIT
+          openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$key"
+          openssl pkey -in "$key" -pubout -out "$key.pub"
+          ver=$(cat VERSION)
+          make -C clients/Windows test
+          make -C clients/Windows/wintun-check dist/x64/wintun.dll dist/x86/wintun.dll
+          # The test runs on modern Windows. The Win7 SDK remains specific to Dist.
+          make -C clients/Windows core GO_WIN7=go
+          make -C clients/Windows -j2 VER="$ver" UPDATE_KEY="$key.pub" portable test-service
+          root=dist/clients/Windows
+          python3 clients/Windows/tests/check_package.py "$root"/github/*.zip
+          python3 clients/Windows/setup/sign_update.py "$root/github" "$ver" --public "$key.pub" --private "$key"
+          mkdir packages
+          cp "$root/obj/x64/previous-service.exe" "$root/github/"*{-amd64.zip,-SHA256SUMS.txt,-update.sig} packages/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-update-fixture
+          path: packages/
+          if-no-files-found: error
+          retention-days: 1
+
+  upgrade:
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-update-fixture
+          path: packages
+      - name: Test signature rejection, rollback, update and replay
+        env:
+          LOFT_TEST_RUNNER: ${{ runner.environment }}
+        run: python -u clients/Windows/tests/service_update.py

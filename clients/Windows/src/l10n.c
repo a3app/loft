@@ -22,17 +22,18 @@ static const char *natives[LOFT_LANGS] = {
    language in use. */
 static LoftStrMap mac[LOFT_LANGS];
 static LoftStrMap win[LOFT_LANGS];
-static int cur = 5; /* Russian, matching the macOS client. */
+enum { ENGLISH = 0 };
+static int cur = ENGLISH;
 
-/* loft_lang_code returns the ISO code of language i ("ru" when out of range). */
+/* loft_lang_code returns the ISO code of language i ("en" when out of range). */
 const char *loft_lang_code(int i) {
-    if (i < 0 || i >= LOFT_LANGS) return "ru";
+    if (i < 0 || i >= LOFT_LANGS) return codes[ENGLISH];
     return codes[i];
 }
 
 /* loft_lang_native returns the native name of language i for the picker. */
 const char *loft_lang_native(int i) {
-    if (i < 0 || i >= LOFT_LANGS) return natives[5];
+    if (i < 0 || i >= LOFT_LANGS) return natives[ENGLISH];
     return natives[i];
 }
 
@@ -45,77 +46,71 @@ int loft_lang_index(const char *code) {
     return -1;
 }
 
-/* loft_l10n_reset frees all loaded packs and goes back to Russian. */
+/* loft_l10n_reset frees all loaded packs and goes back to English. */
 void loft_l10n_reset(void) {
     int i;
     for (i = 0; i < LOFT_LANGS; i++) {
         loft_map_free(&mac[i]);
         loft_map_free(&win[i]);
     }
-    cur = 5;
+    cur = ENGLISH;
 }
 
-/* loft_l10n_add_macos loads language code from the text of a macOS lang file
-   (L10N_PACKS["code"] = {...}). Returns 0 on unknown code or parse failure. */
+/* A failed parse can leave a partly populated map. Only publish complete,
+   nonempty packs, including when a translation is being replaced. */
+static int load_pack(LoftStrMap *maps, const char *name, const char *code, const char *text) {
+    int i = loft_lang_index(code);
+    LoftStrMap pack = {0};
+    if (i < 0 || !text || !loft_map_pack(&pack, text, name, codes[i]) || !pack.n) {
+        loft_map_free(&pack);
+        return 0;
+    }
+    loft_map_free(&maps[i]);
+    maps[i] = pack;
+    return 1;
+}
+
 int loft_l10n_add_macos(const char *code, const char *text) {
-    int i = loft_lang_index(code);
-    if (i < 0 || !text) return 0;
-    return loft_map_pack(&mac[i], text, "L10N_PACKS", code);
+    return load_pack(mac, "L10N_PACKS", code, text);
 }
 
-/* loft_l10n_add_win loads language code from a Windows lang file
-   (WIN_PACKS["code"] = {...}). */
 int loft_l10n_add_win(const char *code, const char *text) {
-    int i = loft_lang_index(code);
-    if (i < 0 || !text) return 0;
-    return loft_map_pack(&win[i], text, "WIN_PACKS", code);
+    return load_pack(win, "WIN_PACKS", code, text);
 }
 
-/* loft_l10n_set switches the UI language; unknown codes fall back to Russian. */
+/* Windows overrides alone do not make a language available. */
+int loft_lang_available(int i) {
+    return i >= 0 && i < LOFT_LANGS && mac[i].n > 0;
+}
+
 void loft_l10n_set(const char *code) {
     int i = loft_lang_index(code);
-    cur = i < 0 ? 5 : i;
+    cur = loft_lang_available(i) ? i : ENGLISH;
 }
 
-/* loft_l10n_lang returns the code of the current UI language. */
 const char *loft_l10n_lang(void) { return codes[cur]; }
 
-/* lookup finds key in the Windows pack of one language only. */
-static const char *lookup(int lang, const char *key) {
-    const char *s;
-    if (lang < 0 || lang >= LOFT_LANGS) return 0;
-    s = loft_map_get(&win[lang], key);
-    if (s) return s;
-    return 0;
+/* Prefer a Windows-specific term to a macOS one, even when only English
+   has the Windows term. Try the dotted spelling before returning the key. */
+static const char *lookup(const char *key) {
+    const char *s = loft_map_get(&win[cur], key);
+    if (!s && cur != ENGLISH) s = loft_map_get(&win[ENGLISH], key);
+    if (!s) s = loft_map_get(&mac[cur], key);
+    if (!s && cur != ENGLISH) s = loft_map_get(&mac[ENGLISH], key);
+    return s;
 }
 
-/* loft_t translates key. Search order: Windows pack in the current language,
-   Windows pack in English, macOS pack in the current language, macOS pack in
-   English, macOS pack in Russian. If nothing matches and the key has
-   underscores, the same search runs again with dots (a_b -> a.b), because
-   some keys exist only in dotted form, such as "board.sub". A key that is
-   found nowhere is returned as is, so a missing text is visible but
-   harmless. */
 const char *loft_t(const char *key) {
     const char *s;
-    char dotted[128];
-    int en = 0;
     if (!key) return "";
-    s = lookup(cur, key);
-    if (!s && cur != en) s = lookup(en, key);
-    if (!s) s = loft_map_get(&mac[cur], key);
-    if (!s && cur != en) s = loft_map_get(&mac[en], key);
-    if (!s && cur != 5) s = loft_map_get(&mac[5], key);
+    s = lookup(key);
     if (!s && strchr(key, '_')) {
+        char dotted[128];
         size_t i;
         loft_strlcpy(dotted, sizeof dotted, key);
         for (i = 0; dotted[i]; i++)
             if (dotted[i] == '_') dotted[i] = '.';
-        if (!loft_streq(dotted, key)) {
-            s = loft_t(dotted);
-            if (s && !loft_streq(s, dotted)) return s;
-            s = 0;
-        }
+        s = lookup(dotted);
     }
     return s ? s : key;
 }

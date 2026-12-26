@@ -192,7 +192,7 @@ static int parse_loft(const char *uri, LoftParsed *d) {
 
 /* parse_userinfo reads an sstp://, vless:// or trojan:// link, all shaped
    scheme://SECRET@host... The whole link (minus #name) is kept as the
-   profile URL, because loft-front takes these links as they are. The secret
+   profile URL, because loft-core takes these links as they are. The secret
    is user:password for sstp, the UUID for vless, and the password for trojan.
    Without #name the host becomes the name. */
 static int parse_userinfo(const char *scheme, const char *uri, LoftParsed *d) {
