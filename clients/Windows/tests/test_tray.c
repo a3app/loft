@@ -5,6 +5,7 @@
 /* Link the real GUI with a private data directory, no registry integration
    and a deterministic notification area, including Explorer restart. */
 wchar_t test_store[MAX_PATH];
+const char *test_release;
 void assoc_apply(void) {}
 void login_apply(void) {}
 static int adds, modifies, ready, live_shell;
@@ -153,6 +154,84 @@ static int item_y(Win *w, int id) {
     return -1;
 }
 
+/* The test's message-only window is a STATIC. Consume the real worker's
+   reply here the same way msg_proc does, with a bounded wait. */
+static void finish_check(UpdatePhase expected) {
+    MSG msg;
+    for (int i = 0; i < 500; i++) {
+        if (PeekMessageW(&msg, g.msg, WM_LOFT_UPD, WM_LOFT_UPD, PM_REMOVE)) {
+            ui_update_event((UpdatePhase)msg.wParam, (const char *)msg.lParam);
+            free((void *)msg.lParam);
+            assert(g.update.phase == expected);
+            return;
+        }
+        Sleep(10);
+    }
+    assert(0 && "release lookup timed out");
+}
+
+static void test_about(void) {
+    const char *release = "{\"tag_name\":\"v9.8.7\",\"assets\":["
+        "{\"browser_download_url\":\"https://example.invalid/loft-windows-9.8.7-amd64.zip\"},"
+        "{\"browser_download_url\":\"https://example.invalid/loft-windows-9.8.7-SHA256SUMS.txt\"}]}";
+    Win *w = &g.wins[WK_ABOUT];
+    RECT r;
+    open_about();
+    assert(IsWindowVisible(w->hwnd) && g.update.phase == UV_IDLE);
+    UpdateWindow(w->hwnd);
+    GetClientRect(w->hwnd, &r);
+    int x = r.right / 2, y = item_y(w, ID_CHECK_UPDATE) + 5;
+    assert(y < r.bottom && ui_click(w->hwnd, w, x, y, r.right, r.bottom) == ID_CHECK_UPDATE);
+    test_release = "{\"tag_name\":\"v" LOFT_VERSION "\"}";
+    ui_command(w->hwnd, w, ID_CHECK_UPDATE);
+    assert(g.update.phase == UV_CHECKING && !ui_click(w->hwnd, w, x, y, r.right, r.bottom));
+    ui_command(w->hwnd, w, ID_CHECK_UPDATE);
+    finish_check(UV_CURRENT);
+    test_release = NULL;
+    ui_command(w->hwnd, w, ID_CHECK_UPDATE);
+    finish_check(UV_NETWORK);
+    assert(update_error_key(&g.update));
+    test_release = "{}";
+    ui_command(w->hwnd, w, ID_CHECK_UPDATE);
+    finish_check(UV_CHECK_FAILED);
+    test_release = "{\"tag_name\":\"v9.8.7\"}";
+    ui_command(w->hwnd, w, ID_CHECK_UPDATE);
+    finish_check(UV_NO_ASSET);
+    test_release = release;
+    ui_command(w->hwnd, w, ID_CHECK_UPDATE);
+    finish_check(UV_AVAILABLE);
+    UpdateWindow(w->hwnd);
+    assert(!chrome_find(WK_UPDATE) && !strcmp(g.update.version, "9.8.7"));
+    assert(ui_click(w->hwnd, w, x, y, r.right, r.bottom) == ID_DOWNLOAD);
+
+    /* Drive download notifications without fetching or installing a release. */
+    assert(update_begin(&g.update, 0, 1));
+    ui_update_progress(42);
+    ShowWindow(w->hwnd, SW_HIDE);
+    open_about();
+    UpdateWindow(w->hwnd);
+    assert(g.update.phase == UV_DOWNLOADING && g.update.percent == 42);
+    assert(!ui_click(w->hwnd, w, x, y, r.right, r.bottom));
+    ui_update_progress(100);
+    assert(g.update.phase == UV_INSTALLING);
+    ui_update_event(UV_APPLY_FAILED, "test: simulated update failure");
+    UpdateWindow(w->hwnd);
+    assert(update_error_key(&g.update) && item_y(w, ID_DOWNLOAD) == y - 5);
+    ShowWindow(w->hwnd, SW_HIDE);
+    net_update_check(1);
+    finish_check(UV_AVAILABLE);
+    Win *offer = &g.wins[WK_UPDATE];
+    assert(IsWindowVisible(offer->hwnd));
+    ui_command(offer->hwnd, offer, ID_LATER);
+    assert(!IsWindowVisible(offer->hwnd));
+    open_about();
+    assert(g.update.phase == UV_IDLE && !g.update.version[0]);
+    DestroyWindow(offer->hwnd);
+    DestroyWindow(w->hwnd);
+    test_release = NULL;
+    puts("Win32: About current, offline, missing asset, inline offer, progress, retry and launch dialog OK");
+}
+
 static void test_layout(void) {
     tray_click(WM_RBUTTONUP);
     tray_click(WM_CONTEXTMENU);
@@ -230,6 +309,8 @@ int wmain(void) {
     g.dpi = 96;
     g.active = -1;
     loft_prefs_default(&g.prefs);
+    app_load_lang();
+    assert(loft_lang_available(0) && !strcmp(loft_t("upd_check"), "Check for updates"));
     fonts_make();
     brushes_make();
 
@@ -267,10 +348,12 @@ int wmain(void) {
     test_shell();
     test_profiles();
     puts("Win32: DPAPI, profile rename, failed key write rollback and settings reset OK");
+    test_about();
     test_layout();
     for (int i = WK_MAIN; i < WK_COUNT; i++) if (chrome_find(i)) DestroyWindow(chrome_find(i));
     for (int i = 0; i < 3; i++) if (g.icon[i]) DestroyIcon(g.icon[i]);
     DestroyWindow(g.msg);
+    loft_l10n_reset();
     fonts_free();
     puts("tray: focus, icons, recovery, clicks, profiles, rollback, defaults and scrolling OK");
     return 0;

@@ -74,7 +74,7 @@ static char *resource_text(const wchar_t *name) {
 /* The executable contains English and the Windows-specific overrides.
    Keep the preferred language in prefs even when its file is temporarily
    unavailable. Only the effective UI language falls back to English. */
-static void load_lang(void) {
+void app_load_lang(void) {
     wchar_t dir[MAX_PATH], path[MAX_PATH];
     char *english = resource_text(L"IDR_ENGLISH");
     char *win = resource_text(L"IDR_WINDOWS");
@@ -254,7 +254,7 @@ void app_boot(void) {
     g.active = -1;
     loft_prefs_default(&g.prefs);
     store_load();
-    load_lang();
+    app_load_lang();
     fonts_make();
     brushes_make();
 }

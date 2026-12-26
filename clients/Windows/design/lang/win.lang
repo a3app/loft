@@ -4,6 +4,8 @@
 var WIN_PACKS = {};
 
 WIN_PACKS["en"] = {
+  "update.download_failed": "Could not download the update.",
+  "update.signature": "The update signature is missing.",
   "stop.all": "Disconnect all",
   "save.error": "Could not save changes.",
   "save.rollback": "Could not restore the previous profile.",
@@ -40,6 +42,8 @@ WIN_PACKS["en"] = {
 };
 
 WIN_PACKS["ru"] = {
+  "update.download_failed": "Не удалось скачать обновление.",
+  "update.signature": "Нет подписи обновления.",
   "stop.all": "Отключить все",
   "save.error": "Не удалось сохранить изменения.",
   "save.rollback": "Не удалось восстановить прежний профиль.",
@@ -76,6 +80,8 @@ WIN_PACKS["ru"] = {
 };
 
 WIN_PACKS["zh"] = {
+  "update.download_failed": "无法下载更新。",
+  "update.signature": "缺少更新签名。",
   "stop.all": "全部断开",
   "save.error": "无法保存更改。",
   "save.rollback": "无法恢复原配置。",

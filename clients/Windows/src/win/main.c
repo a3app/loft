@@ -160,14 +160,16 @@ static LRESULT CALLBACK msg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_CLOSE:
+        /* The prepared updater owns the restart. Do not quit just because
+           the download reached 100 percent. */
+        if (g.update.phase == UV_INSTALLING) ui_update_event(UV_RELAUNCH, NULL);
         quit_app();
         return 0;
-    /* Only the prepared updater asks us to exit. */
+    case WM_LOFT_PROGRESS:
+        ui_update_progress((int)lp);
+        return 0;
     case WM_LOFT_UPD:
-        if (wp == 0 && lp) {
-            loft_strlcpy(g.update_ver, sizeof g.update_ver, (char *)lp);
-            open_update();
-        } else if (lp) journal_add((char *)lp);
+        ui_update_event((UpdatePhase)wp, (const char *)lp);
         free((void *)lp);
         return 0;
     case WM_LOFT_TUN:
@@ -266,7 +268,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show) {
     handle_cmd(GetCommandLineW(), 0);
     if (g.prefs.auto_connect && g.prefs.first_done && g.active >= 0) session_connect(g.active);
 #ifndef LOFT_STORE
-    if (g.prefs.update_check) net_update_check();
+    if (g.prefs.update_check) net_update_check(1);
 #endif
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
         if (chrome_key(&msg)) continue;

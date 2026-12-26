@@ -210,6 +210,13 @@ static void mark(int x, int y, int s, int lamp) {
     FillRect(pdc, &win, lamp_br);
 }
 
+void ui_app_icon(int x, int y, int size) {
+    span(y, size);
+    if (mode != 0 || !pdc) return;
+    HICON icon = LoadImageW(g.inst, MAKEINTRESOURCEW(1), IMAGE_ICON, size, size, LR_SHARED);
+    if (icon) DrawIconEx(pdc, x, y, icon, size, size, 0, NULL, DI_NORMAL);
+}
+
 /* ui_bar draws the custom title bar across width ww: sign, the word Loft,
    and with buttons set the minimise and close buttons (close turns red under
    the mouse). In hit mode it reports HIT_MIN or HIT_CLOSE. Returns the bar

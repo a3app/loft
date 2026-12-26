@@ -24,46 +24,46 @@ static void url_unescape(char *s) {
     *w = 0;
 }
 
-/* http_read reads a whole WinHTTP response body into a new NUL-terminated
-   buffer, growing it as data arrives, and stops at cap - 1 bytes. The
-   caller frees *body. */
-static int http_read(HINTERNET req, char **body, int cap) {
-    char *buf;
-    int n = 0;
-    buf = (char *)malloc(4096);
+/* A partial reply can look like a release with missing assets. Only
+   publish a complete response that fits in the caller's limit. */
+static int http_read(HINTERNET req, char **body, DWORD cap) {
+    DWORD used = 0, capacity = 4096;
+    char *buf = malloc(capacity);
     if (!buf) return 0;
     for (;;) {
         DWORD avail = 0, got = 0;
-        char *nb;
-        if (!WinHttpQueryDataAvailable(req, &avail)) break;
-        if (avail == 0) break;
-        if (n + (int)avail + 1 > cap) avail = (DWORD)(cap - n - 1);
-        if (avail == 0) break;
-        if (n + (int)avail + 1 > 4096 && n + (int)avail + 1 > n) {
-            nb = (char *)realloc(buf, (size_t)n + avail + 1);
-            if (!nb) break;
-            buf = nb;
+        if (!WinHttpQueryDataAvailable(req, &avail)) goto fail;
+        if (!avail) break;
+        if (avail >= cap - used) goto fail;
+        if (used + avail + 1 > capacity) {
+            capacity = min(cap, max(capacity * 2, used + avail + 1));
+            char *more = realloc(buf, capacity);
+            if (!more) goto fail;
+            buf = more;
         }
-        if (!WinHttpReadData(req, buf + n, avail, &got) || got == 0) break;
-        n += (int)got;
-        buf[n] = 0;
+        if (!WinHttpReadData(req, buf + used, avail, &got) || !got) goto fail;
+        used += got;
     }
-    buf[n] = 0;
+    buf[used] = 0;
     *body = buf;
     return 1;
+fail:
+    free(buf);
+    return 0;
 }
 
-/* http_get fetches url with a GET and returns the body (at most 4 MB) in
-   *body, which the caller frees. Fails on HTTP status 400 and above.
+/* http_get_status fetches url with a GET and returns the body (at most 4 MB) in
+   *body, which the caller frees. Requires a successful HTTP response.
    TLS 1.1 and 1.2 are switched on explicitly because Windows 7 does not
    enable them by default. Requests to GitHub ask for the API's JSON format.
    Blocking: call it only from a worker thread. timeout_ms 0 means 15 s. */
-int http_get(const char *url, char **body, DWORD timeout_ms) {
-    wchar_t wurl[2048], host[256], path[1600], extra[600], full[2048];
+static int http_get_status(const char *url, char **body, DWORD timeout_ms, DWORD *response) {
+    wchar_t wurl[2048], host[256], path[1600], extra[600] = {0}, full[2048];
     URL_COMPONENTS uc;
     HINTERNET ses = NULL, con = NULL, req = NULL;
     DWORD prot, status = 0, slen, flags;
     int ok = 0;
+    if (response) *response = 0;
     if (body) *body = NULL;
     if (!url || !url[0] || !body) return 0;
     if (!widen(url, wurl, 2048)) return 0;
@@ -105,29 +105,31 @@ int http_get(const char *url, char **body, DWORD timeout_ms) {
     if (!WinHttpReceiveResponse(req, NULL)) goto out;
     slen = sizeof status;
     WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &slen, WINHTTP_NO_HEADER_INDEX);
-    if (status >= 400) goto out;
+    if (response) *response = status;
+    if (status < 200 || status >= 300) goto out;
     if (!http_read(req, body, 4 * 1024 * 1024)) goto out;
     ok = 1;
 out:
     if (req) WinHttpCloseHandle(req);
     if (con) WinHttpCloseHandle(con);
     if (ses) WinHttpCloseHandle(ses);
-    if (!ok && body && *body) {
-        free(*body);
-        *body = NULL;
-    }
     return ok;
+}
+
+int http_get(const char *url, char **body, DWORD timeout_ms) {
+    return http_get_status(url, body, timeout_ms, NULL);
 }
 
 #ifndef LOFT_STORE
 /* http_save downloads url straight into a file (at most 64 MB), deleting
    the file on any failure. Used for the release zip and its checksum list. */
-static int http_save(const char *url, const wchar_t *path) {
-    wchar_t wurl[2048], host[256], upath[1600], extra[600], full[2048];
+static int http_save(const char *url, const wchar_t *path, int report_progress) {
+    wchar_t wurl[2048], host[256], upath[1600], extra[600] = {0}, full[2048];
     URL_COMPONENTS uc;
     HINTERNET ses = NULL, con = NULL, req = NULL;
     HANDLE file = INVALID_HANDLE_VALUE;
-    DWORD prot, status = 0, slen, flags, total = 0;
+    DWORD prot, status = 0, slen, flags, total = 0, length = 0;
+    int last_percent = 0;
     int ok = 0;
     if (!widen(url, wurl, 2048)) return 0;
     memset(&uc, 0, sizeof uc);
@@ -156,7 +158,13 @@ static int http_save(const char *url, const wchar_t *path) {
     if (!WinHttpReceiveResponse(req, NULL)) goto out;
     slen = sizeof status;
     WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &slen, WINHTTP_NO_HEADER_INDEX);
-    if (status >= 400) goto out;
+    if (status < 200 || status >= 300) goto out;
+    slen = sizeof length;
+    if (!WinHttpQueryHeaders(req, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+                             WINHTTP_HEADER_NAME_BY_INDEX, &length, &slen, WINHTTP_NO_HEADER_INDEX))
+        length = 0;
+    if (length > 64u * 1024u * 1024u) goto out;
+    if (report_progress && !length) PostMessageW(g.msg, WM_LOFT_PROGRESS, 0, -1);
     file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file == INVALID_HANDLE_VALUE) goto out;
     for (;;) {
@@ -168,9 +176,16 @@ static int http_save(const char *url, const wchar_t *path) {
         if (!WinHttpReadData(req, chunk, avail, &got) || got == 0) goto out;
         if (!WriteFile(file, chunk, got, &wr, NULL) || wr != got) goto out;
         total += wr;
-        if (total > 64u * 1024u * 1024u) goto out;
+        if (total > 64u * 1024u * 1024u || (length && total > length)) goto out;
+        if (report_progress && length) {
+            int percent = (int)((uint64_t)total * 100 / length);
+            if (percent > last_percent && percent < 100) {
+                last_percent = percent;
+                PostMessageW(g.msg, WM_LOFT_PROGRESS, 0, percent);
+            }
+        }
     }
-    ok = total > 0;
+    ok = total > 0 && (!length || total == length);
 out:
     if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
     if (!ok) DeleteFileW(path);
@@ -261,13 +276,13 @@ static const char *url_name(const char *url) {
 
 /* Checks and downloads share one worker slot. Keep the URLs from the
    offer together, so clicking Download installs exactly the offered tag. */
-static LONG updating;
 static char offered_zip[1024], offered_sums[1024], offered_sig[1024], offered_version[64];
 
-static void post_upd(WPARAM kind, const char *text) {
-    char *d = dupstr(text ? text : "");
-    if (d && (!g.msg || !PostMessageW(g.msg, WM_LOFT_UPD, kind, (LPARAM)d))) free(d);
-    InterlockedExchange(&updating, 0);
+/* The GUI thread owns the busy flag. It only starts another worker after
+   consuming this terminal event, so the selected URLs stay together. */
+static void post_upd(UpdatePhase phase, const char *text) {
+    char *d = text ? dupstr(text) : NULL;
+    if (!PostMessageW(g.msg, WM_LOFT_UPD, phase, (LPARAM)d)) free(d);
 }
 
 /* find_zip picks the flat update ZIP for this architecture. The separate
@@ -288,24 +303,37 @@ static int find_zip(const char *body, char *dst, int n) {
 #endif
 }
 
+static int latest_release(char **body, DWORD *status) {
+#ifdef LOFT_UI_TEST
+    extern const char *test_release;
+    *status = test_release ? 200 : 0;
+    *body = test_release ? dupstr(test_release) : NULL;
+    return *body != NULL;
+#else
+    return http_get_status("https://api.github.com/repos/a3app/loft/releases/latest", body, 20000, status);
+#endif
+}
+
 static DWORD WINAPI update_worker(LPVOID arg) {
     char *body = NULL;
     char tag[64], url[1024], sums[1024];
     (void)arg;
-    if (!http_get("https://api.github.com/repos/a3app/loft/releases/latest", &body, 20000)
-        || !body || !json_str(body, "tag_name", tag, (int)sizeof tag)) {
-        post_upd(2, "update: release lookup failed");
+    DWORD status = 0;
+    if (!latest_release(&body, &status)) {
+        post_upd(status ? UV_CHECK_FAILED : UV_NETWORK, "update: release lookup failed");
+    } else if (!json_str(body, "tag_name", tag, (int)sizeof tag)) {
+        post_upd(UV_CHECK_FAILED, "update: missing release version");
     } else if (!loft_newer(tag, LOFT_VERSION)) {
-        post_upd(2, "update: current version is up to date");
+        post_upd(UV_CURRENT, NULL);
     } else if (!find_zip(body, url, (int)sizeof url) || !find_sums(body, sums, (int)sizeof sums)) {
-        post_upd(2, "update: package or checksum list missing");
+        post_upd(UV_NO_ASSET, "update: package or checksum list missing");
     } else {
         loft_strlcpy(offered_zip, sizeof offered_zip, url);
         loft_strlcpy(offered_sums, sizeof offered_sums, sums);
         offered_sig[0] = 0;
         find_url(body, "-update.sig", offered_sig, sizeof offered_sig);
         loft_strlcpy(offered_version, sizeof offered_version, tag[0] == 'v' ? tag + 1 : tag);
-        post_upd(0, tag);
+        post_upd(UV_AVAILABLE, offered_version);
     }
     free(body);
     return 0;
@@ -319,25 +347,31 @@ static DWORD WINAPI download_worker(LPVOID arg) {
     exe_dir(dir, MAX_PATH);
     int own = dir[0] ? service_owned(dir) : -1;
     if (own < 0 || (own && !offered_sig[0])) {
-        post_upd(2, own < 0 ? "update: unable to determine service ownership" : "update: missing release signature");
+        post_upd(own < 0 ? UV_APPLY_FAILED : UV_SIGNATURE, own < 0 ? "update: unable to determine service ownership" : "update: missing release signature");
         return 0;
     }
     if (!upd_workspace(work)) {
-        post_upd(2, "update: temporary directory unavailable");
+        post_upd(UV_APPLY_FAILED, "update: temporary directory unavailable");
         return 0;
     }
     if (!layout_join(path, work, L"update.zip") || !layout_join(sums_path, work, L"update.sums")
         || !layout_join(sig_path, work, L"update.sig")) {
         RemoveDirectoryW(work);
-        post_upd(2, "update: temporary path too long");
+        post_upd(UV_APPLY_FAILED, "update: temporary path too long");
         return 0;
     }
-    if (own && !http_save(offered_sig, sig_path)) error = "update: signature download failed";
-    else if (!http_save(offered_sums, sums_path) || !(sums = file_read(sums_path)))
+    UpdatePhase failure = UV_DOWNLOAD_FAILED;
+    if (own && !http_save(offered_sig, sig_path, 0)) error = "update: signature download failed";
+    else if (!http_save(offered_sums, sums_path, 0) || !(sums = file_read(sums_path)))
         error = "update: checksum download failed";
-    else if (!http_save(offered_zip, path)) error = "update: ZIP download failed";
-    else if (!upd_sha256_hex(path, hex, (int)sizeof hex) || !upd_sums_match(sums, url_name(offered_zip), hex))
+    else if (!http_save(offered_zip, path, 1)) error = "update: ZIP download failed";
+    else if (!upd_sha256_hex(path, hex, (int)sizeof hex) || !upd_sums_match(sums, url_name(offered_zip), hex)) {
+        failure = UV_CHECKSUM;
         error = "update: package checksum mismatch";
+    } else {
+        failure = UV_APPLY_FAILED;
+        PostMessageW(g.msg, WM_LOFT_PROGRESS, 0, 100);
+    }
     free(sums);
     if (!error && own) error = update_submit(dir, work, offered_version);
     DeleteFileW(sums_path);
@@ -345,15 +379,14 @@ static DWORD WINAPI download_worker(LPVOID arg) {
     if (!own && !error && !upd_stage(path)) error = "update: cancelled or could not apply the package";
     DeleteFileW(path);
     layout_clear_stage(work);
-    post_upd(2, error ? error : "update: applied");
+    post_upd(error ? failure : UV_RELAUNCH, error);
     return 0;
 }
 
 static void start_update_worker(LPTHREAD_START_ROUTINE fn) {
-    if (!g.msg || InterlockedCompareExchange(&updating, 1, 0)) return;
     HANDLE h = CreateThread(NULL, 0, fn, NULL, 0, NULL);
     if (h) CloseHandle(h);
-    else post_upd(2, "update: cannot start worker");
+    else ui_update_event(fn == update_worker ? UV_CHECK_FAILED : UV_APPLY_FAILED, "update: cannot start worker");
 }
 #endif
 
@@ -366,10 +399,11 @@ static void thread_detach(LPTHREAD_START_ROUTINE fn, void *arg) {
 }
 
 /* Startup respects the preference in main.c. A manual check is always allowed. */
-void net_update_check(void) {
+void net_update_check(int automatic) {
 #ifdef LOFT_STORE
-    return;
+    (void)automatic;
 #else
+    if (!g.msg || !update_begin(&g.update, automatic, 0)) return;
     start_update_worker(update_worker);
 #endif
 }
@@ -380,6 +414,7 @@ void net_download(void) {
 #ifdef LOFT_STORE
     return;
 #else
+    if (!g.msg || !update_begin(&g.update, 0, 1)) return;
     start_update_worker(download_worker);
 #endif
 }

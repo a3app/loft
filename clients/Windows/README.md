@@ -51,7 +51,9 @@ The client version is `clients/Windows/VERSION` (1.0.0). It is not the repositor
 | `loft-windows-<version>-{amd64,386,arm64}.zip` | Automatic updates. Version 1.0.50 requires `loft.exe`, `bin/` and `lang/` at the archive root. |
 | `loft-windows-<ver>-x64-setup.exe` and `loft-windows-<ver>-x86-setup.exe` | Installer. Program Files, the loft service, Start menu, uninstaller. No MSI. x86-64 and x86 only. |
 
-`make portable` creates the `*-portable.zip` archives and a SHA-256 file. Each archive contains `loft.exe`, `bin/` and `lang/` inside `loft-portable/`. Use `make github` to include update packages and installers in the same manifest. At launch the client checks the latest `a3app/loft` release for the update package matching its architecture. Dist on a `v*` tag builds the zips with `VER` from the repository `VERSION` and attaches them to the Release. Packaging requires `bin/loft-core.exe` for every selected architecture. Run `make core` with the patched SDK first and, for ARM64, `make core-arm64` with the stock SDK.
+`make portable` creates the `*-portable.zip` archives and a SHA-256 file. Each archive contains `loft.exe`, `bin/` and `lang/` inside `loft-portable/`. Use `make github` to include update packages and installers in the same manifest. When launch checks are enabled the client checks the latest `a3app/loft` release for the update package matching its architecture. Dist on a `v*` tag builds the zips with `VER` from the repository `VERSION` and attaches them to the Release. Packaging requires `bin/loft-core.exe` for every selected architecture. Run `make core` with the patched SDK first and, for ARM64, `make core-arm64` with the stock SDK.
+
+In About, select **Check for updates** to check manually. The same button shows the result or offers to install a specific version. Select it again to start the download. Progress and errors appear in the same window. Reopen About during an update to see its progress. Only the automatic check at launch opens a separate offer. Turning off launch checks leaves manual checks available.
 
 When this copy owns the Loft service, updates use it without UAC. The service verifies the signed Windows SHA-256 list and the ZIP in memory. It accepts only a newer version for its own architecture, in a protected installation folder. A separate worker replaces the files and restarts the service. An observer in the original session restarts the desktop app. A failed check or an unavailable service stops the update. Without a service, the original ZIP updater requests elevation only when needed.
 
@@ -97,7 +99,7 @@ On Windows 7 and other taskbars without a theme preference, the tray uses an out
 
 ### Desktop checks
 
-Run `make test` for the portable checks. Build `make test-tray` and run `dist/clients/Windows/obj/x64/test-tray.exe` on Windows for the window, icon, scrolling and profile checks. This test uses a temporary profile folder and a simulated notification area. The Windows service update workflow runs it on the Windows runner.
+Run `make test` for the portable checks. Build `make test-tray` and run `dist/clients/Windows/obj/x64/test-tray.exe` on Windows for the window, icon, scrolling and profile checks. The test uses a temporary profile folder, simulated release responses and a simulated notification area. It checks the About window and also exercises the live tray when Explorer is available. The Windows service update workflow runs it on the Windows runner.
 
 For a desktop check, restart Explorer with Loft running in the tray, then verify the restored icon and its single and double click actions. Check the classic icon against both light and dark wallpapers on Windows 7. On a system with multiple displays, move the window between monitors with different scales and open the language and profile lists on each.
 

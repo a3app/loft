@@ -131,7 +131,11 @@ void loft_tf(char *dst, size_t n, const char *key, const char *arg) {
     }
     while (s < hit && i + 1 < n) dst[i++] = *s++;
     s += 2;
+    int empty = !*arg;
     while (*arg && i + 1 < n) dst[i++] = *arg++;
+    /* The shared packs spell a literal percent as %% after %d. Omit
+       the unit as well when the server did not supply a content length. */
+    if (s[0] == '%' && s[1] == '%') s += empty ? 2 : 1;
     while (*s && i + 1 < n) dst[i++] = *s++;
     dst[i] = 0;
 }

@@ -7,6 +7,7 @@
 #include "routes.h"
 #include "share.h"
 #include "util.h"
+#include "update_view.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -71,6 +72,40 @@ static void test_l10n(void) {
     loft_l10n_reset();
 }
 
+static void test_update_view(void) {
+    char label[256];
+    UpdateView v = {0};
+    update_label(&v, label, sizeof label);
+    expect(loft_streq(label, loft_t("upd_check")), "initial check");
+    expect(!update_begin(&v, 0, 1), "no install without an offer");
+    expect(update_begin(&v, 0, 0) && !update_begin(&v, 0, 0), "single check");
+    expect(!update_result(&v, UV_CURRENT, NULL, 1) && v.phase == UV_CURRENT, "current inline");
+    expect(update_begin(&v, 0, 0), "check again");
+    expect(!update_result(&v, UV_AVAILABLE, "v1.2.345", 1), "manual offer stays inline");
+    update_label(&v, label, sizeof label);
+    expect(strstr(label, "1.2.345") && !strstr(label, "%@"), "localized install version");
+    expect(update_begin(&v, 0, 1) && !update_begin(&v, 0, 1) && !update_begin(&v, 0, 0), "single install");
+    v.percent = 42;
+    update_about_open(&v);
+    update_label(&v, label, sizeof label);
+    expect(strstr(label, "42%") && !strstr(label, "%%"), "progress survives reopen");
+    v.percent = -1;
+    update_label(&v, label, sizeof label);
+    expect(!strchr(label, '%'), "unknown size");
+    update_result(&v, UV_CHECKSUM, NULL, 1);
+    expect(loft_streq(update_error_key(&v), "upd_err_sum") &&
+           loft_streq(v.version, "1.2.345") && update_begin(&v, 0, 1), "retry exact offer");
+    update_result(&v, UV_NETWORK, NULL, 1);
+    update_about_open(&v);
+    expect(v.phase == UV_IDLE && !v.version[0], "fresh About after error");
+    expect(update_begin(&v, 1, 0) && update_result(&v, UV_AVAILABLE, "v2", 1), "launch offer");
+    expect(update_begin(&v, 1, 0) && !update_result(&v, UV_AVAILABLE, "v2", 0) &&
+           v.phase == UV_IDLE, "launch check disabled while pending");
+    expect(update_begin(&v, 1, 0), "pending check");
+    update_about_open(&v);
+    expect(!update_result(&v, UV_AVAILABLE, "v2", 1) && v.phase == UV_AVAILABLE, "About takes over check");
+}
+
 /* Exercise the actual resource inputs with no external language installed,
    then verify every language shipped alongside the executable. */
 static void test_packs(void) {
@@ -104,6 +139,10 @@ static void test_packs(void) {
     }
     loft_l10n_set("ru");
     expect(loft_streq(loft_t("settings"), "Настройки"), "restored external translation");
+    for (i = 0; i < LOFT_LANGS; i++) {
+        loft_l10n_set(loft_lang_code(i));
+        test_update_view();
+    }
     loft_l10n_reset();
 }
 

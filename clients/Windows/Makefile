@@ -48,11 +48,11 @@ SERVICE_SRC := service/loft-service.c service/network.c service/hold.c src/tunne
 	src/win/layout.c src/win/service_control.c $(UPDATE_COMMON)
 INSTALL_SRC := src/win/layout.c src/win/service_control.c src/win/registration.c src/win/install.c src/win/transaction.c
 INSTALL_HDR := src/win/layout.h src/win/service_control.h src/win/registration.h src/win/install.h
-GUI_SRC := src/tunnel.c src/util.c src/json.c src/l10n.c src/profile.c src/share.c src/routes.c \
+GUI_SRC := src/update_view.c src/tunnel.c src/util.c src/json.c src/l10n.c src/profile.c src/share.c src/routes.c \
 	src/win/utf.c src/win/key.c src/win/service_client.c src/win/assoc.c \
 	$(INSTALL_SRC) src/win/store.c src/win/app.c src/win/session.c src/win/core_process.c src/win/net.c \
 	src/win/draw.c src/win/chrome.c src/win/tray.c src/win/ui.c $(UPDATE_GUI) src/win/main.c
-HDR := src/win/session.h src/tunnel.h src/util.h src/json.h src/l10n.h src/profile.h src/share.h src/routes.h src/win/common.h src/win/update.h $(INSTALL_HDR)
+HDR := src/update_view.h src/win/session.h src/tunnel.h src/util.h src/json.h src/l10n.h src/profile.h src/share.h src/routes.h src/win/common.h src/win/update.h $(INSTALL_HDR)
 
 GUI_LIBS := -lws2_32 -lcrypt32 -lwinhttp -lshell32 -lcomdlg32 -lole32 -luuid -lgdi32 -luser32 -ladvapi32 -luserenv -lbcrypt
 SERVICE_LIBS := -lfwpuclnt -liphlpapi -ladvapi32 -lws2_32 -luser32 -lshell32 -lole32 -lcrypt32 -lbcrypt
@@ -211,7 +211,7 @@ endif
 
 test:
 	clang -std=c11 -Wall -Wextra -Isrc -o /tmp/loft-core-test tests/test_core.c \
-		src/util.c src/json.c src/l10n.c src/profile.c src/share.c src/routes.c src/tunnel.c
+		src/util.c src/json.c src/l10n.c src/profile.c src/share.c src/routes.c src/tunnel.c src/update_view.c
 	/tmp/loft-core-test
 	clang -std=c11 -Wall -Wextra -Itests/mock -Isrc/win -o /tmp/loft-install-test tests/test_install.c \
 		src/win/layout.c src/win/service_control.c src/win/transaction.c

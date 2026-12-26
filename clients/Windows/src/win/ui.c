@@ -528,7 +528,7 @@ static void layout_settings(HWND hwnd, Win *w, int ww, int hh) {
         ui_button(ID_LANG, x + bw / 2, y, bw / 2, sc(28), loft_lang_native(loft_lang_index(loft_l10n_lang())), 0);
         y += sc(36);
 #ifndef LOFT_STORE
-        toggle_row(ID_UPD, x, &y, bw, g.prefs.update_check, loft_t("pref.upd"), loft_t("pref.upd.d"));
+        toggle_row(ID_UPD, x, &y, bw, g.prefs.update_check, loft_t("upd_launch"), loft_t("upd_launch_d"));
 #endif
         toggle_row(ID_DIAG, x, &y, bw, g.prefs.diag, loft_t("diag"), loft_t("diag_d"));
 #ifndef LOFT_STORE
@@ -625,55 +625,92 @@ static void layout_first(HWND hwnd, Win *w, int ww, int hh) {
     ui_button(ID_CONT, x, y, bw, sc(32), loft_t("continue"), 1);
 }
 
-/* layout_about draws the About window: name, version, supported protocols,
-   the blurb, and a button that checks for updates (or downloads one already
-   found). */
-static void layout_about(int ww) {
-    int x = sc(20);
-    int y = ui_bar(ww, 1) + sc(16);
-    int bw = ww - 2 * x;
-    char blurb[400];
-    char ver[64];
-    nobr(loft_t("about.blurb"), blurb, (int)sizeof blurb);
-    ui_text(x, y, bw, sc(28), "loft", C_LAMP, g.f_semi, DT_CENTER | DT_SINGLELINE);
-    y += sc(30);
-    snprintf(ver, sizeof ver, "%s", LOFT_VERSION);
-    ui_text(x, y, bw, sc(18), ver, C_STONE, g.f_small, DT_CENTER | DT_SINGLELINE);
-    y += sc(28);
-    ui_text(x, y, bw, sc(16), loft_t("about.loft"), C_SNOW, g.f_small, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    y += sc(18);
-    ui_text(x, y, bw, sc(16), loft_t("about.sstp"), C_STONE, g.f_small, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    y += sc(18);
-    ui_text(x, y, bw, sc(16), loft_t("about.vless"), C_STONE, g.f_small, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    y += sc(18);
-    ui_text(x, y, bw, sc(16), loft_t("about.trojan"), C_STONE, g.f_small, DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    y += sc(28);
-    ui_text(x, y, bw, sc(48), blurb, C_PAPER, g.f_ui, DT_CENTER | DT_WORDBREAK);
-    y += sc(56);
-#ifndef LOFT_STORE
-    ui_button(ID_DOWNLOAD, x, y, bw, sc(30), g.update_ver[0] ? g.update_ver : loft_t("pref.upd"), g.update_ver[0] ? 1 : 0);
-    y += sc(48);
-#endif
-    ui_text(x, y, bw, sc(20), loft_t("about.sig"), C_MUTE, g.f_small, DT_CENTER | DT_SINGLELINE);
+/* Both windows use the same operation. A busy action is a label, so it
+   drops out of both hit testing and the keyboard navigation order. */
+static void update_action(int x, int y, int width) {
+    char label[256];
+    const char *error = update_error_key(&g.update);
+    update_label(&g.update, label, sizeof label);
+    if (update_busy(&g.update)) {
+        ui_fill(x, y, width, sc(36), g.br_field);
+        ui_text(x, y, width, sc(36), label, C_PAPER, g.f_med, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        if (g.update.phase == UV_DOWNLOADING && g.update.percent >= 0)
+            ui_fill(x, y + sc(34), MulDiv(width, g.update.percent, 100), sc(2), g.br_lamp);
+    } else {
+        int install = g.update.version[0] != 0;
+        ui_button(install ? ID_DOWNLOAD : ID_CHECK_UPDATE, x, y, width, sc(36), label, install ? 1 : 0);
+    }
+    if (error) ui_text(x, y + sc(40), width, sc(32), loft_t(error), C_ERR, g.f_small, DT_CENTER | DT_WORDBREAK);
 }
 
-/* layout_update draws the "new version available" offer with Download,
-   Later and "don't check again" buttons. */
-static void layout_update(int ww) {
-    int x = sc(16);
-    int y = ui_bar(ww, 1) + sc(12);
-    int bw = ww - 2 * x;
-    ui_text(x, y, bw, sc(22), loft_t("upd.offer.title"), C_SNOW, g.f_semi, DT_LEFT | DT_SINGLELINE);
-    y += sc(26);
-    ui_text(x, y, bw, sc(20), g.update_ver, C_LAMP, g.f_ui, DT_LEFT | DT_SINGLELINE);
+static void layout_about(int ww) {
+    static const char *names[] = {"about.loft", "about.sstp", "about.vless", "about.trojan"};
+    static const char *values[] = {"about.loft.v", "about.sstp.v", "about.vless.v", "about.trojan.v"};
+    int x = sc(24), y = ui_bar(ww, 1) + sc(14), bw = ww - 2 * x;
+    unsigned center = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
+    char blurb[400];
+    ui_app_icon((ww - sc(56)) / 2, y, sc(56));
+    y += sc(60);
+    ui_text(x, y, bw, sc(24), "loft", C_SNOW, g.f_semi, center);
     y += sc(24);
-    ui_text(x, y, bw, sc(40), loft_t("upd.offer.body"), C_STONE, g.f_small, DT_LEFT | DT_WORDBREAK);
-    y += sc(48);
-    ui_button(ID_DOWNLOAD, x, y, bw, sc(30), loft_t("upd.offer.body"), 1);
-    y += sc(36);
-    ui_button(ID_LATER, x, y, bw, sc(26), loft_t("upd.later"), 2);
-    y += sc(28);
-    ui_button(ID_QUIET, x, y, bw, sc(26), loft_t("upd.quiet"), 2);
+    ui_text(x, y, bw, sc(18), LOFT_VERSION, C_STONE, g.f_ui, center);
+    y += sc(26);
+    ui_text(x, y, bw, sc(16), loft_t("protos"), C_MUTE, g.f_small, center);
+    y += sc(20);
+    for (int i = 0; i < 4; i++) {
+        ui_text(x, y, sc(70), sc(18), loft_t(names[i]), C_STONE, g.f_ui, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+        ui_text(x + sc(82), y, bw - sc(82), sc(18), loft_t(values[i]), C_SNOW, g.f_mono,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        y += sc(19);
+    }
+    y += sc(16);
+    nobr(loft_t("about.blurb"), blurb, sizeof blurb);
+    ui_text(x, y, bw, sc(46), blurb, C_PAPER, g.f_ui, DT_CENTER | DT_WORDBREAK);
+    y += sc(52);
+#ifndef LOFT_STORE
+    update_action(x, y, bw);
+    y += sc(76);
+#endif
+    ui_text(x, y, bw, sc(20), loft_t("about.sig"), C_MUTE, g.f_small, center);
+}
+
+/* Only the automatic check at launch may present this offer. */
+static void layout_update(int ww) {
+    int x = sc(24), y = ui_bar(ww, 1) + sc(18), bw = ww - 2 * x;
+    ui_text(x, y, bw, sc(24), loft_t("upd_offer_title"), C_SNOW, g.f_semi, DT_CENTER | DT_SINGLELINE);
+    y += sc(34);
+    ui_text(x, y, bw, sc(40), loft_t("upd_offer_body"), C_STONE, g.f_ui, DT_CENTER | DT_WORDBREAK);
+    y += sc(46);
+    update_action(x, y, bw);
+    y += sc(76);
+    if (update_busy(&g.update)) return;
+    ui_button(ID_LATER, x, y, bw, sc(26), loft_t("upd_later"), 2);
+    y += sc(34);
+    ui_toggle(ID_QUIET, x, y, bw, !g.prefs.update_check, loft_t("upd_quiet"), loft_t("upd_quiet_d"));
+}
+
+static void repaint_update(void) {
+    int kinds[] = {WK_ABOUT, WK_UPDATE};
+    for (int i = 0; i < 2; i++) {
+        HWND h = chrome_find(kinds[i]);
+        if (!h || !IsWindowVisible(h)) continue;
+        InvalidateRect(h, NULL, FALSE);
+        if (g.update.phase == UV_RELAUNCH) UpdateWindow(h);
+    }
+}
+
+void ui_update_event(UpdatePhase phase, const char *detail) {
+    if (detail && phase != UV_AVAILABLE) journal_add(detail);
+    int launch = g.prefs.update_check && !IsWindowVisible(chrome_find(WK_ABOUT));
+    if (update_result(&g.update, phase, detail, launch)) open_update();
+    repaint_update();
+}
+
+void ui_update_progress(int percent) {
+    if (g.update.phase != UV_DOWNLOADING || percent < -1 || percent > 100) return;
+    if (percent == 100) g.update.phase = UV_INSTALLING;
+    g.update.percent = percent;
+    repaint_update();
 }
 
 /* layout_journal draws the journal window: a read-only multi-line edit box
@@ -1161,11 +1198,19 @@ void ui_command(HWND hwnd, Win *w, int id) {
     case ID_INSTALL:
         session_install_service();
         break;
-    case ID_LATER: chrome_hide(hwnd); break;
+    case ID_LATER:
+        if (!update_busy(&g.update)) ShowWindow(hwnd, SW_HIDE);
+        return;
+#ifndef LOFT_STORE
+    case ID_CHECK_UPDATE:
+        if (w->kind == WK_ABOUT && !g.update.version[0]) net_update_check(0);
+        repaint_update();
+        return;
     case ID_DOWNLOAD:
-        if (w->kind == WK_ABOUT && !g.update_ver[0]) net_update_check();
-        else net_download();
-        break;
+        if (w->kind == WK_ABOUT || w->kind == WK_UPDATE) net_download();
+        repaint_update();
+        return;
+#endif
     case ID_DEFAULTS: defaults_apply(w); break;
     case ID_ABOUT: pop_close(); open_about(); break;
     case ID_JOURNAL: pop_close(); open_journal(); break;
@@ -1222,9 +1267,9 @@ void ui_command(HWND hwnd, Win *w, int id) {
         if (w->kind == WK_FIRST) first_continue(hwnd, w);
         break;
     case ID_QUIET:
-        g.prefs.update_check = 0;
+        if (update_busy(&g.update)) return;
+        g.prefs.update_check = !g.prefs.update_check;
         if (!commit_prefs(hwnd, prev)) return;
-        chrome_hide(hwnd);
         break;
     case ID_DIR:
         if (w->extra[0] >= 0 && w->extra[0] < g.routes.nz) {
@@ -1287,7 +1332,10 @@ void open_settings(void) {
 /* open_about shows the About window. */
 void open_about(void) {
     HWND h = chrome_find(WK_ABOUT);
-    if (!h) h = chrome_open(WK_ABOUT, sc(360), sc(480));
+    HWND offer = chrome_find(WK_UPDATE);
+    if (offer) ShowWindow(offer, SW_HIDE);
+    update_about_open(&g.update);
+    if (!h) h = chrome_open(WK_ABOUT, sc(406), sc(380));
     show_wnd(h);
 }
 
@@ -1351,6 +1399,6 @@ void open_first(void) {
 /* open_update shows the update offer window. */
 void open_update(void) {
     HWND h = chrome_find(WK_UPDATE);
-    if (!h) h = chrome_open(WK_UPDATE, sc(360), sc(300));
+    if (!h) h = chrome_open(WK_UPDATE, sc(380), sc(308));
     show_wnd(h);
 }

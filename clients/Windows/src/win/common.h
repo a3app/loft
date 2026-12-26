@@ -33,6 +33,7 @@
 #include "share.h"
 #include "routes.h"
 #include "tunnel.h"
+#include "update_view.h"
 
 #ifndef LOFT_VERSION
 #define LOFT_VERSION "1.0.0"
@@ -72,6 +73,7 @@
 #define WM_LOFT_TUN (WM_APP + 14)
 #define WM_LOFT_SHOW (WM_APP + 15)
 #define WM_LOFT_PULL (WM_APP + 16)
+#define WM_LOFT_PROGRESS (WM_APP + 17)
 
 #define HIT_MIN 1001
 #define HIT_CLOSE 1002
@@ -115,6 +117,7 @@ enum {
     ID_DELETE,
     ID_INSTALL,
     ID_LATER,
+    ID_CHECK_UPDATE,
     ID_DOWNLOAD,
     ID_DEFAULTS,
     ID_ABOUT,
@@ -217,7 +220,7 @@ typedef struct App {
     LoftRoutes routes;
     Sess sess[LOFT_SESS];
     char journal[LOFT_JOURNAL][240];
-    char update_ver[32];
+    UpdateView update;
 } App;
 
 extern App g;
@@ -226,6 +229,7 @@ extern App g;
    (dupstr lives in utf.c). */
 int sc(int px);
 void app_boot(void);
+void app_load_lang(void);
 void app_shutdown(void);
 void journal_add(const char *line);
 void exe_dir(wchar_t *d, int n);
@@ -266,6 +270,7 @@ void paint_begin(HWND hwnd, HDC dc);
 void hit_begin(int x, int y);
 int hit_id(void);
 int ui_bar(int ww, int buttons);
+void ui_app_icon(int x, int y, int size);
 int ui_button(int id, int x, int y, int w, int h, const char *label, int style);
 int ui_toggle(int id, int x, int y, int w, int on, const char *title, const char *sub);
 void ui_text(int x, int y, int w, int h, const char *s, COLORREF c, HFONT f, unsigned fmt);
@@ -346,7 +351,9 @@ void journal_sync(void);
 void routes_pulled(int zone, char *body);
 void quit_app(void);
 
-void net_update_check(void);
+void ui_update_event(UpdatePhase phase, const char *detail);
+void ui_update_progress(int percent);
+void net_update_check(int automatic);
 void net_download(void);
 int upd_sha256_hex(const wchar_t *path, char *dst, int n);
 int upd_sums_match(const char *text, const char *name, const char *hex);
