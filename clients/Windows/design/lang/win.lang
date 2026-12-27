@@ -4,13 +4,21 @@
 var WIN_PACKS = {};
 
 WIN_PACKS["en"] = {
+  "svc.title": "Tunnel service",
+  "svc.installed": "The Loft service is installed.",
+  "svc.other": "Another copy of Loft manages this service.",
+  "svc.checking": "Checking the service…",
+  "svc.unavailable": "Could not check the Loft service.",
+  "svc.busy": "Changing the service…",
+  "svc.updating": "Wait for the Loft update to finish.",
+  "svc.failed": "Service change cancelled or failed. See the log.",
   "update.download_failed": "Could not download the update.",
   "update.service_failed": "Service update failed. See the log.",
   "update.invalid": "Invalid update signature, version or platform.",
   "svc.move": "Move service",
   "svc.move_need": "Move the service to Program Files to use the tunnel.",
   "svc.removed": "Tunnel service removed.",
-  "svc.disconnect": "Disconnect and turn off Hold before removing the service.",
+  "svc.disconnect": "Disconnect and turn off Hold before changing the service.",
   "svc.remove": "Remove tunnel service",
   "svc.confirm_remove": "Remove the Loft tunnel service from this computer?",
   "update.signature": "The update signature is missing.",
@@ -50,6 +58,14 @@ WIN_PACKS["en"] = {
 };
 
 WIN_PACKS["ru"] = {
+  "svc.title": "Служба туннеля",
+  "svc.installed": "Служба Loft установлена.",
+  "svc.other": "Этой службой управляет другая копия Loft.",
+  "svc.checking": "Проверяем состояние службы…",
+  "svc.unavailable": "Не удалось проверить состояние службы Loft.",
+  "svc.busy": "Выполняется операция со службой…",
+  "svc.updating": "Дождитесь окончания обновления Loft.",
+  "svc.failed": "Операция отменена или завершилась с ошибкой. См. журнал.",
   "update.download_failed": "Не удалось скачать обновление.",
   "update.service_failed": "Ошибка обновления службы. Подробности в журнале.",
   "update.invalid": "Проверьте подпись, версию и платформу обновления.",
@@ -96,6 +112,14 @@ WIN_PACKS["ru"] = {
 };
 
 WIN_PACKS["zh"] = {
+  "svc.title": "隧道服务",
+  "svc.installed": "已安装 Loft 服务。",
+  "svc.other": "此服务由另一个 Loft 副本管理。",
+  "svc.checking": "正在检查服务…",
+  "svc.unavailable": "无法检查 Loft 服务状态。",
+  "svc.busy": "正在更改服务…",
+  "svc.updating": "请等待 Loft 更新完成。",
+  "svc.failed": "操作已取消或失败。请查看日志。",
   "update.download_failed": "无法下载更新。",
   "update.service_failed": "服务更新失败。请查看日志。",
   "update.invalid": "更新签名、版本或平台无效。",

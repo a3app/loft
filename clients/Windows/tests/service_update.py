@@ -70,16 +70,56 @@ def exchange(version, archive, manifest, signature, *, reject=False, rollback=Fa
     raise RuntimeError("update worker unavailable")
 
 
+def desktop_update(root, protected, version, data, sums, signature, expected):
+    # Execute the old GUI fixture from the directory being updated. Its
+    # observer outlives that process and reports the final transaction result.
+    shutil.copyfile("packages/test-portable.exe", root / "loft.exe")
+    (root / "lang/ru.lang").write_bytes(b"old translation\n")
+    previous, old_service = snapshot(root), snapshot(protected)
+    for result in ("restored", "committed"):
+        initial = running_pid()
+        with tempfile.TemporaryDirectory(prefix="Loft update ") as folder:
+            work = Path(folder).resolve()
+            (work / "update.zip").write_bytes(data)
+            (work / "update.sums").write_bytes(sums)
+            (work / "update.sig").write_bytes(signature)
+            env = os.environ.copy()
+            if result == "restored":
+                env["LOFT_TEST_FAIL_LAUNCH"] = "1"
+            subprocess.run([root / "loft.exe", "--submit", work, version], check=True, timeout=90, env=env)
+            deadline = time.monotonic() + 90
+            # The observer image stays locked until the process exits.
+            while True:
+                try:
+                    if (work / "observer.result").exists():
+                        (work / "loft.exe").unlink()
+                        break
+                except PermissionError:
+                    pass
+                if time.monotonic() > deadline:
+                    raise RuntimeError("portable observer did not finish")
+                time.sleep(0.1)
+            assert (work / "observer.result").read_text() == result
+        assert running_pid() != initial
+        if result == "restored":
+            assert snapshot(root) == previous and snapshot(protected) == old_service
+        else:
+            assert snapshot(root) == expected
+            assert snapshot(protected) == {path: expected.get(path, digest) for path, digest in old_service.items()}
+        print(f"Portable desktop closed, {result} all {len(previous)} user files and protected service")
+
+
 def portable_test(version, archive, data, sums, signature):
     # The fake desktop never changes the portable folder. SYSTEM must only
     # change the two protected files, even across a simulated failed launch.
     protected = Path(os.environ["ProgramFiles"]) / "Loft Tunnel"
     assert not protected.exists()
     with tempfile.TemporaryDirectory(prefix="Loft portable ") as temp:
-        root = Path(temp)
+        root = Path(temp).resolve()
         service = root / "bin/loft-service.exe"
         with zipfile.ZipFile(archive) as package:
             package.extractall(root)
+        expected = snapshot(root)
         shutil.copyfile("packages/previous-service.exe", service)
         # Explicit user write access even if the CI temp directory is owned
         # by Administrators. Model the service path used by old clients.
@@ -107,6 +147,8 @@ def portable_test(version, archive, data, sums, signature):
         subprocess.run([service, "--install"], check=True, timeout=60)
         try:
             assert running_pid() and protected.is_dir()
+            if os.getenv("LOFT_TEST_DESKTOP_UPDATE") == "1":
+                desktop_update(root, protected, version, data, sums, signature, expected)
         finally:
             subprocess.run([service, "--uninstall"], check=True, timeout=60)
         assert not protected.exists()

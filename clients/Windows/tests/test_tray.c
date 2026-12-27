@@ -310,6 +310,42 @@ static void test_about(void) {
     puts("Win32: About current, offline, missing asset, inline offer, progress, retry and launch dialog OK");
 }
 
+static void check_service_actions(int state, int install, int remove) {
+    Win *w = &g.wins[WK_SET];
+    g.service_state = state;
+    redraw_all();
+    UpdateWindow(w->hwnd);
+    int found_install = 0, found_remove = 0;
+    for (int i = 0; i < w->nitems; i++) {
+        if (w->items[i].id == ID_INSTALL) found_install++;
+        if (w->items[i].id == ID_REMOVE_SERVICE) found_remove++;
+    }
+    assert(found_install == install && found_remove == remove);
+}
+
+static void test_service_settings(void) {
+    open_settings();
+    g.wins[WK_SET].tab = 1;
+    check_service_actions(SVC_UNKNOWN, 0, 0);
+    check_service_actions(SVC_ABSENT, 1, 0);
+    check_service_actions(SVC_LOCAL, 0, 1);
+    check_service_actions(SVC_PORTABLE, 0, 1);
+    check_service_actions(SVC_MIGRATE, 1, 1);
+    check_service_actions(SVC_OTHER, 0, 0);
+    check_service_actions(SVC_UNAVAILABLE, 0, 0);
+    g.held = 1;
+    check_service_actions(SVC_PORTABLE, 0, 0);
+    g.held = 0;
+    g.service_busy = 1;
+    check_service_actions(SVC_ABSENT, 0, 0);
+    g.service_busy = 0;
+    g.update.phase = UV_INSTALLING;
+    check_service_actions(SVC_LOCAL, 0, 0);
+    g.update.phase = UV_IDLE;
+    DestroyWindow(g.wins[WK_SET].hwnd);
+    puts("Win32: install, migrate and remove service in Settings, ownership and busy states OK");
+}
+
 static void test_layout(void) {
     tray_click(WM_RBUTTONUP);
     tray_click(WM_CONTEXTMENU);
@@ -474,8 +510,8 @@ static int test_reconnect(int port, const wchar_t *root) {
 }
 
 int wmain(int argc, wchar_t **argv) {
-    test_endpoints();
     setvbuf(stdout, NULL, _IONBF, 0);
+    test_endpoints();
     Win unrelated = {.kind = WK_MENU};
     g.inst = GetModuleHandleW(NULL);
     g.dpi = 96;
@@ -523,6 +559,7 @@ int wmain(int argc, wchar_t **argv) {
     test_profiles();
     puts("Win32: DPAPI, profile rename, failed key write rollback and settings reset OK");
     test_about();
+    test_service_settings();
     test_layout();
     for (int i = WK_MAIN; i < WK_COUNT; i++) if (chrome_find(i)) DestroyWindow(chrome_find(i));
     for (int i = 0; i < 3; i++) if (g.icon[i]) DestroyIcon(g.icon[i]);

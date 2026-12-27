@@ -127,7 +127,7 @@ $(DIST)/x64/bin/loft-service.exe: $(SERVICE_SRC) service/network.h service/hold.
 	$(CC64) $(CFLAGS) -o $@ $(SERVICE_SRC) $(DIST)/obj/x64/service.res $(SERVICE_LIBS)
 
 # These Win32 tests run on a disposable Windows runner, outside the release.
-.PHONY: test-service test-tray test-hold
+.PHONY: test-service test-tray test-hold test-portable
 test-hold: $(DIST)/obj/x64/test-hold.exe
 
 $(DIST)/obj/x64/test-hold.exe: tests/test_hold.c service/hold.c service/hold.h src/tunnel.h
@@ -138,6 +138,10 @@ test-tray: $(DIST)/obj/x64/test-tray.exe
 
 $(DIST)/obj/x64/test-tray.exe: tests/test_tray.c $(GUI_SRC) $(HDR) $(DIST)/obj/version $(DIST)/obj/x64/app.res
 	$(CC64) $(CFLAGS) -DLOFT_UI_TEST -mconsole -o $@ tests/test_tray.c $(filter-out src/win/assoc.c,$(GUI_SRC)) $(DIST)/obj/x64/app.res $(GUI_LIBS)
+
+test-portable: $(DIST)/obj/x64/app.res
+	$(CC64) $(CFLAGS) -mconsole -ULOFT_VERSION -DLOFT_VERSION=\"0.0.0\" -o $(DIST)/obj/x64/test-portable.exe \
+		tests/test_portable.c service/verify.c src/win/update_manifest.c $(UPDATE_COMMON) $(INSTALL_SRC) $< $(GUI_LIBS)
 
 # Build a previous service that accepts the current release.
 test-service: $(DIST)/obj/x64/service.res

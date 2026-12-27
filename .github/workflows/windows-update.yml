@@ -54,7 +54,7 @@ jobs:
           make -C clients/Windows/wintun-check dist/x64/wintun.dll dist/x86/wintun.dll
           # The test runs on modern Windows. The Win7 SDK remains specific to Dist.
           make -C clients/Windows core GO_WIN7=go
-          make -C clients/Windows -j2 VER="$ver" UPDATE_KEY="$key.pub" github test-service test-tray test-hold
+          make -C clients/Windows -j2 VER="$ver" UPDATE_KEY="$key.pub" github test-service test-tray test-hold test-portable
           root=dist/clients/Windows
           python3 clients/Windows/tests/check_package.py --setup "$root"/github/*.zip
           python3 clients/Windows/setup/sign_update.py "$root/github" "$ver" --public "$key.pub" --private "$key"
@@ -63,7 +63,7 @@ jobs:
           GOOS=windows GOARCH=386 go test -c -o packages/test-uplink-x86.exe ./internal/protect
           GOOS=windows GOARCH=amd64 go test -c -o packages/test-core.exe ./clients/go/cmd/loft-core
           GOOS=windows GOARCH=amd64 go test -c -o packages/test-transport.exe ./internal/transport
-          cp "$root/obj/x64/"test-{tray,hold}.exe packages/
+          cp "$root/obj/x64/"test-{tray,hold,portable}.exe packages/
           cp "$root/obj/x64/previous-service.exe" "$root/github/"*{-amd64.zip,-SHA256SUMS.txt,-update.sig} packages/
       - uses: actions/upload-artifact@v7
         with:
@@ -110,5 +110,6 @@ jobs:
       - name: Test signed updates, rollback, replay and Wintun lifecycle
         env:
           LOFT_TEST_TUNNEL: "1"
+          LOFT_TEST_DESKTOP_UPDATE: "1"
           LOFT_TEST_RUNNER: ${{ runner.environment }}
         run: python -u clients/Windows/tests/service_update.py

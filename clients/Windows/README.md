@@ -17,6 +17,8 @@ Operator overlay for a stable admin channel. Not a bypass product.
 
 The [Go session process](../go/cmd/loft-core/) builds as `loft-core.exe` on Windows and `loft-front` elsewhere. The [Windows service](service/loft-service.c) keeps the system name `loft`.
 
+In **Settings → Route → Tunnel service**, you can install the service without a profile, move an older portable service, or remove this copy’s service. Disconnect and release Hold before removal. Installing from Settings leaves connections unchanged.
+
 SOCKS works without the service. If a TUN connection fails because the service is missing, choose **Install service** in the main window, tray panel or right-click menu. Approve the Windows prompt to install it. Loft retries the connection if the same TUN profile is still selected. The service manifest is `asInvoker` so the SCM can start it. The `--install` command elevates with `runas` when the caller is not an administrator.
 
 ## Build

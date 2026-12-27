@@ -40,7 +40,10 @@ typedef struct Sess {
 
 /* service_client.c: commands to the loft service over its control pipe. */
 enum { TC_INSTALL = 100, TC_UNINSTALL };
-enum { SVC_OTHER, SVC_PORTABLE, SVC_MIGRATE };
+enum { SVC_UNKNOWN, SVC_ABSENT, SVC_LOCAL, SVC_PORTABLE, SVC_MIGRATE, SVC_OTHER, SVC_UNAVAILABLE };
+static inline int service_managed(int state) {
+    return state == SVC_LOCAL || state == SVC_PORTABLE || state == SVC_MIGRATE;
+}
 typedef struct SvcJob {
     struct SvcJob *next;
     HWND target;
@@ -49,7 +52,7 @@ typedef struct SvcJob {
     char url[LOFT_URL], edge[LOFT_URL];
     EndpointIPs ips;
     char diagnostic[160];
-    int missing, stopped, retryable, portable;
+    int missing, stopped, retryable, service_state;
 } SvcJob;
 int svc_endpoints(TunnelConfig *cfg, SvcJob *job);
 int svc_manage_interactive(int remove);
@@ -57,7 +60,8 @@ int svc_submit(const TunnelRequest *request, const LoftProfile *profile);
 void session_service_done(const SvcJob *job);
 void session_service_poll(void);
 Sess *session_needs_service(void);
-void session_install_service(void);
+void session_service_refresh(void);
+void session_install_service(int from_settings);
 void session_remove_service(void);
 void session_hold_changed(void);
 void session_boot(void);

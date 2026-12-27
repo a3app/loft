@@ -419,7 +419,7 @@ void net_download(void) {
 #ifdef LOFT_STORE
     return;
 #else
-    if (!g.msg || !update_begin(&g.update, 0, 1)) return;
+    if (!g.msg || g.service_busy || !update_begin(&g.update, 0, 1)) return;
     start_update_worker(download_worker);
 #endif
 }

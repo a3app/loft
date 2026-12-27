@@ -3,7 +3,7 @@
 #include "common.h"
 
 static uint32_t sequence;
-static int installing, polling;
+static int polling;
 
 static uint32_t next_id(void) {
     if (++sequence >= 0x7ffffff0u) sequence = 1;
@@ -223,6 +223,7 @@ static void restart_as(Sess *s, int tun) {
 
 void session_connect(int profile) {
     if (profile < 0 || profile >= g.nprof) return;
+    if (g.service_busy && g.prof[profile].tun) { journal_add(loft_t("svc.busy")); return; }
     Sess *existing = session_for(profile);
     if (existing && (existing->phase == PH_ON || existing->phase == PH_CONNECTING)) return;
     if (!g.key[profile][0]) {
@@ -448,10 +449,14 @@ void session_extip(int id, const char *ip) {
     if (s == session_primary()) redraw_rates();
 }
 
-void session_boot(void) {
+void session_service_refresh(void) {
 #ifndef LOFT_STORE
-    polling = command(TC_STATUS, 0, NULL);
+    if (!polling && !g.service_busy) polling = command(TC_STATUS, 0, NULL);
 #endif
+}
+
+void session_boot(void) {
+    session_service_refresh();
     SetTimer(g.msg, T_STATUS, 3000, NULL);
 }
 
@@ -464,17 +469,31 @@ Sess *session_needs_service(void) {
     return s;
 }
 
-void session_install_service(void) {
+/* Only the connection prompt may resume a failed attempt. Settings must
+   also work before the user has created a profile. */
+void session_install_service(int from_settings) {
 #ifndef LOFT_STORE
-    Sess *s = session_needs_service();
-    if (s && !installing) installing = command(TC_INSTALL, s->id, NULL);
+    Sess *s = from_settings ? NULL : session_needs_service();
+    if (g.service_busy || (!from_settings && !s) ||
+        (g.service_state != SVC_ABSENT && g.service_state != SVC_MIGRATE)) return;
+    if (g.service_state == SVC_MIGRATE && (g.service_in_use || g.held)) {
+        journal_add(loft_t("svc.disconnect"));
+        return;
+    }
+    g.service_busy = command(TC_INSTALL, s ? s->id : 0, NULL);
+    g.service_failed = !g.service_busy;
+    redraw_all();
+#else
+    (void)from_settings;
 #endif
 }
 
 void session_remove_service(void) {
 #ifndef LOFT_STORE
-    if (installing || !g.portable_service || session_count() || g.held) return;
-    installing = command(TC_UNINSTALL, 0, NULL);
+    if (g.service_busy || !service_managed(g.service_state) || session_count() || g.held || g.service_in_use) return;
+    g.service_busy = command(TC_UNINSTALL, 0, NULL);
+    g.service_failed = !g.service_busy;
+    redraw_all();
 #endif
 }
 
@@ -500,7 +519,7 @@ void session_service_poll(void) {
         } else if (s->routed && !s->checking && !s->configuring)
             s->checking = command(TC_CHECK, s->id, NULL);
     }
-    if (!owner && g.held && !polling) polling = command(TC_STATUS, 0, NULL);
+    if (!owner && (g.held || g.service_in_use)) session_service_refresh();
 }
 
 void session_service_done(const SvcJob *job) {
@@ -509,8 +528,10 @@ void session_service_done(const SvcJob *job) {
     Sess *s = lookup(job->request.id);
     int current = s && !s->user_stop && !s->want_spawn && s->owns_tun;
     if (op == TC_STATUS || op == TC_RESET || op == TC_CLOSE || current) {
-        if (r->magic == TC_MAGIC) g.held = !!r->held;
-        else if (job->missing || job->stopped) g.held = 0;
+        if (r->magic == TC_MAGIC) {
+            g.held = !!r->held;
+            g.service_in_use = !!(r->id || r->active);
+        } else if (job->missing || job->stopped) g.held = g.service_in_use = 0;
     }
     if (current && (op == TC_OPEN || op == TC_APPLY || r->error)) {
         char entry[160];
@@ -521,18 +542,23 @@ void session_service_done(const SvcJob *job) {
         journal_add(entry);
     }
     if (op == TC_INSTALL || op == TC_UNINSTALL || op == TC_STATUS || (current && op == TC_OPEN)) {
-        if (g.portable_service != job->portable) {
-            g.portable_service = job->portable;
-            redraw_all();
+        int state = job->missing && job->service_state != SVC_MIGRATE ? SVC_ABSENT : job->service_state;
+        if (op == TC_INSTALL || op == TC_UNINSTALL) {
+            g.service_busy = 0;
+            g.service_failed = !!r->error;
+            if (!r->error) g.service_in_use = 0;
         }
+        int changed = state != g.service_state;
+        g.service_state = state;
+        if (op == TC_STATUS && service_managed(state) && state != SVC_MIGRATE) g.need_svc = 0;
+        if (changed || op == TC_INSTALL || op == TC_UNINSTALL) redraw_all();
     }
     if (op == TC_UNINSTALL) {
-        installing = 0;
         journal_add(r->error ? r->message : loft_t("svc.removed"));
         if (!r->error) g.need_svc = 0;
     } else if (op == TC_INSTALL) {
-        installing = 0;
         if (!r->error) {
+            journal_add(loft_t("svc.installed"));
             int retry = s && s == session_needs_service();
             g.need_svc = 0;
             if (retry) session_connect(s->profile);
@@ -549,7 +575,7 @@ void session_service_done(const SvcJob *job) {
                 s->owns_tun = 0;
                 int first = !g.need_svc;
                 g.need_svc = s->id;
-                abort_attempt(s, first ? loft_t(job->portable == SVC_MIGRATE ? "svc.move_need" : "svc.need") : NULL);
+                abort_attempt(s, first ? loft_t(job->service_state == SVC_MIGRATE ? "svc.move_need" : "svc.need") : NULL);
                 return;
             }
             g.need_svc = 0;

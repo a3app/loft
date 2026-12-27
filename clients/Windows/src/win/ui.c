@@ -289,7 +289,7 @@ static void layout_status(int x, int *y, int w, int compact) {
     }
     Sess *install = session_needs_service();
     if (install && install == s)
-        ui_button(ID_INSTALL, x, *y, w, sc(32), loft_t(g.portable_service == SVC_MIGRATE ? "svc.move" : "svc.install"), 1);
+        ui_button(ID_INSTALL, x, *y, w, sc(32), loft_t(g.service_state == SVC_MIGRATE ? "svc.move" : "svc.install"), 1);
     else ui_button(ID_CONNECT, x, *y, w, sc(32), action_name(), 1);
     if (session_count() > 1) {
         *y += sc(36);
@@ -310,10 +310,10 @@ static void layout_status(int x, int *y, int w, int compact) {
     }
 #else
     if (install) {
-        ui_text(x, *y, w, sc(36), loft_t(g.portable_service == SVC_MIGRATE ? "svc.move_need" : "svc.need"), C_STONE, g.f_small, DT_LEFT | DT_WORDBREAK);
+        ui_text(x, *y, w, sc(36), loft_t(g.service_state == SVC_MIGRATE ? "svc.move_need" : "svc.need"), C_STONE, g.f_small, DT_LEFT | DT_WORDBREAK);
         *y += sc(38);
         if (install != s) {
-            ui_button(ID_INSTALL, x, *y, w, sc(28), loft_t(g.portable_service == SVC_MIGRATE ? "svc.move" : "svc.install"), 0);
+            ui_button(ID_INSTALL, x, *y, w, sc(28), loft_t(g.service_state == SVC_MIGRATE ? "svc.move" : "svc.install"), 0);
             *y += sc(34);
         }
     }
@@ -399,7 +399,7 @@ static void layout_menu(int ww) {
         ui_menu_row(ID_CONNECT, ww, &y, lab, MENU_PLAIN);
     }
     if (install) {
-        snprintf(lab, sizeof lab, "%s   %s", loft_t(g.portable_service == SVC_MIGRATE ? "svc.move" : "svc.install"), pname(install->profile));
+        snprintf(lab, sizeof lab, "%s   %s", loft_t(g.service_state == SVC_MIGRATE ? "svc.move" : "svc.install"), pname(install->profile));
         ui_menu_row(ID_INSTALL, ww, &y, lab, MENU_PLAIN);
     }
     if (session_count() > 1) ui_menu_row(ID_STOP_ALL, ww, &y, loft_t("stop.all"), MENU_PLAIN);
@@ -493,6 +493,37 @@ static const char *dock_label(void) {
     return loft_t("dock_window");
 }
 
+#ifndef LOFT_STORE
+static int service_settings(int x, int y, int width) {
+    int state = g.service_state;
+    int install = state == SVC_ABSENT || state == SVC_MIGRATE;
+    int remove = service_managed(state);
+    int in_use = session_count() || g.held || g.service_in_use;
+    const char *status = state == SVC_ABSENT ? "svc.need" :
+                         state == SVC_MIGRATE ? "svc.move_need" :
+                         state == SVC_OTHER ? "svc.other" :
+                         state == SVC_UNKNOWN ? "svc.checking" :
+                         remove ? "svc.installed" : "svc.unavailable";
+    if (g.service_busy) status = "svc.busy";
+    else if (update_busy(&g.update)) status = "svc.updating";
+    else if (remove && in_use) status = "svc.disconnect";
+    else if (g.service_failed) status = "svc.failed";
+    ui_line(x, y, width);
+    y += sc(10);
+    ui_text(x, y, width, sc(22), loft_t("svc.title"), C_SNOW, g.f_med, DT_LEFT | DT_SINGLELINE);
+    y += sc(22);
+    ui_text(x, y, width, sc(36), loft_t(status), g.service_failed ? C_ERR : C_STONE, g.f_small, DT_LEFT | DT_WORDBREAK);
+    y += sc(38);
+    if (g.service_busy || update_busy(&g.update) || (remove && in_use) || (!install && !remove)) return y;
+    int bw = install && remove ? (width - sc(8)) / 2 : width;
+    if (install)
+        ui_button(ID_INSTALL, x, y, bw, sc(30), loft_t(state == SVC_MIGRATE ? "svc.move" : "svc.install"), 0);
+    if (remove)
+        ui_button(ID_REMOVE_SERVICE, x + width - bw, y, bw, sc(30), loft_t("svc.remove"), 0);
+    return y + sc(38);
+}
+#endif
+
 /* layout_settings draws the settings window with three tabs: general
    (start with Windows, taskbar, simple mode, units, language, updates,
    file associations), route (default route, failover, hold, split routing)
@@ -544,10 +575,7 @@ static void layout_settings(HWND hwnd, Win *w, int ww, int hh) {
         ui_button(ID_ROUTES, x, y, bw, sc(28), loft_t("nav.split"), 0);
         y += sc(36);
 #ifndef LOFT_STORE
-        if (g.portable_service) {
-            ui_button(ID_REMOVE_SERVICE, x, y, bw, sc(28), loft_t("svc.remove"), 0);
-            y += sc(36);
-        }
+        y = service_settings(x, y, bw);
 #endif
         move_ed(w->ed[0], 0, 0, 1, 1, 0);
         move_ed(w->ed[1], 0, 0, 1, 1, 0);
@@ -636,7 +664,9 @@ static void update_action(int x, int y, int width) {
     char label[256];
     const char *error = update_error_key(&g.update);
     update_label(&g.update, label, sizeof label);
-    if (update_busy(&g.update)) {
+    if (g.service_busy && g.update.version[0]) {
+        ui_text(x, y, width, sc(36), loft_t("svc.busy"), C_STONE, g.f_small, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    } else if (update_busy(&g.update)) {
         ui_fill(x, y, width, sc(36), g.br_field);
         ui_text(x, y, width, sc(36), label, C_PAPER, g.f_med, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         if (g.update.phase == UV_DOWNLOADING && g.update.percent >= 0)
@@ -695,8 +725,8 @@ static void layout_update(int ww) {
 }
 
 static void repaint_update(void) {
-    int kinds[] = {WK_ABOUT, WK_UPDATE};
-    for (int i = 0; i < 2; i++) {
+    int kinds[] = {WK_ABOUT, WK_UPDATE, WK_SET};
+    for (int i = 0; i < 3; i++) {
         HWND h = chrome_find(kinds[i]);
         if (!h || !IsWindowVisible(h)) continue;
         InvalidateRect(h, NULL, FALSE);
@@ -1205,16 +1235,17 @@ void ui_command(HWND hwnd, Win *w, int id) {
         break;
     case ID_REMOVE_SERVICE: {
         wchar_t msg[256];
-        if (!g.portable_service || update_busy(&g.update)) return;
-        if (session_count() || g.held) { ui_error(hwnd, "svc.disconnect"); return; }
+        if (!service_managed(g.service_state) || g.service_busy || update_busy(&g.update)) return;
+        if (session_count() || g.held || g.service_in_use) { ui_error(hwnd, "svc.disconnect"); return; }
         widen(loft_t("svc.confirm_remove"), msg, 256);
         if (MessageBoxW(hwnd, msg, L"Loft", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) == IDOK)
             session_remove_service();
         return;
     }
     case ID_INSTALL:
-        pop_close();
-        session_install_service();
+        if (update_busy(&g.update) || g.service_busy) return;
+        if (w->kind == WK_SET) session_install_service(1);
+        else { pop_close(); session_install_service(0); }
         return;
     case ID_LATER:
         if (!update_busy(&g.update)) ShowWindow(hwnd, SW_HIDE);
@@ -1270,6 +1301,7 @@ void ui_command(HWND hwnd, Win *w, int id) {
     case ID_TAB0: case ID_TAB1: case ID_TAB2:
         w->scroll = 0;
         w->tab = id - ID_TAB0;
+        if (w->tab == 1) session_service_refresh();
         break;
     case ID_LANG:
         if (w->kind == WK_MENU) menu_languages(w, 1);
@@ -1348,6 +1380,7 @@ void open_main(void) {
 void open_settings(void) {
     HWND h = chrome_find(WK_SET);
     if (!h) h = chrome_open(WK_SET, sc(480), sc(640));
+    if (g.wins[WK_SET].tab == 1) session_service_refresh();
     show_wnd(h);
 }
 

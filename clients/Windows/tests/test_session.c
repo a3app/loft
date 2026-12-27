@@ -15,7 +15,7 @@ static struct {
     char key[LOFT_PROFILES][LOFT_KEY];
     LoftRoutes routes;
     LoftPrefs prefs;
-    int nprof, active, quit, held, portable_service;
+    int nprof, active, quit, held, service_state, service_busy, service_failed, service_in_use;
     uint32_t need_svc;
     HWND msg;
 } g;
@@ -70,7 +70,7 @@ static void init(void) {
         strcpy(g.prof[i].socks, "auto");
         strcpy(g.key[i], "test");
     }
-    starts = jobs = fail_start = ticks = polling = installing = notices = 0;
+    starts = jobs = fail_start = ticks = polling = notices = 0;
 }
 
 static void reply_to(unsigned op, uint32_t id, int error, int active, int held) {
@@ -106,11 +106,11 @@ static void test_missing_service(void) {
     assert(notices == 1 && session_phase() == PH_ERR);
     g.prof[0].tun = 0;
     assert(!session_needs_service());
-    session_install_service();
+    session_install_service(0);
     assert(jobs == 4);
     g.prof[0].tun = 1;
-    session_install_service();
-    session_install_service();
+    session_install_service(0);
+    session_install_service(0);
     assert(jobs == 5 && last.op == TC_INSTALL);
     g.active = 1;
     reply_to(TC_INSTALL, last.id, 0, 0, 0);
@@ -120,7 +120,7 @@ static void test_missing_service(void) {
     missing.reply.error = 1;
     session_service_done(&missing);
     assert(notices == 2);
-    session_install_service();
+    session_install_service(0);
     assert(last.op == TC_INSTALL && last.id == missing.request.id);
     reply_to(TC_INSTALL, last.id, 0, 0, 0);
     assert(last.op == TC_OPEN && !g.need_svc && last.id != missing.request.id);
@@ -186,7 +186,7 @@ static void test_reconnect(void) {
     assert(!starts && !session_count());
 
     init();
-    g.portable_service = SVC_PORTABLE;
+    g.service_state = SVC_PORTABLE;
     g.held = 1;
     session_remove_service();
     assert(!jobs);
@@ -195,10 +195,53 @@ static void test_reconnect(void) {
     session_remove_service();
     assert(jobs == 1 && last.op == TC_UNINSTALL);
     reply_to(TC_UNINSTALL, 0, 0, 0, 0);
-    assert(!g.portable_service && !installing);
+    assert(!g.service_state && !g.service_busy);
+}
+
+static void test_service_settings(void) {
+    init();
+    g.nprof = 0;
+    g.active = -1;
+    session_install_service(1); /* Still checking. */
+    g.service_state = SVC_OTHER;
+    session_remove_service();
+    session_install_service(1);
+    assert(!jobs);
+    g.service_state = SVC_ABSENT;
+    session_install_service(1);
+    session_install_service(1);
+    assert(jobs == 1 && g.service_busy && last.op == TC_INSTALL && !last.id);
+    SvcJob installed = {.request = last, .service_state = SVC_LOCAL};
+    session_service_done(&installed);
+    assert(!g.service_busy && !starts && jobs == 1 && g.service_state == SVC_LOCAL);
+    g.service_in_use = 1;
+    session_remove_service();
+    assert(jobs == 1);
+    g.service_in_use = 0;
+    session_remove_service();
+    assert(jobs == 2 && g.service_busy && last.op == TC_UNINSTALL);
+    SvcJob cancelled = {.request = last, .service_state = SVC_LOCAL, .reply.error = 1};
+    session_service_done(&cancelled);
+    assert(g.service_failed && !g.service_busy && g.service_state == SVC_LOCAL);
+    session_remove_service();
+    SvcJob removed = {.request = last, .service_state = SVC_ABSENT};
+    session_service_done(&removed);
+    assert(!g.service_failed && !g.service_busy && g.service_state == SVC_ABSENT);
+    init();
+    session_connect(0);
+    SvcJob legacy = {.request = last, .missing = 1, .service_state = SVC_MIGRATE};
+    session_service_done(&legacy);
+    assert(session_needs_service());
+    session_install_service(1);
+    assert(last.op == TC_INSTALL && !last.id);
+    installed.request = last;
+    installed.service_state = SVC_PORTABLE;
+    session_service_done(&installed);
+    assert(!g.need_svc && !starts && jobs == 2);
 }
 
 int main(void) {
+    test_service_settings();
     test_reconnect();
     test_missing_service();
     init();

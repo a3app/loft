@@ -206,7 +206,7 @@ typedef struct App {
     UINT taskbar_created;
     int blink;
     uint32_t need_svc;
-    int portable_service;
+    int service_state, service_busy, service_failed, service_in_use;
     int held;
     int quit;
     int nj;

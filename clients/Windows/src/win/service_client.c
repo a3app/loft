@@ -245,16 +245,30 @@ static void failure(TunnelReply *reply, const char *text) {
     loft_strlcpy(reply->message, sizeof reply->message, text);
 }
 
-static int portable_service(void) {
+static int service_state(void) {
 #ifndef LOFT_STORE
     wchar_t dir[MAX_PATH], service[MAX_PATH], registered[MAX_PATH];
     exe_dir(dir, MAX_PATH);
-    if (!dir[0] || portable_target(dir, service) != 1) return SVC_OTHER;
+    int owned = dir[0] ? portable_target(dir, service) : -1;
+    if (owned < 0) return SVC_UNAVAILABLE;
+    if (!owned) {
+        /* portable_target also returns zero for another copy's service. */
+        SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+        if (!scm) return SVC_UNAVAILABLE;
+        SC_HANDLE h = OpenServiceW(scm, L"loft", SERVICE_QUERY_STATUS);
+        int state = h ? SVC_OTHER : GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST ? SVC_ABSENT : SVC_UNAVAILABLE;
+        if (h) CloseServiceHandle(h);
+        CloseServiceHandle(scm);
+        return state;
+    }
     if (wcsicmp(dir, service)) return SVC_PORTABLE;
     int known = install_location(registered);
-    if (known >= 0 && (!known || wcsicmp(registered, dir)) && !service_protected(dir)) return SVC_MIGRATE;
+    if (known < 0) return SVC_UNAVAILABLE;
+    if ((!known || wcsicmp(registered, dir)) && !service_protected(dir)) return SVC_MIGRATE;
+    return SVC_LOCAL;
+#else
+    return SVC_UNAVAILABLE;
 #endif
-    return SVC_OTHER;
 }
 
 static void perform(SvcJob *job) {
@@ -262,14 +276,16 @@ static void perform(SvcJob *job) {
     TunnelReply *out = &job->reply;
     if (req->op == TC_INSTALL || req->op == TC_UNINSTALL) {
         int remove = req->op == TC_UNINSTALL;
-        if ((remove && !portable_service()) || !svc_manage_interactive(remove))
+        int state = service_state();
+        int allowed = remove ? service_managed(state) : (state == SVC_ABSENT || state == SVC_MIGRATE);
+        if (!allowed || !svc_manage_interactive(remove))
             failure(out, remove ? "Loft service removal cancelled or failed" : "Loft service installation cancelled or failed");
-        job->portable = portable_service();
+        job->service_state = service_state();
         return;
     }
     if (req->op == TC_STATUS || req->op == TC_OPEN) {
-        job->portable = portable_service();
-        if (job->portable == SVC_MIGRATE && req->op == TC_OPEN) {
+        job->service_state = service_state();
+        if (job->service_state == SVC_MIGRATE && req->op == TC_OPEN) {
             job->missing = 1; /* Require an explicit install click before UAC. */
             failure(out, "Move the service to Program Files before connecting");
             return;

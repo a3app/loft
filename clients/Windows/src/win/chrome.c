@@ -111,6 +111,7 @@ void redraw_status(void) {
     refresh_window(WK_FLY);
     refresh_window(WK_LIST);
     refresh_window(WK_MENU);
+    if (g.wins[WK_SET].tab == 1) refresh_window(WK_SET);
 }
 
 void redraw_all(void) {
