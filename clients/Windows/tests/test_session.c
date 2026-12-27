@@ -15,7 +15,8 @@ static struct {
     char key[LOFT_PROFILES][LOFT_KEY];
     LoftRoutes routes;
     LoftPrefs prefs;
-    int nprof, active, quit, held, need_svc;
+    int nprof, active, quit, held;
+    uint32_t need_svc;
     HWND msg;
 } g;
 
@@ -48,7 +49,10 @@ static DWORD ticks;
 #define store_save_active() ((void)0)
 #define store_save_prefs() ((void)0)
 #define open_edit(i) ((void)0)
-#define journal_add(s) ((void)(s))
+static int notices;
+static void journal_add(const char *msg) {
+    if (!strcmp(msg, "svc.need")) notices++;
+}
 #define tray_update() ((void)0)
 #define redraw_status() ((void)0)
 #define redraw_rates() ((void)0)
@@ -65,7 +69,7 @@ static void init(void) {
         strcpy(g.prof[i].socks, "auto");
         strcpy(g.key[i], "test");
     }
-    starts = jobs = fail_start = ticks = polling = 0;
+    starts = jobs = fail_start = ticks = polling = installing = notices = 0;
 }
 
 static void reply_to(unsigned op, uint32_t id, int error, int active, int held) {
@@ -88,8 +92,44 @@ static uint32_t open_tun(int profile) {
     return id;
 }
 
+static void test_missing_service(void) {
+    init();
+    for (int i = 0; i < 4; i++) {
+        session_connect(0);
+        assert(last.op == TC_OPEN);
+        SvcJob missing = {.request = last, .missing = 1};
+        missing.reply.error = 1;
+        session_service_done(&missing);
+        assert(session_needs_service() == lookup(last.id) && !starts && jobs == i + 1);
+    }
+    assert(notices == 1 && session_phase() == PH_ERR);
+    g.prof[0].tun = 0;
+    assert(!session_needs_service());
+    session_install_service();
+    assert(jobs == 4);
+    g.prof[0].tun = 1;
+    session_install_service();
+    session_install_service();
+    assert(jobs == 5 && last.op == TC_INSTALL);
+    g.active = 1;
+    reply_to(TC_INSTALL, last.id, 0, 0, 0);
+    assert(!g.need_svc && !starts && jobs == 5 && g.active == 1);
+    session_connect(1);
+    SvcJob missing = {.request = last, .missing = 1};
+    missing.reply.error = 1;
+    session_service_done(&missing);
+    assert(notices == 2);
+    session_install_service();
+    assert(last.op == TC_INSTALL && last.id == missing.request.id);
+    reply_to(TC_INSTALL, last.id, 0, 0, 0);
+    assert(last.op == TC_OPEN && !g.need_svc && last.id != missing.request.id);
+    reply_to(TC_OPEN, last.id, 0, 0, 0);
+    assert(starts == 1 && session_primary()->profile == 1);
+}
+
 #define UP "STATUS state=on ip=10.4.0.2 gw=10.4.0.1 tun=1 dns=192.0.2.1 msg="
 int main(void) {
+    test_missing_service();
     init();
     uint32_t id = open_tun(0);
     session_on_status(id, "STATUS state=on ip=10.4.0.2 tun=0 msg=");

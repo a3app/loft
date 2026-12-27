@@ -46,6 +46,7 @@ typedef struct SvcJob {
 int svc_submit(const TunnelRequest *request, const LoftProfile *profile);
 void session_service_done(const SvcJob *job);
 void session_service_poll(void);
+Sess *session_needs_service(void);
 void session_install_service(void);
 void session_hold_changed(void);
 void session_boot(void);

@@ -9,6 +9,7 @@ on:
       - clients/Windows/**
       - clients/go/cmd/loft-core/**
       - clients/go/inbound/**
+      - internal/protect/**
       - clients/macOS/lang/**
       - docs/brand/windows/**
       - docs/brand/tray/**
@@ -54,6 +55,8 @@ jobs:
           python3 clients/Windows/tests/check_package.py --setup "$root"/github/*.zip
           python3 clients/Windows/setup/sign_update.py "$root/github" "$ver" --public "$key.pub" --private "$key"
           mkdir packages
+          GOOS=windows GOARCH=amd64 go test -c -o packages/test-uplink-x64.exe ./internal/protect
+          GOOS=windows GOARCH=386 go test -c -o packages/test-uplink-x86.exe ./internal/protect
           cp "$root/obj/x64/"test-{tray,hold}.exe packages/
           cp "$root/obj/x64/previous-service.exe" "$root/github/"*{-amd64.zip,-SHA256SUMS.txt,-update.sig} packages/
       - uses: actions/upload-artifact@v7
@@ -75,7 +78,13 @@ jobs:
         with:
           name: windows-update-fixture
           path: packages
-      - name: Test tray menu focus and window lifetime
+      - name: Test physical IPv4 route selection on x64 and x86
+        run: |
+          foreach ($arch in 'x64', 'x86') {
+            & ".\packages\test-uplink-$arch.exe" -test.v -test.run '^TestWindows'
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Test tray pages, checkmarks, service prompt and window lifetime
         run: .\packages\test-tray.exe
       - name: Validate WFP rules in aborted transactions
         run: .\packages\test-hold.exe

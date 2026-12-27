@@ -88,6 +88,8 @@ static void test_icons(void) {
     tray_remove();
 }
 
+static void test_menu(void);
+
 static void test_profiles(void) {
     wchar_t temp[MAX_PATH], file[MAX_PATH];
     assert(GetTempPathW(MAX_PATH, temp));
@@ -135,6 +137,12 @@ static void test_profiles(void) {
     chrome_hide(settings->hwnd);
     store_load();
     assert(g.prefs.socks_port == 1080 && !strcmp(g.prefs.ext_ip_url, "https://api.ipify.org"));
+    test_menu();
+    ui_command(settings->hwnd, settings, ID_LANG);
+    HWND picker = chrome_find(WK_LANG);
+    assert(IsWindowVisible(picker) && chrome_win(picker)->anchor == settings->hwnd);
+    pop_close();
+    DestroyWindow(picker);
     DestroyWindow(settings->hwnd);
     path_join(file, MAX_PATH, test_store, L"prefs.yaml");
     assert(DeleteFileW(file));
@@ -152,6 +160,76 @@ static int item_y(Win *w, int id) {
     for (int i = 0; i < w->nitems; i++) if (w->items[i].id == id) return w->items[i].y;
     assert(0);
     return -1;
+}
+
+static void click_row(Win *menu, int id, int x) {
+    UpdateWindow(menu->hwnd);
+    LPARAM point = MAKELPARAM(x, item_y(menu, id) + sc(13));
+    SendMessageW(menu->hwnd, WM_LBUTTONDOWN, MK_LBUTTON, point);
+    assert(menu->pressed == id);
+    SendMessageW(menu->hwnd, WM_LBUTTONUP, 0, point);
+    UpdateWindow(menu->hwnd);
+}
+
+/* Find the first painted column inside a row, ignoring its hover frame. */
+static int first_ink(Win *menu, int id, int left) {
+    int y = item_y(menu, id);
+    assert(menu->buffer);
+    for (int x = sc(left); x < sc(75); x++) {
+        for (int j = sc(3); j < sc(23); j++)
+            if (GetPixel(menu->buffer, x, y + j) != C_FLY) return x;
+    }
+    assert(0);
+    return 0;
+}
+
+static void test_menu(void) {
+    RECT before, after;
+    menu_popup();
+    Win *m = &g.wins[WK_MENU];
+    HWND h = m->hwnd;
+    UpdateWindow(h);
+    assert(!g.prefs.split);
+    int text = first_ink(m, ID_SPLIT_GO, 10);
+    assert(text >= sc(36) && text == first_ink(m, ID_SETTINGS, 10));
+    click_row(m, ID_SPLIT_GO, sc(21));
+    assert(g.prefs.split && first_ink(m, ID_SPLIT_GO, 10) < sc(32));
+    assert(first_ink(m, ID_SPLIT_GO, 32) == text);
+    click_row(m, ID_SPLIT_GO, sc(65));
+    assert(!g.prefs.split && first_ink(m, ID_SPLIT_GO, 10) == text);
+
+    GetWindowRect(h, &before);
+    click_row(m, ID_LANG, sc(55));
+    assert(m->showing_languages && chrome_find(WK_MENU) == h && IsWindowVisible(h));
+    assert(!IsWindowVisible(chrome_find(WK_LANG)));
+    GetWindowRect(h, &after);
+    assert(after.left == before.left && after.top == before.top && after.right == before.right);
+    assert(m->items[0].id == ID_MENU_BACK && item_y(m, ID_LANGI) > item_y(m, ID_MENU_BACK));
+    assert(first_ink(m, ID_MENU_BACK, 10) < sc(32) && first_ink(m, ID_LANGI, 10) < sc(32));
+    click_row(m, ID_MENU_BACK, sc(22));
+    assert(!m->showing_languages && IsWindowVisible(h));
+    GetWindowRect(h, &after);
+    assert(EqualRect(&before, &after));
+
+    MSG key = {.hwnd = h, .message = WM_KEYDOWN, .wParam = VK_RIGHT};
+    m->focus = ID_LANG;
+    assert(chrome_key(&key) && m->showing_languages && m->focus == ID_MENU_BACK);
+    key.wParam = VK_LEFT;
+    assert(chrome_key(&key) && !m->showing_languages && m->focus == ID_LANG);
+    key.wParam = VK_RETURN;
+    assert(chrome_key(&key) && m->showing_languages);
+    key.wParam = VK_ESCAPE;
+    assert(chrome_key(&key) && !m->showing_languages && IsWindowVisible(h));
+    assert(chrome_key(&key) && !IsWindowVisible(h));
+
+    menu_popup();
+    click_row(m, ID_LANG, sc(45));
+    click_row(m, ID_LANGI, sc(45));
+    assert(!IsWindowVisible(h));
+    menu_popup();
+    assert(!m->showing_languages && !m->focus);
+    pop_close();
+    puts("Win32: in-place language menu, Back, Esc, arrow keys and fixed checkmark column OK");
 }
 
 /* The test's message-only window is a STATIC. Consume the real worker's
@@ -255,6 +333,25 @@ static void test_layout(void) {
     g.prefs.multi = 1;
     g.active = 0;
     for (int i = 0; i < g.nprof; i++) snprintf(g.prof[i].name, LOFT_NAME, "Office %d", i);
+    /* A failed portable TUN start offers installation on all three surfaces.
+       Inspect the buttons without requesting elevation on the runner. */
+    g.prof[0].tun = 1;
+    g.sess[0] = (Sess){.used = 1, .phase = PH_ERR, .profile = 0, .id = 1, .failed = 1};
+    g.need_svc = 1;
+    redraw_status();
+    UpdateWindow(main->hwnd);
+    assert(item_y(main, ID_INSTALL) > 0);
+    fly_toggle();
+    UpdateWindow(g.wins[WK_FLY].hwnd);
+    assert(item_y(&g.wins[WK_FLY], ID_INSTALL) > 0);
+    pop_close();
+    menu_popup();
+    UpdateWindow(g.wins[WK_MENU].hwnd);
+    assert(g.wins[WK_MENU].items[0].id == ID_INSTALL);
+    pop_close();
+    g.need_svc = 0;
+    g.prof[0].tun = 0;
+    puts("Win32: portable TUN service prompt in main window, flyout and tray OK");
     for (int i = 0; i < LOFT_SESS; i++)
         g.sess[i] = (Sess){.used = 1, .phase = PH_ON, .profile = i, .id = i + 1};
     redraw_status();
@@ -325,22 +422,22 @@ int wmain(void) {
         HWND menu = chrome_find(WK_MENU);
         assert(menu && IsWindowVisible(menu) && chrome_win(menu)->kind == WK_MENU);
         UpdateWindow(menu);
-        lang_popup(menu);
-        HWND lang = chrome_find(WK_LANG);
-        assert(lang && IsWindowVisible(lang) && chrome_win(lang)->kind == WK_LANG);
+        list_popup(menu);
+        HWND list = chrome_find(WK_LIST);
+        assert(list && IsWindowVisible(list) && chrome_win(list)->kind == WK_LIST);
         KillTimer(g.msg, T_FOCUS);
-        SendMessageW(menu, WM_ACTIVATE, WA_INACTIVE, (LPARAM)lang);
+        SendMessageW(menu, WM_ACTIVATE, WA_INACTIVE, (LPARAM)list);
         assert(!KillTimer(g.msg, T_FOCUS));
-        SendMessageW(lang, WM_ACTIVATE, WA_INACTIVE, (LPARAM)g.msg);
+        SendMessageW(list, WM_ACTIVATE, WA_INACTIVE, (LPARAM)g.msg);
         assert(KillTimer(g.msg, T_FOCUS));
         pop_close();
-        assert(!IsWindowVisible(menu) && !IsWindowVisible(lang));
+        assert(!IsWindowVisible(menu) && !IsWindowVisible(list));
         if (i == 1) {
             assert(DestroyWindow(menu));
             assert(!chrome_find(WK_MENU) && !chrome_win(menu));
         }
     }
-    DestroyWindow(chrome_find(WK_LANG));
+    DestroyWindow(chrome_find(WK_LIST));
     DestroyWindow(chrome_find(WK_MENU));
     puts("Win32: popup focus, reopen and window lifetime OK");
     test_icons();

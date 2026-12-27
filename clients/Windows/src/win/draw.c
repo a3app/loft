@@ -257,6 +257,44 @@ int ui_bar(int ww, int buttons) {
     return h - draw_offset();
 }
 
+/* Keep marks separate from the text, including on systems without a
+   checkmark glyph. The hit target includes both margins. */
+void ui_menu_row(int id, int ww, int *y, const char *label, MenuMark mark) {
+    int x = sc(8), w = ww - 2 * x, top = *y, h = sc(26);
+    *y += sc(28);
+    ui_hit_row(id, x, top, w, h);
+    if (mode != 0 || !pdc) return;
+
+    int left = sc(28), right = sc(mark == MENU_NEXT ? 26 : 8);
+    ui_text(x + left, top, w - left - right, h, label, C_SNOW, g.f_med,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    if (mark != MENU_PLAIN) {
+        int cx = mark == MENU_NEXT ? x + w - sc(14) : x + sc(14);
+        int cy = top + h / 2;
+        HPEN pen = mark == MENU_CHECK ? g.pen_check : g.pen_menu;
+        if (pen) {
+            HPEN old = SelectObject(pdc, pen);
+            if (mark == MENU_CHECK) {
+                MoveToEx(pdc, cx - sc(5), cy, NULL);
+                LineTo(pdc, cx - sc(2), cy + sc(3));
+                LineTo(pdc, cx + sc(5), cy - sc(4));
+            } else {
+                int dir = mark == MENU_NEXT ? 1 : -1;
+                int tip = cx + dir * sc(mark == MENU_NEXT ? 2 : 5);
+                MoveToEx(pdc, tip - dir * sc(4), cy - sc(4), NULL);
+                LineTo(pdc, tip, cy);
+                LineTo(pdc, tip - dir * sc(4), cy + sc(4));
+                if (mark == MENU_BACK) {
+                    MoveToEx(pdc, tip, cy, NULL);
+                    LineTo(pdc, cx + sc(6), cy);
+                }
+            }
+            SelectObject(pdc, old);
+        }
+    }
+    highlight(id, x, top, w, h);
+}
+
 /* ui_button draws a button and makes it clickable as id. style: 0 field
    grey, 1 copper (main action), 2 quiet text, 4 red (danger), 7 left-aligned
    lamp-coloured text; anything else is left-aligned plain text (a menu row).

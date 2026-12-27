@@ -249,7 +249,12 @@ void popup_place(Win *w, int width, int height) {
     width = min(width, work.right - work.left);
     height = min(height, work.bottom - work.top);
     int x = anchor.left, y = anchor.top;
-    if (w->kind == WK_LIST) {
+    /* A partial set of language packs makes the second page shorter.
+       Keep the top left corner even when the menu opened above the tray. */
+    if (w->kind == WK_MENU && w->showing_languages && GetWindowRect(w->hwnd, &anchor)) {
+        x = anchor.left;
+        y = anchor.top;
+    } else if (w->kind == WK_LIST) {
         x = anchor.left - width - 4;
         if (x < work.left) x = anchor.right + 4;
     } else if (w->kind == WK_LANG) {
@@ -271,8 +276,9 @@ static void popup(int kind, int width, HWND anchor) {
         GetCursorPos(&pt);
         w->menu_x = pt.x;
         w->menu_y = pt.y;
+        w->showing_languages = w->menu_scroll = 0;
     }
-    w->scroll = w->focus = w->hot = 0;
+    w->scroll = w->wheel = w->focus = w->hot = 0;
     chrome_fit(w);
     show_pop(h);
     InvalidateRect(h, NULL, FALSE);
@@ -287,6 +293,18 @@ void fly_toggle(void) {
 void menu_popup(void) {
     pop_close();
     popup(WK_MENU, 290, NULL);
+}
+
+void menu_languages(Win *menu, int show) {
+    if (menu->kind != WK_MENU || menu->showing_languages == show) return;
+    if (show) menu->menu_scroll = menu->scroll;
+    menu->showing_languages = show;
+    menu->scroll = show ? 0 : menu->menu_scroll;
+    menu->wheel = menu->hot = menu->pressed = menu->dragging = 0;
+    if (GetCapture() == menu->hwnd) ReleaseCapture();
+    menu->focus = menu->focus ? (show ? ID_MENU_BACK : ID_LANG) : 0;
+    chrome_fit(menu);
+    InvalidateRect(menu->hwnd, NULL, FALSE);
 }
 
 void list_popup(HWND anchor) { popup(WK_LIST, 350, anchor); }

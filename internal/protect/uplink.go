@@ -5,7 +5,7 @@ package protect
 // "Hairpin" means a socket leaves through another tunnel (or loft's own)
 // and comes back, instead of using the real link. To avoid it, loft finds
 // the interface of the real default route: it reads the routing table
-// (netstat on macOS, /proc/net/route on Linux and Android), skips anything
+// (IP Helper on Windows, netstat on macOS, /proc/net/route on Linux), skips anything
 // that looks like a tunnel, and falls back to the first up interface.
 
 import (
@@ -13,7 +13,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -25,10 +24,14 @@ func tunnelIface(name string) bool {
 	if n == "" {
 		return false
 	}
+	// Windows 7 often names the physical NIC "Local Area Connection".
+	if n == "lo" || (strings.HasPrefix(n, "lo") && len(n) > 2 && n[2] >= '0' && n[2] <= '9') {
+		return true
+	}
 	for _, p := range []string{
 		"utun", "tun", "tap", "ppp", "ipsec", "wg", "zt", "tailscale",
 		"feth", "awdl", "llw", "gif", "stf", "p2p", "anpi", "vmnet", "vnic",
-		"lo", "loft",
+		"loopback", "loft",
 	} {
 		if n == p || strings.HasPrefix(n, p) {
 			return true
@@ -43,18 +46,6 @@ func PhysicalName() string {
 		return name
 	}
 	return physicalFromIfaces()
-}
-
-// physicalFromRoutes reads the OS routing table; other systems return empty.
-func physicalFromRoutes() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return darwinPhysical()
-	case "linux", "android":
-		return linuxPhysical()
-	default:
-		return ""
-	}
 }
 
 // darwinPhysical asks netstat for the IPv4 default routes (400 ms limit).

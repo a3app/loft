@@ -3,12 +3,12 @@ package protect
 import "testing"
 
 func TestTunnelIface(t *testing.T) {
-	for _, n := range []string{"utun6", "tun0", "ppp0", "lo0", "awdl0", "ipsec0", "wg0", "Loft"} {
+	for _, n := range []string{"utun6", "tun0", "ppp0", "lo", "lo0", "Loopback Pseudo-Interface 1", "awdl0", "ipsec0", "wg0", "Loft"} {
 		if !tunnelIface(n) {
 			t.Fatalf("%s", n)
 		}
 	}
-	for _, n := range []string{"en0", "en1", "bridge0", "eth0", "wlan0"} {
+	for _, n := range []string{"en0", "en1", "Local Area Connection", "bridge0", "eth0", "wlan0"} {
 		if tunnelIface(n) {
 			t.Fatalf("%s", n)
 		}

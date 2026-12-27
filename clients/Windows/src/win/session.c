@@ -427,9 +427,19 @@ void session_boot(void) {
 #endif
 }
 
+/* An installation prompt belongs to the failed TUN attempt. A profile
+   switch or an edit to SOCKS-only must not target another connection. */
+Sess *session_needs_service(void) {
+    Sess *s = lookup(g.need_svc);
+    if (!s || !s->failed || s->profile != g.active || g.active < 0 ||
+        g.active >= g.nprof || !g.prof[g.active].tun) return NULL;
+    return s;
+}
+
 void session_install_service(void) {
 #ifndef LOFT_STORE
-    if (!installing) installing = command(TC_INSTALL, 0, NULL);
+    Sess *s = session_needs_service();
+    if (s && !installing) installing = command(TC_INSTALL, s->id, NULL);
 #endif
 }
 
@@ -459,18 +469,26 @@ void session_service_done(const SvcJob *job) {
     if (op == TC_INSTALL) {
         installing = 0;
         if (!r->error) {
+            int retry = s && s == session_needs_service();
             g.need_svc = 0;
-            if (g.active >= 0) session_connect(g.active);
+            if (retry) session_connect(s->profile);
         } else journal_add(r->message);
     } else if (op == TC_STATUS) {
         polling = 0;
         if (g.held && !r->error && !r->id && !job->request.hold) g.prefs.hold = 1;
     } else if (op == TC_CLOSE || op == TC_RESET) {
-        if (r->error && !(job->missing && op == TC_RESET)) journal_add(r->message);
+        if (r->error && !job->missing) journal_add(r->message);
     } else if (current) {
         if (op == TC_OPEN && s->tun_wait) {
             s->tun_wait = 0;
-            g.need_svc = job->missing;
+            if (job->missing) {
+                s->owns_tun = 0;
+                int first = !g.need_svc;
+                g.need_svc = s->id;
+                abort_attempt(s, first ? loft_t("svc.need") : NULL);
+                return;
+            }
+            g.need_svc = 0;
             if (r->error || r->id != s->id) {
                 s->owns_tun = 0;
                 if (job->retryable && s->retry_n) {

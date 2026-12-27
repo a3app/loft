@@ -132,6 +132,17 @@ static void scroll_to(Win *w, int y) {
     chrome_scroll(w, pos - w->scroll);
 }
 
+static int popup_key(Win *w, int key) {
+    if (!w || !is_pop(w->kind)) return 0;
+    if (w->kind == WK_MENU && w->showing_languages && (key == VK_LEFT || key == VK_ESCAPE))
+        menu_languages(w, 0);
+    else if (w->kind == WK_MENU && key == VK_RIGHT && w->focus == ID_LANG)
+        menu_languages(w, 1);
+    else if (key == VK_ESCAPE) pop_close();
+    else return 0;
+    return 1;
+}
+
 /* Follow visual order, including native edit children. Keep text editing
    keys native and bring a scrolled target into view before giving it focus. */
 int chrome_key(MSG *msg) {
@@ -141,7 +152,7 @@ int chrome_key(MSG *msg) {
     if (child) w = chrome_win(GetParent(msg->hwnd));
     if (!w) return 0;
     int key = (int)msg->wParam;
-    if (key == VK_ESCAPE && is_pop(w->kind)) { pop_close(); return 1; }
+    if (popup_key(w, key)) return 1;
     if (child && key != VK_TAB) return 0;
     if (key == VK_PRIOR || key == VK_NEXT) {
         chrome_scroll(w, (key == VK_NEXT ? 1 : -1) * (w->bottom - w->top));
@@ -476,10 +487,7 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_KEYDOWN:
-        if (wp == VK_ESCAPE && w && is_pop(w->kind)) {
-            pop_close();
-            return 0;
-        }
+        if (popup_key(w, (int)wp)) return 0;
         break;
     /* A popup that lost focus to a non-popup window closes shortly after, via
        the T_FOCUS timer in main.c, so moving between our popups does not close

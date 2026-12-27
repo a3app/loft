@@ -151,6 +151,7 @@ typedef struct Fonts {
     struct Fonts *next;
     int dpi;
     HFONT ui, med, semi, mono, small;
+    HPEN menu, check;
 } Fonts;
 static Fonts *cache;
 
@@ -161,6 +162,7 @@ void dpi_select(int dpi) {
         if (f->dpi != dpi) continue;
         g.f_ui = f->ui; g.f_med = f->med; g.f_semi = f->semi;
         g.f_mono = f->mono; g.f_small = f->small;
+        g.pen_menu = f->menu; g.pen_check = f->check;
         return;
     }
     g.f_ui = NULL;
@@ -195,7 +197,10 @@ void fonts_make(void) {
     lf.lfHeight = -sc(11);
     wcscpy(lf.lfFaceName, L"Segoe UI");
     g.f_small = CreateFontIndirectW(&lf);
-    *f = (Fonts){cache, g.dpi, g.f_ui, g.f_med, g.f_semi, g.f_mono, g.f_small};
+    g.pen_menu = CreatePen(PS_SOLID, sc(2), C_STONE);
+    g.pen_check = CreatePen(PS_SOLID, sc(2), C_LAMP);
+    *f = (Fonts){cache, g.dpi, g.f_ui, g.f_med, g.f_semi, g.f_mono, g.f_small,
+                 g.pen_menu, g.pen_check};
     cache = f;
 }
 
@@ -223,6 +228,7 @@ void fonts_free(void) {
         cache = f->next;
         DeleteObject(f->ui); DeleteObject(f->med); DeleteObject(f->semi);
         DeleteObject(f->mono); DeleteObject(f->small);
+        DeleteObject(f->menu); DeleteObject(f->check);
         free(f);
     }
     if (g.br_ink) DeleteObject(g.br_ink);
@@ -239,7 +245,7 @@ void fonts_free(void) {
     g.f_ui = g.f_med = g.f_semi = g.f_mono = g.f_small = NULL;
     g.br_ink = g.br_ink2 = g.br_field = g.br_fly = g.br_copper = NULL;
     g.br_lamp = g.br_err = g.br_slate = g.br_edge = g.br_close = NULL;
-    g.pen_edge = NULL;
+    g.pen_edge = g.pen_menu = g.pen_check = NULL;
 }
 
 /* app_boot prepares the app before any window opens: reads the DPI, loads

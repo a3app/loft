@@ -287,7 +287,10 @@ static void layout_status(int x, int *y, int w, int compact) {
         ui_text(x, *y, w, sc(16), rate, C_STONE, g.f_small, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         *y += sc(18);
     }
-    ui_button(ID_CONNECT, x, *y, w, sc(32), action_name(), 1);
+    Sess *install = session_needs_service();
+    if (install && install == s)
+        ui_button(ID_INSTALL, x, *y, w, sc(32), loft_t("svc.install"), 1);
+    else ui_button(ID_CONNECT, x, *y, w, sc(32), action_name(), 1);
     if (session_count() > 1) {
         *y += sc(36);
         ui_button(ID_STOP_ALL, x, *y, w, sc(28), loft_t("stop.all"), 0);
@@ -306,11 +309,13 @@ static void layout_status(int x, int *y, int w, int compact) {
         *y += sc(50);
     }
 #else
-    if (g.need_svc) {
+    if (install) {
         ui_text(x, *y, w, sc(36), loft_t("svc.need"), C_STONE, g.f_small, DT_LEFT | DT_WORDBREAK);
         *y += sc(38);
-        ui_button(ID_INSTALL, x, *y, w, sc(28), loft_t("svc.install"), 0);
-        *y += sc(34);
+        if (install != s) {
+            ui_button(ID_INSTALL, x, *y, w, sc(28), loft_t("svc.install"), 0);
+            *y += sc(34);
+        }
     }
 #endif
     /* Info rows; simple mode hides the technical ones. */
@@ -363,46 +368,53 @@ static void layout_fly(int ww) {
     ui_button(ID_QUIT, x + 2 * tw, y, tw, sc(26), loft_t("quit"), 2);
 }
 
-/* layout_menu draws the tray right-click menu as a custom popup. */
+static void menu_divider(int ww, int *y) {
+    ui_line(sc(8), *y + sc(6), ww - 2 * sc(8));
+    *y += sc(14);
+}
+
+/* The tray uses one popup for both pages. Settings has its own picker. */
+static void layout_lang(int ww, int in_menu) {
+    int y = sc(8) - draw_offset();
+    if (in_menu) {
+        ui_menu_row(ID_MENU_BACK, ww, &y, loft_t("back"), MENU_BACK);
+        menu_divider(ww, &y);
+    }
+    int cur = loft_lang_index(loft_l10n_lang());
+    for (int i = 0; i < LOFT_LANGS; i++) {
+        if (!loft_lang_available(i)) continue;
+        ui_menu_row(ID_LANGI + i, ww, &y, loft_lang_native(i), i == cur ? MENU_CHECK : MENU_PLAIN);
+    }
+}
+
 static void layout_menu(int ww) {
-    int x = sc(8), y = sc(8) - draw_offset(), w = ww - sc(16);
+    int y = sc(8) - draw_offset();
     char lab[200];
     const char *nm = g.active >= 0 ? pname(g.active) : "";
     Sess *s = session_primary();
     if (s && s->profile >= 0) nm = pname(s->profile);
-    snprintf(lab, sizeof lab, "%s   %s", action_name(), nm);
-    ui_button(ID_CONNECT, x, y, w, sc(28), lab, 3);
-    y += sc(30);
-    if (session_count() > 1) {
-        ui_button(ID_STOP_ALL, x, y, w, sc(26), loft_t("stop.all"), 3);
-        y += sc(28);
+    Sess *install = session_needs_service();
+    if (!install || install != s) {
+        snprintf(lab, sizeof lab, "%s   %s", action_name(), nm);
+        ui_menu_row(ID_CONNECT, ww, &y, lab, MENU_PLAIN);
     }
-    snprintf(lab, sizeof lab, "%s  >", loft_t("conns"));
-    ui_button(ID_CONN_ROW, x, y, w, sc(28), lab, 3);
-    y += sc(32);
-    ui_line(x, y, w);
-    y += sc(6);
-    ui_button(ID_OPEN, x, y, w, sc(26), loft_t("open"), 3);
-    y += sc(28);
-    ui_button(ID_SETTINGS, x, y, w, sc(26), loft_t("settings"), 3);
-    y += sc(28);
-    snprintf(lab, sizeof lab, "%s%s", g.prefs.split ? "\xE2\x9C\x93 " : "    ", loft_t("split"));
-    ui_button(ID_SPLIT_GO, x, y, w, sc(26), lab, 3);
-    y += sc(28);
-    ui_button(ID_ROUTES, x, y, w, sc(26), loft_t("nav.split"), 3);
-    y += sc(28);
-    ui_button(ID_JOURNAL, x, y, w, sc(26), loft_t("journal"), 3);
-    y += sc(32);
-    ui_line(x, y, w);
-    y += sc(6);
-    snprintf(lab, sizeof lab, "%s  >", loft_t("menu_lang"));
-    ui_button(ID_LANG, x, y, w, sc(26), lab, 3);
-    y += sc(28);
-    ui_button(ID_ABOUT, x, y, w, sc(26), loft_t("menu_about"), 3);
-    y += sc(32);
-    ui_line(x, y, w);
-    y += sc(6);
-    ui_button(ID_QUIT, x, y, w, sc(26), loft_t("menu_quit"), 3);
+    if (install) {
+        snprintf(lab, sizeof lab, "%s   %s", loft_t("svc.install"), pname(install->profile));
+        ui_menu_row(ID_INSTALL, ww, &y, lab, MENU_PLAIN);
+    }
+    if (session_count() > 1) ui_menu_row(ID_STOP_ALL, ww, &y, loft_t("stop.all"), MENU_PLAIN);
+    ui_menu_row(ID_CONN_ROW, ww, &y, loft_t("conns"), MENU_NEXT);
+    menu_divider(ww, &y);
+    ui_menu_row(ID_OPEN, ww, &y, loft_t("open"), MENU_PLAIN);
+    ui_menu_row(ID_SETTINGS, ww, &y, loft_t("settings"), MENU_PLAIN);
+    ui_menu_row(ID_SPLIT_GO, ww, &y, loft_t("split"), g.prefs.split ? MENU_CHECK : MENU_PLAIN);
+    ui_menu_row(ID_ROUTES, ww, &y, loft_t("nav.split"), MENU_PLAIN);
+    ui_menu_row(ID_JOURNAL, ww, &y, loft_t("journal"), MENU_PLAIN);
+    menu_divider(ww, &y);
+    ui_menu_row(ID_LANG, ww, &y, loft_t("menu_lang"), MENU_NEXT);
+    ui_menu_row(ID_ABOUT, ww, &y, loft_t("menu_about"), MENU_PLAIN);
+    menu_divider(ww, &y);
+    ui_menu_row(ID_QUIT, ww, &y, loft_t("menu_quit"), MENU_PLAIN);
 }
 
 /* Selection never launches a process. Each profile has its own explicit
@@ -434,19 +446,6 @@ static void layout_list(int ww) {
     y += sc(4);
     ui_button(ID_IMPORT, x, y, w / 2, sc(28), loft_t("import"), 2);
     ui_button(ID_ADD, x + w / 2, y, w / 2, sc(28), loft_t("conn.add"), 2);
-}
-
-/* layout_lang draws the language picker popup. */
-static void layout_lang(int ww) {
-    int i, x = sc(8), y = sc(8) - draw_offset(), w = ww - sc(16);
-    int cur = loft_lang_index(loft_l10n_lang());
-    for (i = 0; i < LOFT_LANGS; i++) {
-        char lab[80];
-        if (!loft_lang_available(i)) continue;
-        snprintf(lab, sizeof lab, "%s%s", i == cur ? "\xE2\x9C\x93 " : "   ", loft_lang_native(i));
-        ui_button(ID_LANGI + i, x, y, w, sc(24), lab, i == cur ? 7 : 3);
-        y += sc(26);
-    }
 }
 
 /* layout_main draws the main window: title bar, status block, the profile
@@ -816,8 +815,11 @@ void ui_layout(HWND hwnd, Win *w, int ww, int hh) {
     case WK_MAIN: layout_main(hwnd, w, ww, hh); break;
     case WK_FLY: layout_fly(ww); break;
     case WK_LIST: layout_list(ww); break;
-    case WK_MENU: layout_menu(ww); break;
-    case WK_LANG: layout_lang(ww); break;
+    case WK_MENU:
+        if (w->showing_languages) layout_lang(ww, 1);
+        else layout_menu(ww);
+        break;
+    case WK_LANG: layout_lang(ww, 0); break;
     case WK_SET: layout_settings(hwnd, w, ww, hh); break;
     case WK_EDIT: layout_edit(hwnd, w, ww, hh); break;
     case WK_ABOUT: layout_about(ww); break;
@@ -1196,8 +1198,9 @@ void ui_command(HWND hwnd, Win *w, int id) {
         }
         break;
     case ID_INSTALL:
+        pop_close();
         session_install_service();
-        break;
+        return;
     case ID_LATER:
         if (!update_busy(&g.update)) ShowWindow(hwnd, SW_HIDE);
         return;
@@ -1253,7 +1256,11 @@ void ui_command(HWND hwnd, Win *w, int id) {
         w->scroll = 0;
         w->tab = id - ID_TAB0;
         break;
-    case ID_LANG: lang_popup(hwnd); break;
+    case ID_LANG:
+        if (w->kind == WK_MENU) menu_languages(w, 1);
+        else lang_popup(hwnd);
+        return;
+    case ID_MENU_BACK: menu_languages(w, 0); return;
     case ID_DOCK: cycle_dock(hwnd); break;
     case ID_RATE:
         g.prefs.rate_bits = !g.prefs.rate_bits;

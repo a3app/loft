@@ -17,7 +17,7 @@ Operator overlay for a stable admin channel. Not a bypass product.
 
 The [Go session process](../go/cmd/loft-core/) builds as `loft-core.exe` on Windows and `loft-front` elsewhere. The [Windows service](service/loft-service.c) keeps the system name `loft`.
 
-SOCKS works without the service. The first tunnel connect offers to install it. There is no MSI. The service manifest is `asInvoker`, so the SCM can start it; `--install` elevates with `runas` when the caller is not an administrator.
+SOCKS works without the service. If a TUN connection fails because the service is missing, choose **Install service** in the main window, tray panel or right-click menu. Approve the Windows prompt to install it. Loft retries the connection if the same TUN profile is still selected. The service manifest is `asInvoker` so the SCM can start it. The `--install` command elevates with `runas` when the caller is not an administrator.
 
 ## Build
 
@@ -46,7 +46,7 @@ The client version is `clients/Windows/VERSION` (1.0.0). It is not the repositor
 
 | File | What it is |
 |------|------------|
-| `loft-windows-<version>-amd64-portable.zip` and `loft-windows-<version>-386-portable.zip` | Windows 7 SP1 and later. Extract the archive and run `loft-portable/loft.exe`. The first tunnel connection installs the service. |
+| `loft-windows-<version>-amd64-portable.zip` and `loft-windows-<version>-386-portable.zip` | Windows 7 SP1 and later. Extract the archive and run `loft-portable/loft.exe`. Choose **Install service** when prompted for TUN. |
 | `loft-windows-<version>-arm64-portable.zip` | Windows 10 and 11 on ARM. Same `loft-portable/` folder. |
 | `loft-windows-<version>-{amd64,386,arm64}.zip` | Automatic updates. Version 1.0.50 requires `loft.exe`, `bin/` and `lang/` at the archive root. |
 | `loft-windows-<ver>-x64-setup.exe` and `loft-windows-<ver>-x86-setup.exe` | Installer. Program Files, the loft service, Start menu, uninstaller. No MSI. x86-64 and x86 only. |
@@ -91,7 +91,9 @@ User files live under `%APPDATA%\loft`: profiles, DPAPI keys, prefs, routes, jou
 
 ### Tray and profile controls
 
-Click the tray icon once for the status panel, double-click for the main window, or right-click for the menu. Escape closes popups. Use Tab or the arrow keys to navigate, Enter or Space to activate a button, and the wheel or Page Up and Page Down to scroll. Arrow keys edit text when a text field has focus.
+Click the tray icon once for the status panel, double-click for the main window, or right-click for the menu. Language opens in the same menu. Choose **← Back**, press Left or press Escape to return. Escape at the top level closes the menu. Checkmarks have a dedicated column so toggling split routing keeps the text aligned. Settings retains its separate language picker.
+
+Use Tab or the arrow keys to navigate, Enter or Space to activate a button, and the wheel or Page Up and Page Down to scroll. Arrow keys edit text when a text field has focus.
 
 Selecting a profile changes the selection. Use the separate Connect, Disconnect and Edit controls on its row. The main status action targets the named session, with the tunnel owner taking priority. Disconnect all appears when several sessions are connected or connecting. Renaming a profile keeps its existing filename, key and instance ID.
 
@@ -106,6 +108,8 @@ For a desktop check, restart Explorer with Loft running in the tray, then verify
 ## Tunnel lifecycle
 
 Update `loft.exe`, `bin/loft-core.exe` and the installed service together. The tunnel requires control protocol v2. SOCKS can run without the service.
+
+For automatic interface selection, `loft-core` prefers the usable physical IPv4 default route with the lowest Windows metric. If no such route is available it falls back to enumerating active adapters. The `if` line in the journal shows the selected interface and source address.
 
 One connection owns the tunnel at a time. The UI shows Connected after the service confirms the packet pipe and network configuration. If the pipe breaks or the desktop exits, the service removes its own routes and restores adapter DNS. With multiple connections and failover enabled, another connected tunnel-capable profile can take over.
 

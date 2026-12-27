@@ -131,6 +131,7 @@ enum {
     ID_TAB1,
     ID_TAB2,
     ID_LANG,
+    ID_MENU_BACK,
     ID_DOCK,
     ID_RATE,
     ID_KIND,
@@ -181,6 +182,7 @@ typedef struct Win {
     uint32_t press_id;
     int press_phase, press_profile;
     int menu_x, menu_y;
+    int showing_languages, menu_scroll;
     int nitems;
     struct { int id, y, h, fixed; } items[LOFT_SETS + LOFT_ZONES + 64];
     HDC buffer;
@@ -193,7 +195,7 @@ typedef struct Win {
 /* App is all global state (one instance, g, in app.c): message window,
    DPI, tray icon, fonts and brushes, settings, profiles with their
    decrypted keys, routes, sessions, open windows and the journal ring.
-   need_svc means the tunnel needs the service to be installed; held means
+   need_svc identifies the attempt blocked by a missing service; held means
    traffic is blocked while disconnected. */
 typedef struct App {
     HINSTANCE inst;
@@ -202,7 +204,7 @@ typedef struct App {
     int tray_on;
     UINT taskbar_created;
     int blink;
-    int need_svc;
+    uint32_t need_svc;
     int held;
     int quit;
     int nj;
@@ -213,7 +215,7 @@ typedef struct App {
     NOTIFYICONDATAW nid;
     HFONT f_ui, f_med, f_semi, f_mono, f_small;
     HBRUSH br_ink, br_ink2, br_field, br_fly, br_copper, br_lamp, br_err, br_slate, br_edge, br_close;
-    HPEN pen_edge;
+    HPEN pen_edge, pen_menu, pen_check;
     LoftPrefs prefs;
     LoftProfile prof[LOFT_PROFILES];
     char key[LOFT_PROFILES][LOFT_KEY];
@@ -271,6 +273,8 @@ void hit_begin(int x, int y);
 int hit_id(void);
 int ui_bar(int ww, int buttons);
 void ui_app_icon(int x, int y, int size);
+typedef enum { MENU_PLAIN, MENU_CHECK, MENU_NEXT, MENU_BACK } MenuMark;
+void ui_menu_row(int id, int ww, int *y, const char *label, MenuMark mark);
 int ui_button(int id, int x, int y, int w, int h, const char *label, int style);
 int ui_toggle(int id, int x, int y, int w, int on, const char *title, const char *sub);
 void ui_text(int x, int y, int w, int h, const char *s, COLORREF c, HFONT f, unsigned fmt);
@@ -308,6 +312,7 @@ void tray_remove(void);
 void fly_toggle(void);
 void fly_close(void);
 void menu_popup(void);
+void menu_languages(Win *menu, int show);
 void list_popup(HWND anchor);
 void lang_popup(HWND anchor);
 void pop_close(void);
