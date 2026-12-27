@@ -1,4 +1,4 @@
-# loft 1.0.52
+# loft 1.0.53
 
 **English** · [Русский](#русский) · [中文](#中文)
 
@@ -6,31 +6,31 @@ loft is an overlay that runs inside TLS 1.3. Apps talk to local SOCKS5 or TUN. S
 
 Typical use is operator access: a lab LAN from outside, a server fleet, site-to-site.
 
-**Windows 1.0.52** brings a clearer tray icon on Windows 7, separate controls for each connection and an update button that shows the result and download progress in **About**.
+**Windows 1.0.53** opens the language list in the tray menu, keeps checkmarks in their own column and offers **Install service** when a portable TUN connection needs it. On PCs with several network adapters, Loft now checks the Windows routing table before choosing one.
 
-Update the desktop app, core and service together. Versions 1.0.50 and 1.0.51 support the built-in updater. For an older service, run the [x64 installer](https://github.com/a3app/loft/releases/download/v1.0.52/loft-windows-1.0.52-x64-setup.exe) or [x86 installer](https://github.com/a3app/loft/releases/download/v1.0.52/loft-windows-1.0.52-x86-setup.exe) once.
+Update the desktop app, core and service together. Use the built-in updater in versions 1.0.50 through 1.0.52. For an older service, run the [x64 installer](https://github.com/a3app/loft/releases/download/v1.0.53/loft-windows-1.0.53-x64-setup.exe) or [x86 installer](https://github.com/a3app/loft/releases/download/v1.0.53/loft-windows-1.0.53-x86-setup.exe) once.
 
-For manual extraction, choose [x64](https://github.com/a3app/loft/releases/download/v1.0.52/loft-windows-1.0.52-amd64-portable.zip), [x86](https://github.com/a3app/loft/releases/download/v1.0.52/loft-windows-1.0.52-386-portable.zip) or [ARM64](https://github.com/a3app/loft/releases/download/v1.0.52/loft-windows-1.0.52-arm64-portable.zip) and open `loft-portable/loft.exe`. The built-in updater uses the other three ZIPs. The Windows checksum list comes with a detached signature, `loft-windows-1.0.52-update.sig`.
+For manual extraction, choose [x64](https://github.com/a3app/loft/releases/download/v1.0.53/loft-windows-1.0.53-amd64-portable.zip), [x86](https://github.com/a3app/loft/releases/download/v1.0.53/loft-windows-1.0.53-386-portable.zip) or [ARM64](https://github.com/a3app/loft/releases/download/v1.0.53/loft-windows-1.0.53-arm64-portable.zip) and open `loft-portable/loft.exe`. The built-in updater uses the other three ZIPs. The Windows checksum list comes with a detached signature, `loft-windows-1.0.53-update.sig`.
 
 ## In this Dist
 
 | | Apple Silicon / arm64 | Intel / amd64 |
 |--|--|--|
-| macOS app (10.13+, ad-hoc signed) | `loft-macos-1.0.52-arm64.dmg` | `loft-macos-1.0.52-amd64.dmg` |
-| macOS CLI | `loft-clients-1.0.52-darwin-arm64.tar.gz` | `loft-clients-1.0.52-darwin-amd64.tar.gz` |
-| Linux CLI | `loft-clients-1.0.52-linux-arm64.tar.gz` | `loft-clients-1.0.52-linux-amd64.tar.gz` |
-| Node | `loft-node-1.0.52-linux-arm64.tar.gz` · `loft-node_1.0.52_arm64.deb` | `loft-node-1.0.52-linux-amd64.tar.gz` · `loft-node_1.0.52_amd64.deb` |
-| Panel | `loft-panel-1.0.52-linux-arm64.tar.gz` · `loft-panel_1.0.52_arm64.deb` | `loft-panel-1.0.52-linux-amd64.tar.gz` · `loft-panel_1.0.52_amd64.deb` |
-| Android (sideload, GitHub channel) | `loft-android-1.0.52.apk` · `loft-androidtv-1.0.52.apk` | same fat APKs |
-| Windows portable (GitHub) | `loft-windows-1.0.52-arm64-portable.zip` | `loft-windows-1.0.52-amd64-portable.zip` · `loft-windows-1.0.52-386-portable.zip` |
-| Windows automatic updates | `loft-windows-1.0.52-arm64.zip` | `loft-windows-1.0.52-amd64.zip` · `loft-windows-1.0.52-386.zip` |
-| Windows setup | — | `loft-windows-1.0.52-x64-setup.exe` · `loft-windows-1.0.52-x86-setup.exe` |
-| MikroTik container | `loft-mikrotik-1.0.52-arm64.tar` · `loft-mikrotik-1.0.52-armv7.tar` | `loft-mikrotik-1.0.52-amd64.tar` |
-| Keenetic Entware | `loft-ndms-1.0.52-aarch64.ipk` · `loft-ndms-1.0.52-armv7.ipk` | `loft-ndms-1.0.52-mipsel.ipk` |
+| macOS app (10.13+, ad-hoc signed) | `loft-macos-1.0.53-arm64.dmg` | `loft-macos-1.0.53-amd64.dmg` |
+| macOS CLI | `loft-clients-1.0.53-darwin-arm64.tar.gz` | `loft-clients-1.0.53-darwin-amd64.tar.gz` |
+| Linux CLI | `loft-clients-1.0.53-linux-arm64.tar.gz` | `loft-clients-1.0.53-linux-amd64.tar.gz` |
+| Node | `loft-node-1.0.53-linux-arm64.tar.gz` · `loft-node_1.0.53_arm64.deb` | `loft-node-1.0.53-linux-amd64.tar.gz` · `loft-node_1.0.53_amd64.deb` |
+| Panel | `loft-panel-1.0.53-linux-arm64.tar.gz` · `loft-panel_1.0.53_arm64.deb` | `loft-panel-1.0.53-linux-amd64.tar.gz` · `loft-panel_1.0.53_amd64.deb` |
+| Android (sideload, GitHub channel) | `loft-android-1.0.53.apk` · `loft-androidtv-1.0.53.apk` | same fat APKs |
+| Windows portable (GitHub) | `loft-windows-1.0.53-arm64-portable.zip` | `loft-windows-1.0.53-amd64-portable.zip` · `loft-windows-1.0.53-386-portable.zip` |
+| Windows automatic updates | `loft-windows-1.0.53-arm64.zip` | `loft-windows-1.0.53-amd64.zip` · `loft-windows-1.0.53-386.zip` |
+| Windows setup | — | `loft-windows-1.0.53-x64-setup.exe` · `loft-windows-1.0.53-x86-setup.exe` |
+| MikroTik container | `loft-mikrotik-1.0.53-arm64.tar` · `loft-mikrotik-1.0.53-armv7.tar` | `loft-mikrotik-1.0.53-amd64.tar` |
+| Keenetic Entware | `loft-ndms-1.0.53-aarch64.ipk` · `loft-ndms-1.0.53-armv7.ipk` | `loft-ndms-1.0.53-mipsel.ipk` |
 
-Checksum files include `loft-clients-1.0.52-SHA256SUMS.txt`, `loft-node-1.0.52-SHA256SUMS.txt`, `loft-panel-1.0.52-SHA256SUMS.txt`, `loft-android-1.0.52-SHA256SUMS.txt`, `loft-windows-1.0.52-SHA256SUMS.txt`, `loft-mikrotik-1.0.52-SHA256SUMS.txt`, `loft-ndms-1.0.52-SHA256SUMS.txt`.
+Checksum files include `loft-clients-1.0.53-SHA256SUMS.txt`, `loft-node-1.0.53-SHA256SUMS.txt`, `loft-panel-1.0.53-SHA256SUMS.txt`, `loft-android-1.0.53-SHA256SUMS.txt`, `loft-windows-1.0.53-SHA256SUMS.txt`, `loft-mikrotik-1.0.53-SHA256SUMS.txt`, `loft-ndms-1.0.53-SHA256SUMS.txt`.
 
-CLI archives contain `loft`, `loft-front`, `loft-probe`, `loft-bench`. Windows amd64 and 386 are Win7 SP1+; arm64 is Win10/11 ARM. MikroTik image is also `ghcr.io/a3app/loft-mikrotik:1.0.52`. Keenetic ipk arches are Entware aarch64-3.10, armv7-3.2 soft-float, and mipsel-3.4 soft-float. Each ipk has a `.sha256` sidecar of the same name.
+CLI archives contain `loft`, `loft-front`, `loft-probe`, `loft-bench`. Windows amd64 and 386 are Win7 SP1+; arm64 is Win10/11 ARM. MikroTik image is also `ghcr.io/a3app/loft-mikrotik:1.0.53`. Keenetic ipk arches are Entware aarch64-3.10, armv7-3.2 soft-float, and mipsel-3.4 soft-float. Each ipk has a `.sha256` sidecar of the same name.
 
 Not in Dist: iOS / Sailfish clients (catalog and mocks).
 
@@ -52,6 +52,15 @@ Not in Dist: iOS / Sailfish clients (catalog and mocks).
 - **loft-node** — controller or relay. Debian package or POSIX tarball. Decoy splice, borrowed-cert mask, signed roster and address lists, member keys.
 - **loft-panel** — web admin on the node: wizard, members, packages, domains, release updates.
 - **loft-probe / loft-bench** — overlay ICMP/TCP/HTTP checks and GET/WS throughput.
+
+## 1.0.53
+
+### Windows
+
+- Choose **Language** in the tray menu to see the list in the same window. Select **← Back** or press Left or Esc to return. The language picker in Settings still opens separately.
+- Checkmarks have a dedicated column. The **Split routing** label stays aligned when you turn the option on or off.
+- If the Loft service is missing, a TUN connection offers **Install service** in the main window, tray panel and right-click menu. Repeated attempts add only one warning to the log. After installation, Loft retries only if the same TUN profile is still selected. SOCKS works without the service.
+- Automatic interface selection now prefers the usable physical IPv4 default route with the lowest Windows metric. Loft also recognizes physical adapters named `Local Area Connection` on older Windows systems.
 
 ## 1.0.52
 
@@ -563,11 +572,17 @@ macOS:
 
 В Dist: приложение macOS (DMG `macos-arm` и `macos-intel`), CLI Linux/macOS (`loft`, `loft-front`, `loft-probe`, `loft-bench`), нода (tar.gz и .deb amd64/arm64), панель (tar.gz и .deb), Android sideload APK (телефон и TV), установщики Windows x64 и x86, архивы Windows для amd64, 386 и arm64, контейнер MikroTik, пакет Entware Keenetic (`loft-ndms` aarch64, armv7, mipsel, у каждого `.sha256`). Сборка GitHub заменяет свой каталог из zip следующего релиза. iOS и Sailfish в этот Dist не входят.
 
+**Windows 1.0.53** открывает список языков в том же меню трея. Для возврата выберите «← Назад» или нажмите ← либо Esc. Галочки занимают отдельную колонку, поэтому надпись «Раздельная маршрутизация» остаётся на месте.
+
+Если для TUN не хватает службы, нажмите «Установить службу» в главном окне, в панели трея или в контекстном меню. Предупреждение в журнале появится один раз. После установки Loft повторит подключение, если выбран тот же профиль с TUN. Для SOCKS служба не нужна.
+
+При автоматическом выборе адаптера Loft отдаёт предпочтение физическому интерфейсу с наименьшей метрикой среди доступных маршрутов IPv4 по умолчанию. Исправлена обработка имени `Local Area Connection` в старых версиях Windows.
+
+Обновляйте приложение, ядро и службу вместе. В версиях с 1.0.50 по 1.0.52 доступно встроенное обновление. Для более старой службы один раз запустите установщик [x64](https://github.com/a3app/loft/releases/download/v1.0.53/loft-windows-1.0.53-x64-setup.exe) или [x86](https://github.com/a3app/loft/releases/download/v1.0.53/loft-windows-1.0.53-x86-setup.exe). Для ручной распаковки выберите архив с окончанием `-portable.zip` и откройте `loft-portable/loft.exe`.
+
 **Windows 1.0.52**. В окне «О программе» нажмите «Проверить обновления». Кнопка покажет результат проверки или предложит обновиться до конкретной версии. Повторное нажатие запускает установку. В этом же окне виден ход загрузки, а после ошибки можно повторить попытку. Отдельное предложение появляется только при автоматической проверке при запуске.
 
 На Windows 7 у значка в трее появилась медная обводка и цветной индикатор состояния. После перезапуска Проводника Loft восстанавливает значок. Один щелчок открывает панель состояния, двойной — главное окно, правый — меню. У каждого профиля есть свои кнопки подключения и редактирования. Можно отключить все соединения сразу. При переименовании профиля сохраняется ключ. Длинные списки можно прокручивать колёсиком и с клавиатуры.
-
-Обновляйте приложение, ядро и службу вместе. В версиях 1.0.50 и 1.0.51 доступно встроенное обновление. Для более старой службы один раз запустите установщик [x64](https://github.com/a3app/loft/releases/download/v1.0.52/loft-windows-1.0.52-x64-setup.exe) или [x86](https://github.com/a3app/loft/releases/download/v1.0.52/loft-windows-1.0.52-x86-setup.exe). Для ручной распаковки выберите архив с окончанием `-portable.zip` и откройте `loft-portable/loft.exe`.
 
 **Windows 1.0.51** исправляет сбой при открытии меню в трее на Windows 7. Клиент работает со службой в фоновом режиме и показывает подключение после проверки канала пакетов и сетевых настроек. При ошибке служба откатывает изменения, при обрыве удаляет свои маршруты и восстанавливает DNS. Добавлена поддержка Wintun для SSTP, VLESS и Trojan.
 
@@ -629,11 +644,17 @@ loft 是跑在 TLS 1.3 里面的覆盖网。应用走本机 SOCKS5 或 TUN。流
 
 本 Dist：macOS 应用（`macos-arm` / `macos-intel` DMG）、Linux/macOS CLI（`loft`、`loft-front`、`loft-probe`、`loft-bench`）、节点（tar.gz 和 .deb）、面板（tar.gz 和 .deb）、Android 旁路 APK（手机和电视）、Windows x64 和 x86 安装程序、amd64、386 和 arm64 压缩包、MikroTik 容器、Keenetic Entware 包（`loft-ndms` aarch64、armv7、mipsel，各带 `.sha256`）。GitHub 版本用下一份发布里的 zip 替换自己的目录。iOS / Sailfish 不在这次包里。
 
+**Windows 1.0.53** 现在可以直接在托盘菜单中选择语言。点击“← 返回”或按左方向键、Esc 键即可返回。勾选标记单独占一列，切换“分流”时文字位置保持不变。
+
+如果 TUN 连接需要安装 Loft 服务，可在主窗口、托盘面板或右键菜单中选择“安装服务”。多次尝试只记录一次提示。安装完成后，若仍选中同一份启用 TUN 的配置，Loft 会重试连接。SOCKS 无需安装服务。
+
+自动选择网卡时，Loft 会优先使用可用的 IPv4 默认路由中总跃点数最低的物理网卡。旧版 Windows 上名为 `Local Area Connection` 的网卡也能正确识别。
+
+请一起更新客户端、核心和服务。1.0.50 至 1.0.52 可使用内置更新功能。较早的服务请先运行一次 [x64 安装程序](https://github.com/a3app/loft/releases/download/v1.0.53/loft-windows-1.0.53-x64-setup.exe) 或 [x86 安装程序](https://github.com/a3app/loft/releases/download/v1.0.53/loft-windows-1.0.53-x86-setup.exe)。手动解压请选择以 `-portable.zip` 结尾的文件，然后运行 `loft-portable/loft.exe`。
+
 **Windows 1.0.52**。在“关于”窗口中检查更新，按钮会显示当前已是最新版本，或提示可更新到的版本号。再次点击即可安装。下载进度和错误信息都显示在同一窗口中，失败后可以重试。只有启动时的自动检查会弹出单独的更新提示。
 
 Windows 7 的托盘图标增加了铜色轮廓和彩色状态灯。资源管理器重启后，Loft 会恢复托盘图标。单击查看状态，双击打开主窗口，右击打开菜单。每个配置都有独立的连接和编辑按钮，也可以一次断开所有连接。重命名配置时保留密钥。长列表支持鼠标滚轮和键盘滚动。
-
-请一起更新客户端、核心和服务。1.0.50 和 1.0.51 可使用内置更新功能。较早的服务请先运行一次 [x64 安装程序](https://github.com/a3app/loft/releases/download/v1.0.52/loft-windows-1.0.52-x64-setup.exe) 或 [x86 安装程序](https://github.com/a3app/loft/releases/download/v1.0.52/loft-windows-1.0.52-x86-setup.exe)。手动解压请选择以 `-portable.zip` 结尾的文件，然后运行 `loft-portable/loft.exe`。
 
 **Windows 1.0.51** 修复了 Windows 7 打开托盘菜单时的崩溃。客户端在后台与服务通信，确认数据包管道和网络配置后才显示已连接。配置失败时会回滚更改，断开后会删除自身路由并恢复 DNS。SSTP、VLESS 和 Trojan 现在支持 Wintun。
 
