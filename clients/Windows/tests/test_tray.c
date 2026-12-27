@@ -399,7 +399,82 @@ static void test_layout(void) {
     assert(IsWindowVisible(routes->ed[0]) && IsWindowVisible(routes->ed[1]));
 }
 
-int wmain(void) {
+static void test_endpoints(void) {
+    WSADATA data;
+    assert(!WSAStartup(MAKEWORD(2, 2), &data));
+    SvcJob job = {0};
+    TunnelConfig cfg = {0};
+    strcpy(job.url, "https://private@192.0.2.1:8443/path?key=private");
+    strcpy(job.edge, "https://192.0.2.1:443/");
+    assert(svc_endpoints(&cfg, &job));
+    assert(cfg.count == 1 && cfg.routes[0].ip == 0xc0000201U && cfg.routes[0].via == TC_SERVER);
+    assert(!strcmp(job.ips.node, "192.0.2.1") && !strcmp(job.ips.node, job.ips.edge));
+    assert(!strstr(job.diagnostic, "private"));
+    memset(&cfg, 0, sizeof cfg);
+    strcpy(job.edge, "https://192.0.2.2?query");
+    assert(svc_endpoints(&cfg, &job) && cfg.count == 2 && !strcmp(job.ips.edge, "192.0.2.2"));
+    job.url[0] = 0;
+    assert(!svc_endpoints(&cfg, &job) && job.retryable);
+    WSACleanup();
+    puts("Windows DNS: service routes and desktop IPv4 lists agree");
+}
+
+/* The Go test owns both loopback listeners and disconnects the server
+   after a SOCKS echo. Use the real window procedure, child job and retry
+   timer. The only test inputs are the local port and private store path. */
+extern WNDPROC test_message_proc(void);
+
+static int test_reconnect(int port, const wchar_t *root) {
+    wchar_t stop[MAX_PATH];
+    assert(port > 0 && port <= 65535 && wcslen(root) < MAX_PATH - 12);
+    wcscpy(test_store, root);
+    path_join(stop, MAX_PATH, root, L"stop");
+    SetWindowLongPtrW(g.msg, GWLP_WNDPROC, (LONG_PTR)test_message_proc());
+    g.active = 0;
+    g.nprof = 1;
+    g.prefs.ext_ip = 0;
+    g.prefs.reconnect = 1;
+    LoftProfile *p = &g.prof[0];
+    loft_profile_clear(p);
+    p->tun = 0;
+    strcpy(p->id, "loopback");
+    strcpy(p->kind, "ws");
+    strcpy(p->socks, "127.0.0.1:0");
+    snprintf(p->url, sizeof p->url, "wss://127.0.0.1:%d", port);
+    strcpy(g.key[0], "test-token-please-change");
+    SetTimer(g.msg, T_STATUS, 3000, NULL);
+    session_connect(0);
+    int logged = 0, connections = 0;
+    DWORD start = GetTickCount(), disconnected = 0;
+    uint32_t previous = 0;
+    while (GetTickCount() - start < 45000) {
+        MSG msg;
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+        while (logged < g.nj) puts(g.journal[logged++ % LOFT_JOURNAL]);
+        Sess *s = session_primary();
+        if (s && s->phase == PH_ON && s->id != previous) {
+            assert(!disconnected && ++connections <= 2);
+            previous = s->id;
+            printf("Session %d ready, attempt %u\n", connections, (unsigned)s->id);
+        }
+        if (!disconnected && GetFileAttributesW(stop) != INVALID_FILE_ATTRIBUTES) {
+            assert(connections == 2 && s && s->phase == PH_ON);
+            session_disconnect_active();
+            disconnected = GetTickCount();
+        }
+        if (disconnected && GetTickCount() - disconnected > 2500) {
+            assert(!session_count() && !g.sess[0].proc);
+            puts("Manual disconnect did not schedule another retry");
+            return 0;
+        }
+        MsgWaitForMultipleObjects(0, NULL, FALSE, 50, QS_ALLINPUT);
+    }
+    puts("Timed out waiting for two Windows sessions");
+    return 1;
+}
+
+int wmain(int argc, wchar_t **argv) {
+    test_endpoints();
     setvbuf(stdout, NULL, _IONBF, 0);
     Win unrelated = {.kind = WK_MENU};
     g.inst = GetModuleHandleW(NULL);
@@ -413,6 +488,8 @@ int wmain(void) {
 
     /* A non-Loft window may use GWLP_USERDATA for its own purposes. */
     g.msg = CreateWindowW(L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, g.inst, NULL);
+    if (argc == 4 && !wcscmp(argv[1], L"--reconnect"))
+        return test_reconnect(_wtoi(argv[2]), argv[3]);
     assert(g.msg);
     SetWindowLongPtrW(g.msg, GWLP_USERDATA, (LONG_PTR)&unrelated);
     assert(GetWindowLongPtrW(g.msg, GWLP_USERDATA) == (LONG_PTR)&unrelated);

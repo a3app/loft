@@ -7,6 +7,7 @@ package protect
 import (
 	"fmt"
 	"net"
+	"runtime"
 	"strings"
 	"sync"
 )
@@ -48,11 +49,8 @@ func BindUplink(spec string) error {
 		return Bind(spec)
 	}
 	name := PhysicalName()
-	if name == "" {
-		return Bind("")
-	}
 	if err := Bind(name); err != nil {
-		return nil
+		_ = Bind("")
 	}
 	bindMu.Lock()
 	bindAuto = true
@@ -157,6 +155,9 @@ func resolveBind(spec string) (idx int, ip net.IP, name string, err error) {
 
 func firstIPv4(ifi *net.Interface) net.IP {
 	for _, n := range v4nets(ifi) {
+		if runtime.GOOS == "windows" && (n.IP.IsLinkLocalUnicast() || n.IP.IsUnspecified()) {
+			continue
+		}
 		return n.IP
 	}
 	return nil

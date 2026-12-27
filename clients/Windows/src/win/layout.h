@@ -10,10 +10,11 @@
 #define LOFT_OLD_CORE L"loft-front.exe"
 #define LOFT_OLD_SERVICE L"loft-svc.exe"
 
-typedef enum { LOFT_SETUP, LOFT_UPDATE, LOFT_REMOVE } InstallMode;
+typedef enum { LOFT_SETUP, LOFT_UPDATE, LOFT_REMOVE, LOFT_SERVICE_UPDATE } InstallMode;
 typedef struct FilePlan FilePlan;
 
 int layout_join(wchar_t *out, const wchar_t *dir, const wchar_t *name);
+int layout_service_complete(const wchar_t *dir);
 int layout_complete(const wchar_t *dir, int setup);
 int layout_allowed(const wchar_t *rel, int setup);
 int layout_workspace(wchar_t *path, const wchar_t *parent);

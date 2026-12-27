@@ -100,6 +100,10 @@ func (r *rawSess) Close() error {
 // decoy), reuses the held mux if one is parked, binds the inner cipher, and
 // starts extra 0x04 lanes when the node offers a ticket.
 func startRaw(ctx context.Context, conn net.Conn, token []byte, offer wire.Cap, addr, sni string, cfg config.Outbound, front string) (*rawSess, error) {
+	// CONNECT streams need not implement SetDeadline. Interrupt only
+	// startup I/O; after Status the mux owns the live stream.
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	hello := newClientHello(offer)
 	proof, nonce, sk, err := ecrypto.MakeAuth(token)
 	if err != nil {
@@ -112,6 +116,9 @@ func startRaw(ctx context.Context, conn net.Conn, token []byte, offer wire.Cap, 
 		return nil, err
 	}
 	raw, err := readMsg(conn)
+	if !stop() {
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		conn.Close()
 		return nil, afterProof(err)

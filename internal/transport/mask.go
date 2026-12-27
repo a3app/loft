@@ -24,6 +24,7 @@ package transport
 // do any of this, so both sides of the handshake are written out here.
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
@@ -415,11 +416,27 @@ func DialMask(addr, sni, fingerprint string, token, maskPub []byte) (net.Conn, e
 // policy for addr may ask to split the ClientHello across TCP segments, and
 // the client's disorder switch may send its start with TTL 1 (disorder.go).
 func dialMaskALPN(addr, sni, fingerprint string, token, maskPub []byte, alpn []string) (net.Conn, error) {
+	return dialMaskContext(context.Background(), addr, sni, fingerprint, token, maskPub, alpn)
+}
+
+func dialMaskContext(ctx context.Context, addr, sni, fingerprint string, token, maskPub []byte, alpn []string) (conn net.Conn, result error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	skipCV := len(maskPub) != 32
-	raw, err := protect.Timeout("tcp4", addr, 10*time.Second)
+	raw, err := protect.DialContext(ctx, "tcp4", addr)
 	if err != nil {
 		return nil, err
 	}
+	start := time.Now()
+	socket := raw
+	stop := context.AfterFunc(ctx, func() { _ = socket.Close() })
+	defer func() {
+		if !stop() {
+			conn = nil
+			result = ctx.Err()
+		}
+		protect.Trace("TLS", start, result)
+	}()
 	tuneTCP(raw)
 	raw = helloConn(raw, CachedCanary(addr))
 	kx, err := buildMaskHello(sni, fingerprint, token, maskPub, alpn)

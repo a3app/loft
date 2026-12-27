@@ -221,9 +221,8 @@ func (h *headerConn) Read(p []byte) (int, error) {
 // TLS (or neither, for security=none), then XHTTP if asked for. Without a
 // context deadline the setup gets 15 s.
 func (c *Client) dial(ctx context.Context) (net.Conn, error) {
-	d := protect.NetDialer(15 * time.Second)
 	c.stage("tcp")
-	raw, err := d.DialContext(ctx, "tcp", c.ep.Addr)
+	raw, err := protect.DialTCP(ctx, c.ep.Addr, 15*time.Second)
 	if err != nil {
 		return nil, err
 	}

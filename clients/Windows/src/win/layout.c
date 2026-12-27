@@ -25,7 +25,7 @@ struct FilePlan {
     wchar_t root[MAX_PATH], work[MAX_PATH];
     Entry items[56];
     size_t count;
-    int new_root, new_bin, new_lang, remove, old_tray;
+    int service_only, new_root, new_bin, new_lang, remove, old_tray;
 };
 
 int layout_join(wchar_t *out, const wchar_t *dir, const wchar_t *name) {
@@ -66,6 +66,11 @@ int layout_allowed(const wchar_t *rel, int setup) {
 static int folder(const wchar_t *dir, const wchar_t *name) {
     wchar_t path[MAX_PATH];
     return layout_join(path, dir, name) ? exists(path, 1, 0) : -1;
+}
+
+int layout_service_complete(const wchar_t *dir) {
+    return exists(dir, 1, 0) == 1 && folder(dir, L"bin") == 1
+        && file_in(dir, LOFT_SERVICE_PATH) && file_in(dir, LOFT_WINTUN_PATH);
 }
 
 int layout_complete(const wchar_t *dir, int setup) {
@@ -187,6 +192,7 @@ FilePlan *layout_prepare(const wchar_t *dir, const wchar_t *src, InstallMode mod
         SetLastError(ERROR_DIR_NOT_EMPTY);
         return NULL;
     }
+    if (mode == LOFT_SERVICE_UPDATE && (installed || !layout_service_complete(dir))) return NULL;
     if (mode == LOFT_UPDATE && !file_in(dir, L"loft.exe")) return NULL;
     p = calloc(1, sizeof *p);
     if (!p) return NULL;
@@ -197,6 +203,11 @@ FilePlan *layout_prepare(const wchar_t *dir, const wchar_t *src, InstallMode mod
         p->new_root = 1;
     }
     if (!layout_workspace(p->work, dir)) goto fail;
+    if (mode == LOFT_SERVICE_UPDATE) {
+        p->service_only = 1;
+        if (!add(p, LOFT_SERVICE_PATH, src) || !add(p, LOFT_WINTUN_PATH, src)) goto fail;
+        return p;
+    }
     for (size_t i = 0; i < SETUP_INDEX + managed; i++) {
         if (!add(p, package[i], p->remove ? NULL : src)) goto fail;
     }
@@ -226,14 +237,14 @@ static int move_file(const wchar_t *from, const wchar_t *to, DWORD flags) {
         if (MoveFileExW(from, to, flags | MOVEFILE_WRITE_THROUGH)) return 1;
         DWORD error = GetLastError();
         if ((error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED) ||
-            GetTickCount() - start > 3000) return 0;
+            GetTickCount() - start >= 12000) return 0;
         Sleep(100);
     }
 }
 
 int layout_apply(FilePlan *p) {
     wchar_t live[MAX_PATH], temp[MAX_PATH];
-    if (!p->remove && (!make_child(p, L"bin", &p->new_bin) || !make_child(p, L"lang", &p->new_lang))) return 0;
+    if (!p->remove && !p->service_only && (!make_child(p, L"bin", &p->new_bin) || !make_child(p, L"lang", &p->new_lang))) return 0;
     for (size_t i = 0; i < p->count; i++) {
         Entry *item = &p->items[i];
         if (!layout_join(live, p->root, item->name)) return 0;

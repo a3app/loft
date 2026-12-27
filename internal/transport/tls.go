@@ -244,11 +244,16 @@ func dialTLSALPNContext(ctx context.Context, addr, sni, fingerprint string, inse
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if protect.Managed() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+	}
 	if len(alpn) == 0 {
 		alpn = []string{"h2", "http/1.1"}
 	}
 	if len(token) > 0 && maskOnDecoySNI(addr, sni) {
-		return dialMaskALPN(addr, sni, fingerprint, token, CachedMaskPub(addr), alpn)
+		return dialMaskContext(ctx, addr, sni, fingerprint, token, CachedMaskPub(addr), alpn)
 	}
 	raw, err := protect.DialContext(ctx, "tcp4", addr)
 	if err != nil {
@@ -271,10 +276,13 @@ func dialTLSALPNContext(ctx context.Context, addr, sni, fingerprint string, inse
 		raw.Close()
 		return nil, err
 	}
-	if err := u.HandshakeContext(ctx); err != nil {
+	start := time.Now()
+	err = u.HandshakeContext(ctx)
+	protect.Trace("TLS", start, err)
+	if err != nil {
 		raw.Close()
 		if maskHandshake(err) && maskOnDecoySNI(addr, sni) {
-			return dialMaskALPN(addr, sni, fingerprint, token, CachedMaskPub(addr), alpn)
+			return dialMaskContext(ctx, addr, sni, fingerprint, token, CachedMaskPub(addr), alpn)
 		}
 		return nil, err
 	}

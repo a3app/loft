@@ -1,6 +1,9 @@
 package protect
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestWindowsRouteSelection(t *testing.T) {
 	interfaces := map[int]string{1: "LAN", 2: "Loft", 3: "Wi-Fi", 4: "Local Area Connection"}
@@ -32,4 +35,18 @@ func TestWindowsIPv4Table(t *testing.T) {
 		t.Fatalf("expected a physical default IPv4 route, got %q", name)
 	}
 	t.Logf("Windows IPv4 default interface: %s", name)
+}
+
+func TestWindowsUplinkAndDNS(t *testing.T) {
+	t.Cleanup(func() { _ = Bind("") })
+	if err := BindUplink(""); err != nil {
+		t.Fatal(err)
+	}
+	if UplinkKey() == "" || boundIndex() == 0 {
+		t.Fatal("no IPv4 default route")
+	}
+	d := NetDialer(time.Second)
+	if d.Control == nil || d.Resolver != nil {
+		t.Fatal("bound Windows sockets must retain system DNS")
+	}
 }

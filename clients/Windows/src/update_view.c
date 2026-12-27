@@ -56,6 +56,8 @@ const char *update_error_key(const UpdateView *v) {
     case UV_DOWNLOAD_FAILED: return "update.download_failed";
     case UV_CHECKSUM: return "upd_err_sum";
     case UV_APPLY_FAILED: return "upd_err_copy";
+    case UV_SERVICE_FAILED: return "update.service_failed";
+    case UV_INVALID_PACKAGE: return "update.invalid";
     case UV_SIGNATURE: return "update.signature";
     default: return NULL;
     }

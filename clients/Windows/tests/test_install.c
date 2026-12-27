@@ -16,7 +16,7 @@ typedef struct { wchar_t name[MAX_PATH]; int version, directory; } File;
 static File files[220];
 static int count, fails_at, moves, fail_start, fail_launch, fail_meta, fail_delete, fail_backup;
 static int registered, client, stops, starts, cleared, fail_copy;
-static DWORD state, tick, err;
+static DWORD state, tick, err, busy_until;
 static wchar_t image[MAX_PATH];
 static const wchar_t *const names[] = {
     L"loft.exe", LOFT_SERVICE_PATH, LOFT_CORE_PATH, LOFT_WINTUN_PATH, LOFT_SETUP_PATH,
@@ -90,6 +90,7 @@ int CopyFileW(const wchar_t *from, const wchar_t *to, int exclusive) {
 int MoveFileExW(const wchar_t *from, const wchar_t *to, DWORD flags) {
     File *f = lookup(from), *dst = lookup(to);
     assert(f && !f->directory);
+    if (tick < busy_until) { err = ERROR_SHARING_VIOLATION; return 0; }
     if (++moves == fails_at || (fail_backup && wcsstr(from, L".old"))) {
         err = ERROR_INVALID_DATA;
         return 0;
@@ -280,8 +281,38 @@ static void signed_update(void) {
     puts("service update: desktop handoff, failed preflight, service and GUI rollback OK");
 }
 
+static void portable_update(void) {
+    /* The privileged side has no GUI, language files or core. */
+    reset(0);
+    CreateDirectoryW(DEST, NULL);
+    CreateDirectoryW(DEST L"\\bin", NULL);
+    put(DEST L"\\" LOFT_SERVICE_PATH, 1, 0);
+    put(DEST L"\\" LOFT_WINTUN_PATH, 1, 0);
+    put(DEST L"\\owner.dat", 7, 0);
+    wcscpy(image, CURRENT);
+    state = SERVICE_RUNNING;
+    fail_launch = 1;
+    assert(install_tunnel_update(DEST, SRC, 123, desktop) == INSTALL_LAUNCH);
+    assert(lookup(DEST L"\\" LOFT_SERVICE_PATH)->version == 1);
+    assert(lookup(DEST L"\\" LOFT_WINTUN_PATH)->version == 1 && state == SERVICE_RUNNING);
+    fail_launch = 0;
+    busy_until = tick + 4500;
+    assert(install_tunnel_update(DEST, SRC, 123, desktop) == INSTALL_OK);
+    assert(tick >= busy_until && lookup(DEST L"\\" LOFT_SERVICE_PATH)->version == 2);
+    assert(lookup(DEST L"\\" LOFT_WINTUN_PATH)->version == 2 && state == SERVICE_RUNNING);
+    assert(lookup(DEST L"\\owner.dat")->version == 7 && !registered);
+    assert(!lookup(DEST L"\\loft.exe") && !lookup(DEST L"\\lang") && !lookup(DEST L"\\" LOFT_CORE_PATH));
+    assert(install_tunnel_update(DEST, SRC, 123, desktop) == INSTALL_OK);
+    busy_until = tick + 20000;
+    assert(install_tunnel_update(DEST, SRC, 123, desktop) == INSTALL_FILES);
+    assert(state == SERVICE_RUNNING && tick < busy_until);
+    busy_until = 0;
+    puts("portable: service-only swap, consecutive updates, delayed unlock and rollback OK");
+}
+
 int main(void) {
     signed_update();
+    portable_update();
     reset(1);
     assert(run(LOFT_UPDATE) == INSTALL_OK);
     verify(2);

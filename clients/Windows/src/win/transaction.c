@@ -50,7 +50,8 @@ static InstallResult run(InstallMode mode, const wchar_t *target, const wchar_t 
     if (!service_stop(&service)) goto undo;
     stopped = 1;
     result = INSTALL_FILES;
-    if (!layout_apply(files) || (mode != LOFT_REMOVE && !layout_complete(dir, installed || mode == LOFT_SETUP)))
+    if (!layout_apply(files) || (mode == LOFT_SERVICE_UPDATE ? !layout_service_complete(dir) :
+        (mode != LOFT_REMOVE && !layout_complete(dir, installed || mode == LOFT_SETUP))))
         goto undo;
     result = INSTALL_REGISTRATION;
     if (!registration_apply(reg, dir, mode, assoc)) goto undo;
@@ -103,4 +104,10 @@ InstallResult install_service_update(const wchar_t *target, const wchar_t *sourc
                                      DWORD service_pid, InstallDesktop desktop) {
     if (!desktop || !service_pid) return INSTALL_SERVICE;
     return run(LOFT_UPDATE, target, source, service_pid, 1, 1, desktop);
+}
+
+InstallResult install_tunnel_update(const wchar_t *target, const wchar_t *source,
+                                    DWORD service_pid, InstallDesktop desktop) {
+    if (!desktop || !service_pid) return INSTALL_SERVICE;
+    return run(LOFT_SERVICE_UPDATE, target, source, service_pid, 1, 0, desktop);
 }

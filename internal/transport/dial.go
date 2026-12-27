@@ -26,6 +26,7 @@ import (
 	ecrypto "github.com/a3app/loft/internal/crypto"
 	"github.com/a3app/loft/internal/mux"
 	"github.com/a3app/loft/internal/netconf"
+	"github.com/a3app/loft/internal/protect"
 	"github.com/a3app/loft/internal/version"
 	"github.com/a3app/loft/internal/wire"
 )
@@ -226,7 +227,7 @@ func Supervise(ctx context.Context, cfg *config.ClientConfig, use func(Dialer, c
 // notifies; WatchPath is wrong inside a full tunnel).
 //
 // The loop: dial; on failure move to the next front and back off 200 ms,
-// doubling until it passes 8 s (it stops at 12.8 s; a path change cuts the
+// doubling up to 8 s (a path change cuts the
 // wait short). On success call use, then wait for one of four events. The
 // session died: park and redial after 200 ms. The path changed: GET just
 // rebinds its sockets, any other front parks and redials at once. The
@@ -275,6 +276,10 @@ func SuperviseOn(ctx context.Context, cfg *config.ClientConfig, path <-chan stru
 		d, o, err := StartSelected(ctx, cfg)
 		if err != nil {
 			rememberDial(err)
+			if protect.Managed() {
+				// A new attempt needs a fresh service lease, DNS and binding.
+				return err
+			}
 			log.Printf("loft dial: %v", err)
 			if fatalFront(err) {
 				return err
@@ -284,7 +289,7 @@ func SuperviseOn(ctx context.Context, cfg *config.ClientConfig, path <-chan stru
 				if delay == 0 {
 					delay = 200 * time.Millisecond
 				} else {
-					delay *= 2
+					delay = min(2*delay, 8*time.Second)
 				}
 			}
 			continue
@@ -310,6 +315,13 @@ func SuperviseOn(ctx context.Context, cfg *config.ClientConfig, path <-chan stru
 		for alive {
 			select {
 			case <-d.Done():
+				if protect.Managed() {
+					if ttlTimer != nil {
+						ttlTimer.Stop()
+					}
+					_ = d.Close()
+					return errors.New("session closed")
+				}
 				_ = parkOrClose(d)
 				rotateN.Add(1)
 				delay = 200 * time.Millisecond
@@ -342,6 +354,13 @@ func SuperviseOn(ctx context.Context, cfg *config.ClientConfig, path <-chan stru
 	}
 }
 
+// PermanentDialError distinguishes an explicit status from an inferred
+// refusal (for example a connection closed without a reply).
+func PermanentDialError(err error) bool { return fatalFront(err) && !inferredRefusal(err) }
+
+// ResumeDialOrder preserves the rotation across desktop core restarts.
+func ResumeDialOrder(retry uint) { rotateN.Store(uint64(retry)) }
+
 // fatalFront is a node Status the radio cannot fix: stop Supervise retries
 // so the GUI can show the credentials / policy error.
 func fatalFront(err error) bool {
@@ -363,6 +382,12 @@ func fatalFront(err error) bool {
 // is a controller-signed list of live fronts and relays. Both are tried
 // right after a configured outbound fails, before the next outbound.
 func StartSelected(ctx context.Context, cfg *config.ClientConfig) (Dialer, config.Outbound, error) {
+	managed := protect.Managed()
+	if managed {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 24*time.Second)
+		defer cancel()
+	}
 	BootstrapRoster(ctx, cfg)
 	BootstrapLists(ctx, cfg)
 	list := filterOutbounds(cfg, cfg.Pick(cfg.Select))
@@ -375,13 +400,35 @@ func StartSelected(ctx context.Context, cfg *config.ClientConfig) (Dialer, confi
 	// must still fit in the GUI 25s watchdog: a stuck SYN used to hold
 	// DialTLS with no context until the OS gave up.
 	tryBudget := func(o config.Outbound, budget time.Duration) (Dialer, error) {
-		// GET-learn on parent ctx; budget is the marked Start only.
-		if err := ensureMask(ctx, cfg.Token, o); err != nil {
+		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		// startFront already does any prerequisite discovery. On desktop
+		// it must share the front's budget, including replicas and roster.
+		if !managed {
+			if err := ensureMask(ctx, cfg.Token, o); err != nil {
+				return nil, err
+			}
+		} else if budget == nextDialBudget {
+			budget = 4 * time.Second
 		}
 		cctx, cancel := context.WithTimeout(ctx, budget)
 		defer cancel()
-		return startWithOffer(cctx, cfg.Token, o, offer)
+		if managed {
+			addr, err := outboundAddr(o)
+			if err != nil {
+				return nil, err
+			}
+			if !protect.PermittedEndpoint(addr) {
+				return nil, errors.New("endpoint outside tunnel lease")
+			}
+		}
+		start := time.Now()
+		d, err := startWithOffer(cctx, cfg.Token, o, offer)
+		if managed {
+			protect.Trace(fmt.Sprintf("front=%s budget=%dms", o.Type, budget.Milliseconds()), start, err)
+		}
+		return d, err
 	}
 	try := func(o config.Outbound) (Dialer, error) {
 		return tryBudget(o, nextDialBudget)
@@ -393,10 +440,22 @@ func StartSelected(ctx context.Context, cfg *config.ClientConfig) (Dialer, confi
 		}
 		d, err := tryBudget(o, budget)
 		if err != nil {
-			log.Printf("loft dial %s: %v", o.Type, err)
+			if managed {
+				if PermanentDialError(err) {
+					return nil, o, err
+				}
+				if ctx.Err() != nil {
+					return nil, o, ctx.Err()
+				}
+			} else {
+				log.Printf("loft dial %s: %v", o.Type, err)
+			}
 			last = fmt.Errorf("%s: %w", o.Name, err)
 			if !inferredRefusal(err) {
 				other = last
+			}
+			if managed {
+				continue
 			}
 			if d, o2, err2 := tryReplicas(ctx, try, o); err2 == nil {
 				return d, o2, nil
@@ -407,6 +466,20 @@ func StartSelected(ctx context.Context, cfg *config.ClientConfig) (Dialer, confi
 			continue
 		}
 		return d, o, nil
+	}
+	if managed {
+		// Only try discovered alternatives after the configured transports.
+		for _, o := range list {
+			if err := ctx.Err(); err != nil {
+				return nil, o, err
+			}
+			if d, o2, err := tryReplicas(ctx, try, o); err == nil || PermanentDialError(err) {
+				return d, o2, err
+			}
+			if d, o2, err := tryRoster(ctx, try, o); err == nil || PermanentDialError(err) {
+				return d, o2, err
+			}
+		}
 	}
 	if other != nil {
 		// A close after 0x02 is auth_bad_key only when every front closed.
@@ -430,7 +503,13 @@ func tryReplicas(ctx context.Context, try func(config.Outbound) (Dialer, error),
 	for _, host := range CachedReplicas(addr) {
 		o2 := o
 		o2.URL = replaceURLHost(o.URL, host)
+		if ctx.Err() != nil {
+			return nil, o2, ctx.Err()
+		}
 		d, err := try(o2)
+		if protect.Managed() && PermanentDialError(err) {
+			return nil, o2, err
+		}
 		if err != nil {
 			last = err
 			continue
@@ -477,7 +556,13 @@ func tryRoster(ctx context.Context, try func(config.Outbound) (Dialer, error), o
 				RememberMaskPub(addr, e.MaskPub)
 			}
 		}
+		if ctx.Err() != nil {
+			return nil, o2, ctx.Err()
+		}
 		d, err := try(o2)
+		if protect.Managed() && PermanentDialError(err) {
+			return nil, o2, err
+		}
 		if err != nil {
 			last = err
 			continue

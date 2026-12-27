@@ -77,9 +77,24 @@ int service_stop(ServiceChange *s) {
     if (!s->handle) return 1;
     if (!stable(s->handle, &state)) return 0;
     if (state == SERVICE_STOPPED) return 1;
-    if (!ControlService(s->handle, SERVICE_CONTROL_STOP, &status)
-        && GetLastError() != ERROR_SERVICE_NOT_ACTIVE) return 0;
-    return stable(s->handle, &state) && state == SERVICE_STOPPED;
+#ifdef _WIN32
+    /* STOPPED can precede release of the mapped service and Wintun DLL. */
+    SERVICE_STATUS_PROCESS process;
+    DWORD needed;
+    HANDLE exiting = NULL;
+    if (QueryServiceStatusEx(s->handle, SC_STATUS_PROCESS_INFO, (BYTE *)&process, sizeof process, &needed)
+        && process.dwProcessId) exiting = OpenProcess(SYNCHRONIZE, FALSE, process.dwProcessId);
+#endif
+    int stopped = (ControlService(s->handle, SERVICE_CONTROL_STOP, &status)
+                   || GetLastError() == ERROR_SERVICE_NOT_ACTIVE)
+                  && stable(s->handle, &state) && state == SERVICE_STOPPED;
+#ifdef _WIN32
+    if (exiting) {
+        if (stopped) WaitForSingleObject(exiting, 5000);
+        CloseHandle(exiting);
+    }
+#endif
+    return stopped;
 }
 
 int service_open(ServiceChange *s, const wchar_t *dir, InstallMode mode) {

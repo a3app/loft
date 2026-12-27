@@ -119,6 +119,7 @@ static void apply_routes(Sess *s) {
         abort_attempt(s, "Cannot queue tunnel configuration");
         return;
     }
+    s->started = GetTickCount();
     s->configuring = 1;
     s->dirty = 0;
     s->phase = PH_CONNECTING;
@@ -188,6 +189,9 @@ static void start_attempt(Sess *s) {
     s->phase = PH_CONNECTING;
     s->retry_n = retry;
     s->owns_tun = s->want_tun = tun;
+    char line[128];
+    snprintf(line, sizeof line, "connect id=%u mode=%s retry=%d", (unsigned)s->id, tun ? "TUN" : "SOCKS", retry);
+    journal_add(line);
     if (tun) {
         s->tun_wait = 1;
         if (!command(TC_OPEN, s->id, &g.prof[profile])) abort_attempt(s, NULL);
@@ -302,9 +306,11 @@ static int secret_line(const char *line) {
 void session_on_status(int id, char *line) {
     Sess *s = lookup(id);
     LoftStatus st;
-    if (!s || s->user_stop || s->want_spawn || !s->proc || !line || secret_line(line)) return;
+    if (!s || s->user_stop || s->failed || s->want_spawn || !s->proc || !line || secret_line(line)) return;
     if (!loft_starts(line, "STATUS ")) {
-        journal_add(line);
+        char entry[320];
+        snprintf(entry, sizeof entry, "id=%u %s", (unsigned)s->id, line);
+        journal_add(entry);
         return;
     }
     if (!loft_parse_status(line, &st)) {
@@ -333,6 +339,9 @@ void session_on_status(int id, char *line) {
         s->mtu = st.mtu;
         if (!s->owns_tun) connected(s);
         else if (changed || (!s->routed && !s->configuring)) apply_routes(s);
+    } else if (loft_streq(st.state, "fatal")) {
+        abort_attempt(s, NULL);
+        return;
     } else if (loft_streq(st.state, "error")) {
         s->phase = PH_ERR;
         if (s->owns_tun) {
@@ -366,11 +375,17 @@ static int failover(Sess *lost) {
 static void schedule_retry(Sess *s) {
     if (g.prefs.reconnect && s->retry_n < 8) {
         unsigned n = ++s->retry_n;
-        if (SetTimer(g.msg, T_RETRY + s->id, n < 4 ? 2000 * n : 30000, NULL)) {
+        unsigned delay = n < 4 ? 2000 * n : 30000;
+        if (SetTimer(g.msg, T_RETRY + s->id, delay, NULL)) {
+            char line[128];
+            snprintf(line, sizeof line, "connect id=%u retry=%u/8 in %us", (unsigned)s->id, n, delay / 1000);
+            journal_add(line);
             s->phase = PH_CONNECTING;
             return;
         }
     }
+    journal_add(!g.prefs.reconnect ? "Reconnect disabled" :
+                s->retry_n == 8 ? "Reconnect limit reached" : "Cannot schedule reconnect");
     s->phase = PH_ERR;
     s->want_tun = 0;
 }
@@ -385,6 +400,13 @@ void session_on_exit(int id) {
     if (s->job) CloseHandle(s->job);
     s->rd_thread = s->out_r = s->proc = s->job = NULL;
     if (g.quit) return;
+    if (!s->user_stop && !s->want_spawn) {
+        char line[128];
+        snprintf(line, sizeof line, "core exit id=%u phase=%s uptime=%lus", (unsigned)s->id,
+                 s->phase == PH_ON ? "connected" : s->phase == PH_CONNECTING ? "connecting" : "error",
+                 s->up_since ? (unsigned long)(GetTickCount() - s->up_since) / 1000 : 0UL);
+        journal_add(line);
+    }
     int shared = s->shared;
     s->shared = 0;
     if (!s->want_spawn) {
@@ -408,6 +430,12 @@ void session_on_exit(int id) {
 void session_retry(int id) {
     Sess *s = lookup(id);
     if (!s || s->user_stop || s->proc || s->tun_wait || s->want_spawn || s->phase != PH_CONNECTING) return;
+    if (!g.prefs.reconnect) {
+        s->phase = PH_ERR;
+        s->want_tun = 0;
+        refresh();
+        return;
+    }
     s->want_spawn = 1;
     start_pending();
 }
@@ -423,8 +451,8 @@ void session_extip(int id, const char *ip) {
 void session_boot(void) {
 #ifndef LOFT_STORE
     polling = command(TC_STATUS, 0, NULL);
-    SetTimer(g.msg, T_STATUS, 3000, NULL);
 #endif
+    SetTimer(g.msg, T_STATUS, 3000, NULL);
 }
 
 /* An installation prompt belongs to the failed TUN attempt. A profile
@@ -443,15 +471,33 @@ void session_install_service(void) {
 #endif
 }
 
+void session_remove_service(void) {
+#ifndef LOFT_STORE
+    if (installing || !g.portable_service || session_count() || g.held) return;
+    installing = command(TC_UNINSTALL, 0, NULL);
+#endif
+}
+
 void session_service_poll(void) {
     int owner = 0;
     for (int i = 0; i < LOFT_SESS; i++) {
         Sess *s = &g.sess[i];
-        if (!s->used || !s->owns_tun) continue;
-        owner = 1;
-        if (!s->routed && GetTickCount() - s->started >= 90000)
-            abort_attempt(s, "Tunnel startup timed out");
-        else if (s->routed && !s->checking && !s->configuring)
+        if (!s->used || s->user_stop || s->want_spawn || s->failed) continue;
+        if (s->owns_tun) owner = 1;
+        /* Ignore slots already waiting on a retry timer. Only the reader's
+           exit notification may restart a child that still owns sockets. */
+        if (s->phase == PH_CONNECTING && !s->routed && (s->proc || s->tun_wait) &&
+            GetTickCount() - s->started >= (s->tun_wait ? 75000U : 45000U)) {
+            journal_add(s->tun_wait ? "Service startup timed out" :
+                        s->configuring ? "Tunnel configuration timed out" : "Core connection timed out");
+            release_tun(s);
+            if (s->proc) {
+                s->failed = 1;
+                s->phase = PH_ERR;
+                TerminateProcess(s->proc, 1);
+            } else schedule_retry(s);
+            refresh();
+        } else if (s->routed && !s->checking && !s->configuring)
             s->checking = command(TC_CHECK, s->id, NULL);
     }
     if (!owner && g.held && !polling) polling = command(TC_STATUS, 0, NULL);
@@ -466,7 +512,25 @@ void session_service_done(const SvcJob *job) {
         if (r->magic == TC_MAGIC) g.held = !!r->held;
         else if (job->missing || job->stopped) g.held = 0;
     }
-    if (op == TC_INSTALL) {
+    if (current && (op == TC_OPEN || op == TC_APPLY || r->error)) {
+        char entry[160];
+        snprintf(entry, sizeof entry, "service id=%u op=%s elapsed=%lums active=%u hold=%u error=%u",
+                 (unsigned)s->id, op == TC_OPEN ? "open" : op == TC_APPLY ? "apply" : "check",
+                 (unsigned long)(GetTickCount() - s->started), (unsigned)r->active,
+                 (unsigned)r->held, (unsigned)r->error);
+        journal_add(entry);
+    }
+    if (op == TC_INSTALL || op == TC_UNINSTALL || op == TC_STATUS || (current && op == TC_OPEN)) {
+        if (g.portable_service != job->portable) {
+            g.portable_service = job->portable;
+            redraw_all();
+        }
+    }
+    if (op == TC_UNINSTALL) {
+        installing = 0;
+        journal_add(r->error ? r->message : loft_t("svc.removed"));
+        if (!r->error) g.need_svc = 0;
+    } else if (op == TC_INSTALL) {
         installing = 0;
         if (!r->error) {
             int retry = s && s == session_needs_service();
@@ -485,17 +549,22 @@ void session_service_done(const SvcJob *job) {
                 s->owns_tun = 0;
                 int first = !g.need_svc;
                 g.need_svc = s->id;
-                abort_attempt(s, first ? loft_t("svc.need") : NULL);
+                abort_attempt(s, first ? loft_t(job->portable == SVC_MIGRATE ? "svc.move_need" : "svc.need") : NULL);
                 return;
             }
             g.need_svc = 0;
+            if (job->diagnostic[0]) journal_add(job->diagnostic);
             if (r->error || r->id != s->id) {
                 s->owns_tun = 0;
-                if (job->retryable && s->retry_n) {
+                if (job->retryable) {
                     journal_add(r->message);
                     schedule_retry(s);
                 } else abort_attempt(s, r->message);
-            } else if (!spawn_core(s, 1)) abort_attempt(s, "Cannot start loft-core");
+            } else {
+                s->ips = job->ips;
+                s->started = GetTickCount();
+                if (!spawn_core(s, 1)) abort_attempt(s, "Cannot start loft-core");
+            }
         } else if (op == TC_APPLY && s->configuring) {
             s->configuring = 0;
             if (r->error || !r->active || r->id != s->id) {

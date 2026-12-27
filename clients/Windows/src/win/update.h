@@ -42,9 +42,14 @@ int update_verify(const UpdateHeader *hdr, const char *sums, const BYTE *zip);
 int update_extract(const BYTE *buf, DWORD size, const wchar_t *dest);
 int update_write_file(const wchar_t *path, const BYTE *bytes, DWORD size);
 int update_accept(HANDLE pipe);
+int service_protected(const wchar_t *dir);
+int portable_root(wchar_t *root);
+int portable_create(const wchar_t *root, const wchar_t *dir);
+int portable_remove(const wchar_t *root, const wchar_t *dir);
+int portable_target(const wchar_t *dir, wchar_t *service);
 DWORD update_service_pid(const wchar_t *dir, int try_start);
-const char *update_submit(const wchar_t *dir, const wchar_t *work, const char *version);
-int update_observe(HANDLE pipe, DWORD pid, const wchar_t *dir);
+const char *update_submit(const wchar_t *dir, const wchar_t *work, const char *version, int *invalid);
+int update_observe(HANDLE pipe, DWORD pid, const wchar_t *dir, int split);
 int update_replace(HANDLE pipe, DWORD service_pid, const wchar_t *dir);
 #endif
 #endif

@@ -473,8 +473,11 @@ func l3Handshake(conn net.Conn, token []byte, offer wire.Cap, addr, sni string) 
 
 // startL3 writes 0x02, reads AEAD(Status), and pumps IP frames.
 func startL3(ctx context.Context, conn net.Conn, token []byte, offer wire.Cap, addr, sni string) (*l3Sess, error) {
-	_ = ctx
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	key, shape, err := l3Handshake(conn, token, offer, addr, sni)
+	if !stop() {
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		return nil, err
 	}

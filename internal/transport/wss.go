@@ -149,7 +149,7 @@ func (w *WSS) dialWS(ctx context.Context) (c *websocket.Conn, raw net.Conn, tcp 
 					InsecureSkipVerify: insecure,
 					NextProtos:         []string{"http/1.1"},
 				},
-				DialTLSContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				DialTLSContext: func(_ context.Context, network, _ string) (net.Conn, error) {
 					c, err := dialTLSALPNContext(ctx, addr, sni, w.cfg.Fingerprint, insecure, w.token, []string{"http/1.1"})
 					if err != nil {
 						return nil, err

@@ -14,8 +14,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"os/signal"
@@ -94,6 +96,10 @@ func main() {
 	driveOn := flag.Bool("drive", false, "drive-debug log (handoff, stall, handshake)")
 	traceFile := flag.String("trace", "", "drive log file; implies -drive")
 	h2MaxAge := flag.Duration("h2-max-age", 0, "GET HTTP/2 recycle; 0 keep until error")
+	managed := flag.Bool("managed", false, "Windows desktop owns the reconnect schedule")
+	retry := flag.Uint("retry", 0, "desktop retry number")
+	nodeIPs := flag.String("node-ipv4", "", "IPv4 addresses confirmed by the tunnel service")
+	edgeIPs := flag.String("edge-ipv4", "", "edge IPv4 addresses confirmed by the tunnel service")
 	flag.Parse()
 	if *h2MaxAge > 0 {
 		frontH2MaxAgeMS = int(h2MaxAge.Milliseconds())
@@ -170,6 +176,26 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if *managed {
+		if runtime.GOOS != "windows" {
+			status("fatal", "Windows desktop required", "", false)
+			return
+		}
+		if *ifName == "" {
+			go watchUplink(ctx, stop, protect.UplinkKey)
+		}
+		if err := protect.ConfigureDesktop(ctx, *rawURL, *edgeURL, *nodeIPs, *edgeIPs, *tunPipe != "", *retry); err != nil {
+			var dns *net.DNSError
+			if errors.As(err, &dns) || errors.Is(err, context.DeadlineExceeded) {
+				status("error", "DNS "+protect.Result(err), "", false)
+			} else {
+				status("fatal", "Invalid endpoint configuration", "", false)
+			}
+			return
+		}
+		transport.ResumeDialOrder(*retry)
+	}
+
 	// SSTP, VLESS and Trojan are not loft protocols and have their own loops.
 	if strings.EqualFold(*kind, "sstp") {
 		runSSTP(ctx, *rawURL, *user, *token, *socks, *tunSock, *tunPipe, *probe, *insecure, *pap, *sni, *verbose, *dnsList, *dnsReplace)
@@ -186,7 +212,7 @@ func main() {
 
 	// Build the loft client config from the flags and check the cipher and
 	// congestion-control asks before dialing anything.
-	status("connecting", "front", "", false)
+	status("connecting", "", "", false)
 
 	cfg := frontConfig(*token, *rawURL, *kind, *path, *muxOn, *cdnName)
 	cfg.Inner = strings.TrimSpace(*innerName)
@@ -354,7 +380,10 @@ func main() {
 	// and on each new front update the Holder, the TUN and the STATUS line.
 	first := make(chan struct{})
 	var once sync.Once
-	pathCh := transport.MergePath(ctx, transport.WatchPath(ctx), transport.WatchStall(ctx, h, drv))
+	var pathCh <-chan struct{}
+	if !*managed {
+		pathCh = transport.MergePath(ctx, transport.WatchPath(ctx), transport.WatchStall(ctx, h, drv))
+	}
 	go func() {
 		err := transport.SuperviseOn(ctx, cfg, pathCh, func(d transport.Dialer, o config.Outbound) {
 			// Supervise waits on this dialer. The holder may swap in an
@@ -380,6 +409,17 @@ func main() {
 			setStatusFront(o.Type)
 			ip := transport.OverlayIP()
 			bringTUN()
+			if *managed && resumes.Load() == 0 {
+				path := transport.WatchStall(ctx, h, drv)
+				go func() {
+					select {
+					case <-ctx.Done():
+					case <-path:
+						fmt.Fprintln(os.Stderr, "session stalled, refreshing connection")
+						stop()
+					}
+				}()
+			}
 			if *tunPipe != "" {
 				if !tunLive.Load() || ctx.Err() != nil {
 					stop()
@@ -391,16 +431,18 @@ func main() {
 					select {
 					case <-ctx.Done():
 					case <-raw.Done():
+						fmt.Fprintln(os.Stderr, "tunnel transport closed")
 						stop()
 					}
 				}()
 			}
 			n := resumes.Add(1)
-			line := transport.SessionLine(*rawURL)
-			if n == 1 {
-				fmt.Fprintf(os.Stderr, "front %s overlay=%s %s\n", o.Type, ip, line)
+			if *managed {
+				fmt.Fprintf(os.Stderr, "connected front=%s overlay=%s\n", o.Type, ip)
+			} else if n == 1 {
+				fmt.Fprintf(os.Stderr, "front %s overlay=%s %s\n", o.Type, ip, transport.SessionLine(*rawURL))
 			} else {
-				fmt.Fprintf(os.Stderr, "resume %s overlay=%s n=%d %s\n", o.Type, ip, n, line)
+				fmt.Fprintf(os.Stderr, "resume %s overlay=%s n=%d %s\n", o.Type, ip, n, transport.SessionLine(*rawURL))
 			}
 			if drv != nil {
 				drv.Event("LIVE", fmt.Sprintf("n=%d", n), "type="+o.Type, "overlay="+ip)
@@ -409,7 +451,16 @@ func main() {
 			once.Do(func() { close(first) })
 		})
 		if err != nil && ctx.Err() == nil {
-			status("error", err.Error(), "", false)
+			if *managed {
+				var response wire.Error
+				if transport.PermanentDialError(err) && errors.As(err, &response) {
+					status("fatal", "server "+response.Code.String(), "", false)
+				} else {
+					status("error", "connection "+protect.Result(err), "", false)
+				}
+			} else {
+				status("error", err.Error(), "", false)
+			}
 			stop()
 		}
 	}()
@@ -422,7 +473,11 @@ func main() {
 	if !inbound.SocksOff(*socks) {
 		bound, err := socksGate.Set(*socks)
 		if err != nil {
-			status("error", "socks "+err.Error(), "", false)
+			if *managed {
+				status("fatal", "SOCKS listen "+protect.Result(err), "", false)
+			} else {
+				status("error", "socks "+err.Error(), "", false)
+			}
 			os.Exit(2)
 		}
 		fmt.Fprintf(os.Stderr, "socks5 %s\n", bound)
@@ -803,12 +858,12 @@ func runVLESS(ctx context.Context, rawURL, uuid, socks, tunSock, tunPipe string,
 		},
 	})
 	if err != nil {
-		status("error", err.Error(), "", false)
+		reportFailure("vless configuration", err, true)
 		os.Exit(2)
 	}
 	defer cli.Close()
 	if err := cli.Probe(ctx); err != nil {
-		status("error", err.Error(), "", false)
+		reportFailure("vless connection", err, false)
 		os.Exit(2)
 	}
 	live.Store(true)
@@ -827,7 +882,7 @@ func runVLESS(ctx context.Context, rawURL, uuid, socks, tunSock, tunPipe string,
 		defer cancel()
 		dev, err := startPipe(tunPipe, ip, cli, cancel)
 		if err != nil {
-			status("error", err.Error(), "", false)
+			reportFailure("tunnel pipe", err, false)
 			return
 		}
 		defer dev.Close()
@@ -893,12 +948,12 @@ func runTrojan(ctx context.Context, rawURL, password, socks, tunSock, tunPipe st
 		},
 	})
 	if err != nil {
-		status("error", err.Error(), "", false)
+		reportFailure("trojan configuration", err, true)
 		os.Exit(2)
 	}
 	defer cli.Close()
 	if err := cli.Probe(ctx); err != nil {
-		status("error", err.Error(), "", false)
+		reportFailure("trojan connection", err, false)
 		os.Exit(2)
 	}
 	live.Store(true)
@@ -917,7 +972,7 @@ func runTrojan(ctx context.Context, rawURL, password, socks, tunSock, tunPipe st
 		defer cancel()
 		dev, err := startPipe(tunPipe, ip, cli, cancel)
 		if err != nil {
-			status("error", err.Error(), "", false)
+			reportFailure("tunnel pipe", err, false)
 			return
 		}
 		defer dev.Close()
@@ -988,7 +1043,7 @@ func runSSTP(ctx context.Context, rawURL, user, pass, socks, tunSock, tunPipe st
 		},
 	})
 	if err != nil {
-		status("error", err.Error(), "", false)
+		reportFailure("SSTP", err, false)
 		os.Exit(2)
 	}
 	defer sess.Close()
@@ -1005,7 +1060,7 @@ func runSSTP(ctx context.Context, rawURL, user, pass, socks, tunSock, tunPipe st
 	}
 	sn, err := inbound.NewSSTPNet(sess)
 	if err != nil {
-		status("error", err.Error(), "", false)
+		reportFailure("SSTP", err, false)
 		os.Exit(2)
 	}
 	defer sn.Close()
@@ -1026,7 +1081,7 @@ func runSSTP(ctx context.Context, rawURL, user, pass, socks, tunSock, tunPipe st
 		defer cancel()
 		dev, err := openPipe(tunPipe, cancel)
 		if err != nil {
-			status("error", err.Error(), "", false)
+			reportFailure("tunnel pipe", err, false)
 			return
 		}
 		// SSTPNet owns and closes the packet pipe.
@@ -1166,4 +1221,46 @@ func sanitize(s string) string {
 	s = strings.ReplaceAll(s, "\n", " ")
 	s = strings.ReplaceAll(s, "\r", " ")
 	return s
+}
+
+// Connection errors from third-party protocols can include credentials
+// embedded in a URL. Never pass those strings to the Windows journal.
+func reportFailure(stage string, err error, permanent bool) {
+	if !protect.Managed() {
+		status("error", err.Error(), "", false)
+		return
+	}
+	state := "error"
+	if permanent {
+		state = "fatal"
+	}
+	status(state, stage+" "+protect.Result(err), "", false)
+}
+
+// A Windows default route can change while the old NIC still has its IP.
+// Debounce two samples, including loss of the route during DHCP renewal.
+func watchUplink(ctx context.Context, stop func(), sample func() string) {
+	original := sample()
+	fmt.Fprintln(os.Stderr, "uplink", original)
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	waitUplinkChange(ctx, stop, sample, original, tick.C)
+}
+
+func waitUplinkChange(ctx context.Context, stop func(), sample func() string, original string, ticks <-chan time.Time) {
+	previous := original
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticks:
+			current := sample()
+			if current != original && current == previous {
+				fmt.Fprintf(os.Stderr, "uplink changed from [%s] to [%s], refreshing DNS and routes\n", original, current)
+				stop()
+				return
+			}
+			previous = current
+		}
+	}
 }

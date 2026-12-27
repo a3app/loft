@@ -150,7 +150,11 @@ func dialH2CONNECT(ctx context.Context, cfg config.Outbound, token []byte) (pare
 	if err != nil {
 		return nil, nil, "", "", err
 	}
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	stream, err = h2ExtendedConnect(ctx, c, sni, path)
+	if !stop() {
+		return nil, nil, "", "", ctx.Err()
+	}
 	if err != nil {
 		_ = c.Close()
 		return nil, nil, "", "", fmt.Errorf("h2 connect: %w", err)

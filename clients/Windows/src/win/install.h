@@ -19,6 +19,8 @@ typedef int (*InstallDesktop)(const wchar_t *dir, DWORD pid, int request);
 InstallResult install_service_update(const wchar_t *target, const wchar_t *source,
                                      DWORD service_pid, InstallDesktop desktop);
 
+InstallResult install_tunnel_update(const wchar_t *target, const wchar_t *source,
+                                    DWORD service_pid, InstallDesktop desktop);
 extern wchar_t install_backup_path[MAX_PATH];
 int install_close_client(const wchar_t *dir, DWORD pid, int *closed);
 int install_launch_ready(const wchar_t *dir);

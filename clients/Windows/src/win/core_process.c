@@ -131,6 +131,22 @@ int core_start(Sess *s, const char *socks, int with_tun) {
         loft_wipe(warg, sizeof warg);
     }
     for (i = 0; i < av.n; i++) loft_wipe(av.store[i], sizeof av.store[i]);
+    cmd_put(cmd, &len, 32768, L"-managed");
+    swprintf(warg, 1024, L"-retry=%d", s->retry_n);
+    cmd_put(cmd, &len, 32768, warg);
+    if (with_tun) {
+        const char *ips[] = {s->ips.node, s->ips.edge};
+        for (int j = 0; j < 2; j++) {
+            if (!ips[j][0]) continue;
+            cmd_put(cmd, &len, 32768, j ? L"-edge-ipv4" : L"-node-ipv4");
+            widen(ips[j], warg, 1024);
+            cmd_put(cmd, &len, 32768, warg);
+        }
+    }
+    if (len >= 32767) {
+        loft_wipe(cmd, sizeof cmd);
+        return 0;
+    }
     /* 3. One inheritable pipe receives both stdout and stderr; stdin is NUL. */
     memset(&sa, 0, sizeof sa);
     sa.nLength = sizeof sa;

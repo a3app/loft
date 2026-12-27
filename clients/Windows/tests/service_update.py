@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import time
+import tempfile
 import uuid
 import zipfile
 
@@ -69,6 +70,49 @@ def exchange(version, archive, manifest, signature, *, reject=False, rollback=Fa
     raise RuntimeError("update worker unavailable")
 
 
+def portable_test(version, archive, data, sums, signature):
+    # The fake desktop never changes the portable folder. SYSTEM must only
+    # change the two protected files, even across a simulated failed launch.
+    protected = Path(os.environ["ProgramFiles"]) / "Loft Tunnel"
+    assert not protected.exists()
+    with tempfile.TemporaryDirectory(prefix="Loft portable ") as temp:
+        root = Path(temp)
+        service = root / "bin/loft-service.exe"
+        with zipfile.ZipFile(archive) as package:
+            package.extractall(root)
+        shutil.copyfile("packages/previous-service.exe", service)
+        # Explicit user write access even if the CI temp directory is owned
+        # by Administrators. Model the service path used by old clients.
+        subprocess.run(["icacls.exe", root, "/grant", os.environ["USERNAME"] + ":(M)"], check=True)
+        before = snapshot(root)
+        subprocess.run(["sc.exe", "create", "loft", "binPath=", f'"{service}"'], check=True)
+        try:
+            subprocess.run([service, "--install"], check=True, timeout=60)
+            initial = running_pid()
+            path = subprocess.check_output(["sc.exe", "qc", "loft"], text=True)
+            assert str(protected / "bin/loft-service.exe").lower() in path.lower(), path
+            old = snapshot(protected)
+            assert set(old) == {Path("owner.dat"), Path("bin/loft-service.exe"), Path("bin/wintun.dll")}
+            exchange(version, data, sums, signature, rollback=True)
+            assert initial != running_pid() and snapshot(protected) == old
+            assert snapshot(root) == before
+            exchange(version, data, sums, signature)
+            with zipfile.ZipFile(archive) as package:
+                for name in ("bin/loft-service.exe", "bin/wintun.dll"):
+                    assert (protected / name).read_bytes() == package.read(name)
+            assert snapshot(root) == before and snapshot(protected)[Path("owner.dat")] == old[Path("owner.dat")]
+        finally:
+            subprocess.run([service, "--uninstall"], check=True, timeout=60)
+        assert not protected.exists() and snapshot(root) == before
+        subprocess.run([service, "--install"], check=True, timeout=60)
+        try:
+            assert running_pid() and protected.is_dir()
+        finally:
+            subprocess.run([service, "--uninstall"], check=True, timeout=60)
+        assert not protected.exists()
+        print("Portable migration, service-only update, rollback, clean install and removal passed")
+
+
 def main():
     if (sys.platform != "win32" or os.getenv("GITHUB_ACTIONS") != "true"
             or os.getenv("LOFT_TEST_RUNNER") != "github-hosted" or not ctypes.windll.shell32.IsUserAnAdmin()):
@@ -120,6 +164,7 @@ def main():
         if registered:
             subprocess.run([service, "--uninstall"], check=True, timeout=60)
         shutil.rmtree(root)
+    portable_test(version, archive, data, sums, signature)
 
 
 if __name__ == "__main__":

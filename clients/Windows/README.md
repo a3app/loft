@@ -57,7 +57,9 @@ In About, select **Check for updates** to check manually. The same button shows 
 
 When this copy owns the Loft service, updates use it without UAC. The service verifies the signed Windows SHA-256 list and the ZIP in memory. It accepts only a newer version for its own architecture, in a protected installation folder. A separate worker replaces the files and restarts the service. An observer in the original session restarts the desktop app. A failed check or an unavailable service stops the update. Without a service, the original ZIP updater requests elevation only when needed.
 
-The first upgrade from a service without the embedded key requires a manual installation. A stopped service is started if permitted. If ordinary users can write to the installation directory, reinstall in Program Files. Updating a copy without its own service never installs one.
+For a writable portable copy, enabling TUN installs only the service and Wintun in `%ProgramFiles%\Loft Tunnel\bin` with one UAC prompt. An `owner.dat` file records the original folder. Before moving or deleting that folder, disconnect, disable Hold and choose **Remove tunnel service** in the routing settings.
+
+If an old updater cannot replace the application, exit Loft, run `bin\loft-service.exe --uninstall` from the old copy, unpack the new portable ZIP and enable TUN. A new client that detects a legacy service in its own writable folder offers a one-time elevated migration. Subsequent updates verify the release on both sides. SYSTEM replaces the protected pair and the user process updates the portable files. If launch fails, both processes roll back.
 
 The Dist workflow signs the exact bytes of the SHA-256 file with RSA-3072 and SHA-256 on release tags. It publishes the detached signature as `loft-windows-<version>-update.sig`. The service embeds `res/update-key.pub`. Only the signing job uses `WINDOWS_UPDATE_KEY_B64`, the Base64-encoded private PEM in the `windows-release` environment. Keep the private key outside the repository. The Windows job tests restart and rollback before publication.
 
@@ -84,6 +86,10 @@ Windows 7 needs KB4474419 and KB4490628, or it rejects the Wintun signature. Cop
 English is the default. The shared English pack, Windows-specific strings and tray PNGs are built into `loft.exe`. The picker lists only readable, valid translations in `lang/`. If the saved language is unavailable, the UI uses English and remembers the preference for the next launch.
 
 `bin/loft-service.exe` (or `--install`) registers the service `loft` (display name `Loft`, auto start, depends on Tcpip). `--uninstall` stops and deletes it. `--uninstall-driver` also calls `WintunDeleteDriver`. A normal disconnect does not remove the driver.
+
+For each TUN attempt Windows resolves IPv4 once for the service and core. DNS has an eight-second deadline and the Loft transport round has a 24-second deadline. A change of interface, IPv4 or gateway refreshes DNS and routes. Automatic reconnection retries up to eight times after 2, 4, 6 and then 30 seconds. An explicit authorization rejection stops retries.
+
+The journal shows attempt IDs, uplink, gateway, DNS timing, IPv4, TCP, TLS and QUIC results. Diagnostics also saves `%APPDATA%\loft\journal.log`. Review network addresses and interface names before sharing it.
 
 Double-click `loft.exe`. A second launch passes its command line to the running instance (`Local\LoftClient`).
 

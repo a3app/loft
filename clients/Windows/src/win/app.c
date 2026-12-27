@@ -278,6 +278,12 @@ void app_shutdown(void) {
         if (g.sess[i].proc) TerminateProcess(g.sess[i].proc, 0);
         if (g.sess[i].job) CloseHandle(g.sess[i].job);
     }
+    /* TerminateProcess returns before Windows releases the executable. */
+    DWORD started = GetTickCount();
+    for (i = 0; i < LOFT_SESS; i++) {
+        DWORD elapsed = GetTickCount() - started;
+        if (g.sess[i].proc && elapsed < 3000) WaitForSingleObject(g.sess[i].proc, 3000 - elapsed);
+    }
     for (i = 0; i < LOFT_PROFILES; i++) loft_wipe(g.key[i], sizeof g.key[i]);
     for (i = 0; i < 4; i++)
         if (g.icon[i]) DestroyIcon(g.icon[i]);

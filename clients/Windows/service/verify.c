@@ -1,4 +1,4 @@
-/* The only trust anchor is the public key in the running service's PE.
+/* The only trust anchor is the public key in the running application's PE.
    The signed bytes are the original Windows SHA256SUMS.txt, including LF. */
 #define WIN32_LEAN_AND_MEAN
 #include "update.h"

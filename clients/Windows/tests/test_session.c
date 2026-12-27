@@ -15,7 +15,7 @@ static struct {
     char key[LOFT_PROFILES][LOFT_KEY];
     LoftRoutes routes;
     LoftPrefs prefs;
-    int nprof, active, quit, held;
+    int nprof, active, quit, held, portable_service;
     uint32_t need_svc;
     HWND msg;
 } g;
@@ -54,6 +54,7 @@ static void journal_add(const char *msg) {
     if (!strcmp(msg, "svc.need")) notices++;
 }
 #define tray_update() ((void)0)
+#define redraw_all() ((void)0)
 #define redraw_status() ((void)0)
 #define redraw_rates() ((void)0)
 #define net_extip(i) ((void)0)
@@ -128,7 +129,77 @@ static void test_missing_service(void) {
 }
 
 #define UP "STATUS state=on ip=10.4.0.2 gw=10.4.0.1 tun=1 dns=192.0.2.1 msg="
+static void test_reconnect(void) {
+    init();
+    session_connect(0);
+    uint32_t id = last.id;
+    SvcJob dns = {.request = last, .retryable = 1};
+    dns.reply.error = 1;
+    session_service_done(&dns);
+    assert(lookup(id)->retry_n == 1 && session_phase() == PH_CONNECTING);
+    ticks = 100000;
+    session_service_poll(); /* already waiting on a timer */
+    assert(lookup(id)->retry_n == 1);
+    session_retry(id);
+    assert(last.id != id && last.op == TC_OPEN);
+    SvcJob ok = {.request = last};
+    ok.reply.id = last.id;
+    strcpy(ok.ips.node, "192.0.2.1,192.0.2.2");
+    strcpy(ok.ips.edge, "192.0.2.3");
+    session_service_done(&ok);
+    id = last.id;
+    assert(!strcmp(lookup(id)->ips.node, ok.ips.node));
+    assert(!strcmp(lookup(id)->ips.edge, ok.ips.edge));
+    session_on_status(id, "STATUS state=fatal msg=server auth_expired");
+    session_on_exit(id);
+    session_retry(id);
+    assert(last.op == TC_CLOSE && session_phase() == PH_ERR && starts == 1);
+
+    init();
+    g.prof[0].tun = 0;
+    session_connect(0);
+    id = session_primary()->id;
+    ticks = 46000;
+    session_service_poll();
+    assert(session_phase() == PH_ERR && !jobs);
+    session_on_status(id, "STATUS state=on tun=0 msg=");
+    assert(session_phase() == PH_ERR);
+    session_on_exit(id);
+    session_retry(id);
+    assert(starts == 2 && session_primary()->id != id);
+    id = session_primary()->id;
+    session_on_exit(id);
+    g.prefs.reconnect = 0;
+    session_retry(id);
+    assert(starts == 2 && session_phase() == PH_ERR);
+
+    init();
+    session_connect(0);
+    id = last.id;
+    ticks = 76000;
+    session_service_poll();
+    assert(last.op == TC_CLOSE && lookup(id)->retry_n == 1);
+    reply_to(TC_OPEN, id, 0, 0, 0);
+    assert(!starts);
+    session_disconnect_active();
+    session_retry(id);
+    assert(!starts && !session_count());
+
+    init();
+    g.portable_service = SVC_PORTABLE;
+    g.held = 1;
+    session_remove_service();
+    assert(!jobs);
+    g.held = 0;
+    session_remove_service();
+    session_remove_service();
+    assert(jobs == 1 && last.op == TC_UNINSTALL);
+    reply_to(TC_UNINSTALL, 0, 0, 0, 0);
+    assert(!g.portable_service && !installing);
+}
+
 int main(void) {
+    test_reconnect();
     test_missing_service();
     init();
     uint32_t id = open_tun(0);
@@ -212,7 +283,9 @@ int main(void) {
     assert(last.op == TC_CLOSE && session_phase() == PH_ERR);
     session_on_exit(id);
     session_retry(id);
-    assert(starts == 1);
+    assert(starts == 1 && last.op == TC_OPEN && last.id != id);
+    reply_to(TC_OPEN, last.id, 0, 0, 0);
+    assert(starts == 2);
     init();
     id = open_tun(0);
     session_on_status(id, UP);

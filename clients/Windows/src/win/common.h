@@ -116,6 +116,7 @@ enum {
     ID_SAVE,
     ID_DELETE,
     ID_INSTALL,
+    ID_REMOVE_SERVICE,
     ID_LATER,
     ID_CHECK_UPDATE,
     ID_DOWNLOAD,
@@ -205,6 +206,7 @@ typedef struct App {
     UINT taskbar_created;
     int blink;
     uint32_t need_svc;
+    int portable_service;
     int held;
     int quit;
     int nj;

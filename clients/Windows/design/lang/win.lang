@@ -5,6 +5,14 @@ var WIN_PACKS = {};
 
 WIN_PACKS["en"] = {
   "update.download_failed": "Could not download the update.",
+  "update.service_failed": "Service update failed. See the log.",
+  "update.invalid": "Invalid update signature, version or platform.",
+  "svc.move": "Move service",
+  "svc.move_need": "Move the service to Program Files to use the tunnel.",
+  "svc.removed": "Tunnel service removed.",
+  "svc.disconnect": "Disconnect and turn off Hold before removing the service.",
+  "svc.remove": "Remove tunnel service",
+  "svc.confirm_remove": "Remove the Loft tunnel service from this computer?",
   "update.signature": "The update signature is missing.",
   "stop.all": "Disconnect all",
   "save.error": "Could not save changes.",
@@ -43,6 +51,14 @@ WIN_PACKS["en"] = {
 
 WIN_PACKS["ru"] = {
   "update.download_failed": "Не удалось скачать обновление.",
+  "update.service_failed": "Ошибка обновления службы. Подробности в журнале.",
+  "update.invalid": "Проверьте подпись, версию и платформу обновления.",
+  "svc.move": "Перенести службу",
+  "svc.move_need": "Для работы туннеля перенесите службу в Program Files.",
+  "svc.removed": "Служба туннеля удалена.",
+  "svc.disconnect": "Сначала отключитесь и снимите блокировку трафика.",
+  "svc.remove": "Удалить службу туннеля",
+  "svc.confirm_remove": "Удалить службу туннеля Loft с этого компьютера?",
   "update.signature": "Нет подписи обновления.",
   "stop.all": "Отключить все",
   "save.error": "Не удалось сохранить изменения.",
@@ -81,6 +97,14 @@ WIN_PACKS["ru"] = {
 
 WIN_PACKS["zh"] = {
   "update.download_failed": "无法下载更新。",
+  "update.service_failed": "服务更新失败。请查看日志。",
+  "update.invalid": "更新签名、版本或平台无效。",
+  "svc.move": "迁移服务",
+  "svc.move_need": "请将服务移至 Program Files 以使用隧道。",
+  "svc.removed": "隧道服务已卸载。",
+  "svc.disconnect": "请先断开连接并关闭流量阻止。",
+  "svc.remove": "卸载隧道服务",
+  "svc.confirm_remove": "要从此计算机卸载 Loft 隧道服务吗？",
   "update.signature": "缺少更新签名。",
   "stop.all": "全部断开",
   "save.error": "无法保存更改。",

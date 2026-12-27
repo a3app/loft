@@ -95,25 +95,26 @@ func Dial(ctx context.Context, cfg Config) (*Session, error) {
 	if sni == "" {
 		sni = host
 	}
-	d := tls.Dialer{
-		NetDialer: protect.NetDialer(15 * time.Second),
-		Config: &tls.Config{
-			ServerName:         sni,
-			InsecureSkipVerify: cfg.Insecure,
-			// SSTP on old Windows. codeql[go/insecure-tls]
-			MinVersion: tls.VersionTLS10,
-		},
+	tlsConfig := &tls.Config{
+		ServerName:         sni,
+		InsecureSkipVerify: cfg.Insecure,
+		// SSTP on old Windows. codeql[go/insecure-tls]
+		MinVersion: tls.VersionTLS10,
 	}
-	c, err := d.DialContext(ctx, "tcp", addr)
+	setup, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	socket, err := protect.DialContext(setup, "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("sstp tls: %w", err)
 	}
-	tc, ok := c.(*tls.Conn)
-	if !ok {
-		_ = c.Close()
-		return nil, fmt.Errorf("sstp tls conn")
-	}
-	if err := tc.HandshakeContext(ctx); err != nil {
+	stop := context.AfterFunc(ctx, func() { _ = socket.Close() })
+	defer stop()
+	tc := tls.Client(socket, tlsConfig)
+	c := tc
+	start := time.Now()
+	err = tc.HandshakeContext(setup)
+	protect.Trace("TLS", start, err)
+	if err != nil {
 		_ = c.Close()
 		return nil, fmt.Errorf("sstp handshake: %w", err)
 	}
@@ -274,8 +275,11 @@ ppp:
 	s.mtu = sstpInnerMTU(s.ppp.infoMTU())
 	log("mtu")
 	s.mtu = s.probeMTU(br, s.mtu)
-	s.startCork()
 	log(fmt.Sprintf("up ip=%s peer=%s dns=%s mppe=%v mtu=%d", s.IP, s.Peer, joinIPs(s.DNS), s.MPPE, s.mtu))
+	if !stop() {
+		return nil, ctx.Err()
+	}
+	s.startCork()
 	_ = tc.SetReadDeadline(time.Time{})
 	atomic.StoreInt64(&s.lastRxUnix, time.Now().Unix())
 	go s.readLoop(br)

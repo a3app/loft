@@ -55,7 +55,9 @@ make core GO_WIN7=/path/to/go-win7/bin/go GOROOT=/path/to/go-win7
 
 如果当前副本拥有 Loft 服务，更新将通过该服务完成，无需 UAC 提示。服务在内存中验证 SHA-256 清单的签名和 ZIP 的哈希值，仅接受适用于本机架构的更高版本，并要求安装目录受保护。独立进程替换文件并重启服务，原用户会话中的辅助进程重启客户端。验证失败或服务不可用时，更新终止。没有对应服务的副本仍使用原有的 ZIP 更新流程，只在需要时请求管理员权限。
 
-没有内置公钥的旧版服务首次升级时需要手动安装。服务已停止时，Loft 会尝试以当前权限启动它。如果普通用户可以修改安装目录，请将 Loft 重新安装到 Program Files。更新没有对应服务的副本时不会安装服务。
+在用户可写的便携版目录中首次启用隧道时，确认一次 UAC 后，Loft 仅将服务和 Wintun 安装到 `%ProgramFiles%\Loft Tunnel\bin`。`owner.dat` 记录所属目录。移动或删除便携版目录前，请先断开连接、关闭断网保护，然后在路由设置中选择“卸载隧道服务”。
+
+如果旧版无法替换应用，请退出 Loft，在原目录中运行 `bin\loft-service.exe --uninstall`，解压新版便携包后启用隧道。新版发现本目录中注册的旧服务时，会提示通过一次 UAC 确认迁移。此后客户端与服务分别验证签名。SYSTEM 只更新受保护的文件，用户进程更新便携版文件。启动失败时双方回滚。
 
 Dist 在发布标签上用 RSA-3072 和 SHA-256 对完整的校验和文件签名，发布独立签名 `loft-windows-<版本>-update.sig`。服务内置 `res/update-key.pub` 公钥。只有签名任务使用 `windows-release` 环境中的 `WINDOWS_UPDATE_KEY_B64`，其值为 Base64 编码的 PEM 私钥。私钥必须保存在仓库之外。发布前会在 Windows 上测试服务重启和回滚。
 
@@ -82,6 +84,10 @@ Windows 7 需要 KB4474419 和 KB4490628，否则不接受 Wintun 的签名。�
 默认界面语言为英语。英语语言包、Windows 专用字符串和托盘图标内置于 `loft.exe`。语言菜单只显示英语和从 `lang/` 成功加载的语言。如果所选语言文件丢失或损坏，界面会切换至英语。首选语言仍会保留，恢复文件后下次启动时生效。
 
 `bin/loft-service.exe`（或 `--install`）注册服务 `loft`（显示名 `Loft`，自动启动，依赖 Tcpip）。`--uninstall` 停止并删除它。`--uninstall-driver` 还会调用 `WintunDeleteDriver`。普通断开不卸载驱动。
+
+每次连接隧道时，客户端使用系统 DNS 查询 IPv4，并将相同的地址交给服务和内核。DNS 最多等待 8 秒，Loft 传输方式尝试总计最多 24 秒。接口、IPv4 或网关变化后会重新查询 DNS 并刷新路由。自动重连最多重试 8 次，间隔为 2、4、6 秒，之后为 30 秒。服务器明确拒绝授权时停止重试。
+
+日志记录连接编号、接口、网关、DNS 耗时、IPv4 和 TCP、TLS、QUIC 结果。启用诊断后还会保存到 `%APPDATA%\loft\journal.log`。分享前请检查网络地址和接口名称。
 
 双击 `loft.exe`。第二次启动把命令行交给已经在运行的实例（`Local\LoftClient`）。
 

@@ -38,3 +38,5 @@ IDR_LIGHT_ERR_16 RCDATA "loft-tray-light-err-16.png"
 IDR_LIGHT_ERR_20 RCDATA "loft-tray-light-err-20.png"
 IDR_LIGHT_ERR_24 RCDATA "loft-tray-light-err-24.png"
 IDR_LIGHT_ERR_32 RCDATA "loft-tray-light-err-32.png"
+
+IDR_UPDATE_KEY RCDATA "loft-trust.pem"

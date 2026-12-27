@@ -10,67 +10,15 @@
 
 static LONG receiving;
 
-static int trusted(PSID sid, PSID installer) {
-    return IsWellKnownSid(sid, WinLocalSystemSid) || IsWellKnownSid(sid, WinBuiltinAdministratorsSid)
-        || EqualSid(sid, installer);
-}
-
-/* Check the entire path, including the parent directories from which a
-   user could rename a child. Do not follow junctions or user-owned paths. */
-static int protected_folder(wchar_t *path, PSID installer, int parent) {
-    DWORD attr = GetFileAttributesW(path);
-    PSID owner;
-    PACL acl;
-    PSECURITY_DESCRIPTOR sd = NULL;
-    DWORD writes = WRITE_DAC | WRITE_OWNER | DELETE | FILE_DELETE_CHILD | FILE_WRITE_ATTRIBUTES
-        | GENERIC_ALL | GENERIC_WRITE;
-    if (!parent) writes |= FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY;
-    if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)
-        || (attr & FILE_ATTRIBUTE_REPARSE_POINT)
-        || GetNamedSecurityInfoW(path, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-                                 &owner, NULL, &acl, NULL, &sd) != ERROR_SUCCESS) return 0;
-    int ok = owner && trusted(owner, installer) && acl;
-    for (DWORD i = 0; ok && i < acl->AceCount; i++) {
-        ACCESS_ALLOWED_ACE *ace;
-        if (!GetAce(acl, i, (void **)&ace)) { ok = 0; break; }
-        if (ace->Header.AceFlags & INHERIT_ONLY_ACE || ace->Header.AceType == ACCESS_DENIED_ACE_TYPE) continue;
-        if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE ||
-            ((ace->Mask & writes) && !trusted(&ace->SidStart, installer))) ok = 0;
-    }
-    LocalFree(sd);
-    return ok;
-}
-
 static int target(wchar_t *dir) {
-    wchar_t path[MAX_PATH], *tail;
+    wchar_t *tail;
     DWORD n = GetModuleFileNameW(NULL, dir, MAX_PATH);
     if (!n || n >= MAX_PATH || n <= wcslen(L"\\" LOFT_SERVICE_PATH)) return 0;
     tail = dir + n - wcslen(L"\\" LOFT_SERVICE_PATH);
     if (wcsicmp(tail, L"\\" LOFT_SERVICE_PATH)) return 0;
     *tail = 0;
     if (dir[1] != L':' || dir[2] != L'\\' || !dir[3] || update_service_pid(dir, 0) != GetCurrentProcessId()) return 0;
-    PSID installer;
-    /* NT SERVICE\TrustedInstaller owns Program Files. */
-    if (!ConvertStringSidToSidW(L"S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", &installer))
-        return 0;
-    wcscpy(path, dir);
-    int ok = 1;
-    for (wchar_t *p = path + 3; ok && *p; p++) {
-        if (*p != L'\\') continue;
-        *p = 0;
-        ok = protected_folder(path, installer, 1);
-        *p = L'\\';
-    }
-    ok = ok && protected_folder(path, installer, 0)
-        && layout_join(path, dir, L"bin") && protected_folder(path, installer, 0)
-        && layout_join(path, dir, L"lang");
-    if (ok) {
-        DWORD attr = GetFileAttributesW(path);
-        ok = attr == INVALID_FILE_ATTRIBUTES ? GetLastError() == ERROR_FILE_NOT_FOUND
-                                            : protected_folder(path, installer, 0);
-    }
-    LocalFree(installer);
-    return ok;
+    return service_protected(dir);
 }
 
 /* A fresh ACL-protected workspace, outside both the user temp folder and

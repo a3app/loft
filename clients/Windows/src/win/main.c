@@ -195,6 +195,10 @@ static LRESULT CALLBACK msg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+#ifdef LOFT_UI_TEST
+WNDPROC test_message_proc(void) { return msg_proc; }
+#endif
+
 /* wWinMain is the program entry. Steps: apply a pending update when started
    as the updater; hand the command line to an already running copy and exit;
    otherwise create the hidden message window, load everything, set up the
@@ -212,11 +216,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show) {
     /* Only the GitHub build hands a staged package to the installer. */
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (argv && argc == 5 && (!wcscmp(argv[1], L"--service-update") || !wcscmp(argv[1], L"--observe-update"))) {
+    if (argv && argc == 5 && (!wcscmp(argv[1], L"--service-update") || !wcscmp(argv[1], L"--observe-update") ||
+                              !wcscmp(argv[1], L"--observe-portable"))) {
         HANDLE pipe = (HANDLE)(ULONG_PTR)wcstoull(argv[2], NULL, 10);
         DWORD pid = wcstoul(argv[3], NULL, 10);
         int ok = !wcscmp(argv[1], L"--service-update") ? update_replace(pipe, pid, argv[4])
-                                                       : update_observe(pipe, pid, argv[4]);
+                                                       : update_observe(pipe, pid, argv[4], !wcscmp(argv[1], L"--observe-portable"));
         LocalFree(argv);
         return ok ? 0 : 1;
     }

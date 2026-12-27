@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -38,7 +39,9 @@ func NetDialer(timeout time.Duration) *net.Dialer {
 		d.Control = Control
 		// PreferGo: overlay 10.8.0.1 and systemd-resolved 127.0.0.53
 		// blackhole on a bound/protected socket. Dial public DNS instead.
-		d.Resolver = &net.Resolver{PreferGo: true, Dial: resolverDial}
+		if runtime.GOOS != "windows" {
+			d.Resolver = &net.Resolver{PreferGo: true, Dial: resolverDial}
+		}
 	}
 	return d
 }
@@ -65,7 +68,13 @@ func DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	} else if ip := localIPv4(); ip != nil && strings.HasPrefix(network, "udp") {
 		d.LocalAddr = &net.UDPAddr{IP: ip}
 	}
-	c, err := d.DialContext(ctx, network, addr)
+	var c net.Conn
+	var err error
+	if addrs := targets(addr); len(addrs) > 0 && (network == "tcp" || network == "tcp4") {
+		c, err = dialTargets(ctx, "tcp4", addrs, d.DialContext)
+	} else {
+		c, err = d.DialContext(ctx, network, addr)
+	}
 	if err != nil {
 		return nil, wrapBindErr(addr, err)
 	}
@@ -177,7 +186,18 @@ func ListenUDP4() (*net.UDPConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	Apply(c)
+	if Managed() && boundIndex() > 0 {
+		raw, e := c.SyscallConn()
+		if e == nil {
+			e = Control("udp4", "", raw)
+		}
+		if e != nil {
+			c.Close()
+			return nil, e
+		}
+	} else {
+		Apply(c)
+	}
 	return c, nil
 }
 

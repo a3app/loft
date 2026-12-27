@@ -39,7 +39,7 @@ var quicSess = tls.NewLRUClientSessionCache(64)
 // The Initial carries the loft mark (quicmark.go) so a decoy node routes it
 // to loft: v3 when mask_pub for addr is known, else v2 under token.
 func dialQUIC(ctx context.Context, addr string, token []byte, tc *tls.Config, qc *quic.Config) (*quic.Conn, error) {
-	udpAddr, err := net.ResolveUDPAddr("udp", addr)
+	udpAddr, err := protect.ResolveUDP4(ctx, addr)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +65,9 @@ func dialQUIC(ctx context.Context, addr string, token []byte, tc *tls.Config, qc
 	tc = tc.Clone()
 	tc.Rand = &markRand{first: random}
 	tr := &quic.Transport{Conn: pc, ConnectionIDGenerator: &markCIDs{first: scid}}
+	start := time.Now()
 	conn, err := tr.Dial(ctx, udpAddr, tc, qc)
+	protect.Trace("QUIC udp4 "+udpAddr.String(), start, err)
 	if err != nil {
 		_ = tr.Close()
 		_ = pc.Close()
@@ -158,6 +160,8 @@ func (q *QUIC) Start(ctx context.Context) error {
 		conn.CloseWithError(0, "stream")
 		return err
 	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.CloseWithError(0, "cancel") })
+	defer stop()
 	hello := newClientHello(q.offer)
 	proof, nonce, sk, err := ecrypto.MakeAuth(q.token)
 	if err != nil {
@@ -170,6 +174,9 @@ func (q *QUIC) Start(ctx context.Context) error {
 		return fmt.Errorf("quic mux: %w", err)
 	}
 	raw, err := readMsg(st)
+	if !stop() {
+		return ctx.Err()
+	}
 	if err != nil {
 		conn.CloseWithError(0, "status")
 		es := err.Error()

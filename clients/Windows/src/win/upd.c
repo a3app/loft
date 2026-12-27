@@ -169,7 +169,12 @@ int update_replace(HANDLE pipe, DWORD pid, const wchar_t *dir) {
         && layout_complete(src, 0) && update_service_pid(dir, 0) == pid
         && update_send(pipe, UPDATE_ACCEPTED)
         && update_read(pipe, &reply, 1, GetTickCount() + 30000) && reply == UPDATE_SEND)
-        result = install_service_update(dir, src, pid, desktop_action);
+    {
+        wchar_t root[MAX_PATH];
+        if (portable_root(root) && !wcsicmp(dir, root))
+            result = install_tunnel_update(dir, src, pid, desktop_action);
+        else result = install_service_update(dir, src, pid, desktop_action);
+    }
     SetCurrentDirectoryW(base);
     layout_clear_stage(src);
     /* Our own mapped PE may only be deletable after process exit. */
@@ -237,7 +242,8 @@ int upd_apply(const wchar_t *src, unsigned long pid, const wchar_t *dst) {
     if (!tail || (wcsicmp(tail, L"\\loft-update") && !wcsstr(src, L"\\loft-update\\loft-"))) return 0;
     /* Do not switch to unsigned maintenance if an owned service appeared
        while downloading or an old client invoked the legacy entry point. */
-    if (service_owned(dir) != 0) {
+    wchar_t service[MAX_PATH];
+    if (portable_target(dir, service) != 0) {
         install_error(INSTALL_SERVICE, text, 512);
         MessageBoxW(NULL, text, L"Loft", MB_ICONERROR);
         return 0;
@@ -278,9 +284,9 @@ int upd_workspace(wchar_t *src) {
 }
 
 int upd_stage(const wchar_t *zip) {
-    wchar_t src[MAX_PATH], dst[MAX_PATH];
+    wchar_t src[MAX_PATH], dst[MAX_PATH], service[MAX_PATH];
     exe_dir(dst, MAX_PATH);
-    if (!zip || !dst[0] || service_owned(dst) != 0 || !upd_workspace(src)) return 0;
+    if (!zip || !dst[0] || portable_target(dst, service) != 0 || !upd_workspace(src)) return 0;
     int ok = 0;
     if (dst[0] && unzip_to(zip, src) && layout_complete(src, 0)) {
         DeleteFileW(zip);

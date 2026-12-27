@@ -651,8 +651,19 @@ static int manage_service(InstallMode mode, int driver) {
     *tail = 0;
     if (!(tail = wcsrchr(path, L'\\')) || wcsicmp(tail + 1, L"bin")) return 1;
     *tail = 0;
-    if (mode == LOFT_REMOVE && service_owned(path) != 1) return 1;
-    if (!service_open(&change, path, mode)) goto done;
+    wchar_t current[MAX_PATH], root[MAX_PATH];
+    int own = portable_target(path, current);
+    if (own < 0 || (mode == LOFT_REMOVE && !own) || !portable_root(root)) return 1;
+    int split = wcsicmp(path, current) != 0;
+    int created = 0;
+    if (!service_open(&change, current, mode)) goto done;
+    if (mode == LOFT_SETUP && !split && !service_protected(path)) {
+        /* Authorize only the fixed SCM path. A legacy service owned by
+           this very copy is repointed only after both files are ready. */
+        int n = _snwprintf(change.path, MAX_PATH + 2, L"\"%ls\\" LOFT_SERVICE_PATH L"\"", root);
+        if (n <= 0 || n >= MAX_PATH + 2 || !portable_create(root, path)) goto done;
+        created = 1;
+    }
     if (mode == LOFT_SETUP && change.running && !wcsicmp(change.path, change.previous)) {
         ok = 1;
         goto done;
@@ -661,10 +672,12 @@ static int manage_service(InstallMode mode, int driver) {
     ok = service_apply(&change, mode, 1);
     if (!ok) {
         if (change.start_requested) service_stop(&change);
-        service_restore(&change);
+        if (!service_restore(&change)) created = 0; /* keep files for repair */
     }
 done:
     service_close(&change);
+    if (created && !ok) portable_remove(root, path);
+    if (split && ok && mode == LOFT_REMOVE) ok = portable_remove(root, path);
     if (ok && driver && load_wintun() && W.del_drv) W.del_drv();
     return ok ? 0 : 1;
 }

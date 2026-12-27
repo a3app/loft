@@ -289,7 +289,7 @@ static void layout_status(int x, int *y, int w, int compact) {
     }
     Sess *install = session_needs_service();
     if (install && install == s)
-        ui_button(ID_INSTALL, x, *y, w, sc(32), loft_t("svc.install"), 1);
+        ui_button(ID_INSTALL, x, *y, w, sc(32), loft_t(g.portable_service == SVC_MIGRATE ? "svc.move" : "svc.install"), 1);
     else ui_button(ID_CONNECT, x, *y, w, sc(32), action_name(), 1);
     if (session_count() > 1) {
         *y += sc(36);
@@ -310,10 +310,10 @@ static void layout_status(int x, int *y, int w, int compact) {
     }
 #else
     if (install) {
-        ui_text(x, *y, w, sc(36), loft_t("svc.need"), C_STONE, g.f_small, DT_LEFT | DT_WORDBREAK);
+        ui_text(x, *y, w, sc(36), loft_t(g.portable_service == SVC_MIGRATE ? "svc.move_need" : "svc.need"), C_STONE, g.f_small, DT_LEFT | DT_WORDBREAK);
         *y += sc(38);
         if (install != s) {
-            ui_button(ID_INSTALL, x, *y, w, sc(28), loft_t("svc.install"), 0);
+            ui_button(ID_INSTALL, x, *y, w, sc(28), loft_t(g.portable_service == SVC_MIGRATE ? "svc.move" : "svc.install"), 0);
             *y += sc(34);
         }
     }
@@ -399,7 +399,7 @@ static void layout_menu(int ww) {
         ui_menu_row(ID_CONNECT, ww, &y, lab, MENU_PLAIN);
     }
     if (install) {
-        snprintf(lab, sizeof lab, "%s   %s", loft_t("svc.install"), pname(install->profile));
+        snprintf(lab, sizeof lab, "%s   %s", loft_t(g.portable_service == SVC_MIGRATE ? "svc.move" : "svc.install"), pname(install->profile));
         ui_menu_row(ID_INSTALL, ww, &y, lab, MENU_PLAIN);
     }
     if (session_count() > 1) ui_menu_row(ID_STOP_ALL, ww, &y, loft_t("stop.all"), MENU_PLAIN);
@@ -543,6 +543,12 @@ static void layout_settings(HWND hwnd, Win *w, int ww, int hh) {
         toggle_row(ID_SPLIT_GO, x, &y, bw, g.prefs.split, loft_t("split"), loft_t("split_d"));
         ui_button(ID_ROUTES, x, y, bw, sc(28), loft_t("nav.split"), 0);
         y += sc(36);
+#ifndef LOFT_STORE
+        if (g.portable_service) {
+            ui_button(ID_REMOVE_SERVICE, x, y, bw, sc(28), loft_t("svc.remove"), 0);
+            y += sc(36);
+        }
+#endif
         move_ed(w->ed[0], 0, 0, 1, 1, 0);
         move_ed(w->ed[1], 0, 0, 1, 1, 0);
     } else {
@@ -1197,6 +1203,15 @@ void ui_command(HWND hwnd, Win *w, int id) {
             drop_profile(hwnd, w->extra[0]);
         }
         break;
+    case ID_REMOVE_SERVICE: {
+        wchar_t msg[256];
+        if (!g.portable_service || update_busy(&g.update)) return;
+        if (session_count() || g.held) { ui_error(hwnd, "svc.disconnect"); return; }
+        widen(loft_t("svc.confirm_remove"), msg, 256);
+        if (MessageBoxW(hwnd, msg, L"Loft", MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) == IDOK)
+            session_remove_service();
+        return;
+    }
     case ID_INSTALL:
         pop_close();
         session_install_service();

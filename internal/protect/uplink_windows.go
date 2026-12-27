@@ -1,6 +1,7 @@
 package protect
 
 import (
+	"fmt"
 	"net"
 	"unsafe"
 
@@ -36,6 +37,12 @@ func windowsRoutes() []ipv4Route {
 }
 
 func pickWindowsRoute(rows []ipv4Route, resolve func(int) string) string {
+	name, _ := defaultRoute(rows, resolve)
+	return name
+}
+
+func defaultRoute(rows []ipv4Route, resolve func(int) string) (string, ipv4Route) {
+	var selected ipv4Route
 	const invalid = 2 // MIB_IPROUTE_TYPE_INVALID
 	best, metric := "", ^uint32(0)
 	for _, row := range rows {
@@ -46,17 +53,36 @@ func pickWindowsRoute(rows []ipv4Route, resolve func(int) string) string {
 		if name == "" || tunnelIface(name) {
 			continue
 		}
+		selected = row
 		best, metric = name, row.metric
 	}
-	return best
+	return best, selected
 }
 
 func physicalFromRoutes() string {
-	return pickWindowsRoute(windowsRoutes(), func(index int) string {
+	name, _ := desktopRoute()
+	return name
+}
+
+func desktopRoute() (string, ipv4Route) {
+	return defaultRoute(windowsRoutes(), func(index int) string {
 		ifi, err := net.InterfaceByIndex(index)
 		if err != nil || ifi.Flags&net.FlagUp == 0 || ifi.Flags&net.FlagLoopback != 0 || firstIPv4(ifi) == nil {
 			return ""
 		}
 		return ifi.Name
 	})
+}
+
+func UplinkKey() string {
+	name, r := desktopRoute()
+	if name == "" {
+		return ""
+	}
+	iface, err := net.InterfaceByIndex(int(r.index))
+	if err != nil {
+		return ""
+	}
+	g := r.nextHop
+	return fmt.Sprintf("if=%d ip=%s gateway=%s", r.index, firstIPv4(iface), net.IPv4(byte(g), byte(g>>8), byte(g>>16), byte(g>>24)))
 }

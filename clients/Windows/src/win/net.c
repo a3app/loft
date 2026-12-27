@@ -345,7 +345,8 @@ static DWORD WINAPI download_worker(LPVOID arg) {
     const char *error = NULL;
     (void)arg;
     exe_dir(dir, MAX_PATH);
-    int own = dir[0] ? service_owned(dir) : -1;
+    wchar_t service[MAX_PATH];
+    int own = dir[0] ? portable_target(dir, service) : -1;
     if (own < 0 || (own && !offered_sig[0])) {
         post_upd(own < 0 ? UV_APPLY_FAILED : UV_SIGNATURE, own < 0 ? "update: unable to determine service ownership" : "update: missing release signature");
         return 0;
@@ -373,7 +374,11 @@ static DWORD WINAPI download_worker(LPVOID arg) {
         PostMessageW(g.msg, WM_LOFT_PROGRESS, 0, 100);
     }
     free(sums);
-    if (!error && own) error = update_submit(dir, work, offered_version);
+    if (!error && own) {
+        int invalid = 0;
+        error = update_submit(dir, work, offered_version, &invalid);
+        failure = invalid ? UV_INVALID_PACKAGE : UV_SERVICE_FAILED;
+    }
     DeleteFileW(sums_path);
     DeleteFileW(sig_path);
     if (!own && !error && !upd_stage(path)) error = "update: cancelled or could not apply the package";

@@ -9,7 +9,12 @@
 enum { PH_OFF = 0, PH_CONNECTING, PH_ON, PH_ERR, PH_HELD };
 /* The UI owns each slot. A unique attempt ID accompanies core messages,
    service completions, timers and external-IP lookups. */
+typedef struct {
+    char node[TC_EXCLUDES * 16], edge[TC_EXCLUDES * 16];
+} EndpointIPs;
+
 typedef struct Sess {
+    EndpointIPs ips;
     int used, profile, phase, owns_tun;
     int routed, user_stop, want_spawn, want_tun, tun_wait;
     int configuring, dirty, checking, shared, failed;
@@ -34,20 +39,26 @@ typedef struct Sess {
 } Sess;
 
 /* service_client.c: commands to the loft service over its control pipe. */
-enum { TC_INSTALL = 100 };
+enum { TC_INSTALL = 100, TC_UNINSTALL };
+enum { SVC_OTHER, SVC_PORTABLE, SVC_MIGRATE };
 typedef struct SvcJob {
     struct SvcJob *next;
     HWND target;
     TunnelRequest request;
     TunnelReply reply;
     char url[LOFT_URL], edge[LOFT_URL];
-    int missing, stopped, retryable;
+    EndpointIPs ips;
+    char diagnostic[160];
+    int missing, stopped, retryable, portable;
 } SvcJob;
+int svc_endpoints(TunnelConfig *cfg, SvcJob *job);
+int svc_manage_interactive(int remove);
 int svc_submit(const TunnelRequest *request, const LoftProfile *profile);
 void session_service_done(const SvcJob *job);
 void session_service_poll(void);
 Sess *session_needs_service(void);
 void session_install_service(void);
+void session_remove_service(void);
 void session_hold_changed(void);
 void session_boot(void);
 

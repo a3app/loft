@@ -10,6 +10,10 @@ on:
       - clients/go/cmd/loft-core/**
       - clients/go/inbound/**
       - internal/protect/**
+      - internal/transport/**
+      - internal/sstp/client.go
+      - internal/trojan/client.go
+      - internal/vless/client.go
       - clients/macOS/lang/**
       - docs/brand/windows/**
       - docs/brand/tray/**
@@ -57,6 +61,8 @@ jobs:
           mkdir packages
           GOOS=windows GOARCH=amd64 go test -c -o packages/test-uplink-x64.exe ./internal/protect
           GOOS=windows GOARCH=386 go test -c -o packages/test-uplink-x86.exe ./internal/protect
+          GOOS=windows GOARCH=amd64 go test -c -o packages/test-core.exe ./clients/go/cmd/loft-core
+          GOOS=windows GOARCH=amd64 go test -c -o packages/test-transport.exe ./internal/transport
           cp "$root/obj/x64/"test-{tray,hold}.exe packages/
           cp "$root/obj/x64/previous-service.exe" "$root/github/"*{-amd64.zip,-SHA256SUMS.txt,-update.sig} packages/
       - uses: actions/upload-artifact@v7
@@ -84,6 +90,19 @@ jobs:
             & ".\packages\test-uplink-$arch.exe" '-test.v' '-test.run=^TestWindows'
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+      - name: Test server timeouts, GET recovery and cancelled handshakes
+        run: |
+          & .\packages\test-transport.exe '-test.v' '-test.timeout=90s' '-test.run=^Test(PermanentDesktopStatus|CancelSilentStatus|SupervisePathRebindsGET|SuperviseGET404ResumesFreshHandshake|GETRebindKeepsSidAndEcho)$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Connect through the Windows desktop, break the socket and verify automatic reconnect
+        run: |
+          $desktop = Join-Path $env:RUNNER_TEMP 'Loft desktop'
+          $zip = (Get-Item .\packages\*-amd64.zip).FullName
+          Expand-Archive -LiteralPath $zip -DestinationPath $desktop
+          $env:LOFT_TEST_DESKTOP = Join-Path $desktop 'test-tray.exe'
+          Copy-Item .\packages\test-tray.exe $env:LOFT_TEST_DESKTOP
+          & .\packages\test-core.exe '-test.v' '-test.timeout=90s' '-test.run=^Test(WindowsReconnect|UplinkChangeDebounce|DebugFrontGETProbeAndEcho)$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Test tray pages, checkmarks, service prompt and window lifetime
         run: .\packages\test-tray.exe
       - name: Validate WFP rules in aborted transactions

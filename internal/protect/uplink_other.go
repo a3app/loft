@@ -15,3 +15,5 @@ func physicalFromRoutes() string {
 		return ""
 	}
 }
+
+func UplinkKey() string { return Bound() }

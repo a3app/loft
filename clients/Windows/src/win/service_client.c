@@ -1,16 +1,19 @@
 /* The UI only enqueues snapshots. One worker preserves order across
    disconnect, cancellation and rapid switches between profiles. */
 #include "common.h"
+#ifndef LOFT_STORE
+#include "update.h"
+#endif
 
 static SRWLOCK queue_lock = SRWLOCK_INIT;
 static SvcJob *head, *tail;
 static int draining;
 
-/* svc_install_interactive runs "bin\\loft-service.exe --install" from the app folder
+/* svc_manage_interactive runs "bin\\loft-service.exe --install" from the app folder
    with the "runas" verb, so Windows shows the administrator (UAC) prompt.
    Waits up to two minutes and returns 1 when the installer exited with 0.
    Returns 0 when loft-service.exe is missing or the user declined the prompt. */
-static int svc_install_interactive(void) {
+int svc_manage_interactive(int remove) {
     wchar_t path[MAX_PATH];
     SHELLEXECUTEINFOW sei;
     DWORD code = 1;
@@ -21,7 +24,7 @@ static int svc_install_interactive(void) {
     sei.fMask = SEE_MASK_NOCLOSEPROCESS;
     sei.lpVerb = L"runas";
     sei.lpFile = path;
-    sei.lpParameters = L"--install";
+    sei.lpParameters = remove ? L"--uninstall" : L"--install";
     sei.nShow = SW_SHOWNORMAL;
     if (!ShellExecuteExW(&sei)) return 0;
     if (sei.hProcess) {
@@ -65,22 +68,111 @@ static void host_of(const char *url, char *host, int n) {
     host[end - s] = 0;
 }
 
-static int endpoints(TunnelConfig *cfg, const char *url) {
+/* Windows 7 has no cancellable GetAddrInfoEx. A slow resolver must not
+   block the serialized service queue indefinitely or retain a job pointer. */
+typedef struct {
+    LONG refs;
     char host[512];
-    host_of(url, host, sizeof host);
-    if (!host[0]) return 0;
+    int error, count;
+    uint32_t ip[TC_EXCLUDES];
+} Lookup;
+static LONG resolving;
+
+static void lookup_release(Lookup *q) {
+    if (!InterlockedDecrement(&q->refs)) free(q);
+}
+
+static DWORD WINAPI resolve_ips(void *data) {
+    Lookup *q = data;
     struct addrinfo hints = {0}, *res = NULL;
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
-    if (getaddrinfo(host, NULL, &hints, &res)) return 0;
-    int ok = 1;
+    q->error = getaddrinfo(q->host, NULL, &hints, &res);
     for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
-        struct sockaddr_in *a = (struct sockaddr_in *)ai->ai_addr;
-        TunnelRoute r = {ntohl(a->sin_addr.s_addr), 32, TC_SERVER};
-        if (!tc_insert(cfg, r) || cfg->count > TC_EXCLUDES) { ok = 0; break; }
+        uint32_t ip = ntohl(((struct sockaddr_in *)ai->ai_addr)->sin_addr.s_addr);
+        int i = 0;
+        while (i < q->count && q->ip[i] != ip) i++;
+        if (i < q->count) continue;
+        if (i == TC_EXCLUDES) { q->error = ERROR_BUFFER_OVERFLOW; break; }
+        q->ip[q->count++] = ip;
     }
-    freeaddrinfo(res);
-    return ok && cfg->count;
+    if (res) freeaddrinfo(res);
+    InterlockedDecrement(&resolving);
+    lookup_release(q);
+    return 0;
+}
+
+/* A disconnect or profile switch already enqueued behind this lookup
+   must not wait for Winsock. The thread owns its remaining reference. */
+static int cancelled(uint32_t id) {
+    int stop = 0;
+    AcquireSRWLockShared(&queue_lock);
+    for (SvcJob *j = head; j && !stop; j = j->next) {
+        stop = j->request.op == TC_RESET || (j->request.op == TC_CLOSE && j->request.id == id);
+    }
+    ReleaseSRWLockShared(&queue_lock);
+    return stop;
+}
+
+static int resolve_host(TunnelConfig *cfg, const char *host, char *csv, DWORD budget, uint32_t id) {
+    if (!*host) return WSAHOST_NOT_FOUND;
+    if (!budget) return ERROR_TIMEOUT;
+    Lookup *q = calloc(1, sizeof *q);
+    if (!q) return ERROR_OUTOFMEMORY;
+    loft_strlcpy(q->host, sizeof q->host, host);
+    q->refs = 2;
+    HANDLE thread = NULL;
+    if (InterlockedIncrement(&resolving) <= 4)
+        thread = CreateThread(NULL, 0, resolve_ips, q, 0, NULL);
+    if (!thread) {
+        InterlockedDecrement(&resolving);
+        free(q);
+        return ERROR_BUSY;
+    }
+    DWORD start = GetTickCount(), wait;
+    int err = ERROR_TIMEOUT;
+    do {
+        if (cancelled(id)) { err = ERROR_CANCELLED; break; }
+        DWORD elapsed = GetTickCount() - start;
+        if (elapsed >= budget) break;
+        wait = WaitForSingleObject(thread, min(100, budget - elapsed));
+        if (wait == WAIT_OBJECT_0) err = q->error;
+    } while (wait == WAIT_TIMEOUT);
+    CloseHandle(thread);
+    if (!err && !q->count) err = WSANO_DATA;
+    for (int i = 0; !err && i < q->count; i++) {
+        uint32_t ip = q->ip[i];
+        TunnelRoute r = {ip, 32, TC_SERVER};
+        if (!tc_insert(cfg, r) || cfg->count > TC_EXCLUDES) {
+            err = ERROR_BUFFER_OVERFLOW;
+            break;
+        }
+        /* Each entry takes at most 15 digits/dots and one separator. */
+        if (i) *csv++ = ',';
+        csv += snprintf(csv, 16, "%u.%u.%u.%u", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
+    }
+    lookup_release(q);
+    return err;
+}
+
+int svc_endpoints(TunnelConfig *cfg, SvcJob *job) {
+    char node[512], edge[512];
+    DWORD start = GetTickCount();
+    host_of(job->url, node, sizeof node);
+    int err = resolve_host(cfg, node, job->ips.node, 8000, job->request.id);
+    const char *step = "node";
+    if (!err && job->edge[0]) {
+        step = "edge";
+        host_of(job->edge, edge, sizeof edge);
+        DWORD ms = GetTickCount() - start;
+        if (!_stricmp(node, edge)) strcpy(job->ips.edge, job->ips.node);
+        else err = resolve_host(cfg, edge, job->ips.edge, ms < 8000 ? 8000 - ms : 0, job->request.id);
+    }
+    snprintf(job->diagnostic, sizeof job->diagnostic,
+             "DNS system last=%s ipv4=%u elapsed=%lums error=%d", step, (unsigned)cfg->count,
+             (unsigned long)(GetTickCount() - start), err);
+    if (err) job->retryable = err != ERROR_BUFFER_OVERFLOW;
+    return !err;
 }
 
 /* A stopped or inaccessible service is different from a missing service.
@@ -153,11 +245,38 @@ static void failure(TunnelReply *reply, const char *text) {
     loft_strlcpy(reply->message, sizeof reply->message, text);
 }
 
+static int portable_service(void) {
+#ifndef LOFT_STORE
+    wchar_t dir[MAX_PATH], service[MAX_PATH], registered[MAX_PATH];
+    exe_dir(dir, MAX_PATH);
+    if (!dir[0] || portable_target(dir, service) != 1) return SVC_OTHER;
+    if (wcsicmp(dir, service)) return SVC_PORTABLE;
+    int known = install_location(registered);
+    if (known >= 0 && (!known || wcsicmp(registered, dir)) && !service_protected(dir)) return SVC_MIGRATE;
+#endif
+    return SVC_OTHER;
+}
+
 static void perform(SvcJob *job) {
     TunnelRequest *req = &job->request;
     TunnelReply *out = &job->reply;
-    if (req->op == TC_INSTALL) {
-        if (!svc_install_interactive()) failure(out, "Loft service installation failed");
+    if (req->op == TC_INSTALL || req->op == TC_UNINSTALL) {
+        int remove = req->op == TC_UNINSTALL;
+        if ((remove && !portable_service()) || !svc_manage_interactive(remove))
+            failure(out, remove ? "Loft service removal cancelled or failed" : "Loft service installation cancelled or failed");
+        job->portable = portable_service();
+        return;
+    }
+    if (req->op == TC_STATUS || req->op == TC_OPEN) {
+        job->portable = portable_service();
+        if (job->portable == SVC_MIGRATE && req->op == TC_OPEN) {
+            job->missing = 1; /* Require an explicit install click before UAC. */
+            failure(out, "Move the service to Program Files before connecting");
+            return;
+        }
+    }
+    if (req->op == TC_OPEN && cancelled(req->id)) {
+        failure(out, "Tunnel request cancelled");
         return;
     }
     DWORD pid = service_pid(job);
@@ -170,12 +289,12 @@ static void perform(SvcJob *job) {
         failure(out, "Loft service unavailable or incompatible. Update the service and client together.");
     } else if (!out->error && req->op == TC_OPEN) {
         TunnelRequest servers = {TC_MAGIC, TC_ENDPOINTS, req->id, req->hold, 0, {0}};
-        if (!endpoints(&servers.config, job->url) ||
-            (job->edge[0] && !endpoints(&servers.config, job->edge))) {
-            job->retryable = 1;
+        if (!svc_endpoints(&servers.config, job)) {
             failure(out, "Cannot resolve IPv4 tunnel endpoints");
-        } else if (!exchange(pid, &servers, out))
+        } else if (!exchange(pid, &servers, out)) {
+            job->retryable = 1;
             failure(out, "Service did not confirm the tunnel endpoints");
+        }
     }
     /* Even a timed-out open can have succeeded on the service side. */
     if (out->error && req->op == TC_OPEN && (!out->magic || out->id == req->id)) {
