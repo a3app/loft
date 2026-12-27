@@ -81,7 +81,7 @@ jobs:
       - name: Test physical IPv4 route selection on x64 and x86
         run: |
           foreach ($arch in 'x64', 'x86') {
-            & ".\packages\test-uplink-$arch.exe" -test.v -test.run '^TestWindows'
+            & ".\packages\test-uplink-$arch.exe" '-test.v' '-test.run=^TestWindows'
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
       - name: Test tray pages, checkmarks, service prompt and window lifetime
