@@ -3,9 +3,11 @@
 Use only a host route in the benchmark range. The live WFP rule is
 restricted to that peer. Leave system DNS and the default route alone.
 """
+from contextlib import contextmanager
 import ctypes
 import ipaddress
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -18,6 +20,33 @@ REPLY = struct.Struct("<5I128s")
 LOCAL = int(ipaddress.IPv4Address("198.18.6.1"))
 PEER = "198.18.6.2"
 ROUTE = int(ipaddress.IPv4Address(PEER))
+
+
+def running_pid():
+    output = subprocess.check_output(["sc.exe", "queryex", "loft"], text=True)
+    match = re.search(r"PID\s*:\s*([0-9]+)", output)
+    if "RUNNING" not in output or not match or not int(match[1]):
+        raise RuntimeError(output)
+    return int(match[1])
+
+
+@contextmanager
+def control_pipe():
+    import msvcrt
+    expected = running_pid()
+    name = r"\\.\pipe\loft-ctl"
+    try:
+        channel = open(f"{name}-{expected}", "r+b", buffering=0)
+    except FileNotFoundError:
+        channel = open(name, "r+b", buffering=0)
+    with channel:
+        peer = ctypes.c_ulong()
+        handle = ctypes.c_void_p(msvcrt.get_osfhandle(channel.fileno()))
+        if not ctypes.windll.kernel32.GetNamedPipeServerProcessId(handle, ctypes.byref(peer)):
+            raise ctypes.WinError()
+        if peer.value != expected:
+            raise RuntimeError(f"control pipe belongs to PID {peer.value}, SCM reports {expected}")
+        yield channel
 
 
 def require_runner():
@@ -35,7 +64,7 @@ def request(op, attempt=0, *, prefix=32, pid=None, reject=False):
     if apply:
         data += struct.pack("<3I", ROUTE, prefix, 1)
     data = data.ljust(8 * 4 + 256 + 512 * 12, b"\0")
-    with open(r"\\.\pipe\loft-ctl", "r+b", buffering=0) as pipe:
+    with control_pipe() as pipe:
         if pipe.write(data) != len(data):
             raise RuntimeError("short control write")
         magic, error, owner, held, active, message = REPLY.unpack(pipe.read(REPLY.size))

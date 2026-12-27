@@ -10,6 +10,12 @@ typedef struct {
     int running, changed, created, start_requested;
 } ServiceChange;
 
+#ifdef _WIN32
+#define LOFT_PIPE_CTL L"\\\\.\\pipe\\loft-ctl"
+#define LOFT_PIPE_SCOPED LOFT_PIPE_CTL L"-%lu"
+HANDLE service_connect(DWORD pid, DWORD flags, DWORD timeout);
+#endif
+
 /* 1 = this directory, 0 = absent or another portable copy, -1 = unknown. */
 int service_owned(const wchar_t *dir);
 int service_open(ServiceChange *s, const wchar_t *dir, InstallMode mode);

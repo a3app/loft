@@ -3,7 +3,6 @@ import ctypes
 import hashlib
 import os
 from pathlib import Path
-import re
 import shutil
 import struct
 import subprocess
@@ -13,25 +12,19 @@ import tempfile
 import uuid
 import zipfile
 
+from service_tunnel import STATUS, control_pipe, request, running_pid, test_tunnel
+
 
 def snapshot(root):
     return {p.relative_to(root): hashlib.sha256(p.read_bytes()).digest()
             for p in root.rglob("*") if p.is_file()}
 
 
-def running_pid():
-    output = subprocess.check_output(["sc.exe", "queryex", "loft"], text=True)
-    match = re.search(r"PID\s*:\s*([0-9]+)", output)
-    if "RUNNING" not in output or not match or not int(match[1]):
-        raise RuntimeError(output)
-    return int(match[1])
-
-
 def exchange(version, archive, manifest, signature, *, reject=False, rollback=False):
     # Only the desktop responses are simulated. The production worker must
     # keep this same connection alive across stopping and restarting Loft.
     for _ in range(50):
-        with open(r"\\.\pipe\loft-ctl", "r+b", buffering=0) as pipe:
+        with control_pipe() as pipe:
             def expect(value):
                 got = pipe.read(1)
                 if got != bytes([value]):
@@ -100,7 +93,9 @@ def desktop_update(root, protected, version, data, sums, signature, expected):
                     raise RuntimeError("portable observer did not finish")
                 time.sleep(0.1)
             assert (work / "observer.result").read_text() == result
-        assert running_pid() != initial
+        current = running_pid()
+        assert current != initial and request(STATUS) == (0, 0)
+        print(f"Verified control channel with restarted service PID {current} (previously {initial})")
         if result == "restored":
             assert snapshot(root) == previous and snapshot(protected) == old_service
         else:
@@ -199,7 +194,6 @@ def main():
         assert running_pid() == updated and snapshot(root) == new
         print("Windows service signature, rollback, restart and replay check passed")
         if os.getenv("LOFT_TEST_TUNNEL") == "1":
-            from service_tunnel import test_tunnel
             test_tunnel()
             assert running_pid() == updated
     finally:

@@ -1,6 +1,7 @@
 /* The UI only enqueues snapshots. One worker preserves order across
    disconnect, cancellation and rapid switches between profiles. */
 #include "common.h"
+#include "service_control.h"
 #ifndef LOFT_STORE
 #include "update.h"
 #endif
@@ -204,25 +205,13 @@ static DWORD service_pid(SvcJob *job) {
 }
 
 static int exchange(DWORD pid, const TunnelRequest *req, TunnelReply *out) {
-    const wchar_t *path = L"\\\\.\\pipe\\loft-ctl";
-    DWORD start = GetTickCount(), got = 0;
-    HANDLE h;
-    do {
-        h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
-                        FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
-        if (h != INVALID_HANDLE_VALUE) break;
-        DWORD err = GetLastError();
-        if (err != ERROR_PIPE_BUSY && err != ERROR_FILE_NOT_FOUND) return 0;
-        if (!WaitNamedPipeW(path, 100)) Sleep(20);
-    } while (GetTickCount() - start < 3000);
+    DWORD got = 0;
+    HANDLE h = service_connect(pid, FILE_FLAG_OVERLAPPED, 3000);
     if (h == INVALID_HANDLE_VALUE) return 0;
-    DWORD mode = PIPE_READMODE_MESSAGE;
-    ULONG peer;
     OVERLAPPED ov = {0};
     int ok = 0;
     ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (ov.hEvent && GetNamedPipeServerProcessId(h, &peer) && peer == pid &&
-        SetNamedPipeHandleState(h, &mode, NULL, NULL)) {
+    if (ov.hEvent) {
         ok = TransactNamedPipe(h, (void *)req, sizeof *req, out, sizeof *out, &got, &ov);
         if (!ok && GetLastError() == ERROR_IO_PENDING) {
             if (WaitForSingleObject(ov.hEvent, req->op == TC_OPEN ? 30000 : 15000) == WAIT_OBJECT_0)

@@ -4,6 +4,39 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#ifdef _WIN32
+/* During a signed update the observer and worker retain the old pipe
+   across service restarts. Look for an independent listener first. Only
+   the current SCM process may answer, regardless of the name in use. */
+HANDLE service_connect(DWORD pid, DWORD flags, DWORD timeout) {
+    wchar_t scoped[64];
+    DWORD start = GetTickCount();
+    if (!pid) return INVALID_HANDLE_VALUE;
+    _snwprintf(scoped, 64, LOFT_PIPE_SCOPED, (unsigned long)pid);
+    flags |= SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION;
+    do {
+        const wchar_t *path = scoped;
+        HANDLE h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, flags, NULL);
+        if (h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_NOT_FOUND) {
+            path = LOFT_PIPE_CTL;
+            h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, flags, NULL);
+        }
+        if (h != INVALID_HANDLE_VALUE) {
+            ULONG peer;
+            DWORD mode = PIPE_READMODE_MESSAGE;
+            if (GetNamedPipeServerProcessId(h, &peer) && peer == pid &&
+                SetNamedPipeHandleState(h, &mode, NULL, NULL)) return h;
+            CloseHandle(h);
+            return INVALID_HANDLE_VALUE;
+        }
+        DWORD error = GetLastError();
+        if (error != ERROR_PIPE_BUSY && error != ERROR_FILE_NOT_FOUND) break;
+        if (!WaitNamedPipeW(path, 100)) Sleep(20);
+    } while (GetTickCount() - start < timeout);
+    return INVALID_HANDLE_VALUE;
+}
+#endif
+
 static int matches(const wchar_t *path, const wchar_t *dir, const wchar_t *rel) {
     wchar_t expected[MAX_PATH + 2];
     int n = _snwprintf(expected, MAX_PATH + 2, L"\"%ls\\%ls\"", dir, rel);

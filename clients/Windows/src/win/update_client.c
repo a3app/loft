@@ -1,27 +1,7 @@
 /* User-side transport and desktop observer for signed service updates. */
 #include "common.h"
 #include "update.h"
-
-static HANDLE connect_service(const wchar_t *dir) {
-    const wchar_t *name = L"\\\\.\\pipe\\loft-ctl";
-    DWORD expected = update_service_pid(dir, 1), started = GetTickCount();
-    if (!expected) return INVALID_HANDLE_VALUE;
-    do {
-        HANDLE h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
-                               SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
-        if (h != INVALID_HANDLE_VALUE) {
-            ULONG pid;
-            DWORD mode = PIPE_READMODE_MESSAGE;
-            if (GetNamedPipeServerProcessId(h, &pid) && pid == expected
-                && SetNamedPipeHandleState(h, &mode, NULL, NULL)) return h;
-            CloseHandle(h);
-            break;
-        }
-        if (GetLastError() != ERROR_PIPE_BUSY && GetLastError() != ERROR_FILE_NOT_FOUND) break;
-        if (!WaitNamedPipeW(name, 100)) Sleep(20);
-    } while (GetTickCount() - started < 5000);
-    return INVALID_HANDLE_VALUE;
-}
+#include "service_control.h"
 
 static HANDLE input(const wchar_t *work, const wchar_t *name, DWORD max_size, DWORD *size) {
     wchar_t path[MAX_PATH];
@@ -105,11 +85,16 @@ const char *update_submit(const wchar_t *dir, const wchar_t *work, const char *v
         }
         if (!update_extract(zip, hdr.zip_size, stage) || !layout_complete(stage, 0)) goto out;
     }
-    error = "update: service unavailable or incompatible";
-    pipe = connect_service(service);
+    error = "update: service not running or ownership changed";
+    DWORD pid = update_service_pid(service, 1);
+    if (!pid) goto out;
+    error = "update: cannot connect to the running service process";
+    pipe = service_connect(pid, 0, 5000);
     if (pipe == INVALID_HANDLE_VALUE) goto out;
-    if (!update_write(pipe, UPDATE_COMMAND, sizeof UPDATE_COMMAND - 1)
-        || !update_read(pipe, &code, 1, GetTickCount() + 15000)) goto out;
+    error = "update: cannot send update command";
+    if (!update_write(pipe, UPDATE_COMMAND, sizeof UPDATE_COMMAND - 1)) goto out;
+    error = "update: service did not acknowledge update command";
+    if (!update_read(pipe, &code, 1, GetTickCount() + 15000)) goto out;
     if (code != UPDATE_SEND) { error = "update: service busy or service directory not protected"; goto out; }
     error = "update: service transfer failed";
     if (!upload(pipe, &hdr, sums, zip) || !update_read(pipe, &code, 1, GetTickCount() + 60000)) goto out;

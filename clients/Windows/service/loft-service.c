@@ -31,7 +31,6 @@
 
 #include "network.h"
 #include "hold.h"
-#define LOFT_PIPE_CTL L"\\\\.\\pipe\\loft-ctl"
 
 /* Function types for the wintun.dll exports. The DLL is loaded at run time
    (load_wintun), so these mirror the signatures from wintun.h instead of linking
@@ -464,8 +463,10 @@ static void control(HANDLE pipe, TunnelRequest *req) {
 
 /* ctl_pipe creates one instance of the loft-ctl control pipe (message mode,
    local clients only). */
-static HANDLE ctl_pipe(SECURITY_ATTRIBUTES *sa) {
-    return CreateNamedPipeW(LOFT_PIPE_CTL, PIPE_ACCESS_DUPLEX, PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, 65536, 65536, 0, sa);
+static HANDLE ctl_pipe(const wchar_t *name, SECURITY_ATTRIBUTES *sa, DWORD flags) {
+    return CreateNamedPipeW(name, PIPE_ACCESS_DUPLEX | flags,
+                            PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                            PIPE_UNLIMITED_INSTANCES, 65536, 65536, 0, sa);
 }
 
 /* ctrl_thread is the control-pipe server. For each client it reads one command,
@@ -476,7 +477,14 @@ static DWORD WINAPI ctrl_thread(LPVOID ready) {
     PSECURITY_DESCRIPTOR sd = NULL;
     HANDLE next = INVALID_HANDLE_VALUE;
     if (!pipe_sd(&sa, &sd)) return 1;
-    next = ctl_pipe(&sa);
+    wchar_t name[64] = LOFT_PIPE_CTL;
+    next = ctl_pipe(name, &sa, FILE_FLAG_FIRST_PIPE_INSTANCE);
+    if (next == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED) {
+        /* The update connection can outlive its service. Keep the new
+           listener separate until the next regular service start. */
+        _snwprintf(name, 64, LOFT_PIPE_SCOPED, (unsigned long)GetCurrentProcessId());
+        next = ctl_pipe(name, &sa, FILE_FLAG_FIRST_PIPE_INSTANCE);
+    }
     if (next == INVALID_HANDLE_VALUE) {
         LocalFree(sd);
         return 1;
@@ -487,7 +495,7 @@ static DWORD WINAPI ctrl_thread(LPVOID ready) {
         TunnelRequest req;
         DWORD got = 0;
         next = INVALID_HANDLE_VALUE;
-        if (p == INVALID_HANDLE_VALUE) p = ctl_pipe(&sa);
+        if (p == INVALID_HANDLE_VALUE) p = ctl_pipe(name, &sa, 0);
         if (p == INVALID_HANDLE_VALUE) {
             Sleep(200);
             continue;
@@ -502,7 +510,7 @@ static DWORD WINAPI ctrl_thread(LPVOID ready) {
         }
         /* The next instance exists before this command runs, so the client
            does not see a missing pipe between successive requests. */
-        next = ctl_pipe(&sa);
+        next = ctl_pipe(name, &sa, 0);
         if (ReadFile(p, &req, sizeof req, &got, NULL) && got > 0) {
             if (got == sizeof UPDATE_COMMAND - 1 && !memcmp(&req, UPDATE_COMMAND, got)) {
                 if (!update_accept(p)) {
