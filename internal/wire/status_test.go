@@ -363,3 +363,19 @@ func TestCodeNames(t *testing.T) {
 		t.Fatal("ok")
 	}
 }
+
+func TestStatusOptionalOverlayPrefix(t *testing.T) {
+	st := Status{IP: "10.4.0.2", Gateway: "10.4.0.1", OverlayPrefix: 29, PadMax: 8, DNS: []string{"10.4.0.1"}}
+	b := st.Encode()
+	for _, legacy := range []bool{false, true} {
+		want := uint8(29)
+		if legacy {
+			b = b[:len(b)-1]
+			want = 0
+		}
+		got, err := DecodeStatus(b)
+		if err != nil || got.OverlayPrefix != want || got.PadMax != 8 || got.IP != st.IP || !reflect.DeepEqual(got.DNS, st.DNS) {
+			t.Fatalf("legacy=%v decoded=%+v err=%v", legacy, got, err)
+		}
+	}
+}

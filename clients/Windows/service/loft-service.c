@@ -362,7 +362,8 @@ static void watchdog(void) {
     } else if (T.active && GetTickCount() - T.checked >= 3000) {
         T.checked = GetTickCount();
         if (!network_refresh()) {
-            slog("gateway changed, reconnect required");
+            slog(network_report());
+            slog("network refresh failed, reconnect required");
             shutdown_tunnel(T.hold);
         }
     }
@@ -423,15 +424,34 @@ static const char *on_cmd(DWORD pid, TunnelRequest *req) {
     ULONG peer = 0;
     if (!req->core_pid || !GetNamedPipeClientProcessId(T.pipe, &peer) || peer != req->core_pid)
         return "unexpected packet pipe client";
-    for (unsigned i = 0; i < T.endpoints.count; i++)
-        if (!tc_insert(&req->config, T.endpoints.routes[i])) return "route table full";
+    for (unsigned i = 0; i < T.endpoints.count; i++) {
+        TunnelRoute endpoint = T.endpoints.routes[i];
+        if (tc_dns_contains(req->config.dns, endpoint.ip)) return "DNS conflicts with server endpoint";
+        for (unsigned j = 0; j < req->config.count; j++) {
+            TunnelRoute row = req->config.routes[j];
+            if (row.ip == endpoint.ip && row.prefix == 32 && row.via == TC_VIA)
+                return "tunnel host conflicts with server endpoint";
+        }
+        if (!tc_insert(&req->config, endpoint)) return "route table full";
+    }
     int result = network_apply(&req->config);
-    if (result == 0) return "network configuration rolled back";
-    T.hold = req->hold;
-    if (result < 0 || !workers_alive() || !hold_online(T.hold, &req->config, T.luid)) {
+    if (result == 0) return network_report();
+    if (result < 0 || !workers_alive()) {
         shutdown_tunnel(T.hold);
         return "tunnel configuration failed";
     }
+    if (!hold_online(req->hold, &req->config, T.luid)) {
+        DWORD e = GetLastError();
+        /* replace_filters retains the original WFP session on failure. */
+        if (T.active && network_apply(&T.applied) == 1) {
+            SetLastError(e);
+            return "WFP change failed, network rolled back";
+        }
+        shutdown_tunnel(T.hold);
+        SetLastError(e);
+        return "cannot apply WFP policy";
+    }
+    T.hold = req->hold;
     T.applied = req->config;
     T.active = 1;
     T.checked = GetTickCount();
@@ -451,6 +471,9 @@ static void control(HANDLE pipe, TunnelRequest *req) {
         if (!reply.error) reply.error = ERROR_INVALID_DATA;
         snprintf(reply.message, sizeof reply.message, "%s (%lu)", err, (unsigned long)reply.error);
         slog(reply.message);
+    } else if (req->op == TC_APPLY || req->op == TC_CHECK) {
+        snprintf(reply.message, sizeof reply.message, "%s", network_report());
+        network_report_clear();
     }
     reply.magic = TC_MAGIC;
     reply.id = T.id;

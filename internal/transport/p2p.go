@@ -49,6 +49,7 @@ var (
 	visP2P     byte
 	visHint    []wire.PeerHint
 	visIP      string
+	visPrefix  uint8
 	visGW      string
 	visIP6     string
 	visVLAN    uint16
@@ -142,6 +143,7 @@ func RememberVis(st wire.Status) {
 	if st.IP != "" {
 		visIP = st.IP
 	}
+	visPrefix = st.OverlayPrefix
 	visGW = st.Gateway
 	visIP6 = st.IP6
 	visVLAN = st.VLAN
@@ -237,6 +239,25 @@ func OverlayGateway() string {
 	return visGW
 }
 
+// DesktopLease preserves the node's actual subnet in Windows TUN status.
+// Legacy nodes send no mask. In that case include only known overlay peers.
+func DesktopLease(ip string, routes []string) (string, []string) {
+	visMu.Lock()
+	defer visMu.Unlock()
+	if ip == "" || ip != visIP || strings.Contains(ip, "/") {
+		return ip, routes
+	}
+	if visPrefix > 0 && visPrefix <= 32 {
+		return ip + "/" + strconv.Itoa(int(visPrefix)), routes
+	}
+	for _, peer := range visHint {
+		if v4 := net.ParseIP(peer.IP).To4(); v4 != nil && peer.IP != ip {
+			routes = append(routes, v4.String()+"/32")
+		}
+	}
+	return ip, routes
+}
+
 // OverlayRoutes is managed CIDRs from the last Status (lab LAN behind a member).
 func OverlayRoutes() []string {
 	visMu.Lock()
@@ -254,6 +275,8 @@ func RememberGateway(gw string) {
 // RememberOverlay sets the session IPv4 (and optional gateway) for non-loft paths.
 func RememberOverlay(ip, gw string) {
 	visMu.Lock()
+	visPrefix = 0
+	visHint = nil
 	if ip != "" {
 		visIP = ip
 	}

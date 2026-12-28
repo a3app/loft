@@ -12,36 +12,94 @@ static struct {
     NET_IFINDEX index;
     TunnelState state;
     TunnelConfig applied;
-    RouteKey gateway;
+    PMIB_IPFORWARD_TABLE2 table;
+    PMIB_IPINTERFACE_TABLE interfaces;
+    HANDLE route_watch, interface_watch;
+    GUID guid;
+    DWORD checked, error, dns_warning;
+    int modern;
+    unsigned added, removed, borrowed, dns_writes;
+    const char *stage;
+    char report[128];
     DWORD initial_mtu, initial_metric, old_type, old_size;
     BOOLEAN initial_auto;
-    BYTE old_dns[2048];
+    WCHAR old_dns[1024];
     int saved, had_dns;
     WCHAR key[300];
 } net;
 
-static RouteKey gateway(void) {
-    PMIB_IPFORWARD_TABLE2 tab = NULL;
-    RouteKey gw = {0};
+/* Never enter the service lock from an IP Helper callback. Notifications
+   only invalidate the snapshot. The serialized watchdog reconciles it. */
+static volatile LONG changed;
+static void CALLBACK route_changed(PVOID ctx, PMIB_IPFORWARD_ROW2 row, MIB_NOTIFICATION_TYPE type) {
+    (void)ctx; (void)row; (void)type;
+    InterlockedExchange(&changed, 1);
+}
+static void CALLBACK interface_changed(PVOID ctx, PMIB_IPINTERFACE_ROW row, MIB_NOTIFICATION_TYPE type) {
+    (void)ctx; (void)row; (void)type;
+    InterlockedExchange(&changed, 1);
+}
+
+static int fail(const char *stage, DWORD e) {
+    if (!net.error) {
+        net.error = e ? e : ERROR_INVALID_DATA;
+        net.stage = stage;
+    }
+    SetLastError(net.error);
+    return 0;
+}
+
+static int same_row(const MIB_IPFORWARD_ROW2 *r, const RouteKey *k) {
+    return r->DestinationPrefix.PrefixLength == k->route.prefix &&
+           ntohl(r->DestinationPrefix.Prefix.Ipv4.sin_addr.s_addr) == k->route.ip &&
+           ntohl(r->NextHop.Ipv4.sin_addr.s_addr) == k->hop &&
+           r->InterfaceIndex == (k->route.via == TC_VIA ? net.index : k->index);
+}
+
+static int exists(const RouteKey *key) {
+    for (ULONG i = 0; i < net.table->NumEntries; i++) {
+        const MIB_IPFORWARD_ROW2 *r = &net.table->Table[i];
+        if (same_row(r, key) && r->Protocol == MIB_IPPROTO_NETMGMT && !r->Metric) return 1;
+    }
+    return 0;
+}
+
+static int owned(const MIB_IPFORWARD_ROW2 *r) {
+    if (r->Metric || r->Protocol != MIB_IPPROTO_NETMGMT) return 0;
+    for (unsigned i = 0; i < net.state.count; i++)
+        if (same_row(r, &net.state.owned[i])) return 1;
+    return 0;
+}
+
+/* Find the most specific non-Loft route covering the whole requested
+   network. In particular an on-link LAN host must not go via the WAN router.
+   An endpoint may not recurse into another tunnel by default. */
+static int select_path(RouteKey *path) {
+    int longest = -1;
     uint64_t best = UINT64_MAX;
-    if (GetIpForwardTable2(AF_INET, &tab) != NO_ERROR) return gw;
-    for (ULONG i = 0; i < tab->NumEntries; i++) {
-        const MIB_IPFORWARD_ROW2 *r = &tab->Table[i];
-        if (r->DestinationPrefix.PrefixLength || r->InterfaceLuid.Value == net.luid.Value) continue;
-        MIB_IPINTERFACE_ROW ir;
-        InitializeIpInterfaceEntry(&ir);
-        ir.InterfaceLuid = r->InterfaceLuid;
-        ir.Family = AF_INET;
-        if (GetIpInterfaceEntry(&ir) || !ir.Connected) continue;
-        uint64_t cost = (uint64_t)ir.Metric + r->Metric;
-        if (cost < best) {
-            best = cost;
-            gw.index = r->InterfaceIndex;
-            gw.hop = ntohl(r->NextHop.Ipv4.sin_addr.s_addr);
+    for (ULONG i = 0; i < net.table->NumEntries; i++) {
+        const MIB_IPFORWARD_ROW2 *r = &net.table->Table[i];
+        int bits = r->DestinationPrefix.PrefixLength;
+        if (bits < longest || bits > (int)path->route.prefix || r->InterfaceLuid.Value == net.luid.Value ||
+            r->Loopback || !r->ValidLifetime) continue;
+        ULONG type = r->InterfaceLuid.Info.IfType;
+        if (type == IF_TYPE_SOFTWARE_LOOPBACK || (type == IF_TYPE_TUNNEL && path->route.via == TC_SERVER)) continue;
+        uint32_t mask = bits ? UINT32_MAX << (32 - bits) : 0;
+        if ((path->route.ip & mask) != ntohl(r->DestinationPrefix.Prefix.Ipv4.sin_addr.s_addr) || owned(r)) continue;
+        for (ULONG j = 0; j < net.interfaces->NumEntries; j++) {
+            const MIB_IPINTERFACE_ROW *ir = &net.interfaces->Table[j];
+            if (r->InterfaceIndex != ir->InterfaceIndex || !ir->Connected) continue;
+            uint64_t cost = (uint64_t)ir->Metric + r->Metric;
+            if (bits > longest || cost < best) {
+                longest = bits;
+                best = cost;
+                path->index = r->InterfaceIndex;
+                path->hop = ntohl(r->NextHop.Ipv4.sin_addr.s_addr);
+            }
+            break;
         }
     }
-    FreeMibTable(tab);
-    return gw;
+    return path->index ? 1 : fail("uplink", ERROR_NETWORK_UNREACHABLE);
 }
 
 static int route_change(const RouteKey *key, int add) {
@@ -58,10 +116,12 @@ static int route_change(const RouteKey *key, int add) {
     row.Protocol = MIB_IPPROTO_NETMGMT;
     row.ValidLifetime = row.PreferredLifetime = 0xffffffff;
     DWORD e = add ? CreateIpForwardEntry2(&row) : DeleteIpForwardEntry2(&row);
-    if (add && e == ERROR_OBJECT_ALREADY_EXISTS) return 2;
+    if (add && e == ERROR_OBJECT_ALREADY_EXISTS) { net.borrowed++; return 2; }
     if (!add && (e == ERROR_NOT_FOUND || e == ERROR_FILE_NOT_FOUND)) return 1;
-    if (e) SetLastError(e);
-    return !e;
+    if (e) return fail(add ? "route-add" : "route-delete", e);
+    if (add) net.added++;
+    else net.removed++;
+    return 1;
 }
 
 static int add(const RouteKey *key) { return route_change(key, 1); }
@@ -86,15 +146,14 @@ static int address(uint32_t old_ip, uint32_t ip) {
     if (ip) {
         unicast(&next, ip);
         DWORD e = CreateUnicastIpAddressEntry(&next);
-        if (e) { SetLastError(e); return 0; }
+        if (e) return fail("address-add", e);
     }
     if (old_ip) {
         unicast(&before, old_ip);
         DWORD e = DeleteUnicastIpAddressEntry(&before);
         if (e && e != ERROR_NOT_FOUND) {
             if (ip) DeleteUnicastIpAddressEntry(&next);
-            SetLastError(e);
-            return 0;
+            return fail("address-delete", e);
         }
     }
     return 1;
@@ -118,27 +177,29 @@ static int mtu(uint32_t value) {
         ir.Metric = value ? 1 : net.initial_metric;
         e = SetIpInterfaceEntry(&ir);
     }
-    if (e) SetLastError(e);
-    return !e;
+    return !e || fail("mtu", e);
 }
 
 /* dns_flush clears the Windows DNS cache and tells the TCP/IP stack that the
    adapter settings changed, so a new NameServer takes effect without a reboot.
    Both functions are looked up at run time; a missing one is skipped. */
-static void dns_flush(void) {
+static DWORD dns_flush(void) {
+    DWORD warning = 0;
     HMODULE dns = LoadLibraryW(L"dnsapi.dll");
     HMODULE dhcp = LoadLibraryW(L"dhcpcsvc.dll");
     if (dns) {
         BOOL(WINAPI * fn)(void) = (BOOL(WINAPI *)(void))(void *)GetProcAddress(dns, "DnsFlushResolverCache");
-        if (fn) fn();
+        if (!fn || !fn()) warning = ERROR_GEN_FAILURE;
         FreeLibrary(dns);
     }
     if (dhcp) {
         DWORD(WINAPI * fn)(LPCWSTR, LPCWSTR, BOOL, DWORD, DWORD, DWORD, int) =
             (DWORD(WINAPI *)(LPCWSTR, LPCWSTR, BOOL, DWORD, DWORD, DWORD, int))(void *)GetProcAddress(dhcp, "DhcpNotifyConfigChange");
-        if (fn) fn(NULL, NULL, FALSE, 0, 0, 0, 0);
+        DWORD e = fn ? fn(NULL, NULL, FALSE, 0, 0, 0, 0) : ERROR_PROC_NOT_FOUND;
+        if (e) warning = e;
         FreeLibrary(dhcp);
     }
+    return dns && dhcp ? warning : ERROR_MOD_NOT_FOUND;
 }
 
 /* guid_key builds the registry path that holds the TCP/IP settings of the adapter
@@ -152,64 +213,164 @@ static void guid_key(const GUID *g, WCHAR *dst, int n) {
     dst[n - 1] = 0;
 }
 
-/* Distinguish an absent value from an empty string on restore. */
+/* Win7 SDKs lack DNS_INTERFACE_SETTINGS. Keep the v1 ABI and load the
+   Windows 10 API dynamically to avoid an import on older systems. */
+typedef struct {
+    ULONG version;
+    ULONG64 flags;
+    PWSTR domain, servers, search;
+    ULONG registration, register_name, llmnr, query_name;
+    PWSTR profile_servers;
+} DnsSettings;
+typedef DWORD (WINAPI *SetDns)(GUID, const DnsSettings *);
+
+static int dns_matches(const char *servers) {
+    WCHAR value[TC_DNS] = {0};
+    DWORD size = sizeof value;
+    char raw[TC_DNS], normalized[TC_DNS];
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, net.key, L"NameServer", RRF_RT_REG_SZ,
+                     NULL, value, &size) != ERROR_SUCCESS) return 0;
+    return WideCharToMultiByte(CP_UTF8, 0, value, -1, raw, sizeof raw, NULL, NULL) &&
+           tc_dns(normalized, sizeof normalized, raw) == 1 && !strcmp(normalized, servers);
+}
+
 static int dns(const char *servers) {
     HKEY key;
-    WCHAR value[TC_DNS];
+    WCHAR value[TC_DNS] = {0};
     if (!*servers && !net.saved) return 1;
     LONG e = RegOpenKeyExW(HKEY_LOCAL_MACHINE, net.key, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &key);
-    if (e) { SetLastError(e); return 0; }
+    if (e) return fail("dns-open", e);
     if (!net.saved) {
         net.old_size = sizeof net.old_dns;
-        e = RegQueryValueExW(key, L"NameServer", NULL, &net.old_type, net.old_dns, &net.old_size);
+        e = RegQueryValueExW(key, L"NameServer", NULL, &net.old_type, (BYTE *)net.old_dns, &net.old_size);
         net.had_dns = e == ERROR_SUCCESS;
         if (e == ERROR_FILE_NOT_FOUND) e = ERROR_SUCCESS;
+        if (!e && net.had_dns && (net.old_type != REG_SZ || net.old_size < sizeof(WCHAR) ||
+            net.old_size % sizeof(WCHAR) || net.old_dns[net.old_size / sizeof(WCHAR) - 1]))
+            e = ERROR_INVALID_DATA;
         net.saved = !e;
     }
-    if (!e && *servers) {
-        int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, servers, -1, value, TC_DNS);
-        e = n ? RegSetValueExW(key, L"NameServer", 0, REG_SZ, (BYTE *)value, n * sizeof(WCHAR)) : ERROR_INVALID_DATA;
-    } else if (!e) {
-        e = net.had_dns ? RegSetValueExW(key, L"NameServer", 0, net.old_type, net.old_dns, net.old_size)
+    SetDns set = (SetDns)(void *)GetProcAddress(GetModuleHandleW(L"iphlpapi.dll"), "SetInterfaceDnsSettings");
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, servers, -1, value, TC_DNS);
+    if (!n) e = ERROR_INVALID_DATA;
+    if (!e && set) {
+        DnsSettings settings = {0};
+        settings.version = 1;
+        settings.flags = 2; /* DNS_SETTING_NAMESERVER */
+        settings.servers = !*servers && net.had_dns ? net.old_dns : value;
+        e = set(net.guid, &settings);
+        net.modern = !e;
+        if (e == ERROR_NOT_SUPPORTED || e == ERROR_CALL_NOT_IMPLEMENTED) e = 0;
+    }
+    if (!e && !net.modern && *servers)
+        e = RegSetValueExW(key, L"NameServer", 0, REG_SZ, (BYTE *)value, n * sizeof(WCHAR));
+    if (!e && !*servers) {
+        /* Preserve the exact old value, including absent versus empty. */
+        e = net.had_dns ? RegSetValueExW(key, L"NameServer", 0, net.old_type, (BYTE *)net.old_dns, net.old_size)
                         : RegDeleteValueW(key, L"NameServer");
         if (!net.had_dns && e == ERROR_FILE_NOT_FOUND) e = ERROR_SUCCESS;
         if (!e) net.saved = 0;
     }
     RegCloseKey(key);
-    if (e) { SetLastError(e); return 0; }
-    dns_flush();
+    if (e) return fail("dns-write", e);
+    net.dns_writes++;
+    if (!net.modern) net.dns_warning = dns_flush();
     return 1;
 }
 
-static const TunnelOps ops = {add, remove_route, address, mtu, dns};
+/* A duplicate route in another adapter can win on metric even if our
+   Create succeeded. Ask Windows before publishing this resolver list. */
+static int verify_paths(const TunnelConfig *cfg) {
+    char list[TC_DNS], *next;
+    strcpy(list, cfg->dns);
+    for (char *p = list; p && *p; p = next) {
+        next = strchr(p, ',');
+        if (next) *next++ = 0;
+        SOCKADDR_INET dest = {0}, source = {0};
+        MIB_IPFORWARD_ROW2 best;
+        dest.si_family = AF_INET;
+        uint32_t ip;
+        if (!tc_ipv4(p, &ip)) return fail("dns-ip", ERROR_INVALID_DATA);
+        dest.Ipv4.sin_addr.s_addr = htonl(ip);
+        DWORD e = GetBestRoute2(NULL, 0, NULL, &dest, 0, &best, &source);
+        if (e || best.InterfaceLuid.Value != net.luid.Value)
+            return fail("dns-route", e ? e : ERROR_NETWORK_UNREACHABLE);
+    }
+    return 1;
+}
+
+static const TunnelOps ops = {add, remove_route, address, mtu, dns, exists, dns_matches, select_path, verify_paths};
 
 int network_init(NET_LUID luid, NET_IFINDEX index) {
-    GUID id;
-    if (ConvertInterfaceLuidToGuid(&luid, &id)) return 0;
     memset(&net, 0, sizeof net);
+    if (ConvertInterfaceLuidToGuid(&luid, &net.guid)) return 0;
     net.luid = luid;
     net.index = index;
-    guid_key(&id, net.key, 300);
+    guid_key(&net.guid, net.key, 300);
+    /* Notification support is an optimization. Poll as a fallback. */
+    NotifyRouteChange2(AF_INET, route_changed, NULL, FALSE, &net.route_watch);
+    NotifyIpInterfaceChange(AF_INET, interface_changed, NULL, FALSE, &net.interface_watch);
     return 1;
 }
 
-static int configure(const TunnelConfig *cfg, RouteKey gw) {
-    int result = tc_apply(&net.state, cfg, &gw, &ops);
-    if (result == 1) {
-        net.applied = *cfg;
-        net.gateway = gw;
+const char *network_report(void) { return net.report; }
+void network_report_clear(void) { net.report[0] = 0; }
+
+static int configure(const TunnelConfig *cfg, int refresh) {
+    InterlockedExchange(&changed, 0);
+    net.checked = GetTickCount();
+    net.added = net.removed = net.borrowed = net.dns_writes = net.error = net.dns_warning = 0;
+    net.stage = "plan";
+    DWORD e = GetIpForwardTable2(AF_INET, &net.table);
+    if (!e) e = GetIpInterfaceTable(AF_INET, &net.interfaces);
+    RouteKey empty = {0};
+    int result = e ? fail("route-snapshot", e) : tc_apply(&net.state, cfg, &empty, &ops);
+    if (net.table) FreeMibTable(net.table);
+    if (net.interfaces) FreeMibTable(net.interfaces);
+    net.table = NULL;
+    net.interfaces = NULL;
+    if (result != 1) {
+        snprintf(net.report, sizeof net.report, "network %s stage=%s win32=%lu",
+                 result ? "rollback incomplete" : "rolled back", net.stage, net.error);
+        SetLastError(net.error ? net.error : ERROR_INVALID_DATA);
+        return result;
     }
-    return result;
+    if (!refresh) net.applied = *cfg;
+    if (!refresh || net.added || net.removed || net.dns_writes) {
+        RouteKey via = {0};
+        for (unsigned i = 0; i < net.state.count; i++)
+            if (net.state.owned[i].index) { via = net.state.owned[i]; break; }
+        uint32_t h = via.hop;
+        snprintf(net.report, sizeof net.report,
+                 "%s tun=%lu if=%u gw=%u.%u.%u.%u +%u -%u shared=%u dns=%s notify=%lu",
+                 refresh ? "repair" : "apply", (unsigned long)net.index, via.index,
+                 h >> 24, (h >> 16) & 255, (h >> 8) & 255, h & 255, net.added,
+                 net.removed, net.borrowed, !*cfg->dns ? "system" : net.modern ? "api" : "registry", net.dns_warning);
+    }
+    return 1;
 }
 
-int network_apply(const TunnelConfig *cfg) { return configure(cfg, gateway()); }
+int network_apply(const TunnelConfig *cfg) { return configure(cfg, 0); }
 
 int network_refresh(void) {
-    RouteKey gw = gateway();
-    if (!memcmp(&net.gateway, &gw, sizeof gw)) return 1;
-    return configure(&net.applied, gw) == 1;
+    if (!InterlockedCompareExchange(&changed, 0, 0) &&
+        GetTickCount() - net.checked < (net.route_watch && net.interface_watch ? 15000U : 3000U)) return 1;
+    return configure(&net.applied, 1) == 1;
 }
 
 int network_clear(void) {
-    return tc_clear(&net.state, &ops);
+    if (net.route_watch) CancelMibChangeNotify2(net.route_watch);
+    if (net.interface_watch) CancelMibChangeNotify2(net.interface_watch);
+    net.route_watch = net.interface_watch = NULL;
+    /* Do not remove a route that another application has replaced. */
+    if (net.state.count) {
+        DWORD e = GetIpForwardTable2(AF_INET, &net.table);
+        if (e) return fail("cleanup-snapshot", e);
+        for (unsigned i = net.state.count; i-- > 0;)
+            if (!exists(&net.state.owned[i])) net.state.owned[i] = net.state.owned[--net.state.count];
+        FreeMibTable(net.table);
+        net.table = NULL;
+    }
+    if (!tc_clear(&net.state, &ops)) return 0;
+    return !net.saved || dns("");
 }

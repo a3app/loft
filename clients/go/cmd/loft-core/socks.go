@@ -6,9 +6,15 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/a3app/loft/clients/go/inbound"
 	"github.com/a3app/loft/internal/transport"
@@ -25,6 +31,7 @@ func serveSOCKS(ctx context.Context, addr string, d transport.Dialer) *inbound.S
 			os.Exit(2)
 		}
 		fmt.Fprintf(os.Stderr, "socks5 %s\n", bound)
+		reportSocksIP(ctx, bound)
 	}
 	go watchSOCKS(ctx, g)
 	return g
@@ -68,4 +75,53 @@ func watchSOCKS(ctx context.Context, g *inbound.SocksGate) {
 			fmt.Fprintf(os.Stderr, "socks5 %s\n", bound)
 		}
 	}
+}
+
+// Only requested for a Windows SOCKS-only session. The SOCKS proxy
+// resolves the destination, and HTTPS retains certificate validation.
+var socksIPURL string
+
+func reportSocksIP(ctx context.Context, bound string) {
+	if socksIPURL == "" || !strings.HasPrefix(bound, "127.0.0.1:") {
+		return
+	}
+	go func() {
+		ip := socksIP(ctx, bound, socksIPURL)
+		fmt.Fprintf(os.Stdout, "SOCKS_IP %s\n", ip)
+	}()
+}
+
+func socksIP(ctx context.Context, bound, target string) string {
+	proxy := &url.URL{Scheme: "socks5", Host: bound}
+	tr := &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}
+	client := &http.Client{Transport: tr, Timeout: 8 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil || req.URL.User != nil || (req.URL.Scheme != "https" && req.URL.Scheme != "http") {
+		return ""
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return ""
+	}
+	b, err := io.ReadAll(io.LimitReader(res.Body, 4097))
+	if err != nil || len(b) > 4096 {
+		return ""
+	}
+	value := strings.TrimSpace(string(b))
+	if strings.HasPrefix(value, "{") {
+		var obj struct{ IP string }
+		if json.Unmarshal(b, &obj) != nil {
+			return ""
+		}
+		value = obj.IP
+	}
+	if ip := net.ParseIP(value); ip != nil {
+		return ip.String()
+	}
+	return ""
 }

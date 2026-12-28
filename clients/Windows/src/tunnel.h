@@ -52,7 +52,22 @@ typedef struct {
     int (*address)(uint32_t old_ip, uint32_t ip);
     int (*mtu)(uint32_t value);
     int (*dns)(const char *servers);
+    /* Optional backend checks are also used before cleanup and rollback. */
+    int (*exists)(const RouteKey *);
+    int (*dns_matches)(const char *);
+    int (*select_path)(RouteKey *);
+    int (*verify_paths)(const TunnelConfig *);
 } TunnelOps;
+
+/* Parse resolver lists, normalize IPv4 and skip valid IPv6 in mixed lists.
+   Returns 1 on success, 0 on invalid input, -1 for IPv6-only lists. */
+int tc_dns(char *out, size_t cap, const char *input);
+int tc_user_route(TunnelRoute *out, const char *cidr);
+int tc_dns_contains(const char *servers, uint32_t ip);
+typedef void (*RouteTrace)(void *, const TunnelRoute *, const char *);
+int tunnel_plan(TunnelConfig *cfg, const char *ip, const char *gw, const char *routes,
+                const char *dns, int mtu, const LoftPrefs *prefs, const LoftRoutes *split,
+                RouteTrace trace, void *ctx);
 
 int tunnel_config(TunnelConfig *cfg, const char *ip, const char *gw, const char *routes,
                   const char *dns, int mtu, const LoftPrefs *prefs, const LoftRoutes *split);

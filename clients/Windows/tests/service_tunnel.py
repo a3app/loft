@@ -1,7 +1,8 @@
 """Exercise the installed service on a disposable Windows Actions runner.
 
 Use only a host route in the benchmark range. The live WFP rule is
-restricted to that peer. Leave system DNS and the default route alone.
+restricted to that peer. Exercise DNS only on the temporary adapter.
+Never change DNS on physical interfaces or replace the default route.
 """
 from contextlib import contextmanager
 import ctypes
@@ -56,13 +57,13 @@ def require_runner():
         raise RuntimeError("requires an isolated hosted Windows runner")
 
 
-def request(op, attempt=0, *, prefix=32, pid=None, reject=False):
+def request(op, attempt=0, *, prefix=32, pid=None, reject=False, dns="", via=True):
     apply = op == APPLY
     data = struct.pack("<8I256s", MAGIC, op, attempt, 0, pid if pid is not None else os.getpid(),
                        LOCAL if apply else 0,
-                       1280 if apply else 0, int(apply), b"")
+                       1280 if apply else 0, int(apply), dns.encode("ascii"))
     if apply:
-        data += struct.pack("<3I", ROUTE, prefix, 1)
+        data += struct.pack("<3I", ROUTE, prefix, int(via))
     data = data.ljust(8 * 4 + 256 + 512 * 12, b"\0")
     with control_pipe() as pipe:
         if pipe.write(data) != len(data):
@@ -81,17 +82,98 @@ def wait_idle():
     raise RuntimeError("service failed to release the tunnel")
 
 
-def has_route():
+def peer_interfaces():
     output = subprocess.check_output(["route.exe", "print", "-4", PEER], text=True)
-    return any(line.split()[:2] == [PEER, "255.255.255.255"] for line in output.splitlines())
+    return [cols[-2] for line in output.splitlines()
+            if (cols := line.split())[:2] == [PEER, "255.255.255.255"] and len(cols) >= 5]
 
 
-def receive_probe(pipe, *, blocked=False):
+def has_route():
+    return bool(peer_interfaces())
+
+
+def check_split(attempt):
+    # Only switch the test /32. Never send a packet over the direct route.
+    tun = str(ipaddress.IPv4Address(LOCAL))
+    assert peer_interfaces() == [tun]
+    assert request(APPLY, attempt, via=False) == (attempt, 1)
+    direct = peer_interfaces()
+    assert len(direct) == 1 and direct[0] != tun, direct
+    assert request(APPLY, attempt, via=True) == (attempt, 1)
+    assert peer_interfaces() == [tun]
+    print("Split /32 switched from Wintun to direct and back without stale entries")
+
+
+def check_network_repair(attempt, pipe):
+    import winreg
+
+    # Match the test lease and adapter before editing its single host route.
+    def adapter(action):
+        command = (
+            "$ErrorActionPreference='Stop'; "
+            "$addr = @(Get-NetIPAddress -AddressFamily IPv4 -IPAddress '198.18.6.1'); "
+            "if ($addr.Count -ne 1) {throw 'Expected one test IP'}; "
+            "$a = Get-NetAdapter -IncludeHidden -InterfaceIndex $addr[0].InterfaceIndex; "
+            "if ($a.Name -notlike 'Loft*' -or $a.HardwareInterface -or "
+            "$a.DriverFileName -notlike '*wintun.sys') "
+            "{throw 'Unexpected interface'}; " + action
+        )
+        return subprocess.check_output(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+            text=True, timeout=30
+        ).strip()
+
+    guid = adapter(
+        "Remove-NetRoute -InterfaceIndex $a.ifIndex -DestinationPrefix '198.18.6.2/32' "
+        "-PolicyStore ActiveStore -Confirm:$false; "
+        "([guid]$a.InterfaceGuid).ToString('B')"
+    )
+    deadline = time.monotonic() + 24
+    while not has_route() and time.monotonic() < deadline:
+        assert request(CHECK, attempt) == (attempt, 1)
+        time.sleep(0.25)
+    assert has_route(), "watchdog did not recover the host route"
+    key = "SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\" + guid
+
+    def current_dns():
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as handle:
+            try:
+                return winreg.QueryValueEx(handle, "NameServer")[0]
+            except FileNotFoundError:
+                return None
+
+    # No public query is sent. The only configured resolver here is the
+    # directly attached test peer. Keep this interval as short as possible.
+    previous = current_dns()
+    try:
+        assert request(APPLY, attempt, dns=PEER) == (attempt, 1)
+        assert current_dns() == PEER
+        receive_probe(pipe, dns=True)
+        print("DNS query to the configured resolver captured on Wintun (UDP/53)")
+        assert request(APPLY, attempt, dns="not-an-ip", reject=True) == (attempt, 1)
+        assert current_dns() == PEER
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key, 0, winreg.KEY_SET_VALUE) as handle:
+            winreg.SetValueEx(handle, "NameServer", 0, winreg.REG_SZ, "")
+        assert request(APPLY, attempt, dns=PEER) == (attempt, 1)
+        assert current_dns() == PEER, "DNS drift not repaired"
+    finally:
+        assert request(APPLY, attempt) == (attempt, 1)
+    assert current_dns() == previous, "original DNS not restored"
+    print("Wintun route repair, invalid DNS, DNS repair and restoration passed")
+
+
+def receive_probe(pipe, *, blocked=False, dns=False):
     # The only destination is a directly attached /32 on this Wintun.
     # Wait for the new address to become usable and for a complete frame.
     import msvcrt
     handle = ctypes.c_void_p(msvcrt.get_osfhandle(pipe.fileno()))
     marker = os.urandom(24)
+    port = 48100
+    if dns:
+        # A unique A query for an isolated .invalid name. No public resolver.
+        port = 53
+        marker = (os.urandom(2) + struct.pack("!5H", 0x0100, 1, 0, 0, 0) +
+                  b"\x10" + os.urandom(8).hex().encode() + b"\x07invalid\0\0\1\0\1")
     pending = bytearray()
     deadline = time.monotonic() + 10
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
@@ -104,7 +186,7 @@ def receive_probe(pipe, *, blocked=False):
                     raise
                 time.sleep(0.1)
         try:
-            sock.sendto(marker, (PEER, 48100))
+            sock.sendto(marker, (PEER, port))
         except OSError as exc:
             if blocked and exc.winerror == 10013:  # WSAEACCES
                 return
@@ -128,6 +210,8 @@ def receive_probe(pipe, *, blocked=False):
                 frame = pending[4:size + 4]
                 del pending[:size + 4]
                 if (frame[9] == socket.IPPROTO_UDP and frame[16:20] == socket.inet_aton(PEER)
+                        and frame[12:16] == struct.pack("!I", LOCAL)
+                        and struct.unpack_from("!H", frame, 4 * (frame[0] & 15) + 2)[0] == port
                         and frame.endswith(marker)):
                     if blocked:
                         raise RuntimeError("UDP probe reached Wintun while WFP block was active")
@@ -174,7 +258,9 @@ def test_tunnel():
         for _ in range(3):
             assert request(APPLY, attempt) == (attempt, 1)
         assert has_route()
+        check_split(attempt)
         check_wfp(pipe)
+        check_network_repair(attempt, pipe)
         assert request(APPLY, attempt, prefix=33, reject=True) == (attempt, 1)
         assert request(CLOSE, attempt - 1, reject=True) == (attempt, 1)
         subprocess.run([sys.executable, __file__, "other"], check=True, timeout=15)

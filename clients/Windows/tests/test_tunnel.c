@@ -55,7 +55,9 @@ static int dns(const char *value) {
     return 1;
 }
 
-static const TunnelOps ops = {add, remove_row, addr, set_mtu, dns};
+static int exists(const RouteKey *row) { return find(row) >= 0; }
+static int matches(const char *value) { return !strcmp(value, sys.dns); }
+static const TunnelOps ops = {add, remove_row, addr, set_mtu, dns, exists, matches, NULL, NULL};
 static LoftRoutes split;
 static LoftPrefs prefs;
 static RouteKey gateway = {.index = 7, .hop = 0xc0000201};
@@ -87,6 +89,10 @@ static void repeated(void) {
     unsigned calls = sys.calls;
     for (int i = 0; i < 500; i++) assert(tc_apply(&state, &full, &gateway, &ops) == 1);
     assert(sys.calls == calls && state.count == full.count);
+    assert(remove_row(&sys.rows[sys.count - 1]) && !defaults());
+    strcpy(sys.dns, "192.0.2.99");
+    assert(tc_apply(&state, &full, &gateway, &ops) == 1);
+    assert(defaults() && matches(full.dns));
     assert(tc_apply(&state, &local, &gateway, &ops) == 1);
     assert(!defaults() && sys.addr_calls == 1);
     strcpy(local.dns, "192.0.2.3");
@@ -104,19 +110,34 @@ static void rollback(void) {
     next.mtu = 1300;
     strcpy(next.dns, "192.0.2.53");
     assert(tc_route(&next, "198.51.100.0/24", TC_DIRECT));
-    for (unsigned fail = 1; fail <= 7; fail++) {
+    for (unsigned fail = 1; fail <= 6; fail++) {
         memset(&sys, 0, sizeof sys);
         TunnelState state = {0};
         assert(tc_apply(&state, &full, &gateway, &ops) == 1);
         sys.fail = sys.calls + fail;
         int result = tc_apply(&state, &next, &gateway, &ops);
-        if (fail == 7) { assert(result == 1); continue; }
+        if (fail == 6) { assert(result == 1); continue; }
         assert(result == 0 && sys.count == full.count && defaults() == 1);
         assert(sys.ip == full.ip && sys.mtu == full.mtu && !strcmp(sys.dns, full.dns));
         assert(state.count == sys.count);
         for (unsigned i = 0; i < state.count; i++) assert(find(&state.owned[i]) >= 0);
         assert(tc_clear(&state, &ops) && !sys.count);
     }
+}
+
+static int wrong_dns_path(const TunnelConfig *cfg) { return !*cfg->dns; }
+
+static void verify_rollback(void) {
+    memset(&sys, 0, sizeof sys);
+    TunnelState state = {0};
+    TunnelConfig full = config(1), next = config(0);
+    assert(tc_apply(&state, &full, &gateway, &ops) == 1);
+    TunnelOps conflicting = ops;
+    conflicting.verify_paths = wrong_dns_path;
+    strcpy(next.dns, "192.0.2.53");
+    assert(tc_apply(&state, &next, &gateway, &conflicting) == 0);
+    assert(defaults() && matches(full.dns) && sys.count == full.count);
+    assert(tc_clear(&state, &ops));
 }
 
 static void ownership(void) {
@@ -139,6 +160,7 @@ static void ownership(void) {
 int main(void) {
     repeated();
     rollback();
+    verify_rollback();
     ownership();
     TunnelConfig c = {0};
     assert(!tc_route(&c, "10.0.0.0/xyz", TC_VIA));

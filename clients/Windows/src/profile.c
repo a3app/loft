@@ -20,6 +20,8 @@ void loft_profile_clear(LoftProfile *p) {
     if (!p) return;
     memset(p, 0, sizeof *p);
     p->tun = 1;
+    /* Old Windows profiles omitted this field and used the node's DNS. */
+    p->dns_system = 1;
     p->mux = 1;
     p->tls_check = 1;
     loft_strlcpy(p->socks, sizeof p->socks, "auto");
@@ -329,7 +331,7 @@ int loft_profile_yaml(const LoftProfile *p, const char *key, char *dst, size_t n
         if (!append(dst, n, "dns: ") || !append(dst, n, q) || !append(dst, n, "\n")) return 0;
     }
     if (p->dns_replace && !append(dst, n, "dns_replace: true\n")) return 0;
-    if (p->dns_system && !append(dst, n, "dns_system: true\n")) return 0;
+    if (!append(dst, n, p->dns_system ? "dns_system: true\n" : "dns_system: false\n")) return 0;
     if (!p->tls_check && !append(dst, n, "tls_check: false\n")) return 0;
     if (p->pap && !append(dst, n, "pap_chap: true\n")) return 0;
     if (p->fronts[0]) {
@@ -410,8 +412,10 @@ int loft_build_argv(LoftArgv *v, const char *bin, const LoftProfile *p, const ch
         arg(v, "-insecure");
     if (p->sni[0]) arg2(v, "-sni", p->sni);
     if (p->pap && loft_strieq(kind, "sstp")) arg(v, "-pap");
-    if (p->dns[0]) arg2(v, "-dns", p->dns);
-    if (p->dns_replace) arg(v, "-dns-replace");
+    if (loft_strieq(kind, "sstp")) {
+        if (p->dns[0]) arg2(v, "-dns", p->dns);
+        if (p->dns_replace) arg(v, "-dns-replace");
+    }
     if (p->edge[0]) arg2(v, "-edge", p->edge);
     if (p->inner[0]) arg2(v, "-inner", p->inner);
     if (p->cdn[0]) arg2(v, "-cdn", p->cdn);

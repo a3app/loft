@@ -261,6 +261,7 @@ void app_boot(void) {
     loft_prefs_default(&g.prefs);
     store_load();
     app_load_lang();
+    if (g.routes_invalid) journal_add(loft_t("routes.load_failed"));
     fonts_make();
     brushes_make();
 }

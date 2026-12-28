@@ -5,6 +5,7 @@
 #include "l10n.h"
 #include "profile.h"
 #include "routes.h"
+#include "tunnel.h"
 #include "share.h"
 #include "util.h"
 #include "update_view.h"
@@ -257,6 +258,64 @@ static void test_prefs(void) {
     expect(loft_prefs_save(&p, buf, sizeof buf) && strstr(buf, "lang: en") != 0, "save");
 }
 
+static int path_to(const TunnelConfig *c, uint32_t ip) {
+    int bits = -1, via = -1;
+    for (unsigned i = 0; i < c->count; i++) {
+        const TunnelRoute *r = &c->routes[i];
+        uint32_t mask = r->prefix ? UINT32_MAX << (32 - r->prefix) : 0;
+        if ((ip & mask) == r->ip && bits < (int)r->prefix) {
+            bits = r->prefix;
+            via = r->via;
+        }
+    }
+    return via;
+}
+
+static void test_split_policy(void) {
+    LoftRoutes r;
+    LoftPrefs p = {.split = 1};
+    TunnelConfig c;
+    char data[4096], dns[TC_DNS];
+    const char *multi = "set: test\nname: test\nzone: global\nsrc: me\n"
+                        "cidr: 192.0.2.0/24\ncidr: 198.51.100.0/24\n\n";
+    expect(loft_routes_load(&r, multi) && r.ns == 2, "multiple networks per service");
+    expect(loft_routes_save(&r, data, sizeof data) && strstr(data, multi) &&
+           loft_routes_load(&r, data) && r.ns == 2, "round trip grouped networks");
+    expect(!loft_routes_load(&r, "set: x\ncidr: 0.0.0.0/0\n") && r.ns == 2, "reject zero without data loss");
+    expect(!loft_routes_add(&r, "global", "x", "0.0.0.0/0", "me"), "default is a preference");
+    loft_routes_default(&r);
+    expect(loft_routes_add(&r, "local", "manual", "198.51.100.9/24", "me"), "manual");
+    expect(loft_routes_add(&r, "global", "skip", "203.0.113.0/24", "ignore"), "ignore");
+    expect(loft_routes_import_bat(&r, "global",
+            "route ADD 198.51.100.0 MASK 255.255.255.0 rem A\n"
+            "route ADD 203.0.113.128 MASK 255.255.255.128 rem B\n"
+            "route ADD 172.16.0.0 MASK 255.255.0.0 rem C\n"), "refresh");
+    expect(tunnel_config(&c, "10.4.0.2", "10.4.0.1", "", "192.0.2.53", 0, &p, &r), "split plan");
+    expect(path_to(&c, 0xc6336409) == TC_DIRECT && path_to(&c, 0xcb0071fe) == -1 &&
+           path_to(&c, 0xac100002) == TC_VIA, "manual priority, contained ignore and repo");
+    expect(path_to(&c, 0xc0000235) == TC_VIA && path_to(&c, 0x0a040003) == -1,
+           "DNS pinned and no fabricated /24");
+    expect(loft_routes_add(&r, "local", "local", "10.0.0.0/8", "me") &&
+           loft_routes_add(&r, "local", "gateway", "10.4.0.1/32", "me"), "overlapping rules");
+    p.defroute = 1;
+    expect(tunnel_config(&c, "10.4.0.2/29", "10.4.0.1", "", "10.4.0.1", 0, &p, &r), "full plan");
+    expect(path_to(&c, 0x0a040001) == TC_VIA && path_to(&c, 0x0a040003) == TC_VIA &&
+           path_to(&c, 0x0a040009) == TC_DIRECT && path_to(&c, 0xc0000235) == TC_VIA, "protected /29 and gateway");
+    expect(tc_dns(dns, sizeof dns, " 192.0.2.53, ::1 192.0.2.53, 2001:db8::1,192.0.2.54 ") == 1 &&
+           !strcmp(dns, "192.0.2.53,192.0.2.54"), "mixed DNS normalized and deduplicated");
+    expect(tc_dns(dns, sizeof dns, "2001:db8::53") == -1, "IPv6 only");
+    const char *bad[] = {"10.0.0.1,", "10.0.0.1,,10.0.0.2", "0.0.0.0", "192.0.2.1,::::",
+                         "10.0.0.1,garbage::", "256.0.0.0", "2001::1::1", "224.1.1.1"};
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++)
+        expect(tc_dns(dns, sizeof dns, bad[i]) == 0, "reject invalid DNS");
+    LoftParsed profile;
+    expect(loft_parse_blob("url: https://example.net\n", "", &profile, 1) == 1 &&
+           profile.p.dns_system, "legacy server DNS default");
+    profile.p.dns_system = 0;
+    expect(loft_profile_yaml(&profile.p, NULL, data, sizeof data) &&
+           loft_parse_blob(data, "", &profile, 1) == 1 && !profile.p.dns_system, "system DNS persists");
+}
+
 /* test_routes loads split-routing zones and sets from routes.txt text, adds
    a set and saves the result. */
 static void test_routes(void) {
@@ -315,11 +374,12 @@ int main(void) {
     test_status();
     test_prefs();
     test_routes();
+    test_split_policy();
     if (failed) {
         fprintf(stderr, "%d failed\n", failed);
         return 1;
     }
-    printf("ok\n");
+    puts("Profiles, split CIDRs, manual priority, exclusions, mixed DNS and protected routes passed");
     return 0;
 }
 

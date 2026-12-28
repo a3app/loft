@@ -134,6 +134,12 @@ int core_start(Sess *s, const char *socks, int with_tun) {
     cmd_put(cmd, &len, 32768, L"-managed");
     swprintf(warg, 1024, L"-retry=%d", s->retry_n);
     cmd_put(cmd, &len, 32768, warg);
+    if (!with_tun && g.prefs.ext_ip && loft_starts(socks, "127.0.0.1:")) {
+        cmd_put(cmd, &len, 32768, L"-socks-ip-url");
+        widen(*g.prefs.ext_ip_url ? g.prefs.ext_ip_url : "https://api.ipify.org", warg, 1024);
+        cmd_put(cmd, &len, 32768, warg);
+        s->ext_busy = 1;
+    }
     if (with_tun) {
         const char *ips[] = {s->ips.node, s->ips.edge};
         for (int j = 0; j < 2; j++) {

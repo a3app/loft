@@ -137,6 +137,7 @@ enum {
     ID_RATE,
     ID_KIND,
     ID_TUN,
+    ID_DNS_MODE,
     ID_CONT,
     ID_QUIET,
     ID_DIR,
@@ -222,6 +223,7 @@ typedef struct App {
     LoftProfile prof[LOFT_PROFILES];
     char key[LOFT_PROFILES][LOFT_KEY];
     LoftRoutes routes;
+    int routes_invalid;
     Sess sess[LOFT_SESS];
     char journal[LOFT_JOURNAL][240];
     UpdateView update;

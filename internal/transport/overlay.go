@@ -130,6 +130,11 @@ func (o *Overlay) stampL3(st *wire.Status, vlan int) {
 	}
 	s := n.Seg(vlan)
 	st.Gateway = s.Gateway
+	if _, network, err := net.ParseCIDR(s.CIDR); err == nil && network.Contains(net.ParseIP(st.IP)) {
+		if bits, size := network.Mask.Size(); size == 32 {
+			st.OverlayPrefix = uint8(bits)
+		}
+	}
 	st.DNS = s.DNSServers()
 	if n.MTU > 0 {
 		st.MTU = wire.U16(n.MTU)

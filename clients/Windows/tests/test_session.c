@@ -15,7 +15,7 @@ static struct {
     char key[LOFT_PROFILES][LOFT_KEY];
     LoftRoutes routes;
     LoftPrefs prefs;
-    int nprof, active, quit, held, service_state, service_busy, service_failed, service_in_use;
+    int routes_invalid, nprof, active, quit, held, service_state, service_busy, service_failed, service_in_use;
     uint32_t need_svc;
     HWND msg;
 } g;
@@ -45,9 +45,13 @@ static DWORD ticks;
 #define CloseHandle(h) ((void)0)
 #define TerminateProcess(h, n) ((void)0)
 #define KillTimer(h, i) ((void)0)
-#define SetTimer(h, i, ms, cb) ((void)(ms), 1)
+static int timer_ok(unsigned ms) { (void)ms; return 1; }
+#define SetTimer(h, i, ms, cb) timer_ok(ms)
 #define store_save_active() ((void)0)
-#define store_save_prefs() ((void)0)
+static int saves, save_error, warnings;
+static int store_save_prefs(void) { saves++; return !save_error; }
+static int store_save_routes(const LoftRoutes *list) { assert(list); saves++; return !save_error; }
+#define ui_error(w,k) ((void)warnings++)
 #define open_edit(i) ((void)0)
 static int notices;
 static void journal_add(const char *msg) {
@@ -63,10 +67,12 @@ static void journal_add(const char *msg) {
 
 static void init(void) {
     memset(&g, 0, sizeof g);
+    memset(&edit, 0, sizeof edit);
+    saves = warnings = save_error = 0;
     g.nprof = LOFT_PROFILES;
     loft_prefs_default(&g.prefs);
     for (int i = 0; i < g.nprof; i++) {
-        g.prof[i].tun = 1;
+        loft_profile_clear(&g.prof[i]);
         strcpy(g.prof[i].socks, "auto");
         strcpy(g.key[i], "test");
     }
@@ -240,7 +246,47 @@ static void test_service_settings(void) {
     assert(!g.need_svc && !starts && jobs == 2);
 }
 
+static void routing_edits(void) {
+    for (int use = 0; use <= 1; use++) {
+        init();
+        g.prof[0].dns_system = use;
+        strcpy(g.prof[0].dns, "192.0.2.53");
+        uint32_t id = open_tun(0);
+        session_on_status(id, UP);
+        assert(!strcmp(last.config.dns, use ? "192.0.2.53" : ""));
+    }
+    init();
+    uint32_t id = open_tun(0);
+    session_on_status(id, "STATUS state=on ip=10.4.0.2 gw=10.4.0.1 tun=1 dns=10.4.0.1,2001:db8::53 msg=");
+    assert(last.op == TC_APPLY && !strcmp(last.config.dns, "10.4.0.1"));
+    reply_to(TC_APPLY, id, 0, 1, 0);
+    LoftPrefs p = g.prefs;
+    p.defroute = 0;
+    int before = saves;
+    assert(!session_edit_routing(&p, NULL));
+    assert(session_edit_routing(&p, NULL) && saves == before && g.prefs.defroute);
+    reply_to(TC_APPLY, id, 1, 1, 0);
+    assert(warnings && saves == before && g.prefs.defroute && session_count() == 1);
+    assert(!session_edit_pending() && session_phase() == PH_ON);
+    assert(!session_edit_routing(&p, NULL));
+    save_error = 1;
+    reply_to(TC_APPLY, id, 0, 1, 0);
+    assert(g.prefs.defroute && lookup(id)->restoring && last.op == TC_APPLY);
+    reply_to(TC_APPLY, id, 0, 1, 0);
+    save_error = 0;
+    assert(!session_edit_routing(&p, NULL));
+    reply_to(TC_APPLY, id, 0, 1, 0);
+    assert(!g.prefs.defroute && saves == before + 2);
+    LoftRoutes list;
+    loft_routes_default(&list);
+    assert(!session_edit_routing(&g.prefs, &list));
+    session_disconnect_active();
+    reply_to(TC_APPLY, id, 0, 1, 0);
+    assert(!session_edit_pending() && saves == before + 2);
+}
+
 int main(void) {
+    routing_edits();
     test_service_settings();
     test_reconnect();
     test_missing_service();
@@ -260,7 +306,7 @@ int main(void) {
     id = open_tun(0);
     session_on_status(id, UP);
     g.prefs.defroute = 0;
-    session_apply_split();
+    apply_routes(lookup(id));
     assert(jobs == 2);
     reply_to(TC_APPLY, id, 0, 1, 0);
     assert(last.op == TC_APPLY && jobs == 3 && session_phase() == PH_CONNECTING);
@@ -271,7 +317,12 @@ int main(void) {
     assert(last.op == TC_APPLY && jobs == 4 && !last.config.dns[0]);
     reply_to(TC_APPLY, id, 1, 1, 0);
     session_on_status(id, "STATUS state=on ip=10.4.0.2 gw=10.4.0.1 tun=1 dns= msg=");
-    assert(session_phase() == PH_ERR && jobs == 4);
+    assert(session_phase() == PH_ON && jobs == 4 && lookup(id)->retry_routes);
+    ticks += 2000;
+    session_service_poll();
+    assert(last.op == TC_APPLY && jobs == 5);
+    reply_to(TC_APPLY, id, 0, 1, 0);
+    assert(!lookup(id)->retry_routes && session_count() == 1);
     init();
     session_connect(0);
     id = last.id;
@@ -374,7 +425,9 @@ int main(void) {
     id = open_tun(0);
     session_on_status(id, UP);
     reply_to(TC_APPLY, id, 0, 1, 0);
-    LoftRoutes candidate = {0};
+    LoftRoutes candidate;
+    loft_routes_default(&candidate);
+    strcpy(candidate.sets[0].zone, "global");
     candidate.ns = 1;
     strcpy(candidate.sets[0].cidr, "10.0.0.0/33");
     g.prefs.split = 1;

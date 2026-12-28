@@ -21,7 +21,7 @@ typedef struct Sess {
     uint32_t id;
     int socks_slot;
     int retry_n;
-    int ext_busy;
+    int ext_busy, ext_again;
     DWORD started, up_since;
     char socks[80];
     HANDLE proc;
@@ -29,7 +29,11 @@ typedef struct Sess {
     HANDLE rd_thread;
     HANDLE out_r;
     char overlay[64];
-    char dns[TC_DNS];
+    char dns[TC_DNS]; /* advertised, before profile policy */
+    char custom_dns[128];
+    int use_dns, restoring;
+    DWORD retry_routes;
+    unsigned route_failures;
     char front[24];
     char msg[256];
     char routes[4096], gateway[64];
@@ -80,7 +84,9 @@ void session_retry(int id);
 void session_extip(int id, const char *ip);
 int session_phase(void);
 Sess *session_primary(void);
-void session_apply_split(void);
+/* Stage a single edit for the TUN owner. NULL on success, otherwise a UI key. */
+const char *session_edit_routing(const LoftPrefs *prefs, const LoftRoutes *routes);
+int session_edit_pending(void);
 
 int core_start(Sess *s, const char *socks, int with_tun);
 #endif

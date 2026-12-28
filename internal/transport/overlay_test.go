@@ -157,6 +157,9 @@ func TestOverlayPeersReportsBulkFront(t *testing.T) {
 	sess := mux.NewServer()
 	st := wire.Status{}
 	o.Bind(&st, wire.Hello{MemberID: "alice", InstanceID: "phone"}, sess, nil)
+	if st.OverlayPrefix != 29 {
+		t.Fatalf("wrong segment prefix %d", st.OverlayPrefix)
+	}
 	peers := o.Peers()
 	if len(peers) != 1 || peers[0].Front != "" {
 		t.Fatalf("unattached %+v", peers)
@@ -289,4 +292,26 @@ func TestOverlayTTLClosesSession(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("session still open")
+}
+
+func TestDesktopLease(t *testing.T) {
+	visMu.Lock()
+	ip, prefix, hints := visIP, visPrefix, visHint
+	visIP, visPrefix = "10.0.0.2", 29
+	visHint = []wire.PeerHint{{IP: "10.0.0.3"}, {IP: "bad"}}
+	visMu.Unlock()
+	defer func() {
+		visMu.Lock()
+		visIP, visPrefix, visHint = ip, prefix, hints
+		visMu.Unlock()
+	}()
+	if addr, rows := DesktopLease("10.0.0.2", nil); addr != "10.0.0.2/29" || len(rows) != 0 {
+		t.Fatalf("unexpected lease %q %v", addr, rows)
+	}
+	visMu.Lock()
+	visPrefix = 0
+	visMu.Unlock()
+	if addr, rows := DesktopLease("10.0.0.2", nil); addr != "10.0.0.2" || len(rows) != 1 || rows[0] != "10.0.0.3/32" {
+		t.Fatalf("legacy node %q %v", addr, rows)
+	}
 }

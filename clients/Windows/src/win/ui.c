@@ -329,12 +329,17 @@ static void layout_status(int x, int *y, int w, int compact) {
         const char *v = "";
         if (s && s->ext_ip[0]) v = s->ext_ip;
         else if (s && s->ext_busy) v = "...";
-        row_kv(x, y, w, "ext_ip_lab", v);
+        row_kv(x, y, w, s && !s->owns_tun ? "ext.socks" : "ext.windows", v);
     }
     if (!g.prefs.simple) {
         row_kv(x, y, w, "overlay", (s && s->overlay[0]) ? s->overlay : "");
         row_kv(x, y, w, "front", (s && s->front[0]) ? s->front : "");
-        row_kv(x, y, w, "route", loft_t(g.prefs.defroute ? "full" : (g.prefs.split ? "split" : "off")));
+        const char *mode = g.prefs.defroute ? (g.prefs.split ? "route.except" : "route.full")
+                                             : (g.prefs.split ? "route.selected" : "route.overlay");
+        if (!s || s->phase == PH_OFF || s->phase == PH_ERR) mode = "off";
+        else if (!s->owns_tun && !s->want_tun) mode = "socks";
+        if (session_edit_pending()) mode = "route.pending";
+        row_kv(x, y, w, "route", loft_t(mode));
     }
     row_kv(x, y, w, "socks", s && s->proc && s->socks[0] && strcmp(s->socks, "off")
                                   ? s->socks : loft_t("off"));
@@ -626,7 +631,13 @@ static void layout_edit(HWND hwnd, Win *w, int ww, int hh) {
 #endif
     y += sc(48);
     field(w->ed[4], x, &y, bw, loft_t("socks"));
-    field(w->ed[5], x, &y, bw, loft_t("edit.sstp.dns"));
+    static const char *const modes[] = {"dns.system", "dns.server", "dns.custom"};
+    ui_button(ID_DNS_MODE, x, y, bw, sc(26), loft_t(modes[w->extra[3]]), 0);
+    y += sc(30);
+    if (w->extra[3] == 2) field(w->ed[5], x, &y, bw, loft_t("dns.addresses"));
+    else move_ed(w->ed[5], 0, 0, 0, 0, 0);
+    ui_text(x, y, bw, sc(18), loft_t("dns.next"), C_MUTE, g.f_small, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+    y += sc(22);
     field(w->ed[6], x, &y, bw, loft_t("edit.vless.sni"));
     field(w->ed[7], x, &y, bw, loft_t("sstp_user"));
     y = draw_footer(y, sc(w->extra[0] >= 0 ? 72 : 40));
@@ -777,6 +788,11 @@ static void layout_routes(HWND hwnd, Win *w, int ww, int hh) {
     int i;
     (void)hwnd;
     (void)hh;
+    if (g.routes_invalid || session_edit_pending()) {
+        ui_text(x, y, bw, sc(38), loft_t(g.routes_invalid ? "routes.load_failed" : "route.pending"),
+                C_STONE, g.f_small, DT_LEFT | DT_WORDBREAK);
+        y += sc(44);
+    }
     if (zi < 0 || zi >= g.routes.nz) zi = 0;
     w->extra[0] = zi;
     for (i = 0; i < g.routes.nz; i++) {
@@ -784,7 +800,7 @@ static void layout_routes(HWND hwnd, Win *w, int ww, int hh) {
         y += sc(26);
     }
     if (g.routes.nz > 0) {
-        ui_button(ID_DIR, x, y, bw, sc(26), loft_t(g.routes.zones[zi].def_via ? "full" : "split.bypass"), 0);
+        ui_button(ID_DIR, x, y, bw, sc(26), loft_t(g.routes.zones[zi].def_via ? "split.via" : "split.bypass"), 0);
         y += sc(30);
         if (g.routes.zones[zi].repo[0]) {
             ui_text(x, y, bw, sc(16), g.routes.zones[zi].repo, C_MUTE, g.f_small, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -796,7 +812,9 @@ static void layout_routes(HWND hwnd, Win *w, int ww, int hh) {
     for (i = 0; g.routes.nz > 0 && i < g.routes.ns; i++) {
         char lab[160];
         if (!loft_streq(g.routes.sets[i].zone, g.routes.zones[zi].id)) continue;
-        snprintf(lab, sizeof lab, "%s  %s", g.routes.sets[i].name, g.routes.sets[i].cidr);
+        const LoftSet *item = &g.routes.sets[i];
+        snprintf(lab, sizeof lab, "%s%s  %s", !strcmp(item->src, "ignore") ? "− " :
+                 !strcmp(item->src, "repo") ? "↓ " : "", item->name, item->cidr);
         ui_button(ID_SET_ROW + i, x, y, bw, sc(22), lab, w->extra[1] == i ? 7 : 3);
         y += sc(24);
 
@@ -997,6 +1015,16 @@ static int save_edit(Win *w) {
                     !ed_get(w->ed[7], p->user, sizeof p->user)))) error = "field.long";
     else if (!p->url[0] || (!ps.key[0] && (idx < 0 || !g.key[idx][0]))) error = "need_key";
     else if (idx < 0 && g.nprof == LOFT_PROFILES) error = "profiles.full";
+    if (!error && !first) {
+        p->dns_system = w->extra[3] != 0;
+        if (w->extra[3] == 2) {
+            char normalized[sizeof p->dns];
+            if (tc_dns(normalized, sizeof normalized, p->dns) != 1 || !*normalized)
+                error = "dns.invalid";
+            else loft_strlcpy(p->dns, sizeof p->dns, normalized);
+        } else if (p->dns_system) p->dns[0] = 0;
+        if (!p->dns[0]) p->dns_replace = 0;
+    }
     if (!error) {
         if (!p->name[0]) loft_strlcpy(p->name, sizeof p->name, "Loft");
         if (!p->socks[0]) loft_strlcpy(p->socks, sizeof p->socks, "auto");
@@ -1030,14 +1058,12 @@ static void first_continue(HWND hwnd, Win *w) {
 }
 
 static int commit_routes(HWND owner, const LoftRoutes *next) {
-    if (!session_can_apply(&g.prefs, next)) { ui_error(owner, "routes.invalid"); return 0; }
-    if (!store_save_routes(next)) { ui_error(owner, "save.error"); return 0; }
-    g.routes = *next;
+    const char *error = session_edit_routing(&g.prefs, next);
+    if (error) { ui_error(owner, error); return 0; }
     /* Indices from the previous list may now belong to another zone. */
     Win *editor = &g.wins[WK_ROUTES];
     editor->extra[1] = -1;
     editor->focus = editor->pressed = 0;
-    session_apply_split();
     redraw_all();
     return 1;
 }
@@ -1047,9 +1073,14 @@ static void delete_set(Win *w) {
     if (idx < 0 || idx >= g.routes.ns || w->extra[0] < 0 || w->extra[0] >= g.routes.nz ||
         !loft_streq(g.routes.sets[idx].zone, g.routes.zones[w->extra[0]].id)) return;
     LoftRoutes next = g.routes;
-    next.ns--;
-    memmove(next.sets + idx, next.sets + idx + 1, (size_t)(next.ns - idx) * sizeof next.sets[0]);
-    memset(&next.sets[next.ns], 0, sizeof next.sets[0]);
+    if (!strcmp(next.sets[idx].src, "repo")) {
+        /* Keep a tombstone so the next refresh cannot undo a deletion. */
+        loft_strlcpy(next.sets[idx].src, sizeof next.sets[idx].src, "ignore");
+    } else {
+        next.ns--;
+        memmove(next.sets + idx, next.sets + idx + 1, (size_t)(next.ns - idx) * sizeof next.sets[0]);
+        memset(&next.sets[next.ns], 0, sizeof next.sets[0]);
+    }
     commit_routes(w->hwnd, &next);
 }
 
@@ -1112,7 +1143,11 @@ static void import_bat(HWND owner, Win *w) {
    touch Windows (file associations, start with Windows, taskbar). */
 static void defaults_apply(Win *w) {
     LoftPrefs prev = g.prefs;
+    if (session_edit_pending()) { ui_error(w->hwnd, "routes.busy"); return; }
     loft_prefs_default(&g.prefs);
+    LoftPrefs route_defaults = g.prefs;
+    g.prefs.defroute = prev.defroute;
+    g.prefs.split = prev.split;
     loft_strlcpy(g.prefs.lang, sizeof g.prefs.lang, prev.lang[0] ? prev.lang : "en");
     loft_strlcpy(g.prefs.active, sizeof g.prefs.active, prev.active);
     g.prefs.first_done = 1;
@@ -1125,19 +1160,21 @@ static void defaults_apply(Win *w) {
     assoc_apply();
     login_apply();
     if (prev.hold != g.prefs.hold || g.held) session_hold_changed();
-    if (prev.split != g.prefs.split || prev.defroute != g.prefs.defroute) session_apply_split();
 #endif
+    if (prev.split != route_defaults.split || prev.defroute != route_defaults.defroute) {
+        const char *error = session_edit_routing(&route_defaults, NULL);
+        if (error) ui_error(w->hwnd, error);
+    }
     chrome_taskbar();
     loft_l10n_set(g.prefs.lang);
 }
 
 static void toggle_routes(HWND hwnd, int *setting) {
-    LoftPrefs prev = g.prefs;
-    *setting = !*setting;
-    if (!session_can_apply(&g.prefs, &g.routes)) {
-        g.prefs = prev;
-        ui_error(hwnd, "routes.invalid");
-    } else if (commit_prefs(hwnd, prev)) session_apply_split();
+    LoftPrefs next = g.prefs;
+    if (setting == &g.prefs.split) next.split = !next.split;
+    else next.defroute = !next.defroute;
+    const char *error = session_edit_routing(&next, NULL);
+    if (error) ui_error(hwnd, error);
 }
 
 /* ui_command performs the action of a clicked control in any window.
@@ -1316,6 +1353,7 @@ void ui_command(HWND hwnd, Win *w, int id) {
     case ID_KIND:
         w->extra[1] = (w->extra[1] + 1) % 9;
         break;
+    case ID_DNS_MODE: w->extra[3] = (w->extra[3] + 1) % 3; break;
     case ID_TUN: w->extra[2] = w->extra[2] ? 0 : 1; break;
     case ID_CONT:
         if (w->kind == WK_FIRST) first_continue(hwnd, w);
@@ -1423,12 +1461,14 @@ void open_edit(int profile) {
     w->extra[0] = profile;
     w->extra[1] = 0;
     w->extra[2] = 1;
+    w->extra[3] = 1;
     if (profile >= 0 && profile < g.nprof) {
         LoftProfile *p = &g.prof[profile];
         for (i = 0; i < 9; i++)
             if (loft_streq(p->kind, kinds[i])) ki = i;
         w->extra[1] = ki;
         w->extra[2] = p->tun ? 1 : 0;
+        w->extra[3] = !p->dns_system ? 0 : *p->dns ? 2 : 1;
         ed_set(w->ed[0], p->name);
         ed_set(w->ed[1], p->url);
         ed_set(w->ed[2], p->path);

@@ -3,8 +3,8 @@
      lists from a zone's repository URL.
    - Update check and download from the GitHub releases of a3app/loft
      (not in the Store build); the verified zip goes to upd.c to install.
-   - External IP lookup through the local SOCKS5 proxy of loft-core, so the
-     answer shows the address the tunnel exits from.
+   - External IP lookup through the Windows route actually used for the URL.
+     SOCKS-only sessions report their separate result from loft-core.
    Workers report back by posting WM_LOFT_* messages to the hidden message
    window (main.c), which frees the posted strings. */
 #include "common.h"
@@ -57,7 +57,7 @@ fail:
    TLS 1.1 and 1.2 are switched on explicitly because Windows 7 does not
    enable them by default. Requests to GitHub ask for the API's JSON format.
    Blocking: call it only from a worker thread. timeout_ms 0 means 15 s. */
-static int http_get_status(const char *url, char **body, DWORD timeout_ms, DWORD *response) {
+static int get_url(const char *url, char **body, DWORD timeout_ms, DWORD *response, int probe) {
     wchar_t wurl[2048], host[256], path[1600], extra[600] = {0}, full[2048];
     URL_COMPONENTS uc;
     HINTERNET ses = NULL, con = NULL, req = NULL;
@@ -76,7 +76,8 @@ static int http_get_status(const char *url, char **body, DWORD timeout_ms, DWORD
     uc.lpszExtraInfo = extra;
     uc.dwExtraInfoLength = 600;
     if (!WinHttpCrackUrl(wurl, 0, 0, &uc)) return 0;
-    ses = WinHttpOpen(L"loft", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (uc.nScheme != INTERNET_SCHEME_HTTP && uc.nScheme != INTERNET_SCHEME_HTTPS) return 0;
+    ses = WinHttpOpen(L"loft", probe ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!ses) return 0;
     if (timeout_ms == 0) timeout_ms = 15000;
     WinHttpSetTimeouts(ses, timeout_ms, timeout_ms, timeout_ms, timeout_ms);
@@ -99,6 +100,10 @@ static int http_get_status(const char *url, char **body, DWORD timeout_ms, DWORD
     flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
     req = WinHttpOpenRequest(con, L"GET", full, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
     if (!req) goto out;
+    if (probe) {
+        DWORD features = WINHTTP_DISABLE_REDIRECTS;
+        if (!WinHttpSetOption(req, WINHTTP_OPTION_DISABLE_FEATURE, &features, sizeof features)) goto out;
+    }
     if (wcsstr(host, L"github.com"))
         WinHttpAddRequestHeaders(req, L"Accept: application/vnd.github+json\r\n", (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD);
     if (!WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) goto out;
@@ -107,13 +112,17 @@ static int http_get_status(const char *url, char **body, DWORD timeout_ms, DWORD
     WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &slen, WINHTTP_NO_HEADER_INDEX);
     if (response) *response = status;
     if (status < 200 || status >= 300) goto out;
-    if (!http_read(req, body, 4 * 1024 * 1024)) goto out;
+    if (!http_read(req, body, probe ? 4097 : 4 * 1024 * 1024)) goto out;
     ok = 1;
 out:
     if (req) WinHttpCloseHandle(req);
     if (con) WinHttpCloseHandle(con);
     if (ses) WinHttpCloseHandle(ses);
     return ok;
+}
+
+static int http_get_status(const char *url, char **body, DWORD timeout_ms, DWORD *response) {
+    return get_url(url, body, timeout_ms, response, 0);
 }
 
 int http_get(const char *url, char **body, DWORD timeout_ms) {
@@ -395,14 +404,6 @@ static void start_update_worker(LPTHREAD_START_ROUTINE fn) {
 }
 #endif
 
-/* thread_detach starts a worker thread and lets it run on its own. If the
-   thread cannot start, arg is freed because no one else will. */
-static void thread_detach(LPTHREAD_START_ROUTINE fn, void *arg) {
-    HANDLE th = CreateThread(NULL, 0, fn, arg, 0, NULL);
-    if (th) CloseHandle(th);
-    else free(arg);
-}
-
 /* Startup respects the preference in main.c. A manual check is always allowed. */
 void net_update_check(int automatic) {
 #ifdef LOFT_STORE
@@ -445,147 +446,37 @@ static void take_ip(const char *body, char *dst, int n) {
     *q = 0;
 }
 
-/* socks_get makes a plain HTTP/1.0 GET through the local SOCKS5 proxy on
-   127.0.0.1:socks_port, so the request leaves through the tunnel. The host
-   name is resolved locally to IPv4 and the proxy is asked to connect to
-   that address (no authentication). Returns the body without headers in
-   *body (caller frees), at most about 1 MB. Socket timeouts are 8 s. */
-static int socks_get(int socks_port, int dest_port, const char *host, const char *path, char **body) {
-    struct addrinfo hints, *res = NULL;
-    SOCKET s = INVALID_SOCKET;
-    unsigned char greq[8], grep[8], creq[32], crep[32];
-    char http[1024];
-    char *buf;
-    struct sockaddr_in in;
-    DWORD tv = 8000;
-    int n = 0, cap = 8192, http_n;
-    if (body) *body = NULL;
-    memset(&hints, 0, sizeof hints);
-    hints.ai_family = AF_INET;
-    if (getaddrinfo(host, NULL, &hints, &res) != 0 || !res) return 0;
-    s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (s == INVALID_SOCKET) {
-        freeaddrinfo(res);
-        return 0;
-    }
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (char *)&tv, sizeof tv);
-    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (char *)&tv, sizeof tv);
-    memset(&in, 0, sizeof in);
-    in.sin_family = AF_INET;
-    in.sin_addr.s_addr = htonl(0x7F000001);
-    in.sin_port = htons((unsigned short)socks_port);
-    /* SOCKS5 greeting (version 5, one method: no auth), then CONNECT to the
-       IPv4 address and port. */
-    if (connect(s, (struct sockaddr *)&in, sizeof in) != 0) goto fail;
-    greq[0] = 5;
-    greq[1] = 1;
-    greq[2] = 0;
-    if (send(s, (char *)greq, 3, 0) != 3) goto fail;
-    if (recv(s, (char *)grep, 2, 0) != 2 || grep[0] != 5 || grep[1] != 0) goto fail;
-    creq[0] = 5;
-    creq[1] = 1;
-    creq[2] = 0;
-    creq[3] = 1;
-    memcpy(creq + 4, &((struct sockaddr_in *)res->ai_addr)->sin_addr, 4);
-    if (dest_port <= 0 || dest_port > 65535) dest_port = 80;
-    creq[8] = (unsigned char)((dest_port >> 8) & 0xff);
-    creq[9] = (unsigned char)(dest_port & 0xff);
-    if (send(s, (char *)creq, 10, 0) != 10) goto fail;
-    if (recv(s, (char *)crep, 10, 0) < 2 || crep[1] != 0) goto fail;
-    http_n = snprintf(http, sizeof http, "GET %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n", path[0] ? path : "/", host);
-    if (http_n <= 0 || send(s, http, http_n, 0) != http_n) goto fail;
-    buf = (char *)malloc((size_t)cap);
-    if (!buf) goto fail;
-    while (n < cap - 1) {
-        int r = recv(s, buf + n, cap - 1 - n, 0);
-        if (r <= 0) break;
-        n += r;
-        if (n > cap - 1024) {
-            char *nb;
-            cap *= 2;
-            if (cap > 1024 * 1024) break;
-            nb = (char *)realloc(buf, (size_t)cap);
-            if (!nb) break;
-            buf = nb;
-        }
-    }
-    buf[n] = 0;
-    {
-        char *sep = strstr(buf, "\r\n\r\n");
-        if (sep) memmove(buf, sep + 4, strlen(sep + 4) + 1);
-    }
-    *body = buf;
-    closesocket(s);
-    freeaddrinfo(res);
-    return 1;
-fail:
-    if (s != INVALID_SOCKET) closesocket(s);
-    if (res) freeaddrinfo(res);
-    return 0;
-}
-
-/* ExtJob is the job for extip_worker: the connection attempt to report to, the
-   local SOCKS port, and the lookup URL from prefs. */
-typedef struct ExtJob {
-    int id;
-    int port;
+typedef struct {
+    HWND target;
+    uint32_t id;
     char url[LOFT_URL];
 } ExtJob;
 
-/* extip_worker looks up the external IP address through SOCKS and posts it
-   (empty on failure) as WM_LOFT_EXTIP. An https:// URL is fetched as plain
-   http on port 80, because socks_get speaks only plain HTTP and Windows 7
-   may not support TLS 1.2. The default service is api.ipify.org. */
 static DWORD WINAPI extip_worker(LPVOID arg) {
-    ExtJob *job = (ExtJob *)arg;
-    char url[LOFT_URL], host[256], path[512], ip[48];
-    char *body = NULL;
-    char *posted;
-    const char *h, *sl, *colon;
-    int port = 80, https = 0;
-    ip[0] = 0;
-    loft_strlcpy(url, sizeof url, job->url[0] ? job->url : "https://api.ipify.org");
-    if (loft_starts(url, "https://")) {
-        https = 1;
-        memmove(url + 4, url + 5, strlen(url + 5) + 1);
+    ExtJob *job = arg;
+    char ip[48] = {0}, *body = NULL;
+    if (get_url(job->url, &body, 8000, NULL, 1)) {
+        IN6_ADDR addr;
+        take_ip(body, ip, sizeof ip);
+        if (InetPtonA(AF_INET, ip, &addr) != 1 && InetPtonA(AF_INET6, ip, &addr) != 1) ip[0] = 0;
     }
-    h = url;
-    if (loft_starts(h, "http://")) h += 7;
-    sl = strchr(h, '/');
-    colon = strchr(h, ':');
-    if (colon && (!sl || colon < sl)) {
-        int hn = (int)(colon - h);
-        if (hn > 0 && hn < (int)sizeof host) {
-            memcpy(host, h, (size_t)hn);
-            host[hn] = 0;
-        } else host[0] = 0;
-        port = atoi(colon + 1);
-    } else {
-        int hn = sl ? (int)(sl - h) : (int)strlen(h);
-        if (hn <= 0 || hn >= (int)sizeof host) hn = 0;
-        if (hn) memcpy(host, h, (size_t)hn);
-        host[hn] = 0;
-    }
-    loft_strlcpy(path, sizeof path, sl ? sl : "/");
-    if (https && port == 443) port = 80;
-    if (port <= 0 || port > 65535) port = 80;
-    if (host[0] && socks_get(job->port, port, host, path, &body)) take_ip(body, ip, (int)sizeof ip);
     free(body);
-    posted = dupstr(ip);
-    if (posted && !PostMessageW(g.msg, WM_LOFT_EXTIP, (WPARAM)job->id, (LPARAM)posted)) free(posted);
+    char *posted = dupstr(ip);
+    if (!PostMessageW(job->target, WM_LOFT_EXTIP, job->id, (LPARAM)posted)) free(posted);
     free(job);
     return 0;
 }
 
-/* net_extip starts an external IP lookup for a session in the background.
-   Use the listener passed to this core, even if prefs have since changed. */
 void net_extip(int slot) {
-    ExtJob *job;
     if (slot < 0 || slot >= LOFT_SESS || !g.msg) return;
-    job = (ExtJob *)calloc(1, sizeof *job);
+    Sess *s = &g.sess[slot];
+    ExtJob *job = calloc(1, sizeof *job);
     if (!job) return;
-    job->id = (int)g.sess[slot].id;
-    job->port = atoi(g.sess[slot].socks + strlen("127.0.0.1:"));
-    loft_strlcpy(job->url, sizeof job->url, g.prefs.ext_ip_url);
-    thread_detach(extip_worker, job);
+    job->target = g.msg;
+    job->id = s->id;
+    loft_strlcpy(job->url, sizeof job->url, *g.prefs.ext_ip_url ? g.prefs.ext_ip_url : "https://api.ipify.org");
+    HANDLE thread = CreateThread(NULL, 0, extip_worker, job, 0, NULL);
+    if (!thread) { free(job); return; }
+    s->ext_busy = 1;
+    CloseHandle(thread);
 }

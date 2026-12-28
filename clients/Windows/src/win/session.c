@@ -5,6 +5,16 @@
 static uint32_t sequence;
 static int polling;
 
+/* There is at most one TUN owner. Keep its unconfirmed edit out of the
+   public settings, including unrelated saves while the request is in flight. */
+static struct {
+    uint32_t owner;
+    int list, split, defroute;
+    LoftRoutes routes;
+} edit;
+
+int session_edit_pending(void) { return edit.owner != 0; }
+
 static uint32_t next_id(void) {
     if (++sequence >= 0x7ffffff0u) sequence = 1;
     return sequence;
@@ -85,13 +95,18 @@ static void connected(Sess *s) {
     s->retry_n = 0;
     s->failed = 0;
     if (!s->up_since) s->up_since = GetTickCount();
-    if (g.prefs.ext_ip && !s->ext_busy && !s->ext_ip[0] && loft_starts(s->socks, "127.0.0.1:")) {
-        s->ext_busy = 1;
-        net_extip((int)(s - g.sess));
+    if (g.prefs.ext_ip && s->owns_tun) {
+        s->ext_ip[0] = 0;
+        if (s->ext_busy) s->ext_again = 1;
+        else net_extip((int)(s - g.sess));
     }
 }
 
 static void release_tun(Sess *s) {
+    if (edit.owner && edit.owner == s->id) {
+        edit.owner = 0;
+        journal_add("Routing edit cancelled on disconnect");
+    }
     if (s->owns_tun) command(TC_CLOSE, s->id, NULL);
     s->owns_tun = s->tun_wait = s->routed = s->checking = s->configuring = s->dirty = 0;
 }
@@ -107,42 +122,117 @@ static void abort_attempt(Sess *s, const char *why) {
     refresh();
 }
 
-static void apply_routes(Sess *s) {
-    if (s->configuring) { s->dirty = 1; return; }
+static void route_trace(void *ctx, const TunnelRoute *r, const char *source) {
+    Sess *s = ctx;
+    char line[160];
+    snprintf(line, sizeof line, "route id=%u source=%s %u.%u.%u.%u/%u path=%s",
+             s->id, source, r->ip >> 24, (r->ip >> 16) & 255, (r->ip >> 8) & 255,
+             r->ip & 255, r->prefix, r->via == TC_VIA ? "Loft" : "direct");
+    journal_add(line);
+}
+
+static int plan(Sess *s, TunnelConfig *cfg, const LoftPrefs *prefs, const LoftRoutes *list, int log) {
+    const char *raw = !s->use_dns ? "" : *s->custom_dns ? s->custom_dns : s->dns;
+    char dns[TC_DNS];
+    int valid = tc_dns(dns, sizeof dns, raw);
+    if (valid != 1) {
+        if (log) journal_add(valid < 0 ? "DNS has only IPv6 resolvers. Select an IPv4 resolver or system DNS."
+                                      : "Invalid DNS address list");
+        return 0;
+    }
+    if (log && strchr(raw, ':')) {
+        journal_add("DNS skipped IPv6 resolvers on IPv4 TUN");
+        if (prefs->diag) {
+            char line[240];
+            snprintf(line, sizeof line, "DNS input id=%u %.208s", s->id, raw);
+            journal_add(line);
+        }
+    }
+    if (prefs->split && g.routes_invalid) {
+        if (log) journal_add(loft_t("routes.load_failed"));
+        return 0;
+    }
+    if (!tunnel_plan(cfg, s->overlay, s->gateway, s->routes, dns, s->mtu, prefs, list,
+                     log && prefs->diag ? route_trace : NULL, s)) return 0;
+    if (log) {
+        char line[240];
+        snprintf(line, sizeof line, "plan id=%u default=%d split=%d rows=%u mtu=%u dns=%s %.128s",
+                 s->id, prefs->defroute, prefs->split, cfg->count, cfg->mtu,
+                 !s->use_dns ? "system" : *s->custom_dns ? "custom" : "server",
+                 prefs->diag ? (*dns ? dns : "unchanged") : "");
+        journal_add(line);
+        if (prefs->diag) {
+            snprintf(line, sizeof line, "TUN id=%u lease=%.63s gateway=%.63s hold=%d", s->id,
+                     s->overlay, s->gateway[0] ? s->gateway : "none", prefs->hold);
+            journal_add(line);
+        }
+        if (prefs->diag && !strchr(s->overlay, '/'))
+            journal_add("No overlay mask supplied. Using advertised routes and host addresses.");
+        if (prefs->diag && prefs->defroute)
+            journal_add("Full tunnel uses IPv4. WFP restricts outbound IPv6 while connected.");
+    }
+    return 1;
+}
+
+static int submit_plan(Sess *s, const LoftPrefs *prefs, const LoftRoutes *routes) {
     TunnelRequest req = {TC_MAGIC, TC_APPLY, s->id, !!g.prefs.hold, GetProcessId(s->proc), {0}};
-    if (!tunnel_config(&req.config, s->overlay, s->gateway, s->routes, s->dns, s->mtu,
-                       &g.prefs, &g.routes)) {
-        abort_attempt(s, "Invalid address, DNS, MTU or route list");
-        return;
-    }
-    if (!svc_submit(&req, NULL)) {
-        abort_attempt(s, "Cannot queue tunnel configuration");
-        return;
-    }
+    if (!plan(s, &req.config, prefs, routes, 1) || !svc_submit(&req, NULL)) return 0;
     s->started = GetTickCount();
     s->configuring = 1;
     s->dirty = 0;
-    s->phase = PH_CONNECTING;
+    s->retry_routes = 0;
+    if (!s->routed) s->phase = PH_CONNECTING;
+    return 1;
 }
 
-/* Validate the exact candidate (including the current overlay) before
-   saving a user edit. A rejected edit must leave the running tunnel alone. */
+static void apply_routes(Sess *s) {
+    if (s->configuring) { s->dirty = 1; return; }
+    if (!submit_plan(s, &g.prefs, &g.routes))
+        abort_attempt(s, "Cannot submit tunnel configuration. Check address, DNS, MTU and routes.");
+}
+
 int session_can_apply(const LoftPrefs *prefs, const LoftRoutes *routes) {
     TunnelConfig cfg;
     for (int i = 0; i < LOFT_SESS; i++) {
         Sess *s = &g.sess[i];
         if (s->used && s->owns_tun && !s->user_stop && s->overlay[0] &&
-            !tunnel_config(&cfg, s->overlay, s->gateway, s->routes, s->dns, s->mtu, prefs, routes)) return 0;
+            !plan(s, &cfg, prefs, routes, 0)) return 0;
     }
     return 1;
 }
 
-void session_apply_split(void) {
+static int persist_edit(void) {
+    if (edit.list) {
+        if (!store_save_routes(&edit.routes)) return 0;
+        g.routes = edit.routes;
+    } else {
+        LoftPrefs old = g.prefs;
+        g.prefs.split = edit.split;
+        g.prefs.defroute = edit.defroute;
+        if (!store_save_prefs()) { g.prefs = old; return 0; }
+    }
+    return 1;
+}
+
+const char *session_edit_routing(const LoftPrefs *prefs, const LoftRoutes *routes) {
+    if (edit.owner) return "routes.busy";
+    if (g.routes_invalid && (routes || prefs->split)) return "routes.load_failed";
+    edit.list = routes != NULL;
+    if (routes) edit.routes = *routes;
+    edit.split = prefs->split;
+    edit.defroute = prefs->defroute;
     for (int i = 0; i < LOFT_SESS; i++) {
         Sess *s = &g.sess[i];
-        if (s->used && s->owns_tun && !s->user_stop && s->overlay[0]) apply_routes(s);
+        if (!s->used || !s->owns_tun || s->user_stop || !*s->overlay) continue;
+        if (s->configuring || s->restoring) return "routes.busy";
+        if (!submit_plan(s, prefs, routes ? routes : &g.routes)) return "routes.invalid";
+        edit.owner = s->id;
+        redraw_all();
+        return NULL;
     }
-    refresh();
+    if (!persist_edit()) return "save.error";
+    redraw_all();
+    return NULL;
 }
 
 void session_hold_changed(void) {
@@ -189,6 +279,9 @@ static void start_attempt(Sess *s) {
     s->phase = PH_CONNECTING;
     s->retry_n = retry;
     s->owns_tun = s->want_tun = tun;
+    /* Like other profile fields, DNS policy belongs to this attempt. */
+    s->use_dns = g.prof[profile].dns_system;
+    loft_strlcpy(s->custom_dns, sizeof s->custom_dns, g.prof[profile].dns);
     char line[128];
     snprintf(line, sizeof line, "connect id=%u mode=%s retry=%d", (unsigned)s->id, tun ? "TUN" : "SOCKS", retry);
     journal_add(line);
@@ -308,6 +401,10 @@ void session_on_status(int id, char *line) {
     Sess *s = lookup(id);
     LoftStatus st;
     if (!s || s->user_stop || s->failed || s->want_spawn || !s->proc || !line || secret_line(line)) return;
+    if (!s->owns_tun && loft_starts(line, "SOCKS_IP ")) {
+        session_extip(id, line + 9);
+        return;
+    }
     if (!loft_starts(line, "STATUS ")) {
         char entry[320];
         snprintf(entry, sizeof entry, "id=%u %s", (unsigned)s->id, line);
@@ -445,6 +542,17 @@ void session_extip(int id, const char *ip) {
     Sess *s = lookup(id);
     if (!s || s->user_stop || s->want_spawn || !s->proc) return;
     s->ext_busy = 0;
+    if (s->ext_again && g.prefs.ext_ip && s->owns_tun) {
+        s->ext_again = 0;
+        net_extip((int)(s - g.sess));
+        return;
+    }
+    if (g.prefs.diag) {
+        char line[128];
+        snprintf(line, sizeof line, "external IP id=%u path=%s result=%.48s", s->id,
+                 s->owns_tun ? "Windows" : "SOCKS", ip && *ip ? ip : "unavailable");
+        journal_add(line);
+    }
     if (ip && *ip) loft_strlcpy(s->ext_ip, sizeof s->ext_ip, ip);
     if (s == session_primary()) redraw_rates();
 }
@@ -516,6 +624,8 @@ void session_service_poll(void) {
                 TerminateProcess(s->proc, 1);
             } else schedule_retry(s);
             refresh();
+        } else if (s->retry_routes && !s->configuring && GetTickCount() - s->started >= s->retry_routes) {
+            apply_routes(s);
         } else if (s->routed && !s->checking && !s->configuring)
             s->checking = command(TC_CHECK, s->id, NULL);
     }
@@ -588,24 +698,55 @@ void session_service_done(const SvcJob *job) {
                 } else abort_attempt(s, r->message);
             } else {
                 s->ips = job->ips;
+                if (g.prefs.diag) {
+                    const char *endpoint[] = {s->ips.node, s->ips.edge};
+                    for (int i = 0; i < 2; i++) {
+                        if (!endpoint[i][0]) continue;
+                        char line[240];
+                        snprintf(line, sizeof line, "exclusions id=%u source=%s path=direct %.175s",
+                                 s->id, i ? "edge" : "node", endpoint[i]);
+                        journal_add(line);
+                    }
+                }
                 s->started = GetTickCount();
                 if (!spawn_core(s, 1)) abort_attempt(s, "Cannot start loft-core");
             }
         } else if (op == TC_APPLY && s->configuring) {
             s->configuring = 0;
+            int editing = edit.owner == s->id;
+            if (editing) edit.owner = 0;
             if (r->error || !r->active || r->id != s->id) {
-                if (r->active && r->id == s->id && s->routed) {
+                if (r->active && r->id == s->id && s->routed && !s->restoring) {
                     journal_add(r->message);
-                    s->phase = PH_ERR;
+                    journal_add("Routing rollback confirmed. Previous settings remain active.");
+                    s->phase = PH_ON;
                     if (s->dirty) apply_routes(s);
+                    else if (!editing) {
+                        if (++s->route_failures > 3) abort_attempt(s, "Cannot synchronize node routes");
+                        else s->retry_routes = 2000U << (s->route_failures - 1);
+                    }
                 } else abort_attempt(s, r->message);
-            } else if (s->dirty) apply_routes(s);
-            else {
+                if (editing) ui_error(NULL, "routes.failed");
+            } else {
                 s->routed = 1;
-                connected(s);
+                s->route_failures = 0;
+                s->restoring = 0;
+                if (r->message[0] && g.prefs.diag) journal_add(r->message);
+                if (editing && !persist_edit()) {
+                    journal_add("Saving routes failed. Reapplying the last saved configuration.");
+                    s->restoring = 1;
+                    apply_routes(s);
+                    ui_error(NULL, "save.error");
+                } else {
+                    if (editing) journal_add("Routing edit committed");
+                    if (s->dirty) apply_routes(s);
+                    else connected(s);
+                }
             }
+            if (editing) redraw_all();
         } else if (op == TC_CHECK) {
             s->checking = 0;
+            if (!r->error && *r->message && g.prefs.diag) journal_add(r->message);
             if ((r->error || !r->active || r->id != s->id) && s->proc) {
                 journal_add("Service lost the active tunnel");
                 s->phase = PH_ERR;

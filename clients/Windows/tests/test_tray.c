@@ -115,6 +115,21 @@ static void test_profiles(void) {
     assert(!store_update_profile(i, &edit));
     store_load();
     assert(!strcmp(g.prof[g.active].name, "Office") && !strcmp(g.key[g.active], "test-two"));
+    open_edit(g.active);
+    Win *editor = &g.wins[WK_EDIT];
+    assert(editor->extra[3] == 1);
+    ui_command(editor->hwnd, editor, ID_DNS_MODE);
+    assert(editor->extra[3] == 2);
+    SetWindowTextW(editor->ed[5], L"192.0.2.53 192.0.2.54");
+    ui_command(editor->hwnd, editor, ID_SAVE);
+    store_load();
+    assert(g.prof[g.active].dns_system && !strcmp(g.prof[g.active].dns, "192.0.2.53,192.0.2.54"));
+    open_edit(g.active);
+    ui_command(editor->hwnd, editor, ID_DNS_MODE);
+    assert(editor->extra[3] == 0);
+    ui_command(editor->hwnd, editor, ID_SAVE);
+    store_load();
+    assert(!g.prof[g.active].dns_system);
     /* Deny replacement of the key file. The previous YAML must survive. */
     path_join(file, MAX_PATH, test_store, L"keys\\connection-2.bin");
     HANDLE lock = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);

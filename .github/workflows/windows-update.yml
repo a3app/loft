@@ -11,6 +11,7 @@ on:
       - clients/go/inbound/**
       - internal/protect/**
       - internal/transport/**
+      - internal/wire/status*.go
       - internal/sstp/client.go
       - internal/trojan/client.go
       - internal/vless/client.go
@@ -54,7 +55,7 @@ jobs:
           make -C clients/Windows/wintun-check dist/x64/wintun.dll dist/x86/wintun.dll
           # The test runs on modern Windows. The Win7 SDK remains specific to Dist.
           make -C clients/Windows core GO_WIN7=go
-          make -C clients/Windows -j2 VER="$ver" UPDATE_KEY="$key.pub" github test-service test-tray test-hold test-portable
+          make -C clients/Windows -j2 VER="$ver" UPDATE_KEY="$key.pub" github test-service test-tray test-hold test-portable test-routing
           root=dist/clients/Windows
           python3 clients/Windows/tests/check_package.py --setup "$root"/github/*.zip
           python3 clients/Windows/setup/sign_update.py "$root/github" "$ver" --public "$key.pub" --private "$key"
@@ -63,7 +64,8 @@ jobs:
           GOOS=windows GOARCH=386 go test -c -o packages/test-uplink-x86.exe ./internal/protect
           GOOS=windows GOARCH=amd64 go test -c -o packages/test-core.exe ./clients/go/cmd/loft-core
           GOOS=windows GOARCH=amd64 go test -c -o packages/test-transport.exe ./internal/transport
-          cp "$root/obj/x64/"test-{tray,hold,portable}.exe packages/
+          GOOS=windows GOARCH=amd64 go test -c -o packages/test-wire.exe ./internal/wire
+          cp "$root/obj/x64/"test-{tray,hold,portable,routes,tunnel,session}.exe packages/
           cp "$root/obj/x64/previous-service.exe" "$root/github/"*{-amd64.zip,-SHA256SUMS.txt,-update.sig} packages/
       - uses: actions/upload-artifact@v7
         with:
@@ -90,6 +92,19 @@ jobs:
             & ".\packages\test-uplink-$arch.exe" '-test.v' '-test.run=^TestWindows'
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+      - name: Check split rules, DNS policies, rollback and overlay prefixes on Windows
+        working-directory: clients/Windows
+        run: |
+          foreach ($suite in 'routes', 'tunnel', 'session') {
+            & "..\..\packages\test-$suite.exe"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          & ..\..\packages\test-wire.exe '-test.v' '-test.run=^TestStatusOptionalOverlayPrefix$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ..\..\packages\test-transport.exe '-test.v' '-test.run=^Test(DesktopLease|OverlayPeersReportsBulkFront)$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ..\..\packages\test-core.exe '-test.v' '-test.run=^TestSocksIP$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Test server timeouts, GET recovery and cancelled handshakes
         run: |
           & .\packages\test-transport.exe '-test.v' '-test.timeout=90s' '-test.run=^Test(PermanentDesktopStatus|CancelSilentStatus|SupervisePathRebindsGET|SuperviseGET404ResumesFreshHandshake|GETRebindKeepsSidAndEcho)$'
@@ -107,7 +122,7 @@ jobs:
         run: .\packages\test-tray.exe
       - name: Validate WFP rules in aborted transactions
         run: .\packages\test-hold.exe
-      - name: Test signed updates, rollback, replay and Wintun lifecycle
+      - name: Test signed updates, Wintun split routes, DNS repair and scoped WFP blocking
         env:
           LOFT_TEST_TUNNEL: "1"
           LOFT_TEST_DESKTOP_UPDATE: "1"

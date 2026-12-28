@@ -83,6 +83,7 @@ void store_load(void) {
     int i;
     loft_prefs_default(&g.prefs);
     loft_routes_default(&g.routes);
+    g.routes_invalid = 0;
     g.nprof = 0;
     g.active = -1;
     if (!store_root(root, MAX_PATH)) return;
@@ -95,7 +96,7 @@ void store_load(void) {
     path_join(path, MAX_PATH, root, L"routes.txt");
     text = file_read(path);
     if (text) {
-        loft_routes_load(&g.routes, text);
+        g.routes_invalid = !loft_routes_load(&g.routes, text);
         free(text);
     } else {
         loft_routes_default(&g.routes);

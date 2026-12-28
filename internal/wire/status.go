@@ -122,6 +122,9 @@ type Status struct {
 	CCDown       uint32    // fixed: node sending rate, kbit/s; 0 = that direction stays default
 	GetDown      uint32    // GET response body cap, bytes; 0 = 256 KiB default
 	PadMax       uint8     // ceiling on idle pad GETs; client MAY use fewer (AIMD); 0 = 8, clamp 1–16
+
+	// Optional trailing field. Old nodes omit the IPv4 segment prefix.
+	OverlayPrefix uint8
 }
 
 // GET body cap (Status get_down, node.conf get_down). Floor is one mux
@@ -445,7 +448,8 @@ func (s Status) Encode() []byte {
 	needRoutes := len(s.Routes) > 0
 	needPolicy := s.Policy.Present || len(s.Policy.OwnTags) > 0 || s.Policy.ACLDefault > 0 || len(s.Policy.Rules) > 0 || len(s.Policy.Peers) > 0
 	needTTL := s.SessionTTLMS > 0
-	needPadMax := s.PadMax > 0
+	needPrefix := s.OverlayPrefix > 0 && s.OverlayPrefix <= 32
+	needPadMax := s.PadMax > 0 || needPrefix
 	needGetDown := s.GetDown > 0 || needPadMax
 	needCC := s.CC != CCDefault || needGetDown
 	needRoll := len(s.KeyRoll) > 0 || needCC
@@ -530,6 +534,9 @@ func (s Status) Encode() []byte {
 				}
 			}
 		}
+	}
+	if needPrefix {
+		tail = append(tail, s.OverlayPrefix)
 	}
 	return append(b[:off], tail...)
 }
@@ -795,6 +802,9 @@ func DecodeStatus(b []byte) (Status, error) {
 																	if off < len(b) {
 																		s.PadMax = b[off]
 																		off++
+																		if off < len(b) && b[off] <= 32 {
+																			s.OverlayPrefix = b[off]
+																		}
 																	}
 																}
 															}

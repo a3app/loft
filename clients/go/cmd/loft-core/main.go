@@ -100,6 +100,9 @@ func main() {
 	retry := flag.Uint("retry", 0, "desktop retry number")
 	nodeIPs := flag.String("node-ipv4", "", "IPv4 addresses confirmed by the tunnel service")
 	edgeIPs := flag.String("edge-ipv4", "", "edge IPv4 addresses confirmed by the tunnel service")
+	if runtime.GOOS == "windows" {
+		flag.StringVar(&socksIPURL, "socks-ip-url", "", "look up egress IP through local SOCKS5")
+	}
 	flag.Parse()
 	if *h2MaxAge > 0 {
 		frontH2MaxAgeMS = int(h2MaxAge.Milliseconds())
@@ -481,6 +484,7 @@ func main() {
 			os.Exit(2)
 		}
 		fmt.Fprintf(os.Stderr, "socks5 %s\n", bound)
+		reportSocksIP(ctx, bound)
 	}
 	go spark(ctx, h, &tunLive)
 	<-ctx.Done()
@@ -1186,7 +1190,11 @@ func statusMTU(state, msg, ip string, tun bool, dns string, mtu int, up, down ui
 	var line string
 	// msg is always last so the GUI can keep spaces in the error text.
 	gw := transport.OverlayGateway()
-	rts := strings.Join(transport.OverlayRoutes(), ",")
+	routes := transport.OverlayRoutes()
+	if runtime.GOOS == "windows" && tun {
+		ip, routes = transport.DesktopLease(ip, routes)
+	}
+	rts := strings.Join(routes, ",")
 	routeKV := ""
 	if rts != "" {
 		routeKV = " routes=" + rts

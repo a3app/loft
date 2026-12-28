@@ -128,11 +128,20 @@ $(DIST)/x64/bin/loft-service.exe: $(SERVICE_SRC) service/network.h service/hold.
 
 # These Win32 tests run on a disposable Windows runner, outside the release.
 .PHONY: test-service test-tray test-hold test-portable
+.PHONY: test-routing
+test-routing:
+	mkdir -p $(DIST)/obj/x64
+	$(CC64) -std=c11 -Wall -Wextra -O2 -Isrc -o $(DIST)/obj/x64/test-routes.exe tests/test_core.c \
+		src/util.c src/json.c src/l10n.c src/profile.c src/share.c src/routes.c src/tunnel.c src/update_view.c
+	$(CC64) -std=c11 -Wall -Wextra -O2 -Isrc -o $(DIST)/obj/x64/test-tunnel.exe tests/test_tunnel.c src/tunnel.c
+	$(CC64) -std=c11 -Wall -Wextra -O2 -Isrc -Isrc/win -o $(DIST)/obj/x64/test-session.exe tests/test_session.c \
+		src/tunnel.c src/routes.c src/profile.c src/util.c src/json.c
+
 test-hold: $(DIST)/obj/x64/test-hold.exe
 
 $(DIST)/obj/x64/test-hold.exe: tests/test_hold.c service/hold.c service/hold.h src/tunnel.h
 	mkdir -p $(@D)
-	$(CC64) $(CFLAGS) -mconsole -o $@ tests/test_hold.c -lfwpuclnt -lole32
+	$(CC64) $(CFLAGS) -mconsole -o $@ tests/test_hold.c -lfwpuclnt -lole32 -liphlpapi -lws2_32
 
 test-tray: $(DIST)/obj/x64/test-tray.exe
 
@@ -225,7 +234,7 @@ test:
 	clang -std=c11 -Wall -Wextra -Isrc -o /tmp/loft-tunnel-test tests/test_tunnel.c src/tunnel.c
 	/tmp/loft-tunnel-test
 	clang -std=c11 -Wall -Wextra -Isrc -Isrc/win -o /tmp/loft-session-test tests/test_session.c \
-		src/tunnel.c src/profile.c src/util.c src/json.c
+		src/tunnel.c src/routes.c src/profile.c src/util.c src/json.c
 	/tmp/loft-session-test
 
 clean:

@@ -121,15 +121,23 @@ For automatic interface selection, `loft-core` prefers the usable physical IPv4 
 
 One connection owns the tunnel at a time. The UI shows Connected after the service confirms the packet pipe and network configuration. If the pipe breaks or the desktop exits, the service removes its own routes and restores adapter DNS. With multiple connections and failover enabled, another connected tunnel-capable profile can take over.
 
-Hold takes effect when a connection starts. While disconnected, the service blocks outbound IPv4 and IPv6 except loopback. During connection setup, port 53 and server IPv4 addresses are also allowed. A full tunnel allows the Loft adapter, server addresses and explicit direct routes. In split mode without a default route, other traffic goes directly while connected. Reset routes disables hold and removes the filters. Stopping the service, including during updates and reboots, removes these temporary filters.
+Hold takes effect when a connection starts. While disconnected, the service blocks outbound IPv4 and IPv6 except loopback. During setup, only configured resolvers receive port 53 exceptions. Server IPv4 addresses are also allowed. A full tunnel allows the Loft adapter, server addresses and explicit direct routes. In split mode without a default route, other traffic goes directly while connected. Reset routes disables hold and removes the filters. Stopping the service, including during updates and reboots, removes these temporary filters.
+
+## Split routing and DNS
+
+The default route sends IPv4 through Loft. Enabling zone rules adds direct exceptions. With the default route off, only the overlay, managed routes, tunnel DNS and selected networks go through Loft. For older nodes without a subnet mask the client uses the gateway and known peers. Add the exact subnet manually if needed.
+
+A service may have multiple CIDRs. For matching prefixes, manual entries override imported routes. Removing an imported route creates an exclusion in that zone. Managed networks, gateway and resolver addresses win exact ties. The client commits live edits after the service confirms them. A failed save triggers rollback. Invalid files or files exceeding 256 entries or 16 zones are protected against overwrite.
+
+Choose Windows DNS, server DNS or custom IPv4 addresses per profile. Reconnect to apply. The service checks that the actual route to each tunnel resolver uses Wintun. Mixed lists use the available IPv4 entries. In full mode with tunnel DNS, port 53 is restricted to the tunnel and loopback. Zone rules match IP networks. There is no domain-based DNS selection. Diagnostics include route sources, DNS, interface, gateway, repair and rollback events. Check for private addresses before sharing logs.
 
 ## Limits
 
 - This build host does not run the UI. Checked here: `make test`, and a mingw link of `loft.exe` and `loft-service.exe` for x86 and x64.
 - Wintun 0.14.1 is hardware-checked on Windows 7 SP1 x64 only. The x86 binary is built and not run on hardware.
-- The tunnel and server endpoints use IPv4. IPv6 can go directly when hold is off.
+- The tunnel and server endpoints use IPv4. Full tunnels restrict external IPv6 even with hold off. Split-only mode allows direct IPv6.
 - `%ProgramData%\loft\svc.log` stops at 1 MB. The service has no failure restart.
-- The overlay address is installed as /32. External IP lookup goes through SOCKS as HTTP, including when the preference URL is https: Windows 7 may not have TLS 1.2.
+- External IP reflects the Windows route to the probe URL in TUN mode and proxy egress in SOCKS mode. HTTPS requires a compatible TLS configuration on Windows 7.
 - About draws the word loft in Segoe UI. The brand SVG is still a text element, so v1 does not stroke outlines.
 
 Decisions are recorded in [`design/DESIGN.md`](design/DESIGN.md) §10.

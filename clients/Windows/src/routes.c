@@ -44,8 +44,8 @@ static LoftZone *find_zone(LoftRoutes *r, const char *id) {
    a block that starts with "set: id" describes one service: a named network
    (cidr), the zone it belongs to, and where it came from (src: me = added by
    the user, repo = pulled from the zone's list, ignore = kept but not routed).
-   Unknown zones are created on the fly. Always returns 1. */
-int loft_routes_load(LoftRoutes *r, const char *text) {
+   A service with several networks occupies consecutive rows. */
+static int parse_routes(LoftRoutes *r, const char *text) {
     char line[1024];
     const char *s = text ? text : "";
     LoftZone *z = 0;
@@ -58,11 +58,11 @@ int loft_routes_load(LoftRoutes *r, const char *text) {
     while (*s) {
         size_t ln = 0;
         char *k, *c;
-        char raw[1024];
         while (*s && *s != '\n' && ln + 1 < sizeof line) line[ln++] = *s++;
+        if (*s && *s != '\n') return 0;
         line[ln] = 0;
         if (*s == '\n') s++;
-        loft_strlcpy(raw, sizeof raw, line);
+
         loft_trim(line);
         if (!line[0] || line[0] == '#') {
             if (!line[0]) {
@@ -78,7 +78,8 @@ int loft_routes_load(LoftRoutes *r, const char *text) {
             loft_trim(id);
             loft_unquote(id);
             z = find_zone(r, id);
-            if (!z && r->nz < LOFT_ZONES) {
+            if (!*id || (!z && r->nz == LOFT_ZONES)) return 0;
+            if (!z) {
                 z = &r->zones[r->nz++];
                 memset(z, 0, sizeof *z);
                 loft_strlcpy(z->id, sizeof z->id, id);
@@ -92,7 +93,7 @@ int loft_routes_load(LoftRoutes *r, const char *text) {
         /* Start of a service block. */
         if (loft_starts(line, "set:")) {
 
-            if (r->ns >= LOFT_SETS) continue;
+            if (r->ns >= LOFT_SETS) return 0;
             set = &r->sets[r->ns++];
             memset(set, 0, sizeof *set);
             loft_strlcpy(set->id, sizeof set->id, line + 4);
@@ -122,14 +123,35 @@ int loft_routes_load(LoftRoutes *r, const char *text) {
             if (loft_streq(k, "name")) loft_strlcpy(set->name, sizeof set->name, c);
             else if (loft_streq(k, "zone")) loft_strlcpy(set->zone, sizeof set->zone, c);
             else if (loft_streq(k, "src")) loft_strlcpy(set->src, sizeof set->src, c);
-            else if (loft_streq(k, "cidr")) loft_strlcpy(set->cidr, sizeof set->cidr, c);
+            else if (loft_streq(k, "cidr")) {
+                TunnelRoute route;
+                if (strlen(c) >= sizeof set->cidr || !tc_user_route(&route, c)) return 0;
+                if (*set->cidr) {
+                    if (r->ns == LOFT_SETS) return 0;
+                    r->sets[r->ns] = *set;
+                    set = &r->sets[r->ns++];
+                }
+                loft_strlcpy(set->cidr, sizeof set->cidr, c);
+            }
             else if (loft_streq(k, "via")) {
                 /* Legacy files put via on the set. false → local, true → global. */
                 loft_strlcpy(set->zone, sizeof set->zone, loft_bool(c, 0) ? "global" : "local");
             }
         }
-        (void)raw;
     }
+    for (int i = 0; i < r->ns; i++) {
+        LoftSet *item = &r->sets[i];
+        if (!item->zone[0]) loft_strlcpy(item->zone, sizeof item->zone, "global");
+        if (!item->cidr[0] || !find_zone(r, item->zone) ||
+            (strcmp(item->src, "me") && strcmp(item->src, "repo") && strcmp(item->src, "ignore"))) return 0;
+    }
+    return 1;
+}
+
+int loft_routes_load(LoftRoutes *r, const char *text) {
+    LoftRoutes staged;
+    if (!r || !parse_routes(&staged, text)) return 0;
+    *r = staged;
     return 1;
 }
 
@@ -151,10 +173,19 @@ int loft_routes_save(const LoftRoutes *r, char *dst, size_t n) {
     }
     for (i = 0; i < r->ns; i++) {
         const LoftSet *s = &r->sets[i];
-        int w = snprintf(dst + u, n - u, "set: %s\nname: %s\nzone: %s\nsrc: %s\ncidr: %s\n\n",
-                         s->id, s->name, s->zone, s->src[0] ? s->src : "me", s->cidr);
+        const LoftSet *prev = i ? s - 1 : NULL;
+        int same = prev && !strcmp(prev->id, s->id) && !strcmp(prev->name, s->name) &&
+                   !strcmp(prev->zone, s->zone) && !strcmp(prev->src, s->src);
+        int w = same ? snprintf(dst + u, n - u, "cidr: %s\n", s->cidr) :
+            snprintf(dst + u, n - u, "%sset: %s\nname: %s\nzone: %s\nsrc: %s\ncidr: %s\n",
+                         i ? "\n" : "", s->id, s->name, s->zone, s->src[0] ? s->src : "me", s->cidr);
         if (w < 0 || u + (size_t)w >= n) return 0;
         u += (size_t)w;
+    }
+    if (r->ns) {
+        if (u + 1 >= n) return 0;
+        dst[u++] = '\n';
+        dst[u] = 0;
     }
     return 1;
 }
@@ -164,8 +195,8 @@ int loft_routes_save(const LoftRoutes *r, char *dst, size_t n) {
    table is full or the network is invalid. */
 int loft_routes_add(LoftRoutes *r, const char *zone, const char *name, const char *cidr, const char *src) {
     LoftSet *s;
-    TunnelConfig check = {0};
-    if (!r || r->ns >= LOFT_SETS || !tc_route(&check, cidr, TC_VIA)) return 0;
+    TunnelRoute check;
+    if (!r || r->ns >= LOFT_SETS || !tc_user_route(&check, cidr)) return 0;
     s = &r->sets[r->ns++];
     memset(s, 0, sizeof *s);
     loft_slug(name && name[0] ? name : cidr, s->id, sizeof s->id);
@@ -231,7 +262,14 @@ int loft_routes_import_bat(LoftRoutes *dest, const char *zone, const char *text)
             loft_trim(name);
         }
         if (!name[0]) loft_strlcpy(name, sizeof name, cidr);
-        if (!loft_routes_add(r, z, name, cidr, "repo")) return 0;
+        int ignore = loft_strieq(name, "ignore");
+        if (ignore) {
+            for (i = 0; i < r->ns; i++)
+                if (!strcmp(r->sets[i].src, "ignore") && !strcmp(r->sets[i].zone, z) &&
+                    !strcmp(r->sets[i].cidr, cidr)) break;
+            if (i < r->ns) continue;
+        }
+        if (!loft_routes_add(r, z, name, cidr, ignore ? "ignore" : "repo")) return 0;
     }
     if (r->ns == w) return 0;
     *dest = staged;

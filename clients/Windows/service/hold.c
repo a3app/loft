@@ -1,7 +1,10 @@
-/* Temporary Windows Filtering Platform rules for the disconnected state.
+/* Temporary Windows Filtering Platform rules for bootstrap, hold and full TUN.
    The engine owns every filter. Stopping the service removes all filters. */
 #define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
+#include <iphlpapi.h>
 #include <objbase.h>
 #include <fwpmu.h>
 #include "hold.h"
@@ -31,7 +34,7 @@ static DWORD rule(HANDLE h, GUID sub, int family, const GUID *field, UINT64 valu
     filter.layerKey = outbound[family];
     filter.subLayerKey = sub;
     filter.weight.type = FWP_UINT8;
-    filter.weight.uint8 = block ? 1 : 10;
+    filter.weight.uint8 = block ? 1 : field == &local_if ? 13 : 10;
     filter.action.type = block ? FWP_ACTION_BLOCK : FWP_ACTION_PERMIT;
     filter.numFilterConditions = 1;
     filter.filterCondition = &condition;
@@ -46,9 +49,6 @@ static DWORD rule(HANDLE h, GUID sub, int family, const GUID *field, UINT64 valu
         range.mask = prefix ? UINT32_MAX << (32 - prefix) : 0;
         condition.conditionValue.type = FWP_V4_ADDR_MASK;
         condition.conditionValue.v4AddrMask = &range;
-    } else if (field == &remote_port) {
-        condition.conditionValue.type = FWP_UINT16;
-        condition.conditionValue.uint16 = (UINT16)value;
     } else {
         condition.conditionValue.type = FWP_UINT32;
         condition.conditionValue.uint32 = (UINT32)value;
@@ -56,7 +56,63 @@ static DWORD rule(HANDLE h, GUID sub, int family, const GUID *field, UINT64 valu
     return FwpmFilterAdd0(h, &filter, NULL, NULL);
 }
 
-static int replace_filters(int enabled, const TunnelConfig *endpoints, UINT64 luid) {
+/* Permit bootstrap DNS only to configured resolvers. Once a tunnel DNS
+   policy is active, block off-adapter port 53 even for direct exemptions. */
+static DWORD dns_rule(HANDLE h, GUID sub, const SOCKADDR *addr) {
+    int v6 = addr && addr->sa_family == AF_INET6;
+    FWPM_FILTER0 filter = {0};
+    FWPM_FILTER_CONDITION0 conditions[2] = {0};
+    filter.displayData.name = L"Loft DNS";
+    filter.layerKey = outbound[v6];
+    filter.subLayerKey = sub;
+    filter.weight.type = FWP_UINT8;
+    filter.weight.uint8 = addr ? 12 : 11;
+    filter.action.type = addr ? FWP_ACTION_PERMIT : FWP_ACTION_BLOCK;
+    filter.numFilterConditions = 2;
+    filter.filterCondition = conditions;
+    conditions[0].fieldKey = remote_port;
+    conditions[0].matchType = FWP_MATCH_EQUAL;
+    conditions[0].conditionValue.type = FWP_UINT16;
+    conditions[0].conditionValue.uint16 = 53;
+    conditions[1].fieldKey = addr ? remote_ip : flags;
+    conditions[1].matchType = addr ? FWP_MATCH_EQUAL : FWP_MATCH_FLAGS_NONE_SET;
+    FWP_BYTE_ARRAY16 ip;
+    if (v6) {
+        memcpy(ip.byteArray16, &((const SOCKADDR_IN6 *)addr)->sin6_addr, 16);
+        conditions[1].conditionValue.type = FWP_BYTE_ARRAY16_TYPE;
+        conditions[1].conditionValue.byteArray16 = &ip;
+    } else {
+        conditions[1].conditionValue.type = FWP_UINT32;
+        conditions[1].conditionValue.uint32 = addr ?
+            ntohl(((const SOCKADDR_IN *)addr)->sin_addr.s_addr) : FWP_CONDITION_FLAG_IS_LOOPBACK;
+    }
+    return FwpmFilterAdd0(h, &filter, NULL, NULL);
+}
+
+static DWORD system_dns(HANDLE h, GUID sub, UINT64 exclude) {
+    ULONG bytes = 16384;
+    DWORD e = ERROR_BUFFER_OVERFLOW;
+    IP_ADAPTER_ADDRESSES *all = NULL;
+    for (int i = 0; i < 3 && e == ERROR_BUFFER_OVERFLOW; i++) {
+        free(all);
+        all = malloc(bytes);
+        if (!all) return ERROR_OUTOFMEMORY;
+        e = GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
+                                 GAA_FLAG_SKIP_UNICAST, NULL, all, &bytes);
+    }
+    if (!e) for (IP_ADAPTER_ADDRESSES *a = all; a && !e; a = a->Next) {
+        if (a->OperStatus != IfOperStatusUp || a->Luid.Value == exclude) continue;
+        for (IP_ADAPTER_DNS_SERVER_ADDRESS *d = a->FirstDnsServerAddress; d && !e; d = d->Next) {
+            SOCKADDR *ip = d->Address.lpSockaddr;
+            if (ip && (ip->sa_family == AF_INET || ip->sa_family == AF_INET6))
+                e = dns_rule(h, sub, ip);
+        }
+    }
+    free(all);
+    return e == ERROR_NO_DATA ? ERROR_SUCCESS : e;
+}
+
+static int replace_filters(int enabled, const TunnelConfig *endpoints, UINT64 luid, int hold) {
     HANDLE next = NULL;
     DWORD e = 0;
     if (enabled) {
@@ -70,12 +126,14 @@ static int replace_filters(int enabled, const TunnelConfig *endpoints, UINT64 lu
         e = FwpmEngineOpen0(NULL, RPC_C_AUTHN_WINNT, NULL, &session, &next);
         if (!e) e = FwpmTransactionBegin0(next, 0);
         if (!e) e = FwpmSubLayerAdd0(next, &sub, NULL);
-        for (int i = 0; !e && i < 2; i++) {
+        /* Full IPv4 tunnels cannot carry IPv6. Keep IPv6 local while up,
+           independently of the disconnect policy. Split mode stays open. */
+        for (int i = hold ? 0 : 1; !e && i < 2; i++)
             e = rule(next, sub.subLayerKey, i, &flags, FWP_CONDITION_FLAG_IS_LOOPBACK, 0);
-            if (!e && endpoints && !luid) e = rule(next, sub.subLayerKey, i, &remote_port, 53, 0);
-        }
+        if (!e && endpoints && (!luid || !endpoints->dns[0])) e = system_dns(next, sub.subLayerKey, luid);
+        if (!e && endpoints && luid && endpoints->dns[0]) e = dns_rule(next, sub.subLayerKey, NULL);
         if (!e && luid) e = rule(next, sub.subLayerKey, 0, &local_if, luid, 0);
-        if (endpoints) {
+        if (hold && endpoints) {
             for (unsigned i = 0; !e && i < endpoints->count; i++) {
                 const TunnelRoute *r = &endpoints->routes[i];
                 if (r->via != TC_VIA && r->prefix)
@@ -98,15 +156,14 @@ static int replace_filters(int enabled, const TunnelConfig *endpoints, UINT64 lu
 }
 
 int hold_set(int enabled, const TunnelConfig *endpoints) {
-    return replace_filters(enabled, endpoints, 0);
+    return replace_filters(enabled, endpoints, 0, enabled);
 }
 
 /* While connected in full-tunnel mode allow the adapter, server addresses
    and explicit direct routes. In split-only mode direct traffic is intended. */
 int hold_online(int enabled, const TunnelConfig *cfg, uint64_t luid) {
-    if (enabled)
-        for (unsigned i = 0; i < cfg->count; i++)
-            if (!cfg->routes[i].prefix && cfg->routes[i].via == TC_VIA)
-                return replace_filters(1, cfg, luid);
+    for (unsigned i = 0; i < cfg->count; i++)
+        if (!cfg->routes[i].prefix && cfg->routes[i].via == TC_VIA)
+            return replace_filters(1, cfg, luid, enabled);
     return hold_set(0, NULL);
 }

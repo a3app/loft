@@ -6,7 +6,7 @@
 #include <fwpmu.h>
 #include <stdio.h>
 
-static int staged, probe, scoped;
+static int staged, probe, scoped, dns_guard;
 static DWORD add_filter(HANDLE h, FWPM_FILTER0 *filter);
 
 static DWORD finish_rules(HANDLE engine) {
@@ -25,7 +25,14 @@ static DWORD finish_rules(HANDLE engine) {
 #undef FwpmTransactionCommit0
 
 static DWORD add_filter(HANDLE h, FWPM_FILTER0 *filter) {
-    if (!probe) return FwpmFilterAdd0(h, filter, NULL, NULL);
+    if (!probe) {
+        for (UINT32 i = 0; i < filter->numFilterConditions; i++) {
+            if (!IsEqualGUID(&filter->filterCondition[i].fieldKey, &remote_port)) continue;
+            if (filter->numFilterConditions != 2) return ERROR_INVALID_DATA;
+            if (filter->action.type == FWP_ACTION_BLOCK) dns_guard++;
+        }
+        return FwpmFilterAdd0(h, filter, NULL, NULL);
+    }
     if (IsEqualGUID(&filter->layerKey, &outbound[1])) return ERROR_SUCCESS;
     if (!IsEqualGUID(&filter->layerKey, &outbound[0]) || filter->numFilterConditions != 1 ||
         filter->action.type != FWP_ACTION_BLOCK) return ERROR_INVALID_DATA;
@@ -67,6 +74,9 @@ int wmain(int argc, wchar_t **argv) {
                 staged, (unsigned long)GetLastError());
         return 1;
     }
+    strcpy(cfg.dns, "198.18.6.2");
+    if (!hold_online(0, &cfg, 1) || !hold_online(1, &cfg, 1) ||
+        dns_guard != 2 || !hold_set(0, NULL)) return 1;
     puts("WFP disconnected, reconnect and full tunnel filters validated and rolled back");
     return 0;
 }
