@@ -12,6 +12,33 @@ import (
 	"github.com/a3app/loft/internal/wire"
 )
 
+func TestDesktopFreshStreams(t *testing.T) {
+	isolateTestMux(t)
+	old := clientHelloForSession(wire.MemberCaps, false)
+	if !old.Caps.Has(wire.CapHold) {
+		t.Fatal("in-process reconnect lost hold support")
+	}
+	first, reused := adoptServerMux(old.Encode(), nil)
+	if reused || !first.Holding() {
+		t.Fatal("expected a fresh resumable session")
+	}
+	dropServerMux(first)
+	for attempt := 1; attempt <= 2; attempt++ {
+		h := clientHelloForSession(wire.MemberCaps, true)
+		if h.InstanceID == "" || h.InstanceID != old.InstanceID || h.Caps != old.Caps&^wire.CapHold {
+			t.Fatal("managed restart must preserve lease and only disable stream resumption")
+		}
+		next, reused := adoptServerMux(h.Encode(), nil)
+		if reused || next == first || next.Holding() {
+			t.Fatalf("attempt %d resumed a previous process's streams", attempt)
+		}
+		dropServerMux(next)
+		if !next.Closed() {
+			t.Fatal("managed streams survived core exit")
+		}
+	}
+}
+
 func TestPermanentDesktopStatus(t *testing.T) {
 	for _, err := range []error{refused(), context.DeadlineExceeded, context.Canceled} {
 		if PermanentDialError(err) {

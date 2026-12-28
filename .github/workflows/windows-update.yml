@@ -83,6 +83,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v8
+        id: fixture
         with:
           name: windows-update-fixture
           path: packages
@@ -101,7 +102,7 @@ jobs:
           }
           & ..\..\packages\test-wire.exe '-test.v' '-test.run=^TestStatusOptionalOverlayPrefix$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & ..\..\packages\test-transport.exe '-test.v' '-test.run=^Test(DesktopLease|OverlayPeersReportsBulkFront)$'
+          & ..\..\packages\test-transport.exe '-test.v' '-test.run=^Test(DesktopLease|DesktopFreshStreams|OverlayPeersReportsBulkFront)$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & ..\..\packages\test-core.exe '-test.v' '-test.run=^TestSocksIP$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -119,10 +120,13 @@ jobs:
           & .\packages\test-core.exe '-test.v' '-test.timeout=90s' '-test.run=^Test(WindowsReconnect|UplinkChangeDebounce|DebugFrontGETProbeAndEcho)$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Test tray pages, checkmarks, service prompt and window lifetime
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
         run: .\packages\test-tray.exe
       - name: Validate WFP rules in aborted transactions
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
         run: .\packages\test-hold.exe
       - name: Test signed updates, Wintun split routes, DNS repair and scoped WFP blocking
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
         env:
           LOFT_TEST_TUNNEL: "1"
           LOFT_TEST_DESKTOP_UPDATE: "1"

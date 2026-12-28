@@ -60,8 +60,17 @@ var clientMemberID string
 
 // newClientHello builds Hello with caps, member id, instance, and version.
 func newClientHello(caps wire.Cap) wire.Hello {
+	return clientHelloForSession(caps, protect.Managed())
+}
+
+func clientHelloForSession(caps wire.Cap, managed bool) wire.Hello {
 	h := wire.Hello{Caps: caps, MemberID: clientMemberID, InstanceID: EnsureInstance()}
 	version.StampHello(&h)
+	// Windows starts a new core for each managed attempt. Keep the lease
+	// identity, but never attach its fresh streams to a previous process's mux.
+	if managed {
+		h.Caps &^= wire.CapHold
+	}
 	if set, id := clientInnerAsk(); set {
 		h.InnerSet = true
 		h.Inner = id
