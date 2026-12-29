@@ -13,6 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static var shared: AppDelegate? { NSApp.delegate as? AppDelegate }
 
     let engine = SessionController()
+    var restartingForUpdate = false
+    private let resumeKey = "LoftUpdateConnections"
     private var item: NSStatusItem!
     private var popView: PopoverView!
     private var popPanel: NSPanel!
@@ -146,8 +148,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 6. Optional auto-connect, first draw, Dock policy and the update check.
         // A one-time restart with --connect leaves the saved preference alone.
-        if engine.store.autoConnect || CommandLine.arguments.contains("--connect"), engine.store.active() != nil {
-            engine.connect()
+        let args = CommandLine.arguments
+        let defaults = UserDefaults.standard
+        let resume = args.contains("--resume-update") ? defaults.stringArray(forKey: resumeKey) : nil
+        defaults.removeObject(forKey: resumeKey)
+        for id in engine.store.startupIDs(resume: resume, once: args.contains("--connect")) {
+            engine.connect(id)
         }
         refresh()
         LoftLog.shared.diag = engine.store.diag
@@ -157,6 +163,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Tears the session down so loft-priv and loft-front die before quit.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if restartingForUpdate {
+            let live = engine.store.profiles.filter { engine.state(of: $0.id) == .on }
+            UserDefaults.standard.set(live.map(\.id), forKey: resumeKey)
+        }
         engine.halt { NSApp.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
     }
@@ -314,13 +324,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let name = p.name.isEmpty ? Palette.hostOf(p.url) : p.name
             let it = NSMenuItem(title: name, action: nil, keyEquivalent: "")
             it.state = p.id == engine.displayID ? .on : .off
+            engine.store.startup(p.id).decorate(it)
             it.submenu = connectionSubmenu(p, simple: simple)
             menu.addItem(it)
         }
     }
 
     /// Same actions as the popover switcher for one profile.
-    private func connectionSubmenu(_ p: LoftProfile, simple: Bool) -> NSMenu {
+    func connectionSubmenu(_ p: LoftProfile, simple: Bool) -> NSMenu {
         let sub = NSMenu()
         sub.autoenablesItems = false
         let st = engine.state(of: p.id)
@@ -349,6 +360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setup.target = self
         setup.representedObject = p.id
         sub.addItem(setup)
+        sub.addItem(startupMenuItem(p.id))
         return sub
     }
 

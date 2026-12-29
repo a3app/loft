@@ -329,8 +329,53 @@ final class ProfileStore {
     var login = false
     /// When the Dock icon is shown.
     var dock: DockMode = .window
-    /// Connect the selected profile when the app starts.
-    var autoConnect = false
+    // Local to this Mac. Profile YAML and share URIs never carry launch policy.
+    enum Startup: Int, CaseIterable { case off, always, remember }
+    private var startupModes: [String: Startup] = [:]
+    private var remembered: [String] = []
+
+    func startup(_ id: String) -> Startup { startupModes[id] ?? .off }
+
+    func setStartup(_ mode: Startup, for id: String, connected: Bool) {
+        guard profiles.contains(where: { $0.id == id }), startup(id) != mode else { return }
+        startupModes[id] = mode == .off ? nil : mode
+        remembered.removeAll { $0 == id }
+        if mode == .remember && connected { remembered.append(id) }
+        savePrefs()
+    }
+
+    /// Only a user stop clears intent. A transport failure or quit leaves it intact.
+    func rememberConnection(_ id: String, connected: Bool) {
+        let old = remembered
+        if connected && !multi { remembered.removeAll() }
+        remembered.removeAll { $0 == id }
+        if connected && startup(id) == .remember { remembered.append(id) }
+        if old != remembered { savePrefs() }
+    }
+
+    /// Switching the exclusive connection replaces previous restoration intent.
+    func keepRemembered(_ id: String) {
+        guard remembered.contains(where: { $0 != id }) else { return }
+        remembered.removeAll { $0 != id }
+        savePrefs()
+    }
+
+    func startupIDs(resume: [String]? = nil, once: Bool = false) -> [String] {
+        let ids = profiles.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }.map(\.id)
+        if once { return active().map { [$0.id] } ?? [] }
+        if let resume = resume {
+            let live = ids.filter { resume.contains($0) }
+            return multi ? live : Array(live.prefix(1))
+        }
+        let always = ids.filter { startup($0) == .always }
+        if multi { return ids.filter { startup($0) == .always || remembered.contains($0) } }
+        if let last = remembered.last { return [last] }
+        return always.contains(activeID) ? [activeID] : Array(always.prefix(1))
+    }
+
+    private func startupList(_ mode: Startup) -> String {
+        startupModes.keys.filter { startup($0) == mode }.sorted().joined(separator: ",")
+    }
     /// Reconnect automatically after a session drops.
     var reconnect = true
     /// Look up and show each session's external IP.
@@ -379,6 +424,9 @@ final class ProfileStore {
     func load() throws {
         let prefs = dir.appendingPathComponent("prefs.yaml")
         var hadSocksPort = false
+        var legacyAuto = false
+        startupModes = [:]
+        remembered = []
         // 1. App settings from prefs.yaml (simple "key: value" lines).
         if let s = try? String(contentsOf: prefs, encoding: .utf8) {
             /// True/false for `k:` in the prefs blob, or nil if absent.
@@ -429,7 +477,13 @@ final class ProfileStore {
             else if s.contains("dock: never") { dock = .never }
             else if s.contains("dock: window") { dock = .window }
             else if let v = flag("dock") { dock = v ? .always : .window }
-            if let v = flag("auto") { autoConnect = v }
+            func ids(_ key: String) -> [String] {
+                (strVal(key) ?? "").split(separator: ",").map(String.init)
+            }
+            legacyAuto = strVal("auto") == "true" && strVal("startup_always") == nil
+            for id in ids("startup_always") { startupModes[id] = .always }
+            for id in ids("startup_remember") { startupModes[id] = .remember }
+            remembered = ids("startup_live")
             if let v = flag("reconnect") { reconnect = v }
             if let v = flag("ext_ip") { showExtIP = v }
             if let v = strVal("ext_ip_url"), !v.isEmpty { extIPURL = Self.normalizeExtIPURL(v) }
@@ -442,8 +496,15 @@ final class ProfileStore {
         let loaded = try files.load(parse: parse(url:))
         activeID = loaded.selected
         profiles = loaded.profiles.sorted { $0.name < $1.name }
+        let valid = Set(profiles.map(\.id))
+        startupModes = startupModes.filter { valid.contains($0.key) }
+        remembered = remembered.filter { startup($0) == .remember }
         routes.load(dir: dir)
         ensureActive()
+        if legacyAuto {
+            if !activeID.isEmpty { startupModes[activeID] = .always }
+            savePrefs()
+        }
         // 3. Older prefs had no socks_port: move profiles pinned to port 1080 to
         //    "auto" so they do not clash with the shared SOCKS port.
         if !hadSocksPort {
@@ -473,7 +534,6 @@ final class ProfileStore {
         rateBits = true
         login = false
         dock = .window
-        autoConnect = false
         reconnect = true
         showExtIP = true
         extIPURL = Self.defaultExtIPURL
@@ -496,7 +556,9 @@ final class ProfileStore {
         diag: \(diag)
         login: \(login)
         dock: \(dock.rawValue)
-        auto: \(autoConnect)
+        startup_always: \(startupList(.always))
+        startup_remember: \(startupList(.remember))
+        startup_live: \(remembered.joined(separator: ","))
         reconnect: \(reconnect)
         ext_ip: \(showExtIP)
         ext_ip_url: \(extIPURL)
@@ -507,6 +569,12 @@ final class ProfileStore {
 
     /// Writes prefs.yaml and the active id file off the main thread.
     func savePrefs() {
+        // Session callbacks also select profiles. Snapshot launch policies
+        // on the same thread that edits them.
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in self?.savePrefs() }
+            return
+        }
         let s = prefsYAML()
         let active = activeID
         let dest = dir
@@ -614,6 +682,7 @@ final class ProfileStore {
             try? FileManager.default.removeItem(at: paths.profile(id))
             try? FileManager.default.removeItem(at: paths.session(id))
         }
+        setStartup(.off, for: id, connected: false)
         profiles.removeAll { $0.id == id }
         if activeID == id || !profiles.contains(where: { $0.id == activeID }) {
             activeID = profiles.first?.id ?? ""

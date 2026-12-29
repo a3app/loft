@@ -14,6 +14,7 @@ final class SessionRow: FlippedView {
     private let hit = ActionButton(frame: .zero)
     private let dot = FlippedView(frame: .zero)
     private let name = PassLab(labelWithString: "")
+    private let badge = StartupBadge(frame: .zero)
     private let time = PassLab(labelWithString: "")
     private let act = PillButton(frame: .zero)
     private var pid = ""
@@ -45,7 +46,7 @@ final class SessionRow: FlippedView {
             t.isSelectable = false
             Palette.fitLine(t)
         }
-        for v in [plate, hit, dot, name, time, act] as [NSView] { addSubview(v) }
+        for v in [plate, hit, dot, name, badge, time, act] as [NSView] { addSubview(v) }
     }
 
     /// Not used: built in code, never from a nib.
@@ -54,6 +55,8 @@ final class SessionRow: FlippedView {
     /// Fills the row from one profile's live state and lays it out in `width`.
     func fill(_ p: LoftProfile, engine: SessionController, width: CGFloat, inset: CGFloat) {
         pid = p.id
+        hit.contextProfileID = p.id
+        let mode = engine.store.startup(p.id)
         let st = engine.state(of: p.id)
         let err = st == .error
         let label = p.name.isEmpty ? Palette.hostOf(p.url) : p.name
@@ -82,14 +85,15 @@ final class SessionRow: FlippedView {
         dot.frame = NSRect(x: inset, y: round((h - dotS) / 2), width: dotS, height: dotS)
         // The name keeps at least ~55% of the room; uptime or status gets what is left.
         let nameX = inset + dotS + 8
-        let room = act.frame.minX - 8 - nameX
+        let room = act.frame.minX - 8 - nameX - mode.space
         let nameNeed = Palette.textWidth(label, font: name.font ?? Palette.body(12.5)) + 4
         let timeNeed = Palette.textWidth(time.stringValue, font: time.font ?? Palette.body(11.5)) + 4
         let nameMin = min(nameNeed, round(room * 0.55))
         let timeW = max(0, min(timeNeed, room - 8 - nameMin))
         let timeX = act.frame.minX - 8 - timeW
         time.frame = NSRect(x: timeX, y: round((h - 18) / 2), width: timeW, height: 18)
-        name.frame = NSRect(x: nameX, y: round((h - 18) / 2), width: max(20, timeX - 8 - nameX), height: 18)
+        name.frame = NSRect(x: nameX, y: round((h - 18) / 2), width: min(nameNeed, max(20, timeX - 8 - nameX - mode.space)), height: 18)
+        badge.place(mode, after: name.frame)
     }
 
     /// Row click: makes this session the preferred one.

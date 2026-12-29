@@ -1,4 +1,11 @@
 L10N_PACKS["en"] = {
+  "startup": "When Loft starts",
+  "startup.off": "Don’t connect",
+  "startup.always": "Always connect",
+  "startup.remember": "Remember state",
+  "startup.off.hint": "Connect manually.",
+  "startup.always.hint": "Connect every time Loft starts.",
+  "startup.remember.hint": "Reconnect unless you disconnected manually.",
   "about": "About",
   "about.blurb": "From the street — ordinary HTTPS.<br>Inside, a network of your own.",
   "about.loft": "loft/1.0",

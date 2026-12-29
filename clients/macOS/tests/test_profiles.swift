@@ -196,7 +196,56 @@ struct ProfileTests {
         try check(active, old)
     }
 
+    static func startup(_ dir: URL, _ paths: ProfileFiles) throws {
+        let a = UUID().uuidString, b = UUID().uuidString, c = UUID().uuidString
+        for (id, name) in [(a, "A"), (b, "B"), (c, "C")] {
+            try put(sample.replacingOccurrences(of: "Original", with: name), paths.profile(id))
+        }
+        try put(b, dir.appendingPathComponent("active"))
+        try put("socks_port: 1080\nauto: true\n", dir.appendingPathComponent("prefs.yaml"))
+        let store = ProfileStore(dir: dir)
+        try store.load()
+        precondition(store.startupIDs() == [b] && store.startup(a) == .off)
+        store.setStartup(.always, for: a, connected: false)
+        store.setStartup(.remember, for: c, connected: false)
+        precondition(store.startupIDs() == [b])
+        store.rememberConnection(c, connected: true)
+        precondition(store.startupIDs() == [c])
+        precondition(store.startupIDs(once: true) == [b])
+        precondition(store.startupIDs(resume: []) == [])
+        store.flush()
+        let next = ProfileStore(dir: dir)
+        try next.load()
+        precondition(next.startupIDs() == [c])
+        next.multi = true
+        precondition(next.startupIDs() == [a, b, c])
+        next.rememberConnection(c, connected: false)
+        precondition(next.startupIDs() == [a, b])
+        next.setStartup(.remember, for: b, connected: true)
+        next.rememberConnection(c, connected: true)
+        next.multi = false
+        precondition(next.startupIDs() == [c])
+        next.rememberConnection(c, connected: false)
+        precondition(next.startupIDs() == [b])
+        next.keepRemembered(a)
+        precondition(next.startupIDs() == [a])
+        next.setStartup(.off, for: b, connected: true)
+        precondition(next.startupIDs() == [a])
+        precondition(next.startupIDs(resume: [b, "missing"]) == [b])
+        let source = next.profiles.first { $0.id == a }!
+        let exported = next.exportYAML(source)
+        precondition(!exported.contains("startup_"))
+        let copy = next.importPayloads([exported], fileName: "copy")!
+        precondition(next.startup(copy.id) == .off)
+        next.remove(a)
+        next.flush()
+        let final = ProfileStore(dir: dir)
+        try final.load()
+        precondition(final.startupIDs().isEmpty && final.startup(a) == .off)
+    }
+
     static func main() throws {
+        try fixture(startup)
         try fixture(migration)
         try fixture(creation)
         try fixture(longName)

@@ -421,6 +421,7 @@ final class SessionController {
         // 1. Exclusive mode (multi off): stop every other session first, then come
         //    back here once they are down.
         if !store.multi {
+            store.keepRemembered(p.id)
             store.select(p.id)
             let leftover = othersBusy(besides: p.id)
             if !leftover.isEmpty {
@@ -721,10 +722,16 @@ final class SessionController {
         }
     }
 
-    /// Saves `p`. SOCKS on a live session rebinds without a new handshake; TUN still restarts.
-    func applyEdited(_ draft: LoftProfile) {
+    func changeStartup(_ mode: ProfileStore.Startup, id: String) {
+        store.setStartup(mode, for: id, connected: state(of: id) == .on)
+        NotificationCenter.default.post(name: .loftState, object: self)
+    }
+
+    /// Rebind live SOCKS without a new handshake. Changing TUN still restarts.
+    func applyEdited(_ draft: LoftProfile, startup: ProfileStore.Startup?) {
         let wasTun = store.profiles.first(where: { $0.id == draft.id })?.tun
         let p = store.saveEdited(draft)
+        if let mode = startup { changeStartup(mode, id: p.id) }
         syncSystemDNS()
         let st = state(of: p.id)
         if st == .on || st == .connecting || st == .error {
@@ -922,6 +929,7 @@ final class SessionController {
         let pid = (id?.isEmpty == false) ? id! : displayID
         let s = lives[pid]
         if s == nil || s?.state == .off || s?.state == .disconnecting { return }
+        store.rememberConnection(pid, connected: false)
         cancelReconnect(s)
         if let s = s { s.reconnectAttempt = 0; s.generation += 1 }
         set(pid, .disconnecting, err: "", ip: overlayIP(of: pid))
@@ -966,6 +974,7 @@ final class SessionController {
         let pid = (id?.isEmpty == false) ? id! : displayID
         guard let s = lives[pid] else { return }
         guard s.reconnectWork != nil || s.state == .error else { return }
+        store.rememberConnection(pid, connected: false)
         cancelReconnect(s)
         s.reconnectAttempt = 0
         s.generation += 1
@@ -1042,6 +1051,7 @@ final class SessionController {
     /// Cancels an in-flight handshake for one profile.
     func cancelConnect(_ id: String) {
         guard let s = lives[id], s.state == .connecting else { return }
+        store.rememberConnection(id, connected: false)
         cancelReconnect(s)
         s.reconnectAttempt = 0
         s.generation += 1
@@ -1057,6 +1067,7 @@ final class SessionController {
 
     /// Exclusive switch: close the live session, then open `id`.
     private func reconnectAfterClose(to id: String) {
+        store.keepRemembered(id)
         for s in lives.values {
             cancelReconnect(s)
             s.reconnectAttempt = 0
@@ -1495,7 +1506,10 @@ final class SessionController {
             let s = self.ensure(id)
             // Uptime clock: starts on the first "on", cleared when the session stops.
             if st == .on {
-                if s.state != .on { s.connectedAt = Date() }
+                if s.state != .on {
+                    s.connectedAt = Date()
+                    self.store.rememberConnection(id, connected: true)
+                }
                 s.reconnectAttempt = 0
             } else if st != .disconnecting {
                 s.connectedAt = nil

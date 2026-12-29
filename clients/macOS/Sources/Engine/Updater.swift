@@ -357,7 +357,7 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
         /bin/rm -rf "$DEST"
         /bin/mv "$DEST.new" "$DEST" || exit 1
         /bin/rm -rf "$SRC"
-        /usr/bin/open "$DEST"
+        /usr/bin/open "$DEST" --args --resume-update
         /bin/rm -f "$0"
         """
         do {

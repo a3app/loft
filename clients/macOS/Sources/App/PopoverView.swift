@@ -64,6 +64,7 @@ final class PopoverView: FlippedView {
     private let quitBtn = GhostButton(frame: .zero)
     private let line = FlippedView(frame: .zero)
     /// Invisible button over the whole connection row; opens the profile menu.
+    private let startupBadge = StartupBadge(frame: .zero)
     private let connHit = ActionButton(frame: .zero)
     /// Several on: line above the collapsed sessions.
     private let othersLine = FlippedView(frame: .zero)
@@ -167,7 +168,7 @@ final class PopoverView: FlippedView {
         connHit.action = #selector(tapSwitch)
 
         // connHit under the row so the value can still hover as a link.
-        for v in [mark, titleLab, subDot, subLab, rateUp, rateDown, actionBtn, resetBtn, connHit, kConn, vConn, kOver, tunBadge, vOver, kExt, vExt, kRoute, vRoute, kSocks, vSocks, sparkL, sparkR, othersLine, line, openBtn, journalBtn, quitBtn] as [NSView] {
+        for v in [mark, titleLab, subDot, subLab, startupBadge, rateUp, rateDown, actionBtn, resetBtn, connHit, kConn, vConn, kOver, tunBadge, vOver, kExt, vExt, kRoute, vRoute, kSocks, vSocks, sparkL, sparkR, othersLine, line, openBtn, journalBtn, quitBtn] as [NSView] {
             addSubview(v)
         }
     }
@@ -279,7 +280,11 @@ final class PopoverView: FlippedView {
         let subH: CGFloat = 16
         let dotS: CGFloat = 7
         subDot.frame = NSRect(x: textX, y: subY + round((subH - dotS) / 2) + 3, width: dotS, height: dotS)
-        subLab.frame = NSRect(x: textX + 11, y: subY, width: max(20, textW - 11), height: subH)
+        let mode = engine.store.startup(p?.id ?? "")
+        let nameWidth = min(Palette.textWidth(name, font: Palette.body(12)) + 4, max(20, textW - 11 - mode.space))
+        subLab.frame = NSRect(x: textX + 11, y: subY, width: nameWidth, height: subH)
+        startupBadge.place(mode, after: subLab.frame)
+        connHit.contextProfileID = p?.id
         rateUp.frame = NSRect(x: w - pad - rateW, y: y + 1, width: rateW, height: 18)
         rateDown.frame = NSRect(x: w - pad - rateW, y: subY, width: rateW, height: subH)
         rateUp.isHidden = !showRates
@@ -436,15 +441,19 @@ final class PopoverView: FlippedView {
             let st = menuStatus(engine, p.id)
             return (p, st.isEmpty ? name : "\(name)  ·  \(st)")
         }
-        let rowW = max(160, rows.map { ConnPickRow.width(for: $0.1) }.max() ?? 160)
+        let rowW = max(160, rows.map { ConnPickRow.width(for: $0.1) + engine.store.startup($0.0.id).space }.max() ?? 160)
         for (p, title) in rows {
             let it = NSMenuItem(title: title, action: multi ? #selector(menuPrefer(_:)) : nil, keyEquivalent: "")
             it.target = multi ? self : nil
             it.representedObject = p.id
             it.state = p.id == engine.displayID ? .on : .off
+            let mode = engine.store.startup(p.id)
+            mode.decorate(it)
             it.submenu = connectionSubmenu(engine, p)
             if multi {
                 let row = ConnPickRow(title: title, checked: it.state == .on, pid: p.id, width: rowW)
+                row.mode = mode
+                row.toolTip = it.toolTip
                 row.onPick = { [weak self] id in
                     self?.engine?.prefer(id)
                 }
@@ -511,6 +520,7 @@ final class PopoverView: FlippedView {
         setup.target = self
         setup.representedObject = p.id
         sub.addItem(setup)
+        if let app = AppDelegate.shared { sub.addItem(app.startupMenuItem(p.id)) }
         return sub
     }
 
@@ -586,6 +596,7 @@ private final class ConnPickRow: NSView {
     /// Profile id this row stands for.
     let pid: String
     private let title: String
+    var mode = ProfileStore.Startup.off
     private let checked: Bool
     /// Called with `pid` when the row (not its arrow) is clicked.
     var onPick: ((String) -> Void)?
@@ -662,6 +673,9 @@ private final class ConnPickRow: NSView {
         let sz = (title as NSString).size(withAttributes: attrs)
         let y = ((bounds.height - sz.height) / 2).rounded()
         (title as NSString).draw(at: NSPoint(x: Self.checkW, y: y), withAttributes: attrs)
+        mode.icon(color: ink)?.draw(in: NSRect(x: Self.checkW + ceil(sz.width) + 4,
+                                               y: (bounds.height - 14) / 2, width: 14, height: 14),
+                                    from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         let chev = "›"
         let csz = (chev as NSString).size(withAttributes: attrs)
         let cx = bounds.maxX - Self.chevronW + (Self.chevronW - csz.width) / 2

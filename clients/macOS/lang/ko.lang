@@ -1,4 +1,11 @@
 L10N_PACKS["ko"] = {
+  "startup": "Loft 시작 시",
+  "startup.off": "연결 안 함",
+  "startup.always": "항상 연결",
+  "startup.remember": "상태 기억",
+  "startup.off.hint": "수동으로 연결합니다.",
+  "startup.always.hint": "Loft를 시작할 때마다 연결합니다.",
+  "startup.remember.hint": "직접 끊지 않은 연결을 복원합니다.",
   "about": "정보",
   "about.blurb": "거리에서 보면 평범한 HTTPS。<br>안에는 자신의 네트워크가 타오릅니다.",
   "about.loft": "loft/1.0",

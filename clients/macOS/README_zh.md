@@ -55,6 +55,10 @@ CODESIGN_IDENTITY=auto NOTARY_PROFILE=loft make dmg
 
 在 **打开 Loft…** 中可以导入、导出或编辑配置。Loft 在 `~/Library/Application Support/loft/` 下将配置保存为 `profiles/<UUID>.yaml`，对应的会话保存为 `sessions/<UUID>.instance`。启动时会自动迁移旧文件名，并更新 `active` 中选中的配置。更改显示名称不会改变 UUID。导出的 `.loft` 文件包含访问密钥。
 
+在配置编辑器或右键菜单中选择 **Loft 启动时**。新建和导入的配置默认手动连接。闪电表示“始终连接”，带箭头的时钟表示“记住连接状态”。手动断开后不再恢复，网络中断不会清除记录。此设置仅保存在本机。
+
+多连接模式会同时启动所有符合条件的连接。单连接模式优先恢复最近记住的连接，其次选择当前选中的“始终连接”配置，最后选择列表中首个“始终连接”配置。
+
 如需在本次启动时连接所选配置，请先退出 Loft，再运行 `open -a Loft --args --connect`。自动连接设置不会更改。
 
 图标：`../../docs/brand/`（`app/loft.icns`，`menubar/loftTemplate.png`）。标志、色板、字体：[`brand/README_zh.md`](../../docs/brand/README_zh.md)。

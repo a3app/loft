@@ -1,4 +1,11 @@
 L10N_PACKS["ja"] = {
+  "startup": "Loft 起動時",
+  "startup.off": "接続しない",
+  "startup.always": "常に接続",
+  "startup.remember": "状態を記憶",
+  "startup.off.hint": "手動で接続します。",
+  "startup.always.hint": "Loft の起動時に毎回接続します。",
+  "startup.remember.hint": "手動で切断しなかった接続を復元します。",
   "about": "情報",
   "about.blurb": "通りから見れば普通の HTTPS。<br>中では自分のネットワークが燃えている。",
   "about.loft": "loft/1.0",

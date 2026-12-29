@@ -1,4 +1,11 @@
 L10N_PACKS["ru"] = {
+  "startup": "При запуске Loft",
+  "startup.off": "Не подключать",
+  "startup.always": "Подключать всегда",
+  "startup.remember": "Запоминать состояние",
+  "startup.off.hint": "Подключайтесь вручную.",
+  "startup.always.hint": "Подключаться при каждом запуске Loft.",
+  "startup.remember.hint": "Восстанавливать подключение, если вы не отключили его вручную.",
   "about": "О программе",
   "about.blurb": "С улицы — обычный HTTPS.<br>Внутри горит своя сеть.",
   "about.loft": "loft/1.0",

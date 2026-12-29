@@ -304,6 +304,7 @@ private final class ConnRow: FlippedView {
     let act = PillButton(frame: .zero)
     let name = PassLab(labelWithString: "")
     let host = PassLab(labelWithString: "")
+    let badge = StartupBadge(frame: .zero)
     let tagLab = PassLab(labelWithString: "")
     let side = PassLab(labelWithString: "")
     let edit = GhostButton(frame: .zero)
@@ -333,7 +334,7 @@ private final class ConnRow: FlippedView {
             t.isSelectable = false
             Palette.fitLine(t)
         }
-        for v in [plate, hit, act, name, host, tagLab, side, edit] as [NSView] { addSubview(v) }
+        for v in [plate, hit, act, name, badge, host, tagLab, side, edit] as [NSView] { addSubview(v) }
     }
 
     /// Not used: built in code, never from a nib.
@@ -490,6 +491,7 @@ final class ConnectionsWindowController: NSWindowController {
             }
             row.frame = NSRect(x: 10, y: y, width: rowW, height: rowH)
             row.hit.frame = row.bounds
+            row.hit.contextProfileID = p.id
             row.hit.identifier = NSUserInterfaceItemIdentifier(p.id)
             row.act.identifier = NSUserInterfaceItemIdentifier(p.id)
             row.edit.identifier = NSUserInterfaceItemIdentifier(p.id)
@@ -554,14 +556,16 @@ final class ConnectionsWindowController: NSWindowController {
             let tagStr = L10n.t("route_tag").uppercased()
             let tagFont = Palette.font(10)
             let tagW: CGFloat = showTag ? Palette.textWidth(tagStr, font: tagFont) : 0
-            let nameMax = max(48, sideX - textX - 8 - (showTag ? tagW + 6 : 0))
+            let mode = engine.store.startup(p.id)
+            let nameMax = max(24, sideX - textX - 8 - mode.space - (showTag ? tagW + 6 : 0))
             let nameW = min(Palette.textWidth(p.name, font: nameFont), nameMax)
             row.name.stringValue = p.name
             row.name.frame = NSRect(x: textX, y: simple ? 12 : 8, width: nameW, height: 22)
+            row.badge.place(mode, after: row.name.frame)
             row.tagLab.isHidden = !showTag
             if showTag {
                 row.tagLab.stringValue = tagStr
-                row.tagLab.frame = NSRect(x: textX + nameW + 6, y: 10, width: tagW, height: 18)
+                row.tagLab.frame = NSRect(x: textX + nameW + mode.space + 6, y: 10, width: tagW, height: 18)
             }
             row.host.isHidden = simple
             if !simple {
@@ -1035,7 +1039,6 @@ final class SettingsWindowController: NSWindowController {
             pref("hold", "hold_d", engine.store.hold)
             splitRow()
         case 2:
-            pref("auto", "auto_d", engine.store.autoConnect)
             pref("reconnect", "reconnect_d", engine.store.reconnect)
             pref("multi", "multi_d", engine.store.multi)
             pref("socks_share", "socks_share_d", engine.store.sharedSocks)
@@ -1083,7 +1086,6 @@ final class SettingsWindowController: NSWindowController {
         case "login":
             engine.store.login = on
             AppDelegate.shared?.setLogin(on)
-        case "auto": engine.store.autoConnect = on
         case "reconnect":
             engine.store.reconnect = on
             if !on { engine.cancelReconnect() }
@@ -1157,6 +1159,7 @@ final class SettingsWindowController: NSWindowController {
 final class EditWindowController: NSWindowController {
     private let engine: SessionController
     private var profile: LoftProfile
+    private var startupDraft: ProfileStore.Startup?
     private var nameF: LoftField!
     private var keyF: LoftField?
     private var userF: LoftField?
@@ -1575,6 +1578,23 @@ final class EditWindowController: NSWindowController {
             } else if vless || trojan {
                 tlsSw = inbound("sstp_tls", "sstp_tls_d", profile.tlsCheck)
             }
+            lab("startup")
+            let mode = startupDraft ?? engine.store.startup(profile.id)
+            let popup = LoftSelect(frame: NSRect(x: 28, y: y, width: 384, height: 34))
+            popup.titles = ProfileStore.Startup.allCases.map(\.title)
+            popup.value = mode.rawValue
+            popup.configureItem = { i, item in ProfileStore.Startup(rawValue: i)?.decorate(item) }
+            form.addSubview(popup)
+            y += 38
+            let hint = Palette.wrap(mode.hint, font: Palette.body(11.5), color: Palette.mute,
+                                    frame: NSRect(x: 28, y: y, width: 384, height: 34), lines: 2)
+            form.addSubview(hint)
+            popup.onChange = { [weak self] index in
+                guard let next = ProfileStore.Startup(rawValue: index) else { return }
+                self?.startupDraft = next
+                hint.stringValue = next.hint
+            }
+            y += 40
         // 4. Advanced tab: local SOCKS port, TUN, mux and DNS options.
         } else {
             let defPort = engine.store.socksPort
@@ -1877,7 +1897,7 @@ final class EditWindowController: NSWindowController {
         }
         if !p.tun && !p.socksOn { p.tun = true }
         if p.name.isEmpty { p.name = Palette.hostOf(p.url) }
-        engine.applyEdited(p)
+        engine.applyEdited(p, startup: startupDraft)
         engine.store.ensureActive()
         window?.close()
     }

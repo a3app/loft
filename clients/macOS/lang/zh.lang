@@ -1,4 +1,11 @@
 L10N_PACKS["zh"] = {
+  "startup": "Loft 启动时",
+  "startup.off": "不连接",
+  "startup.always": "始终连接",
+  "startup.remember": "记住连接状态",
+  "startup.off.hint": "手动连接。",
+  "startup.always.hint": "每次启动 Loft 时自动连接。",
+  "startup.remember.hint": "恢复上次未手动断开的连接。",
   "about": "关于",
   "about.blurb": "从街上看来是普通 HTTPS。<br>里面是自己的网络。",
   "about.loft": "loft/1.0",

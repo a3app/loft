@@ -1,4 +1,11 @@
 L10N_PACKS["ka"] = {
+  "startup": "Loft-ის გაშვებისას",
+  "startup.off": "არ დაუკავშირდე",
+  "startup.always": "ყოველთვის დაუკავშირდი",
+  "startup.remember": "მდგომარეობის დამახსოვრება",
+  "startup.off.hint": "დაუკავშირდით ხელით.",
+  "startup.always.hint": "დაკავშირება Loft-ის ყოველი გაშვებისას.",
+  "startup.remember.hint": "კავშირის აღდგენა, თუ ხელით არ გათიშეთ.",
   "about": "შესახებ",
   "about.blurb": "გარედან — ჩვეულებრივი HTTPS.<br>შიგნით — საკუთარი ქსელი.",
   "about.loft": "loft/1.0",

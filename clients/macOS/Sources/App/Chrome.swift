@@ -1134,6 +1134,7 @@ func loftWireLine(_ field: NSTextField) {
 final class LoftSelect: FlippedView {
     /// Menu entries, in order.
     var titles: [String] = [] { didSet { syncTitle() } }
+    var configureItem: ((Int, NSMenuItem) -> Void)?
     var value = 0 { didSet { syncTitle() } }
     /// Called with the new index after the user picks an entry.
     var onChange: ((Int) -> Void)?
@@ -1201,6 +1202,7 @@ final class LoftSelect: FlippedView {
             it.target = self
             it.tag = i
             it.state = i == value ? .on : .off
+            configureItem?(i, it)
             m.addItem(it)
         }
         let loc = NSPoint(x: 0, y: isFlipped ? bounds.height : 0)
@@ -1699,6 +1701,15 @@ func loftOverlayScroll(frame: NSRect) -> NSScrollView {
 
 /// Invisible hit target; optional white wash while highlighted.
 final class ActionButton: NSButton {
+    var contextProfileID: String?
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let id = contextProfileID, let app = AppDelegate.shared,
+              let p = app.engine.store.profiles.first(where: { $0.id == id }) else {
+            return super.menu(for: event)
+        }
+        return app.connectionSubmenu(p, simple: app.engine.store.simple)
+    }
+
     /// Draw the white wash while pressed; off for rows that paint their own highlight.
     var drawsWash = true
     var washRadius: CGFloat = 8

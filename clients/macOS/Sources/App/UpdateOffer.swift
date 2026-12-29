@@ -143,6 +143,7 @@ final class UpdateOfferWindowController: NSWindowController {
                 return
             }
             self.setBtn(L10n.t("upd_relaunch"), lamp: false, enabled: false)
+            AppDelegate.shared?.restartingForUpdate = true
             // After the GCD drain returns; terminate from a drain deadlocks halt's main.async reply.
             NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
         })

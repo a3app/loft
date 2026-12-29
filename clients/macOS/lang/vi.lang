@@ -1,4 +1,11 @@
 L10N_PACKS["vi"] = {
+  "startup": "Khi mở Loft",
+  "startup.off": "Không kết nối",
+  "startup.always": "Luôn kết nối",
+  "startup.remember": "Ghi nhớ trạng thái",
+  "startup.off.hint": "Kết nối thủ công.",
+  "startup.always.hint": "Kết nối mỗi khi mở Loft.",
+  "startup.remember.hint": "Khôi phục kết nối nếu bạn chưa ngắt thủ công.",
   "about": "Giới thiệu",
   "about.blurb": "Ngoài phố — HTTPS bình thường.<br>Bên trong là mạng của mình.",
   "about.loft": "loft/1.0",
