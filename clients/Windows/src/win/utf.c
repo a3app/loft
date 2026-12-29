@@ -71,15 +71,21 @@ char *file_read(const wchar_t *path) {
         CloseHandle(h);
         return NULL;
     }
-    if (sz && !ReadFile(h, b, sz, &got, NULL)) {
+    if (sz && (!ReadFile(h, b, sz, &got, NULL) || got != sz)) {
         free(b);
         CloseHandle(h);
         return NULL;
     }
     CloseHandle(h);
     b[got] = 0;
+    if (memchr(b, 0, got)) {
+        loft_wipe(b, got);
+        free(b);
+        return NULL;
+    }
     if (got >= 3 && (unsigned char)b[0] == 0xEF && (unsigned char)b[1] == 0xBB && (unsigned char)b[2] == 0xBF) {
         memmove(b, b + 3, got - 2);
+        memset(b + got - 2, 0, 3);
     }
     return b;
 }
@@ -132,7 +138,7 @@ int file_read_bin(const wchar_t *path, unsigned char **out, int *n) {
         CloseHandle(h);
         return 0;
     }
-    if (sz && !ReadFile(h, b, sz, &got, NULL)) {
+    if (sz && (!ReadFile(h, b, sz, &got, NULL) || got != sz)) {
         free(b);
         CloseHandle(h);
         return 0;

@@ -4,6 +4,17 @@
 var WIN_PACKS = {};
 
 WIN_PACKS["en"] = {
+  "svc.upgrade": "Update service",
+  "svc.legacy": "Old service in Program Files\\Loft. Update it in Settings → Route.",
+  "import.preview": "Add these profiles without connecting?",
+  "import.duplicate": "These profiles are already saved.",
+  "profile.invalid": "Check the address, key and local SOCKS port. Only loopback addresses are supported.",
+  "store.key_error": "Cannot read the saved Windows key.",
+  "store.prefs_error": "Cannot read settings. Automatic connection and saving are paused.",
+  "store.profile_error": "Some profiles could not be loaded. Check the files and saved keys. Original files kept.",
+  "store.cleanup": "Cleanup incomplete. Loft will retry on restart.",
+  "store.registry": "Windows could not apply the startup or file association settings.",
+  "import.body": "Check the profile format, addresses and local SOCKS ports. Nothing was imported.",
   "ext.socks": "SOCKS IP",
   "ext.windows": "Windows IP",
   "ext_ip_d": "Check the Windows route in TUN mode or the SOCKS proxy.",
@@ -77,6 +88,17 @@ WIN_PACKS["en"] = {
 };
 
 WIN_PACKS["ru"] = {
+  "svc.upgrade": "Обновить службу",
+  "svc.legacy": "Старая служба в Program Files\\Loft. Обновите её в «Настройки → Маршрут».",
+  "import.preview": "Добавить профили без подключения?",
+  "import.duplicate": "Эти профили уже сохранены.",
+  "profile.invalid": "Проверьте адрес, ключ и порт SOCKS. Допустим только локальный адрес.",
+  "store.key_error": "Не удалось прочитать сохранённый ключ Windows.",
+  "store.prefs_error": "Не удалось прочитать настройки. Автоподключение и запись настроек приостановлены.",
+  "store.profile_error": "Не все профили загрузились. Проверьте файлы и сохранённые ключи. Исходные файлы оставлены на месте.",
+  "store.cleanup": "Не удалось завершить очистку. Loft повторит попытку при запуске.",
+  "store.registry": "Windows не удалось применить автозапуск или ассоциации файлов.",
+  "import.body": "Проверьте формат профилей, адреса и локальные порты SOCKS. Ничего не импортировано.",
   "ext.socks": "IP через SOCKS",
   "ext.windows": "IP Windows",
   "ext_ip_d": "В TUN проверять маршрут Windows, в SOCKS — адрес прокси.",
@@ -150,6 +172,17 @@ WIN_PACKS["ru"] = {
 };
 
 WIN_PACKS["zh"] = {
+  "svc.upgrade": "更新服务",
+  "svc.legacy": "Program Files\\Loft 中有旧版服务。请在设置 → 路由中更新。",
+  "import.preview": "添加以下配置但不连接？",
+  "import.duplicate": "这些配置已保存。",
+  "profile.invalid": "请检查地址、密钥和 SOCKS 端口。仅允许回环地址。",
+  "store.key_error": "无法读取 Windows 保存的密钥。",
+  "store.prefs_error": "无法读取设置。已暂停自动连接和保存。",
+  "store.profile_error": "部分配置无法加载。请检查文件和密钥。原文件已保留。",
+  "store.cleanup": "清理未完成，将在重启后重试。",
+  "store.registry": "Windows 无法应用启动或文件关联设置。",
+  "import.body": "请检查配置格式、地址和本地 SOCKS 端口。未导入任何配置。",
   "ext.socks": "SOCKS IP",
   "ext.windows": "Windows IP",
   "ext_ip_d": "在 TUN 模式下检查 Windows 路由，或检查 SOCKS 代理。",

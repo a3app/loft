@@ -4,8 +4,22 @@ import (
 	"context"
 	"io"
 	"net"
+	"strings"
 	"testing"
 )
+
+func TestDesktopToken(t *testing.T) {
+	for _, raw := range []string{"", "first\nsecond", "a\x00b", "a\r", strings.Repeat("x", 512)} {
+		if _, err := readDesktopToken(strings.NewReader(raw)); err == nil {
+			t.Error("accepted invalid input")
+		}
+	}
+	for _, raw := range []string{"a+b %", strings.Repeat("x", 511)} {
+		if got, err := readDesktopToken(strings.NewReader(raw)); err != nil || got != raw {
+			t.Error("desktop key did not round-trip")
+		}
+	}
+}
 
 func TestLostPacketPipeStopsCore(t *testing.T) {
 	for _, direction := range []string{"read", "write"} {

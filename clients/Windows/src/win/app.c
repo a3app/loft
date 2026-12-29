@@ -261,6 +261,9 @@ void app_boot(void) {
     loft_prefs_default(&g.prefs);
     store_load();
     app_load_lang();
+    if (g.store_failed) journal_add(loft_t("save.rollback"));
+    if (g.prefs_invalid) journal_add(loft_t("store.prefs_error"));
+    if (g.profiles_invalid) journal_add(loft_t("store.profile_error"));
     if (g.routes_invalid) journal_add(loft_t("routes.load_failed"));
     fonts_make();
     brushes_make();
@@ -285,7 +288,6 @@ void app_shutdown(void) {
         DWORD elapsed = GetTickCount() - started;
         if (g.sess[i].proc && elapsed < 3000) WaitForSingleObject(g.sess[i].proc, 3000 - elapsed);
     }
-    for (i = 0; i < LOFT_PROFILES; i++) loft_wipe(g.key[i], sizeof g.key[i]);
     for (i = 0; i < 4; i++)
         if (g.icon[i]) DestroyIcon(g.icon[i]);
     fonts_free();

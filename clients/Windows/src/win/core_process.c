@@ -1,21 +1,20 @@
 #include "common.h"
 
-/* cmd_put appends one argument to a Windows command line in d, adding a
-   space separator, wrapping the argument in quotes when it contains spaces,
-   tabs or quotes, and escaping inner quotes with a backslash. Output is cut
-   at cap characters and always stays NUL-terminated. */
+/* Quote every argument. Double backslashes before a literal quote or the
+   closing delimiter so a path cannot merge with the following flag. */
 static void cmd_put(wchar_t *d, int *len, int cap, const wchar_t *s) {
-    int q = 0, i;
-    if (!s) s = L"";
-    for (i = 0; s[i]; i++)
-        if (s[i] == L' ' || s[i] == L'\t' || s[i] == L'"') q = 1;
-    if (*len && *len < cap - 1) d[(*len)++] = L' ';
-    if (q && *len < cap - 1) d[(*len)++] = L'"';
-    for (i = 0; s[i] && *len < cap - 1; i++) {
-        if (s[i] == L'"' && *len < cap - 1) d[(*len)++] = L'\\';
-        if (*len < cap - 1) d[(*len)++] = s[i];
+    if (*len && *len < cap-1) d[(*len)++] = L' ';
+    if (*len < cap-1) d[(*len)++] = L'"';
+    while (*len < cap-1) {
+        size_t slashes = wcsspn(s, L"\\");
+        s += slashes;
+        if (!*s || *s == L'"') slashes *= 2;
+        if (*s == L'"') slashes++;
+        for (size_t i = 0; i < slashes && *len < cap-1; i++) d[(*len)++] = L'\\';
+        if (!*s) break;
+        if (*len < cap-1) d[(*len)++] = *s++;
     }
-    if (q && *len < cap - 1) d[(*len)++] = L'"';
+    if (*len < cap-1) d[(*len)++] = L'"';
     d[*len] = 0;
 }
 
@@ -25,6 +24,7 @@ typedef struct RdArg {
     int id;
     HANDLE pipe, proc;
     HWND target;
+    char secret[LOFT_KEY]; /* only for redacting output of this child */
 } RdArg;
 
 /* reader_thread runs on its own thread for each loft-core process. It
@@ -56,7 +56,13 @@ static DWORD WINAPI reader_thread(LPVOID arg) {
                 }
                 line[n] = 0;
                 if (n > 0 && line[n - 1] == '\r') line[n - 1] = 0;
-                if (line[0]) {
+                /* A short password can also be a substring of the status
+                   protocol. Filter the free-form message without dropping
+                   structural fields such as state, IP or route counters. */
+                int state = loft_starts(line, "STATUS ");
+                char *msg = state ? strstr(line, " msg=") : NULL;
+                if (msg && strstr(msg+5, r->secret)) msg[5] = 0;
+                if (line[0] && (state || !strstr(line, r->secret))) {
                     char *copy = dupstr(line);
                     if (copy && !PostMessageW(r->target, WM_LOFT_STATUS, (WPARAM)r->id, (LPARAM)copy)) free(copy);
                 }
@@ -68,14 +74,47 @@ static DWORD WINAPI reader_thread(LPVOID arg) {
     }
     WaitForSingleObject(r->proc, INFINITE);
     PostMessageW(r->target, WM_LOFT_EXIT, (WPARAM)r->id, 0);
+    loft_wipe(r, sizeof *r);
     free(r);
     return 0;
 }
 
+/* Write the key before launch. The pipe holds the entire bounded secret.
+   Only this child inherits its read end and the output writer. */
+static int start_child(wchar_t *exe, wchar_t *cmd, wchar_t *dir, HANDLE output,
+                       PROCESS_INFORMATION *pi, const char *key) {
+    HANDLE input = NULL, writer = NULL;
+    SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
+    STARTUPINFOEXW si = {0};
+    SIZE_T size = 0;
+    DWORD sent = 0, len = (DWORD)strlen(key);
+    if (!len || !CreatePipe(&input, &writer, &sa, 4096)) return 0;
+    int ok = WriteFile(writer, key, len, &sent, NULL) && sent == len;
+    CloseHandle(writer);
+    HANDLE keep[] = {input, output};
+    InitializeProcThreadAttributeList(NULL, 1, 0, &size);
+    si.lpAttributeList = malloc(size);
+    if (ok && si.lpAttributeList && InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size)) {
+        si.StartupInfo.cb = sizeof si;
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+        si.StartupInfo.wShowWindow = SW_HIDE;
+        si.StartupInfo.hStdInput = input;
+        si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = output;
+        ok = UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                       keep, sizeof keep, NULL, NULL) &&
+             CreateProcessW(exe, cmd, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW |
+                            CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, NULL, dir, &si.StartupInfo, pi);
+        DeleteProcThreadAttributeList(si.lpAttributeList);
+    } else ok = 0;
+    free(si.lpAttributeList);
+    CloseHandle(input);
+    return ok;
+}
+
 /* core_start starts loft-core.exe for one session. with_tun makes the Go
-   process use the service's packet pipe for this attempt. The
-   profile key goes on the command line and every copy of it is wiped from
-   memory right after use. The child is placed in a job object with
+   process use the service's packet pipe for this attempt. The child reads
+   its key from stdin. The log reader keeps a copy for redaction until the
+   child exits. The child is placed in a job object with
    kill-on-close, so it dies together with loft.exe. Returns 1 when the
    process is running. */
 int core_start(Sess *s, const char *socks, int with_tun) {
@@ -84,13 +123,11 @@ int core_start(Sess *s, const char *socks, int with_tun) {
     char pipe_name[96];
     LoftArgv av;
     SECURITY_ATTRIBUTES sa;
-    STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim;
-    HANDLE rd = NULL, wr = NULL, nul = NULL, job = NULL;
+    HANDLE rd = NULL, wr = NULL, job = NULL;
     RdArg *ra;
     int i, len = 0;
-    const char *key;
     wchar_t warg[1024];
 
     if (!s || s->profile < 0 || s->profile >= g.nprof) return 0;
@@ -120,8 +157,7 @@ int core_start(Sess *s, const char *socks, int with_tun) {
     narrow(ipath, ipath_u, (int)sizeof ipath_u);
     /* 2. Build the argument list and turn it into one quoted command line. */
     snprintf(pipe_name, sizeof pipe_name, "\\\\.\\pipe\\loft-tun-%lu-%lu", GetCurrentProcessId(), (unsigned long)s->id);
-    key = g.key[s->profile];
-    if (!loft_build_argv(&av, "loft-core.exe", &g.prof[s->profile], key, socks, with_tun ? pipe_name : NULL, ipath_u))
+    if (!loft_build_argv(&av, "loft-core.exe", &g.prof[s->profile], socks, with_tun ? pipe_name : NULL, ipath_u))
         return 0;
     cmd[0] = 0;
     for (i = 0; i < av.n; i++) {
@@ -153,7 +189,7 @@ int core_start(Sess *s, const char *socks, int with_tun) {
         loft_wipe(cmd, sizeof cmd);
         return 0;
     }
-    /* 3. One inheritable pipe receives both stdout and stderr; stdin is NUL. */
+    /* 3. One inheritable pipe receives both stdout and stderr. */
     memset(&sa, 0, sizeof sa);
     sa.nLength = sizeof sa;
     sa.bInheritHandle = TRUE;
@@ -161,35 +197,24 @@ int core_start(Sess *s, const char *socks, int with_tun) {
         loft_wipe(cmd, sizeof cmd);
         return 0;
     }
-    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
-    nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-    si.hStdInput = nul;
-    si.hStdOutput = wr;
-    si.hStdError = wr;
-    /* 4. Start the child suspended so it is inside the job object before it
-          runs any code, then resume it. */
-    memset(&pi, 0, sizeof pi);
-    if (!CreateProcessW(exe, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, NULL, dir, &si, &pi)) {
-        journal_add("loft-core");
+    ra = calloc(1, sizeof *ra);
+    if (!ra || !key_load(g.prof[s->profile].id, ra->secret, sizeof ra->secret) ||
+        !start_child(exe, cmd, dir, wr, &pi, ra->secret)) {
+        journal_add("Cannot read the profile key or start loft-core");
+        if (ra) loft_wipe(ra, sizeof *ra);
+        free(ra);
         CloseHandle(rd);
         CloseHandle(wr);
-        if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
         loft_wipe(cmd, sizeof cmd);
         s->phase = PH_ERR;
         return 0;
     }
     loft_wipe(cmd, sizeof cmd);
     CloseHandle(wr);
-    if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
     job = CreateJobObjectW(NULL, NULL);
     memset(&lim, 0, sizeof lim);
     lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    ra = (RdArg *)malloc(sizeof *ra);
-    if (!ra || !job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof lim) ||
+    if (!job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof lim) ||
         !AssignProcessToJobObject(job, pi.hProcess)) goto failed;
     ra->id = (int)s->id;
     ra->pipe = rd;
@@ -211,6 +236,7 @@ int core_start(Sess *s, const char *socks, int with_tun) {
     redraw_all();
     return 1;
 failed:
+    loft_wipe(ra, sizeof *ra);
     free(ra);
     TerminateProcess(pi.hProcess, 1);
     CloseHandle(pi.hThread);

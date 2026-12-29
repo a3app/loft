@@ -61,7 +61,7 @@ When this copy owns the Loft service, updates use it without UAC. The service ve
 
 For a writable portable copy, enabling TUN installs only the service and Wintun in `%ProgramFiles%\Loft Tunnel\bin` with one UAC prompt. An `owner.dat` file records the original folder. Before moving or deleting that folder, disconnect, disable Hold and choose **Remove tunnel service** in the routing settings.
 
-If an old updater cannot replace the application, exit Loft, run `bin\loft-service.exe --uninstall` from the old copy, unpack the new portable ZIP and enable TUN. A new client that detects a legacy service in its own writable folder offers a one-time elevated migration. Subsequent updates verify the release on both sides. SYSTEM replaces the protected pair and the user process updates the portable files. If launch fails, both processes roll back.
+If the previous installation still runs Program Files\Loft\loft-svc.exe, disconnect its tunnel and release Hold. Open **Settings → Route → Update service** in the portable client and approve UAC. Loft checks the old installation, stages the service and Wintun under Program Files, restarts the service and checks its reply. If startup or verification fails, Loft attempts to restore the previous service path and state. The old application files stay in place. A modern service managed by another copy cannot be taken over. A new client that detects a legacy service in its own writable folder offers a one-time elevated migration. Subsequent updates verify the release on both sides. SYSTEM replaces the protected pair and the user process updates the portable files. If launch fails, both processes roll back.
 
 The Dist workflow signs the exact bytes of the SHA-256 file with RSA-3072 and SHA-256 on release tags. It publishes the detached signature as `loft-windows-<version>-update.sig`. The service embeds `res/update-key.pub`. Only the signing job uses `WINDOWS_UPDATE_KEY_B64`, the Base64-encoded private PEM in the `windows-release` environment. Keep the private key outside the repository. The Windows job tests restart and rollback before publication.
 
@@ -96,6 +96,14 @@ The journal shows attempt IDs, uplink, gateway, DNS timing, IPv4, TCP, TLS and Q
 Double-click `loft.exe`. A second launch passes its command line to the running instance (`Local\LoftClient`).
 
 User files live under `%APPDATA%\loft`: profiles, DPAPI keys, prefs, routes, journal, and the per-profile instance file that `loft-core` receives as `-instance-file`. Profile YAML does not contain the key. Export to `.loft` includes the key and asks first.
+
+### Import and profile storage
+
+Portable and installed copies share the Windows user’s %APPDATA%\loft directory. Review the servers and listener settings before importing. A file or link launch skips automatic connection and preserves the existing selection. Select a profile to connect. Exact duplicates are skipped. A malformed item rejects the batch. SOCKS listeners are limited to loopback.
+
+On loading an older profile Loft moves embedded credentials to DPAPI. A conflicting or unreadable key leaves the original file untouched and produces a journal warning. Check credentials before reimporting. Treat every exported profile as a plaintext secret.
+
+The selection is saved in prefs.yaml. An interrupted batch rolls back on the next launch or finishes cleanup if already committed. Deleting a profile also removes its key and session file.
 
 ### Tray and profile controls
 

@@ -1,13 +1,15 @@
 /* Exercise real Win32 popups without loading user settings or starting Loft. */
 #include "common.h"
 #include <assert.h>
+#include "store_tx.h"
+int test_import_profiles(LoftParsed *ps, int n);
 
 /* Link the real GUI with a private data directory, no registry integration
    and a deterministic notification area, including Explorer restart. */
 wchar_t test_store[MAX_PATH];
 const char *test_release;
-void assoc_apply(void) {}
-void login_apply(void) {}
+int assoc_apply(int change) { (void)change; return 1; }
+int login_apply(int change) { (void)change; return 1; }
 static int adds, modifies, ready, live_shell;
 
 BOOL test_notify(DWORD op, NOTIFYICONDATAW *data) {
@@ -90,6 +92,13 @@ static void test_icons(void) {
 
 static void test_menu(void);
 
+static int key_matches(int i, const char *expected) {
+    char key[LOFT_KEY] = {0};
+    int ok = key_load(g.prof[i].id, key, sizeof key) && !strcmp(key, expected);
+    loft_wipe(key, sizeof key);
+    return ok;
+}
+
 static void test_profiles(void) {
     wchar_t temp[MAX_PATH], file[MAX_PATH];
     assert(GetTempPathW(MAX_PATH, temp));
@@ -106,15 +115,15 @@ static void test_profiles(void) {
     store_load();
     assert(g.nprof == 2 && g.active >= 0);
     int i = g.active;
-    assert(!strcmp(g.prof[i].id, "connection-2") && !strcmp(g.key[i], "test-two"));
-    assert(!strcmp(g.prof[1-i].id, "connection") && !strcmp(g.key[1-i], "test-one"));
+    assert(!strcmp(g.prof[i].id, "connection-2") && key_matches(i, "test-two"));
+    assert(!strcmp(g.prof[1-i].id, "connection") && key_matches(1-i, "test-one"));
     LoftParsed edit = {.p = g.prof[i]};
     strcpy(edit.p.name, "Office");
     assert(store_update_profile(i, &edit));
     edit.p.url[0] = 0;
     assert(!store_update_profile(i, &edit));
     store_load();
-    assert(!strcmp(g.prof[g.active].name, "Office") && !strcmp(g.key[g.active], "test-two"));
+    assert(!strcmp(g.prof[g.active].name, "Office") && key_matches(g.active, "test-two"));
     open_edit(g.active);
     Win *editor = &g.wins[WK_EDIT];
     assert(editor->extra[3] == 1);
@@ -140,8 +149,57 @@ static void test_profiles(void) {
     assert(!store_update_profile(g.active, &edit));
     CloseHandle(lock);
     store_load();
-    assert(!strcmp(g.prof[g.active].name, "Office") && !strcmp(g.key[g.active], "test-two"));
-    assert(store_delete_profile(g.active) && store_delete_profile(0));
+    assert(!strcmp(g.prof[g.active].name, "Office") && key_matches(g.active, "test-two"));
+    /* The selector in prefs wins even if a stale legacy file survives. */
+    path_join(file, MAX_PATH, test_store, L"active");
+    assert(file_write(file, "connection\n"));
+    store_load();
+    assert(g.active >= 0 && !strcmp(g.prof[g.active].name, "Office"));
+    assert(DeleteFileW(file));
+    LoftParsed batch[3] = {0};
+    const char *input = "loft://demo@one.test?ws=/socket#Alpha\nloft://demo@one.test?ws=/socket#Alpha\ntrojan://demo@two.test#Beta";
+    assert(loft_parse_share(input, NULL, batch, 3) == 3);
+    int prior = g.active;
+    assert(test_import_profiles(batch, 3) == 2 && g.nprof == 4 && g.active == prior);
+    store_load();
+    assert(g.nprof == 4 && !strcmp(g.prof[g.active].name, "Office"));
+    assert(loft_parse_share(input, NULL, batch, 3) == 3 && !test_import_profiles(batch, 3));
+    path_join(file, MAX_PATH, test_store, L"profiles\\beta.yaml");
+    char *local = file_read(file);
+    assert(local && !strstr(local, "demo"));
+    free(local);
+    /* Simulate a crash after the first file was replaced. */
+    StoreTxn t = {0};
+    assert(store_track(&t, ST_PROFILE, "beta") && store_track(&t, ST_KEY, "beta") && store_begin(&t));
+    assert(file_write(file, "incomplete"));
+    CloseHandle(t.lock);
+    store_load();
+    assert(!g.store_failed && g.nprof == 4 && !g.profiles_invalid);
+    /* Legacy URL credentials must match an existing DPAPI key. */
+    assert(file_write(file, "kind: trojan\nurl: trojan://different@two.test\n"));
+    store_load();
+    assert(g.profiles_invalid && g.nprof == 3);
+    assert(file_write(file, "kind: trojan\nurl: trojan://demo@two.test\n"));
+    store_load();
+    local = file_read(file);
+    assert(local && !strstr(local, "demo") && !g.profiles_invalid && g.nprof == 4);
+    free(local);
+    path_join(file, MAX_PATH, test_store, L"keys\\beta.bin");
+    lock = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    assert(lock != INVALID_HANDLE_VALUE);
+    for (int j = 0; j < g.nprof; j++)
+        if (!strcmp(g.prof[j].id, "beta")) assert(!store_delete_profile(j));
+    CloseHandle(lock);
+    store_load();
+    assert(g.nprof == 4 && !g.store_failed);
+    path_join(file, MAX_PATH, test_store, L"sessions");
+    assert(CreateDirectoryW(file, NULL));
+    path_join(file, MAX_PATH, test_store, L"sessions\\beta");
+    assert(file_write(file, "old instance"));
+    while (g.nprof) assert(store_delete_profile(0));
+    assert(GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES);
+    path_join(file, MAX_PATH, test_store, L"sessions");
+    assert(RemoveDirectoryW(file));
     open_settings();
     Win *settings = &g.wins[WK_SET];
     settings->tab = 2;
@@ -162,7 +220,7 @@ static void test_profiles(void) {
     path_join(file, MAX_PATH, test_store, L"prefs.yaml");
     assert(DeleteFileW(file));
     path_join(file, MAX_PATH, test_store, L"active");
-    assert(DeleteFileW(file));
+    assert(GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES);
     path_join(file, MAX_PATH, test_store, L"profiles");
     assert(RemoveDirectoryW(file));
     path_join(file, MAX_PATH, test_store, L"keys");
@@ -330,11 +388,13 @@ static void check_service_actions(int state, int install, int remove) {
     g.service_state = state;
     redraw_all();
     UpdateWindow(w->hwnd);
-    int found_install = 0, found_remove = 0;
+    int found_install = 0, found_remove = 0, found_upgrade = 0;
     for (int i = 0; i < w->nitems; i++) {
+        if (w->items[i].id == ID_UPGRADE_SERVICE) found_upgrade++;
         if (w->items[i].id == ID_INSTALL) found_install++;
         if (w->items[i].id == ID_REMOVE_SERVICE) found_remove++;
     }
+    assert(found_upgrade == (state == SVC_LEGACY && !g.held && !g.service_busy));
     assert(found_install == install && found_remove == remove);
 }
 
@@ -346,9 +406,11 @@ static void test_service_settings(void) {
     check_service_actions(SVC_LOCAL, 0, 1);
     check_service_actions(SVC_PORTABLE, 0, 1);
     check_service_actions(SVC_MIGRATE, 1, 1);
+    check_service_actions(SVC_LEGACY, 0, 0);
     check_service_actions(SVC_OTHER, 0, 0);
     check_service_actions(SVC_UNAVAILABLE, 0, 0);
     g.held = 1;
+    check_service_actions(SVC_LEGACY, 0, 0);
     check_service_actions(SVC_PORTABLE, 0, 0);
     g.held = 0;
     g.service_busy = 1;
@@ -492,7 +554,8 @@ static int test_reconnect(int port, const wchar_t *root) {
     strcpy(p->kind, "ws");
     strcpy(p->socks, "127.0.0.1:0");
     snprintf(p->url, sizeof p->url, "wss://127.0.0.1:%d", port);
-    strcpy(g.key[0], "test-token-please-change");
+    assert(key_save(p->id, "test-token-please-change"));
+    p->has_key = 1;
     SetTimer(g.msg, T_STATUS, 3000, NULL);
     session_connect(0);
     int logged = 0, connections = 0;

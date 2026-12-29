@@ -43,6 +43,7 @@ int update_extract(const BYTE *buf, DWORD size, const wchar_t *dest);
 int update_write_file(const wchar_t *path, const BYTE *bytes, DWORD size);
 int update_accept(HANDLE pipe);
 int service_protected(const wchar_t *dir);
+int legacy_service(wchar_t *dir);
 int portable_root(wchar_t *root);
 int portable_create(const wchar_t *root, const wchar_t *dir);
 int portable_remove(const wchar_t *root, const wchar_t *dir);

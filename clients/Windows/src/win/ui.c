@@ -502,16 +502,18 @@ static const char *dock_label(void) {
 static int service_settings(int x, int y, int width) {
     int state = g.service_state;
     int install = state == SVC_ABSENT || state == SVC_MIGRATE;
+    int upgrade = state == SVC_LEGACY;
     int remove = service_managed(state);
     int in_use = session_count() || g.held || g.service_in_use;
     const char *status = state == SVC_ABSENT ? "svc.need" :
                          state == SVC_MIGRATE ? "svc.move_need" :
+                         upgrade ? "svc.legacy" :
                          state == SVC_OTHER ? "svc.other" :
                          state == SVC_UNKNOWN ? "svc.checking" :
                          remove ? "svc.installed" : "svc.unavailable";
     if (g.service_busy) status = "svc.busy";
     else if (update_busy(&g.update)) status = "svc.updating";
-    else if (remove && in_use) status = "svc.disconnect";
+    else if ((remove || upgrade) && in_use) status = "svc.disconnect";
     else if (g.service_failed) status = "svc.failed";
     ui_line(x, y, width);
     y += sc(10);
@@ -519,7 +521,8 @@ static int service_settings(int x, int y, int width) {
     y += sc(22);
     ui_text(x, y, width, sc(36), loft_t(status), g.service_failed ? C_ERR : C_STONE, g.f_small, DT_LEFT | DT_WORDBREAK);
     y += sc(38);
-    if (g.service_busy || update_busy(&g.update) || (remove && in_use) || (!install && !remove)) return y;
+    if (g.service_busy || update_busy(&g.update) || ((remove || upgrade) && in_use) || (!install && !remove && !upgrade)) return y;
+    if (upgrade) ui_button(ID_UPGRADE_SERVICE, x, y, width, sc(30), loft_t("svc.upgrade"), 1);
     int bw = install && remove ? (width - sc(8)) / 2 : width;
     if (install)
         ui_button(ID_INSTALL, x, y, bw, sc(30), loft_t(state == SVC_MIGRATE ? "svc.move" : "svc.install"), 0);
@@ -961,6 +964,7 @@ static void run_profile(int profile) {
     if (s && (s->phase == PH_ON || s->phase == PH_CONNECTING))
         session_disconnect_slot((int)(s - g.sess));
     else if (profile >= 0) session_connect(profile);
+    else if (g.nprof) list_popup(chrome_find(WK_MAIN));
     else open_edit(-1);
 }
 
@@ -1013,7 +1017,7 @@ static int save_edit(Win *w) {
                     !ed_get(w->ed[5], p->dns, sizeof p->dns) ||
                     !ed_get(w->ed[6], p->sni, sizeof p->sni) ||
                     !ed_get(w->ed[7], p->user, sizeof p->user)))) error = "field.long";
-    else if (!p->url[0] || (!ps.key[0] && (idx < 0 || !g.key[idx][0]))) error = "need_key";
+    else if (!p->url[0]) error = "need_key";
     else if (idx < 0 && g.nprof == LOFT_PROFILES) error = "profiles.full";
     if (!error && !first) {
         p->dns_system = w->extra[3] != 0;
@@ -1027,7 +1031,7 @@ static int save_edit(Win *w) {
     }
     if (!error) {
         if (!p->name[0]) loft_strlcpy(p->name, sizeof p->name, "Loft");
-        if (!p->socks[0]) loft_strlcpy(p->socks, sizeof p->socks, "auto");
+        if (!p->socks[0] && idx < 0) loft_strlcpy(p->socks, sizeof p->socks, "auto");
         if (!loft_streq(p->kind, kinds[ki])) {
             p->fronts[0] = p->ws_path[0] = p->h2_path[0] = p->h3_path[0] = 0;
             p->quic = loft_streq(kinds[ki], "quic");
@@ -1037,6 +1041,10 @@ static int save_edit(Win *w) {
         if (loft_streq(p->kind, "h2")) loft_strlcpy(p->h2_path, sizeof p->h2_path, p->path);
         if (loft_streq(p->kind, "h3")) loft_strlcpy(p->h3_path, sizeof p->h3_path, p->path);
         p->tun = first || w->extra[2];
+        if (!loft_normalize(&ps)) error = "profile.invalid";
+        else if (!ps.key[0] && (idx < 0 || !g.prof[idx].has_key)) error = "need_key";
+    }
+    if (!error) {
         if (idx < 0) idx = store_add_parsed(&ps);
         else if (!store_update_profile(idx, &ps)) idx = -1;
         if (idx < 0) error = "save.error";
@@ -1051,8 +1059,6 @@ static int save_edit(Win *w) {
 
 static void first_continue(HWND hwnd, Win *w) {
     if (!save_edit(w)) return;
-    g.prefs.first_done = 1;
-    if (!store_save_prefs()) ui_error(hwnd, "save.error");
     ShowWindow(hwnd, SW_HIDE);
     open_main();
 }
@@ -1157,8 +1163,8 @@ static void defaults_apply(Win *w) {
     ed_set(w->ed[0], port);
     ed_set(w->ed[1], g.prefs.ext_ip_url);
 #ifndef LOFT_STORE
-    assoc_apply();
-    login_apply();
+    int assoc_ok = assoc_apply(ID_DEFAULTS);
+    if (!login_apply(ID_DEFAULTS) || !assoc_ok) ui_error(w->hwnd, "store.registry");
     if (prev.hold != g.prefs.hold || g.held) session_hold_changed();
 #endif
     if (prev.split != route_defaults.split || prev.defroute != route_defaults.defroute) {
@@ -1270,6 +1276,9 @@ void ui_command(HWND hwnd, Win *w, int id) {
             drop_profile(hwnd, w->extra[0]);
         }
         break;
+    case ID_UPGRADE_SERVICE:
+        if (w->kind == WK_SET && !update_busy(&g.update)) session_upgrade_service();
+        return;
     case ID_REMOVE_SERVICE: {
         wchar_t msg[256];
         if (!service_managed(g.service_state) || g.service_busy || update_busy(&g.update)) return;
@@ -1373,7 +1382,11 @@ void ui_command(HWND hwnd, Win *w, int id) {
     case ID_LOGIN:
         g.prefs.login = !g.prefs.login;
         if (!commit_prefs(hwnd, prev)) return;
-        login_apply();
+        if (!login_apply(id)) {
+            g.prefs = prev;
+            if (!store_save_prefs()) journal_add(loft_t("save.error"));
+            ui_error(hwnd, "store.registry");
+        }
         break;
     case ID_SIMPLE: g.prefs.simple = !g.prefs.simple; commit_prefs(hwnd, prev); break;
     case ID_UPD: g.prefs.update_check = !g.prefs.update_check; commit_prefs(hwnd, prev); break;
@@ -1381,12 +1394,20 @@ void ui_command(HWND hwnd, Win *w, int id) {
     case ID_ASSOC_F:
         g.prefs.assoc_file = !g.prefs.assoc_file;
         if (!commit_prefs(hwnd, prev)) return;
-        assoc_apply();
+        if (!assoc_apply(id)) {
+            g.prefs = prev;
+            if (!store_save_prefs()) journal_add(loft_t("save.error"));
+            ui_error(hwnd, "store.registry");
+        }
         break;
     case ID_ASSOC_L:
         g.prefs.assoc_link = !g.prefs.assoc_link;
         if (!commit_prefs(hwnd, prev)) return;
-        assoc_apply();
+        if (!assoc_apply(id)) {
+            g.prefs = prev;
+            if (!store_save_prefs()) journal_add(loft_t("save.error"));
+            ui_error(hwnd, "store.registry");
+        }
         break;
     case ID_DEFROUTE: toggle_routes(hwnd, &g.prefs.defroute); break;
     case ID_FAILOVER: g.prefs.failover = !g.prefs.failover; commit_prefs(hwnd, prev); break;

@@ -149,7 +149,7 @@ static void test_packs(void) {
 
 /* test_profile parses a loft-core YAML config into a profile and checks
    that the stored YAML never contains the key, the export does, the
-   loft-core argument list carries the token, and wiping clears the key. */
+   loft-core argument list uses a pipe, and wiping clears the key. */
 static void test_profile(void) {
     const char *yaml =
         "name: Office\n"
@@ -183,11 +183,11 @@ static void test_profile(void) {
     expect(strstr(out, "name: \"Office\"") != 0, "name quoted");
     expect(loft_profile_yaml(&p[0].p, p[0].key, out, sizeof out), "export");
     expect(strstr(out, "lt_abc") != 0, "export has the key");
-    expect(loft_build_argv(&argv, NULL, &p[0].p, "lt_abc", "127.0.0.1:1080",
+    expect(loft_build_argv(&argv, NULL, &p[0].p, "127.0.0.1:1080",
                            "\\\\.\\pipe\\loft-tun", "C:\\s\\id") > 4, "argv");
     expect(loft_streq(argv.store[0], "loft-core.exe"), "core executable");
-    expect(loft_streq(argv.store[1], "-token"), "argv token flag");
-    expect(loft_streq(argv.store[2], "lt_abc"), "argv token");
+    expect(loft_streq(argv.store[1], "-token-stdin"), "argv token pipe");
+    for (int i = 0; i < argv.n; i++) expect(!strstr(argv.store[i], "lt_abc"), "no key on command line");
     loft_wipe(p[0].key, sizeof p[0].key);
     expect(p[0].key[0] == 0, "wiped");
 }
@@ -232,6 +232,63 @@ static void test_share(void) {
     expect(loft_streq(p[0].p.name, "Home"), "vless name");
 }
 
+static void test_import_regressions(void) {
+    LoftParsed p[4], saved;
+    char yaml[16384];
+    const char *profiles =
+        "connections:\n"
+        "  - name: Home\n    kind: loft\n    token: abc\n"
+        "    fronts:\n      - get\n      - ws\n"
+        "    outbounds:\n      - path: /special\n        url: https://one.example\n        type: get\n"
+        "  - name: Office\n    kind: sstp\n    password: secret\n"
+        "    outbounds:\n      - type: sstp\n        url: https://two.example\n"
+        "  - name: Travel\n    kind: vless\n    outbounds:\n"
+        "      - type: vless\n        url: vless://demo-uuid@three.example:443?security=tls\n"
+        "  - name: Edge\n    kind: trojan\n    password: pass\n    outbounds:\n"
+        "      - type: trojan\n        url: trojan://pass@four.example\n";
+    expect(loft_parse_share(profiles, NULL, p, 4) == 4, "nested profile boundaries");
+    expect(!strcmp(p[0].p.fronts, "get,ws") && !strcmp(p[0].p.path, "/special"), "panel GET and block fronts");
+    expect(!strcmp(p[1].key, "secret") && !strcmp(p[2].key, "demo-uuid") &&
+           !strcmp(p[3].key, "pass") && !strchr(p[2].p.url, '@'), "independent credentials");
+    expect(!loft_parse_share(profiles, NULL, p, 3), "reject oversized batch");
+    const char *links[] = {"sstp://alice:abc%2Bdef@node.test", "trojan://abc+def@node.test",
+                           "vless://abc%2Bdef@node.test:443?security=tls"};
+    for (unsigned i = 0; i < 3; i++) {
+        expect(loft_parse_share(links[i], NULL, p, 1) == 1 && !strcmp(p->key, "abc+def"), "decode userinfo once");
+        expect(!strchr(p->p.url, '@') && loft_profile_yaml(&p->p, NULL, yaml, sizeof yaml) &&
+               !strstr(yaml, "abc"), "no embedded credentials in stored profile");
+        expect(loft_profile_yaml(&p->p, "replaced", yaml, sizeof yaml) &&
+               loft_parse_share(yaml, NULL, &saved, 1) && !strcmp(saved.key, "replaced") &&
+               !strcmp(saved.p.url, p->p.url) && !saved.p.fronts[0], "export only the new key");
+    }
+    expect(loft_parse_share("loft://a+b@example.test:80/odd#Home+Office", NULL, p, 1)
+           && !strcmp(p->p.path, "/odd") && !strcmp(p->p.name, "Home Office")
+           && !strcmp(p->key, "a+b") && !strcmp(p->p.url, "https://example.test:80"), "literal plus, port, fragment");
+    expect(loft_parse_share("loft://k@one.test?get=/g&ws=/w&h2=/h&h3=/3&quic", NULL, p, 1)
+        && loft_profile_yaml(&p->p, NULL, yaml, sizeof yaml) && loft_parse_blob(yaml, NULL, &saved, 1) &&
+        !strcmp(saved.p.ws_path, "/w") && !strcmp(saved.p.h2_path, "/h") &&
+        !strcmp(saved.p.h3_path, "/3") && !strcmp(saved.p.path, "/g") && saved.p.quic, "all transport paths");
+    expect(loft_parse_share("loft://k@one.test?ws=/socket", NULL, p, 1)
+        && loft_profile_yaml(&p->p, NULL, yaml, sizeof yaml) && loft_parse_blob(yaml, NULL, &saved, 1)
+        && !strcmp(saved.p.fronts, "ws") && !strcmp(saved.p.kind, "ws") && !strcmp(saved.p.ws_path, "/socket"),
+        "WS-only profile remains WS");
+    expect(loft_parse_share("loft://k@one.test/socket?type=ws", NULL, p, 1) &&
+           !strcmp(p->p.ws_path, "/socket"), "typed link path");
+    expect(loft_parse_blob("url: example\nfronts: [\"get\", 'ws']\n", NULL, p, 1) &&
+           !strcmp(p->p.fronts, "get,ws"), "quoted list");
+    const char *invalid[] = {
+        "loft://x@one.test\nloft://bad\nloft://y@two.test", "loft://k@host?type=bogus",
+        "trojan://pass@", "loft://k@host:99999", "loft://%00@host", "loft://k@host?ws=%xy",
+        "url: http://test\nlisten:\n  socks5: 0.0.0.0:1080\n", "kind: bogus\nurl: test",
+        "kind: trojan\npassword: new\nurl: trojan://old@host", "token: key\n", "loft://k@host?get=/a&get=/b",
+        "kind: get\nurl: https://test\nfronts: [get, vless]\n"
+    };
+    for (unsigned i = 0; i < sizeof invalid / sizeof invalid[0]; i++)
+        expect(!loft_parse_share(invalid[i], NULL, p, 4), "reject malformed input with no partial result");
+    snprintf(yaml, sizeof yaml, "url: https://host\ntoken: %0600d\n", 1);
+    expect(!loft_parse_share(yaml, NULL, p, 1), "oversized key must never be truncated");
+}
+
 /* test_status parses a loft-core STATUS line; msg is the last field and
    keeps its spaces. */
 static void test_status(void) {
@@ -256,6 +313,10 @@ static void test_prefs(void) {
     expect(loft_streq(p.lang, "en") && p.hold == 1 && p.socks_port == 1088, "prefs");
     expect(loft_streq(p.taskbar, "never") && p.assoc_file == 0 && p.assoc_link == 1, "defaults stay");
     expect(loft_prefs_save(&p, buf, sizeof buf) && strstr(buf, "lang: en") != 0, "save");
+    expect(loft_prefs_load(&p, buf) && p.hold && p.socks_port == 1088, "preference round-trip");
+    expect(!loft_prefs_load(&p, "auto: true\nsocks_port: 80oops\n") && !p.auto_connect, "discard partial prefs");
+    expect(!loft_prefs_load(&p, "auto: false\nauto: true\n") && !p.auto_connect, "ambiguous preference");
+    expect(!loft_prefs_load(&p, "hold: unknown\n"), "invalid hold state");
 }
 
 static int path_to(const TunnelConfig *c, uint32_t ip) {
@@ -371,6 +432,7 @@ int main(void) {
     test_profile();
     test_roundtrip();
     test_share();
+    test_import_regressions();
     test_status();
     test_prefs();
     test_routes();

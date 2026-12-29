@@ -104,7 +104,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & ..\..\packages\test-transport.exe '-test.v' '-test.run=^Test(DesktopLease|DesktopFreshStreams|OverlayPeersReportsBulkFront)$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & ..\..\packages\test-core.exe '-test.v' '-test.run=^TestSocksIP$'
+          & ..\..\packages\test-core.exe '-test.v' '-test.run=^Test(SocksIP|DesktopToken)$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Test server timeouts, GET recovery and cancelled handshakes
         run: |

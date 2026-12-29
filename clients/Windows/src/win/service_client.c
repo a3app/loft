@@ -14,7 +14,7 @@ static int draining;
    with the "runas" verb, so Windows shows the administrator (UAC) prompt.
    Waits up to two minutes and returns 1 when the installer exited with 0.
    Returns 0 when loft-service.exe is missing or the user declined the prompt. */
-int svc_manage_interactive(int remove) {
+int svc_manage_interactive(int action) {
     wchar_t path[MAX_PATH];
     SHELLEXECUTEINFOW sei;
     DWORD code = 1;
@@ -25,7 +25,7 @@ int svc_manage_interactive(int remove) {
     sei.fMask = SEE_MASK_NOCLOSEPROCESS;
     sei.lpVerb = L"runas";
     sei.lpFile = path;
-    sei.lpParameters = remove ? L"--uninstall" : L"--install";
+    sei.lpParameters = action == TC_UPGRADE ? L"--upgrade-legacy" : action ? L"--uninstall" : L"--install";
     sei.nShow = SW_SHOWNORMAL;
     if (!ShellExecuteExW(&sei)) return 0;
     if (sei.hProcess) {
@@ -240,6 +240,7 @@ static int service_state(void) {
     exe_dir(dir, MAX_PATH);
     int owned = dir[0] ? portable_target(dir, service) : -1;
     if (owned < 0) return SVC_UNAVAILABLE;
+    if ((!owned || !wcsicmp(dir, service)) && legacy_service(registered)) return SVC_LEGACY;
     if (!owned) {
         /* portable_target also returns zero for another copy's service. */
         SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
@@ -263,17 +264,25 @@ static int service_state(void) {
 static void perform(SvcJob *job) {
     TunnelRequest *req = &job->request;
     TunnelReply *out = &job->reply;
-    if (req->op == TC_INSTALL || req->op == TC_UNINSTALL) {
+    if (req->op == TC_INSTALL || req->op == TC_UNINSTALL || req->op == TC_UPGRADE) {
         int remove = req->op == TC_UNINSTALL;
         int state = service_state();
-        int allowed = remove ? service_managed(state) : (state == SVC_ABSENT || state == SVC_MIGRATE);
-        if (!allowed || !svc_manage_interactive(remove))
+        int upgrade = req->op == TC_UPGRADE;
+        int allowed = upgrade ? state == SVC_LEGACY : remove ? service_managed(state) : (state == SVC_ABSENT || state == SVC_MIGRATE);
+        if (!allowed || !svc_manage_interactive(upgrade ? TC_UPGRADE : remove))
             failure(out, remove ? "Loft service removal cancelled or failed" : "Loft service installation cancelled or failed");
         job->service_state = service_state();
+        if (upgrade && job->service_state != SVC_PORTABLE && job->service_state != SVC_LOCAL)
+            failure(out, "Legacy service migration cancelled or failed. Check active tunnels, traffic hold and service permissions.");
         return;
     }
-    if (req->op == TC_STATUS || req->op == TC_OPEN) {
+    if (req->op == TC_STATUS || req->op == TC_OPEN || req->op == TC_RESET) {
         job->service_state = service_state();
+        if (job->service_state == SVC_LEGACY || job->service_state == SVC_OTHER) {
+            failure(out, job->service_state == SVC_LEGACY ? "Update the old service in Settings before connecting" :
+                    "Service belongs to another Loft installation");
+            return;
+        }
         if (job->service_state == SVC_MIGRATE && req->op == TC_OPEN) {
             job->missing = 1; /* Require an explicit install click before UAC. */
             failure(out, "Move the service to Program Files before connecting");

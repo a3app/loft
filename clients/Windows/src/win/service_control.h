@@ -17,6 +17,7 @@ HANDLE service_connect(DWORD pid, DWORD flags, DWORD timeout);
 #endif
 
 /* 1 = this directory, 0 = absent or another portable copy, -1 = unknown. */
+int service_flat_owned(const wchar_t *dir);
 int service_owned(const wchar_t *dir);
 int service_open(ServiceChange *s, const wchar_t *dir, InstallMode mode);
 int service_stop(ServiceChange *s);

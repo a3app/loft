@@ -12,7 +12,6 @@ typedef unsigned DWORD;
 static struct {
     Sess sess[LOFT_SESS];
     LoftProfile prof[LOFT_PROFILES];
-    char key[LOFT_PROFILES][LOFT_KEY];
     LoftRoutes routes;
     LoftPrefs prefs;
     int routes_invalid, nprof, active, quit, held, service_state, service_busy, service_failed, service_in_use;
@@ -47,7 +46,7 @@ static DWORD ticks;
 #define KillTimer(h, i) ((void)0)
 static int timer_ok(unsigned ms) { (void)ms; return 1; }
 #define SetTimer(h, i, ms, cb) timer_ok(ms)
-#define store_save_active() ((void)0)
+#define store_save_active() (1)
 static int saves, save_error, warnings;
 static int store_save_prefs(void) { saves++; return !save_error; }
 static int store_save_routes(const LoftRoutes *list) { assert(list); saves++; return !save_error; }
@@ -74,7 +73,7 @@ static void init(void) {
     for (int i = 0; i < g.nprof; i++) {
         loft_profile_clear(&g.prof[i]);
         strcpy(g.prof[i].socks, "auto");
-        strcpy(g.key[i], "test");
+        g.prof[i].has_key = 1;
     }
     starts = jobs = fail_start = ticks = polling = notices = 0;
 }
@@ -210,9 +209,29 @@ static void test_service_settings(void) {
     g.active = -1;
     session_install_service(1); /* Still checking. */
     g.service_state = SVC_OTHER;
+    session_upgrade_service();
     session_remove_service();
     session_install_service(1);
     assert(!jobs);
+    g.service_state = SVC_LEGACY;
+    session_install_service(1);
+    session_remove_service();
+    g.held = 1;
+    session_upgrade_service();
+    assert(!jobs);
+    g.held = 0;
+    session_upgrade_service();
+    session_upgrade_service();
+    assert(jobs == 1 && last.op == TC_UPGRADE && g.service_busy);
+    SvcJob upgraded = {.request = last, .service_state = SVC_LEGACY, .reply.error = 1};
+    session_service_done(&upgraded);
+    assert(g.service_failed && !g.service_busy && g.service_state == SVC_LEGACY);
+    session_upgrade_service();
+    upgraded.service_state = SVC_PORTABLE;
+    upgraded.reply.error = 0;
+    session_service_done(&upgraded);
+    assert(!g.service_failed && !g.service_busy && g.service_state == SVC_PORTABLE && !starts);
+    jobs = 0;
     g.service_state = SVC_ABSENT;
     session_install_service(1);
     session_install_service(1);

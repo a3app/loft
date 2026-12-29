@@ -67,28 +67,30 @@ void tray_click(UINT msg) {
    launch of loft.exe; then the main window is shown if nothing was imported.
    On our own start-up, a first run with no profiles opens the welcome window,
    --tray starts with no window, and otherwise the main window opens. */
-static void handle_cmd(const wchar_t *cmd, int other) {
+static int handle_cmd(const wchar_t *cmd, int other) {
     int argc = 0, i, tray = 0, opened = 0;
     wchar_t **argv;
     if (!cmd) cmd = L"";
     argv = CommandLineToArgvW(cmd, &argc);
-    if (!argv) return;
+    if (!argv) return 1;
     for (i = 1; i < argc; i++) {
         if (wcscmp(argv[i], L"--tray") == 0) tray = 1;
         else {
             import_path(argv[i]);
+            SecureZeroMemory(argv[i], wcslen(argv[i])*sizeof(wchar_t));
             opened = 1;
         }
     }
     LocalFree(argv);
     if (other) {
         if (!opened) open_main();
-        return;
+        return opened;
     }
     if (!opened) {
         if (!tray && !g.prefs.first_done && g.nprof == 0) open_first();
         else if (!tray) open_main();
     } else if (!tray && !chrome_find(WK_MAIN)) open_main();
+    return opened;
 }
 
 /* quit_app starts an orderly exit: closes popups and destroys the message
@@ -181,7 +183,10 @@ static LRESULT CALLBACK msg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_COPYDATA: {
         COPYDATASTRUCT *cd = (COPYDATASTRUCT *)lp;
-        if (cd && cd->lpData) handle_cmd((const wchar_t *)cd->lpData, 1);
+        if (!cd || cd->dwData != 1 || !cd->lpData || cd->cbData < sizeof(wchar_t) ||
+            cd->cbData > 32768 * sizeof(wchar_t) || cd->cbData % sizeof(wchar_t) ||
+            ((const wchar_t *)cd->lpData)[cd->cbData / sizeof(wchar_t) - 1]) return FALSE;
+        handle_cmd((const wchar_t *)cd->lpData, 1);
         return TRUE;
     }
     case WM_DESTROY:
@@ -260,18 +265,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show) {
     g.msg = CreateWindowExW(WS_EX_TOOLWINDOW, L"LoftMsg", L"Loft", WS_POPUP, 0, 0, 0, 0, NULL, NULL, inst, NULL);
     app_boot();
 #ifndef LOFT_STORE
-    assoc_apply();
-    login_apply();
+    if (!g.prefs_invalid && !g.store_failed) {
+        if (!assoc_apply(0)) journal_add(loft_t("store.registry"));
+        if (!login_apply(0)) journal_add(loft_t("store.registry"));
+    }
 #endif
     /* 4. Tray, first-run flag, command line, auto-connect, update check. */
     tray_init();
     session_boot();
     if (g.nprof > 0 && !g.prefs.first_done) {
         g.prefs.first_done = 1;
-        store_save_prefs();
+        if (!store_save_prefs()) journal_add(loft_t("save.error"));
     }
-    handle_cmd(GetCommandLineW(), 0);
-    if (g.prefs.auto_connect && g.prefs.first_done && g.active >= 0) session_connect(g.active);
+    int importing = handle_cmd(GetCommandLineW(), 0);
+    if (!importing && !g.prefs_invalid && !g.store_failed && !g.routes_invalid && g.prefs.auto_connect && g.prefs.first_done && g.active >= 0) session_connect(g.active);
 #ifndef LOFT_STORE
     if (g.prefs.update_check) net_update_check(1);
 #endif

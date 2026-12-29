@@ -150,6 +150,73 @@ def portable_test(version, archive, data, sums, signature):
         print("Portable migration, service-only update, rollback, clean install and removal passed")
 
 
+def legacy_test(archive):
+    """Previous installed layout plus a newer desktop unpacked elsewhere."""
+    def wait_for(state):
+        for _ in range(150):
+            if state in subprocess.check_output(["sc.exe", "query", "loft"], text=True):
+                return
+            time.sleep(.1)
+        raise RuntimeError(f"legacy service did not reach {state}")
+
+    program_files = Path(os.environ["ProgramFiles"])
+    old = program_files / "Loft"
+    target = program_files / "Loft Tunnel"
+    if old.exists() or target.exists() or subprocess.run(["sc.exe", "query", "loft"]).returncode != 1060:
+        raise RuntimeError("legacy test requires an empty SCM and unused installation paths")
+    old.mkdir()
+    try:
+        with tempfile.TemporaryDirectory(prefix="Loft legacy ") as temp:
+            root = Path(temp)
+            with zipfile.ZipFile(archive) as package:
+                package.extractall(root)
+            svc = root / "bin/loft-service.exe"
+            previous = old / "loft-svc.exe"
+            shutil.copyfile("packages/previous-service.exe", previous)
+            shutil.copyfile(root / "loft.exe", old / "loft.exe")
+            shutil.copyfile(root / "bin/loft-core.exe", old / "loft-front.exe")
+            original = snapshot(old)
+            subprocess.run(["sc.exe", "create", "loft", "binPath=", f'"{previous}"', "start=", "disabled"], check=True)
+            migrated = False
+            try:
+                # A normal install cannot take over, and a failed service
+                # start must restore the exact older path and stopped state.
+                for flag in ("--install", "--upgrade-legacy"):
+                    assert subprocess.run([svc, flag], timeout=60).returncode
+                    assert not target.exists() and snapshot(old) == original
+                    assert str(previous).lower() in subprocess.check_output(["sc.exe", "qc", "loft"], text=True).lower()
+                subprocess.run(["sc.exe", "config", "loft", "start=", "auto"], check=True)
+                for busy in ("tun", "hold"):
+                    subprocess.run(["sc.exe", "start", "loft", busy], check=True)
+                    wait_for("RUNNING")
+                    before = running_pid()
+                    assert subprocess.run([svc, "--upgrade-legacy"], timeout=60).returncode
+                    assert running_pid() == before and not target.exists() and snapshot(old) == original
+                    subprocess.run(["sc.exe", "stop", "loft"], check=True)
+                    wait_for("STOPPED")
+                subprocess.run(["sc.exe", "start", "loft"], check=True)
+                wait_for("RUNNING")
+                before = running_pid()
+                subprocess.run([svc, "--upgrade-legacy"], check=True, timeout=60)
+                migrated = True
+                assert before != running_pid() and snapshot(old) == original
+                assert str(target / "bin/loft-service.exe").lower() in subprocess.check_output(["sc.exe", "qc", "loft"], text=True).lower()
+                owner = (target / "owner.dat").read_bytes().decode("utf-16-le")
+                assert owner.endswith("\0") and Path(owner[:-1]) == root
+                request(STATUS)
+                assert subprocess.run([svc, "--upgrade-legacy"], timeout=60).returncode
+            finally:
+                if migrated:
+                    subprocess.run([svc, "--uninstall"], check=True, timeout=60)
+                else:
+                    subprocess.run(["sc.exe", "stop", "loft"])
+                    subprocess.run(["sc.exe", "delete", "loft"])
+            assert not target.exists()
+        print("Legacy installation, disabled service rollback, migration and restart passed")
+    finally:
+        shutil.rmtree(old)
+
+
 def main():
     if (sys.platform != "win32" or os.getenv("GITHUB_ACTIONS") != "true"
             or os.getenv("LOFT_TEST_RUNNER") != "github-hosted" or not ctypes.windll.shell32.IsUserAnAdmin()):
@@ -201,6 +268,7 @@ def main():
             subprocess.run([service, "--uninstall"], check=True, timeout=60)
         shutil.rmtree(root)
     portable_test(version, archive, data, sums, signature)
+    legacy_test(archive)
 
 
 if __name__ == "__main__":

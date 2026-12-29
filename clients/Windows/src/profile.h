@@ -59,11 +59,13 @@ typedef struct LoftArgv {
 } LoftArgv;
 
 /* Profile defaults, YAML import/export and the loft-core command line. */
+int loft_known_kind(const char *kind);
+int loft_normalize(LoftParsed *d);
 void loft_profile_clear(LoftProfile *p);
 int loft_parse_blob(const char *text, const char *file_name, LoftParsed *out, int max);
 /* Canonical YAML. include_key writes the secret; the on-disk profile passes 0. */
 int loft_profile_yaml(const LoftProfile *p, const char *key, char *dst, size_t n);
-int loft_build_argv(LoftArgv *v, const char *bin, const LoftProfile *p, const char *key,
+int loft_build_argv(LoftArgv *v, const char *bin, const LoftProfile *p,
                     const char *socks, const char *tun_pipe, const char *instance_file);
 
 /* LoftPrefs is the app-wide settings file (prefs.yaml): language, active
@@ -82,7 +84,7 @@ typedef struct LoftPrefs {
 } LoftPrefs;
 
 void loft_prefs_default(LoftPrefs *p);
-void loft_prefs_load(LoftPrefs *p, const char *yaml);
+int loft_prefs_load(LoftPrefs *p, const char *yaml);
 int loft_prefs_save(const LoftPrefs *p, char *dst, size_t n);
 
 /* STATUS line from loft-core. msg keeps its spaces. */

@@ -356,6 +356,10 @@ static DWORD WINAPI download_worker(LPVOID arg) {
     exe_dir(dir, MAX_PATH);
     wchar_t service[MAX_PATH];
     int own = dir[0] ? portable_target(dir, service) : -1;
+    if (own >= 0 && legacy_service(service)) {
+        post_upd(UV_LEGACY, "update: migrate the old service in Settings first");
+        return 0;
+    }
     if (own < 0 || (own && !offered_sig[0])) {
         post_upd(own < 0 ? UV_APPLY_FAILED : UV_SIGNATURE, own < 0 ? "update: unable to determine service ownership" : "update: missing release signature");
         return 0;

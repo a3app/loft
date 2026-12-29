@@ -319,7 +319,7 @@ void session_connect(int profile) {
     if (g.service_busy && g.prof[profile].tun) { journal_add(loft_t("svc.busy")); return; }
     Sess *existing = session_for(profile);
     if (existing && (existing->phase == PH_ON || existing->phase == PH_CONNECTING)) return;
-    if (!g.key[profile][0]) {
+    if (!g.prof[profile].has_key) {
         journal_add(loft_t("need_key"));
         open_edit(profile);
         return;
@@ -328,7 +328,7 @@ void session_connect(int profile) {
     if (slot < 0) { journal_add("All connection slots are busy"); return; }
     Sess *s = &g.sess[slot];
     g.active = profile;
-    store_save_active();
+    if (!store_save_active()) journal_add(loft_t("save.error"));
     int tun = g.prof[profile].tun;
 #ifdef LOFT_STORE
     if (tun) journal_add(loft_t("store.tun"));
@@ -382,25 +382,14 @@ void session_reset_routes(void) {
         }
     }
     command(TC_RESET, id, NULL);
-    store_save_prefs();
+    if (!store_save_prefs()) journal_add(loft_t("save.error"));
     refresh();
-}
-
-/* secret_line reports whether an output line contains any profile key, so
-   such lines never reach the journal. Keys of 6 characters or less are
-   skipped to avoid false matches. */
-static int secret_line(const char *line) {
-    int i;
-    for (i = 0; i < g.nprof; i++) {
-        if (g.key[i][0] && strlen(g.key[i]) > 6 && strstr(line, g.key[i])) return 1;
-    }
-    return 0;
 }
 
 void session_on_status(int id, char *line) {
     Sess *s = lookup(id);
     LoftStatus st;
-    if (!s || s->user_stop || s->failed || s->want_spawn || !s->proc || !line || secret_line(line)) return;
+    if (!s || s->user_stop || s->failed || s->want_spawn || !s->proc || !line) return;
     if (!s->owns_tun && loft_starts(line, "SOCKS_IP ")) {
         session_extip(id, line + 9);
         return;
@@ -461,7 +450,7 @@ static int failover(Sess *lost) {
             other->profile >= 0 && g.prof[other->profile].tun) {
             lost->want_tun = 0;
             g.active = other->profile;
-            store_save_active();
+            if (!store_save_active()) journal_add(loft_t("save.error"));
             restart_as(other, 1);
             journal_add("Moving the tunnel to another connected profile");
             return 1;
@@ -596,6 +585,15 @@ void session_install_service(int from_settings) {
 #endif
 }
 
+void session_upgrade_service(void) {
+#ifndef LOFT_STORE
+    if (g.service_busy || g.service_state != SVC_LEGACY || session_count() || g.held || g.service_in_use) return;
+    g.service_busy = command(TC_UPGRADE, 0, NULL);
+    g.service_failed = !g.service_busy;
+    redraw_all();
+#endif
+}
+
 void session_remove_service(void) {
 #ifndef LOFT_STORE
     if (g.service_busy || !service_managed(g.service_state) || session_count() || g.held || g.service_in_use) return;
@@ -651,9 +649,9 @@ void session_service_done(const SvcJob *job) {
                  (unsigned)r->held, (unsigned)r->error);
         journal_add(entry);
     }
-    if (op == TC_INSTALL || op == TC_UNINSTALL || op == TC_STATUS || (current && op == TC_OPEN)) {
+    if (op == TC_INSTALL || op == TC_UPGRADE || op == TC_UNINSTALL || op == TC_STATUS || (current && op == TC_OPEN)) {
         int state = job->missing && job->service_state != SVC_MIGRATE ? SVC_ABSENT : job->service_state;
-        if (op == TC_INSTALL || op == TC_UNINSTALL) {
+        if (op == TC_INSTALL || op == TC_UPGRADE || op == TC_UNINSTALL) {
             g.service_busy = 0;
             g.service_failed = !!r->error;
             if (!r->error) g.service_in_use = 0;
@@ -661,12 +659,12 @@ void session_service_done(const SvcJob *job) {
         int changed = state != g.service_state;
         g.service_state = state;
         if (op == TC_STATUS && service_managed(state) && state != SVC_MIGRATE) g.need_svc = 0;
-        if (changed || op == TC_INSTALL || op == TC_UNINSTALL) redraw_all();
+        if (changed || op == TC_INSTALL || op == TC_UPGRADE || op == TC_UNINSTALL) redraw_all();
     }
     if (op == TC_UNINSTALL) {
         journal_add(r->error ? r->message : loft_t("svc.removed"));
         if (!r->error) g.need_svc = 0;
-    } else if (op == TC_INSTALL) {
+    } else if (op == TC_INSTALL || op == TC_UPGRADE) {
         if (!r->error) {
             journal_add(loft_t("svc.installed"));
             int retry = s && s == session_needs_service();
@@ -695,7 +693,8 @@ void session_service_done(const SvcJob *job) {
                 if (job->retryable) {
                     journal_add(r->message);
                     schedule_retry(s);
-                } else abort_attempt(s, r->message);
+                } else abort_attempt(s, job->service_state == SVC_LEGACY ? loft_t("svc.legacy") :
+                                      job->service_state == SVC_OTHER ? loft_t("svc.other") : r->message);
             } else {
                 s->ips = job->ips;
                 if (g.prefs.diag) {
@@ -725,7 +724,8 @@ void session_service_done(const SvcJob *job) {
                         if (++s->route_failures > 3) abort_attempt(s, "Cannot synchronize node routes");
                         else s->retry_routes = 2000U << (s->route_failures - 1);
                     }
-                } else abort_attempt(s, r->message);
+                } else abort_attempt(s, job->service_state == SVC_LEGACY ? loft_t("svc.legacy") :
+                                      job->service_state == SVC_OTHER ? loft_t("svc.other") : r->message);
                 if (editing) ui_error(NULL, "routes.failed");
             } else {
                 s->routed = 1;

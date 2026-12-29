@@ -117,6 +117,7 @@ enum {
     ID_DELETE,
     ID_INSTALL,
     ID_REMOVE_SERVICE,
+    ID_UPGRADE_SERVICE,
     ID_LATER,
     ID_CHECK_UPDATE,
     ID_DOWNLOAD,
@@ -221,7 +222,7 @@ typedef struct App {
     HPEN pen_edge, pen_menu, pen_check;
     LoftPrefs prefs;
     LoftProfile prof[LOFT_PROFILES];
-    char key[LOFT_PROFILES][LOFT_KEY];
+    int prefs_invalid, profiles_invalid, store_failed;
     LoftRoutes routes;
     int routes_invalid;
     Sess sess[LOFT_SESS];
@@ -265,11 +266,10 @@ int store_delete_profile(int i);
 int key_save(const char *id, const char *key);
 int key_load(const char *id, char *key, int n);
 int key_exists(const char *id);
-int key_delete(const char *id);
 
 /* assoc.c: .loft and loft:// association, start at sign-in. */
-void assoc_apply(void);
-void login_apply(void);
+int assoc_apply(int change);
+int login_apply(int change);
 
 /* draw.c: drawing that doubles as hit testing and measuring. */
 void paint_begin(HWND hwnd, HDC dc);

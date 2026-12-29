@@ -50,9 +50,9 @@ INSTALL_SRC := src/win/layout.c src/win/service_control.c src/win/registration.c
 INSTALL_HDR := src/win/layout.h src/win/service_control.h src/win/registration.h src/win/install.h
 GUI_SRC := src/update_view.c src/tunnel.c src/util.c src/json.c src/l10n.c src/profile.c src/share.c src/routes.c \
 	src/win/utf.c src/win/key.c src/win/service_client.c src/win/assoc.c \
-	$(INSTALL_SRC) src/win/store.c src/win/app.c src/win/session.c src/win/core_process.c src/win/net.c \
+	$(INSTALL_SRC) src/win/store_tx.c src/win/store.c src/win/app.c src/win/session.c src/win/core_process.c src/win/net.c \
 	src/win/draw.c src/win/chrome.c src/win/tray.c src/win/ui.c $(UPDATE_GUI) src/win/main.c
-HDR := src/update_view.h src/win/session.h src/tunnel.h src/util.h src/json.h src/l10n.h src/profile.h src/share.h src/routes.h src/win/common.h src/win/update.h $(INSTALL_HDR)
+HDR := src/win/store_tx.h src/update_view.h src/win/session.h src/tunnel.h src/util.h src/json.h src/l10n.h src/profile.h src/share.h src/routes.h src/win/common.h src/win/update.h $(INSTALL_HDR)
 
 GUI_LIBS := -lws2_32 -lcrypt32 -lwinhttp -lshell32 -lcomdlg32 -lole32 -luuid -lgdi32 -luser32 -ladvapi32 -luserenv -lbcrypt
 SERVICE_LIBS := -lfwpuclnt -liphlpapi -ladvapi32 -lws2_32 -luser32 -lshell32 -lole32 -lcrypt32 -lbcrypt
@@ -135,7 +135,7 @@ test-routing:
 		src/util.c src/json.c src/l10n.c src/profile.c src/share.c src/routes.c src/tunnel.c src/update_view.c
 	$(CC64) -std=c11 -Wall -Wextra -O2 -Isrc -o $(DIST)/obj/x64/test-tunnel.exe tests/test_tunnel.c src/tunnel.c
 	$(CC64) -std=c11 -Wall -Wextra -O2 -Isrc -Isrc/win -o $(DIST)/obj/x64/test-session.exe tests/test_session.c \
-		src/tunnel.c src/routes.c src/profile.c src/util.c src/json.c
+		src/tunnel.c src/routes.c src/profile.c src/share.c src/util.c src/json.c
 
 test-hold: $(DIST)/obj/x64/test-hold.exe
 
@@ -154,7 +154,7 @@ test-portable: $(DIST)/obj/x64/app.res
 
 # Build a previous service that accepts the current release.
 test-service: $(DIST)/obj/x64/service.res
-	$(CC64) $(CFLAGS) -ULOFT_VERSION -DLOFT_VERSION=\"0.0.0\" -o $(DIST)/obj/x64/previous-service.exe \
+	$(CC64) $(CFLAGS) -DLOFT_PREVIOUS_FIXTURE -ULOFT_VERSION -DLOFT_VERSION=\"0.0.0\" -o $(DIST)/obj/x64/previous-service.exe \
 		$(SERVICE_SRC) $< $(SERVICE_LIBS)
 
 $(DIST)/x86/bin/loft-service.exe: $(SERVICE_SRC) service/network.h service/hold.h src/tunnel.h $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/x86/service.res
@@ -223,6 +223,8 @@ else
 endif
 
 test:
+	clang -std=c11 -Wall -Wextra -Itests/mock -Isrc -Isrc/win -o /tmp/loft-store-test tests/test_store_tx.c
+	/tmp/loft-store-test
 	clang -std=c11 -Wall -Wextra -Isrc -o /tmp/loft-core-test tests/test_core.c \
 		src/util.c src/json.c src/l10n.c src/profile.c src/share.c src/routes.c src/tunnel.c src/update_view.c
 	/tmp/loft-core-test
@@ -234,7 +236,7 @@ test:
 	clang -std=c11 -Wall -Wextra -Isrc -o /tmp/loft-tunnel-test tests/test_tunnel.c src/tunnel.c
 	/tmp/loft-tunnel-test
 	clang -std=c11 -Wall -Wextra -Isrc -Isrc/win -o /tmp/loft-session-test tests/test_session.c \
-		src/tunnel.c src/routes.c src/profile.c src/util.c src/json.c
+		src/tunnel.c src/routes.c src/profile.c src/share.c src/util.c src/json.c
 	/tmp/loft-session-test
 
 clean:

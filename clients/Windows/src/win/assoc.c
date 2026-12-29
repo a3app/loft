@@ -54,50 +54,80 @@ static int associations_off(void) {
     return 1;
 }
 
-void assoc_apply(void) {
-    wchar_t cmd[MAX_PATH + 32], icon[MAX_PATH + 16];
-    if (associations_off()) {
-        g.prefs.assoc_file = 0;
-        g.prefs.assoc_link = 0;
-        store_save_prefs();
-    }
-    exe_cmd(cmd, MAX_PATH + 32);
-    if (g.prefs.assoc_file) {
-        reg_sz(HKEY_CURRENT_USER, L"Software\\Classes\\.loft", L"Loft.Profile");
-        reg_sz(HKEY_CURRENT_USER, L"Software\\Classes\\Loft.Profile", L"Loft profile");
-        reg_sz(HKEY_CURRENT_USER, L"Software\\Classes\\Loft.Profile\\shell\\open\\command", cmd);
-        exe_icon(icon, MAX_PATH + 16, 2);
-        reg_sz(HKEY_CURRENT_USER, L"Software\\Classes\\Loft.Profile\\DefaultIcon", icon);
-    } else {
-        RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\.loft");
-        RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\Loft.Profile");
-    }
-    if (g.prefs.assoc_link) {
-        reg_sz(HKEY_CURRENT_USER, L"Software\\Classes\\loft", L"URL:loft");
-        reg_sz(HKEY_CURRENT_USER, L"Software\\Classes\\loft\\URL Protocol", L"");
-        reg_sz(HKEY_CURRENT_USER, L"Software\\Classes\\loft\\shell\\open\\command", cmd);
-        exe_icon(icon, MAX_PATH + 16, 1);
-        reg_sz(HKEY_CURRENT_USER, L"Software\\Classes\\loft\\DefaultIcon", icon);
-    } else {
-        RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\loft");
-    }
+/* A different installation may share the same AppData folder. Startup may
+   fill missing handlers, but never move or remove an existing registration. */
+static int ownership(const wchar_t *path, const wchar_t *name, const wchar_t *expected) {
+    wchar_t current[MAX_PATH + 64];
+    DWORD size = sizeof current;
+    LONG rc = RegGetValueW(HKEY_CURRENT_USER, path, name, RRF_RT_REG_SZ, NULL, current, &size);
+    if (rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND) return 0;
+    if (rc) return -1;
+    return !wcsicmp(current, expected) ? 1 : 2;
 }
 
-/* login_apply adds or removes the "Loft" value under the current user's
-   Run key, so Windows starts loft.exe --tray (straight to the tray, no
-   window) at sign-in when g.prefs.login is on. */
-void login_apply(void) {
-    HKEY k = NULL;
-    wchar_t p[MAX_PATH], cmd[MAX_PATH + 16];
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS)
-        return;
-    if (g.prefs.login) {
-        GetModuleFileNameW(NULL, p, MAX_PATH);
-        _snwprintf(cmd, MAX_PATH + 16, L"\"%s\" --tray", p);
-        cmd[MAX_PATH + 15] = 0;
-        RegSetValueExW(k, L"Loft", 0, REG_SZ, (const BYTE *)cmd, (DWORD)((wcslen(cmd) + 1) * sizeof(wchar_t)));
-    } else {
-        RegDeleteValueW(k, L"Loft");
+static int startup_allowed(void) {
+    wchar_t dir[MAX_PATH], registered[MAX_PATH];
+    exe_dir(dir, MAX_PATH);
+    int known = install_location(registered);
+    return !known || (known == 1 && !wcsicmp(dir, registered));
+}
+
+static int remove_handler(const wchar_t *path) {
+    LONG rc = RegDeleteTreeW(HKEY_CURRENT_USER, path);
+    return !rc || rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND;
+}
+
+static int apply_handler(int link, int change, const wchar_t *cmd) {
+    const wchar_t *root = link ? L"Software\\Classes\\loft" : L"Software\\Classes\\Loft.Profile";
+    const wchar_t *command = link ? L"Software\\Classes\\loft\\shell\\open\\command" :
+                                     L"Software\\Classes\\Loft.Profile\\shell\\open\\command";
+    const wchar_t *ext = L"Software\\Classes\\.loft";
+    int own = ownership(command, NULL, cmd);
+    int enabled = link ? g.prefs.assoc_link : g.prefs.assoc_file;
+    int extension = link ? 0 : ownership(ext, NULL, L"Loft.Profile");
+    if (own < 0 || extension < 0) return 0;
+    if (!change && (own || extension == 2 || !enabled)) return 1;
+    if (!enabled) {
+        if (own != 1) return 1;
+        if (extension == 1 && RegDeleteKeyValueW(HKEY_CURRENT_USER, ext, NULL)) return 0;
+        return remove_handler(root);
     }
-    RegCloseKey(k);
+    wchar_t icon[MAX_PATH + 16];
+    exe_icon(icon, ARRAYSIZE(icon), link ? 1 : 2);
+    if (!reg_sz(HKEY_CURRENT_USER, root, link ? L"URL:loft" : L"Loft profile") ||
+        !reg_sz(HKEY_CURRENT_USER, command, cmd) ||
+        !reg_sz(HKEY_CURRENT_USER, link ? L"Software\\Classes\\loft\\DefaultIcon" :
+                                         L"Software\\Classes\\Loft.Profile\\DefaultIcon", icon)) return 0;
+    if (link) {
+        const wchar_t empty[] = L"";
+        return !RegSetKeyValueW(HKEY_CURRENT_USER, root, L"URL Protocol", REG_SZ, empty, sizeof empty);
+    }
+    return reg_sz(HKEY_CURRENT_USER, ext, L"Loft.Profile");
+}
+
+int assoc_apply(int change) {
+    wchar_t cmd[MAX_PATH + 32];
+    if (!change && !startup_allowed()) return 1;
+    if (!change && associations_off()) {
+        g.prefs.assoc_file = g.prefs.assoc_link = 0;
+        if (!store_save_prefs()) return 0;
+        change = ID_DEFAULTS;
+    }
+    exe_cmd(cmd, ARRAYSIZE(cmd));
+    return (change == ID_ASSOC_L || apply_handler(0, change, cmd)) &&
+           (change == ID_ASSOC_F || apply_handler(1, change, cmd));
+}
+
+int login_apply(int change) {
+    if (!change && !startup_allowed()) return 1;
+    const wchar_t *run = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    wchar_t p[MAX_PATH], cmd[MAX_PATH + 16];
+    DWORD n = GetModuleFileNameW(NULL, p, MAX_PATH);
+    if (!n || n >= MAX_PATH) return 0;
+    swprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" --tray", p);
+    int own = ownership(run, L"Loft", cmd);
+    if (own < 0) return 0;
+    if (!change && (own || !g.prefs.login)) return 1;
+    if (!g.prefs.login) return own != 1 || !RegDeleteKeyValueW(HKEY_CURRENT_USER, run, L"Loft");
+    return !RegSetKeyValueW(HKEY_CURRENT_USER, run, L"Loft", REG_SZ, cmd, (DWORD)((wcslen(cmd)+1)*sizeof *cmd));
 }

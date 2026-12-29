@@ -40,7 +40,7 @@ static int protected_folder(wchar_t *path, PSID installer, int parent) {
     return ok;
 }
 
-int service_protected(const wchar_t *dir) {
+static int protected_tree(const wchar_t *dir, int flat) {
     wchar_t path[MAX_PATH];
     if (!dir || wcslen(dir) >= MAX_PATH || dir[1] != L':' || dir[2] != L'\\' || !dir[3]) return 0;
     PSID installer;
@@ -55,8 +55,12 @@ int service_protected(const wchar_t *dir) {
         ok = protected_folder(path, installer, 1);
         *p = L'\\';
     }
-    ok = ok && protected_folder(path, installer, 0)
-        && layout_join(path, dir, L"bin") && protected_folder(path, installer, 0)
+    ok = ok && protected_folder(path, installer, 0);
+    if (flat) {
+        LocalFree(installer);
+        return ok;
+    }
+    ok = ok && layout_join(path, dir, L"bin") && protected_folder(path, installer, 0)
         && layout_join(path, dir, L"lang");
     if (ok) {
         DWORD attr = GetFileAttributesW(path);
@@ -65,6 +69,46 @@ int service_protected(const wchar_t *dir) {
     }
     LocalFree(installer);
     return ok;
+}
+
+int service_protected(const wchar_t *dir) {
+    return protected_tree(dir, 0);
+}
+
+/* Only the old flat installation in the system's Loft directory is
+   eligible. Never infer ownership from a basename or a user-supplied path. */
+int legacy_service(wchar_t *dir) {
+    static const wchar_t *const files[] = {L"loft.exe", LOFT_OLD_CORE, LOFT_OLD_SERVICE};
+    wchar_t base[MAX_PATH], file[MAX_PATH];
+    const int folders[] = {CSIDL_PROGRAM_FILES, CSIDL_PROGRAM_FILESX86};
+    int found = 0;
+    for (unsigned i = 0; !found && i < sizeof folders / sizeof folders[0]; i++) {
+        if (SHGetFolderPathW(NULL, folders[i], NULL, 0, base) == S_OK
+            && layout_join(dir, base, L"Loft") && service_flat_owned(dir)) found = 1;
+    }
+#ifndef _WIN64
+    /* Under WOW64 both CSIDLs can resolve to Program Files (x86). Read
+       the native folder from the 64-bit machine view, never the environment. */
+    BOOL wow64 = FALSE;
+    HKEY key;
+    if (!found && IsWow64Process(GetCurrentProcess(), &wow64) && wow64 &&
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion",
+                      0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key) == ERROR_SUCCESS) {
+        DWORD type, bytes = sizeof base;
+        if (RegQueryValueExW(key, L"ProgramFilesDir", NULL, &type, (BYTE *)base, &bytes) == ERROR_SUCCESS
+            && type == REG_SZ && bytes >= sizeof(wchar_t) && !(bytes % sizeof(wchar_t))
+            && !base[bytes / sizeof(wchar_t) - 1] && layout_join(dir, base, L"Loft")
+            && service_flat_owned(dir)) found = 1;
+        RegCloseKey(key);
+    }
+#endif
+    if (!found || !protected_tree(dir, 1)) return 0;
+    for (unsigned i = 0; i < sizeof files / sizeof files[0]; i++) {
+        if (!layout_join(file, dir, files[i])) return 0;
+        DWORD a = GetFileAttributesW(file);
+        if (a == INVALID_FILE_ATTRIBUTES || (a & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) return 0;
+    }
+    return 1;
 }
 
 int portable_root(wchar_t *root) {

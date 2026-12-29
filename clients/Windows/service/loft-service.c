@@ -492,6 +492,10 @@ static HANDLE ctl_pipe(const wchar_t *name, SECURITY_ATTRIBUTES *sa, DWORD flags
                             PIPE_UNLIMITED_INSTANCES, 65536, 65536, 0, sa);
 }
 
+#ifdef LOFT_PREVIOUS_FIXTURE
+static const char *legacy_status = "status tun=0 hold=0 idx=0";
+#endif
+
 /* ctrl_thread is the control-pipe server. For each client it reads one command,
    answers it and disconnects. Commands run one after another on this thread,
    so the tunnel state never sees two commands at once. */
@@ -546,7 +550,13 @@ static DWORD WINAPI ctrl_thread(LPVOID ready) {
             else {
                 const char *response = "err update the Windows client";
                 if (got == 4 && !memcmp(&req, "ping", 4)) response = "ok";
-                if (got == 6 && !memcmp(&req, "status", 6)) response = "status protocol=2";
+                if (got == 6 && !memcmp(&req, "status", 6)) {
+#ifdef LOFT_PREVIOUS_FIXTURE
+                    response = legacy_status;
+#else
+                    response = "status protocol=2";
+#endif
+                }
                 WriteFile(p, response, (DWORD)strlen(response), &got, NULL);
             }
             FlushFileBuffers(p);
@@ -592,8 +602,13 @@ static DWORD WINAPI handler(DWORD ctrl, DWORD type, LPVOID data, LPVOID ctx) {
    control-pipe thread, waits for a stop request, then stops that thread and
    removes the tunnel (adapter, routes, DNS) so nothing is left behind. */
 static void WINAPI ServiceMain(DWORD argc, LPWSTR *argv) {
+#ifdef LOFT_PREVIOUS_FIXTURE
+    if (argc == 2 && !wcscmp(argv[1], L"tun")) legacy_status = "status tun=1 hold=0 idx=7";
+    if (argc == 2 && !wcscmp(argv[1], L"hold")) legacy_status = "status tun=0 hold=1 idx=0";
+#else
     (void)argc;
     (void)argv;
+#endif
     SvcStatus = RegisterServiceCtrlHandlerExW(L"loft", handler, NULL);
     if (!SvcStatus) return;
     report(SERVICE_START_PENDING);
@@ -669,14 +684,38 @@ static int elevate(const WCHAR *params) {
     return 1;
 }
 
+/* The old service speaks text. Verify the SCM peer before each exchange
+   and refuse to migrate an active tunnel or a held route. */
+static int service_ready(const wchar_t *dir, int old) {
+    DWORD pid = update_service_pid(dir, 0);
+    HANDLE pipe = service_connect(pid, 0, 5000);
+    if (pipe == INVALID_HANDLE_VALUE) return 0;
+    TunnelRequest req = {.magic = TC_MAGIC, .op = TC_STATUS};
+    TunnelReply reply = {0};
+    char status[128] = {0};
+    int ok = old ? update_write(pipe, "status", 6) : update_write(pipe, &req, sizeof req);
+    DWORD deadline = GetTickCount() + 5000, size = 0;
+    while (ok && !size && (LONG)(deadline - GetTickCount()) > 0) {
+        ok = PeekNamedPipe(pipe, NULL, 0, NULL, &size, NULL);
+        if (!size) Sleep(20);
+    }
+    if (old) {
+        ok = ok && size && size < sizeof status && update_read(pipe, status, size, deadline)
+            && !strncmp(status, "status tun=0 hold=0 ", 20);
+    } else {
+        ok = ok && size == sizeof reply && update_read(pipe, &reply, sizeof reply, deadline)
+            && reply.magic == TC_MAGIC && !reply.error;
+    }
+    CloseHandle(pipe);
+    return ok;
+}
+
 /* The standalone commands use the same path checks and SCM waits as setup.
    Never take ownership of a different portable copy's service. */
-static int manage_service(InstallMode mode, int driver) {
+static int manage_locked(InstallMode mode, int driver, int legacy) {
     wchar_t path[MAX_PATH], *tail;
     ServiceChange change = {0};
     int ok = 0;
-    if (!is_admin()) return elevate(mode == LOFT_SETUP ? L"--install" :
-                                   driver ? L"--uninstall-driver" : L"--uninstall");
     DWORD n = GetModuleFileNameW(NULL, path, MAX_PATH);
     if (!n || n >= MAX_PATH || !(tail = wcsrchr(path, L'\\')) || wcsicmp(tail + 1, L"loft-service.exe")) return 1;
     *tail = 0;
@@ -687,8 +726,12 @@ static int manage_service(InstallMode mode, int driver) {
     if (own < 0 || (mode == LOFT_REMOVE && !own) || !portable_root(root)) return 1;
     int split = wcsicmp(path, current) != 0;
     int created = 0;
-    if (!service_open(&change, current, mode)) goto done;
-    if (mode == LOFT_SETUP && !split && !service_protected(path)) {
+    if (legacy) {
+        if (!legacy_service(current) || (own && (wcsicmp(current, path) || !service_protected(path)))
+            || !service_open(&change, current, LOFT_UPDATE)
+            || !change.handle || !service_flat_owned(current)) goto done;
+    } else if (!service_open(&change, current, mode)) goto done;
+    if ((legacy && !own) || (mode == LOFT_SETUP && !split && !service_protected(path))) {
         /* Authorize only the fixed SCM path. A legacy service owned by
            this very copy is repointed only after both files are ready. */
         int n = _snwprintf(change.path, MAX_PATH + 2, L"\"%ls\\" LOFT_SERVICE_PATH L"\"", root);
@@ -699,11 +742,16 @@ static int manage_service(InstallMode mode, int driver) {
         ok = 1;
         goto done;
     }
-    if (!service_stop(&change)) goto done;
-    ok = service_apply(&change, mode, 1);
+    if (legacy) {
+        SERVICE_STATUS status;
+        if (!service_flat_owned(current) || !QueryServiceStatus(change.handle, &status)
+            || status.dwCurrentState != (change.running ? SERVICE_RUNNING : SERVICE_STOPPED)
+            || (change.running && !service_ready(current, 1))) goto done;
+    }
+    ok = service_stop(&change) && service_apply(&change, mode, 1);
+    if (ok && (legacy || created)) ok = service_ready(created ? root : path, 0);
     if (!ok) {
-        if (change.start_requested) service_stop(&change);
-        if (!service_restore(&change)) created = 0; /* keep files for repair */
+        if ((change.start_requested && !service_stop(&change)) || !service_restore(&change)) created = 0; /* keep files for repair */
     }
 done:
     service_close(&change);
@@ -711,6 +759,21 @@ done:
     if (split && ok && mode == LOFT_REMOVE) ok = portable_remove(root, path);
     if (ok && driver && load_wintun() && W.del_drv) W.del_drv();
     return ok ? 0 : 1;
+}
+
+static int manage_service(InstallMode mode, int driver, int legacy) {
+    if (!is_admin()) return elevate(legacy ? L"--upgrade-legacy" : mode == LOFT_SETUP ? L"--install" :
+                                   driver ? L"--uninstall-driver" : L"--uninstall");
+    HANDLE lock = CreateMutexW(NULL, FALSE, L"Global\\LoftMaintenance");
+    if (!lock) return 1;
+    DWORD wait = WaitForSingleObject(lock, 0);
+    int rc = 1;
+    if (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED) {
+        rc = manage_locked(mode, driver, legacy);
+        ReleaseMutex(lock);
+    }
+    CloseHandle(lock);
+    return rc;
 }
 
 /* wWinMain: --install, --uninstall and --uninstall-driver do that job and exit.
@@ -725,6 +788,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmd, int show) {
     (void)cmd;
     (void)show;
     argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv && argc == 2 && !wcscmp(argv[1], L"--upgrade-legacy")) {
+        LocalFree(argv);
+        return manage_service(LOFT_SETUP, 0, 1);
+    }
     for (i = 1; argv && i < argc; i++) {
         if (wcscmp(argv[i], L"--install") == 0) install = 1;
         if (wcscmp(argv[i], L"--uninstall") == 0) uninstall = 1;
@@ -734,14 +801,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmd, int show) {
         }
     }
     if (argv) LocalFree(argv);
-    if (install) return manage_service(LOFT_SETUP, 0);
-    if (uninstall) return manage_service(LOFT_REMOVE, driver);
+    if (install) return manage_service(LOFT_SETUP, 0, 0);
+    if (uninstall) return manage_service(LOFT_REMOVE, driver, 0);
     table[0].lpServiceName = L"loft";
     table[0].lpServiceProc = ServiceMain;
     table[1].lpServiceName = NULL;
     table[1].lpServiceProc = NULL;
     if (!StartServiceCtrlDispatcherW(table)) {
-        if (GetLastError() == ERROR_FAILED_SERVICE_CONTROLLER_CONNECT) return manage_service(LOFT_SETUP, 0);
+        if (GetLastError() == ERROR_FAILED_SERVICE_CONTROLLER_CONNECT) return manage_service(LOFT_SETUP, 0, 0);
         return 1;
     }
     return 0;

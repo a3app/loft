@@ -46,7 +46,7 @@ static int matches(const wchar_t *path, const wchar_t *dir, const wchar_t *rel) 
     return !wcsicmp(path, expected + 1);
 }
 
-static int owner(SC_HANDLE h, const wchar_t *dir, wchar_t *previous) {
+static int owner(SC_HANDLE h, const wchar_t *dir, wchar_t *previous, int flat) {
     DWORD needed = 0;
     QUERY_SERVICE_CONFIGW *cfg;
     int result = -1;
@@ -56,21 +56,31 @@ static int owner(SC_HANDLE h, const wchar_t *dir, wchar_t *previous) {
         const wchar_t *path = cfg->lpBinaryPathName;
         result = matches(path, dir, LOFT_SERVICE_PATH) || matches(path, dir, LOFT_OLD_SERVICE)
             || matches(path, dir, L"bin\\" LOFT_OLD_SERVICE);
+        if (flat) {
+            result = matches(path, dir, LOFT_OLD_SERVICE);
+#ifdef _WIN32
+            result = result && cfg->dwServiceType == SERVICE_WIN32_OWN_PROCESS &&
+                     cfg->lpServiceStartName && !wcsicmp(cfg->lpServiceStartName, L"LocalSystem");
+#endif
+        }
         if (result && previous) wcscpy(previous, path);
     }
     free(cfg);
     return result;
 }
 
-int service_owned(const wchar_t *dir) {
+static int service_match(const wchar_t *dir, int flat) {
     SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
     if (!scm) return -1;
     SC_HANDLE h = OpenServiceW(scm, L"loft", SERVICE_QUERY_CONFIG);
-    int own = h ? owner(h, dir, NULL) : (GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST ? 0 : -1);
+    int own = h ? owner(h, dir, NULL, flat) : (GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST ? 0 : -1);
     if (h) CloseServiceHandle(h);
     CloseServiceHandle(scm);
     return own;
 }
+
+int service_owned(const wchar_t *dir) { return service_match(dir, 0); }
+int service_flat_owned(const wchar_t *dir) { return service_match(dir, 1) == 1; }
 
 void service_close(ServiceChange *s) {
     if (s->handle) CloseServiceHandle(s->handle);
@@ -142,7 +152,7 @@ int service_open(ServiceChange *s, const wchar_t *dir, InstallMode mode) {
     access |= mode == LOFT_REMOVE ? DELETE : SERVICE_CHANGE_CONFIG;
     s->handle = OpenServiceW(s->scm, L"loft", access);
     if (!s->handle) return GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST && !own;
-    if (owner(s->handle, dir, s->previous) != 1) {
+    if (owner(s->handle, dir, s->previous, 0) != 1) {
         SetLastError(ERROR_SERVICE_EXISTS);
         return 0;
     }
