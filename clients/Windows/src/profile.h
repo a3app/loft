@@ -75,7 +75,7 @@ typedef struct LoftPrefs {
     char active[LOFT_ID];
     char ext_ip_url[LOFT_URL];
     char taskbar[16]; /* always, window, never */
-    int multi, split, simple, login;
+    int multi, split, simple, login, native_ui;
     int assoc_file, assoc_link;
     int hold, auto_connect, failover, defroute, reconnect;
     int socks_share, ext_ip, diag, update_check, first_done;

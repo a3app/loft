@@ -126,7 +126,8 @@ static void test_packs(void) {
         fclose(file);
         text[n] = 0;
         if (i < 0) {
-            expect(loft_l10n_add_win("en", text), "embedded Windows strings");
+            for (int j = 0; j < LOFT_LANGS; j++)
+                expect(loft_l10n_add_win(loft_lang_code(j), text), "embedded Windows strings");
             continue;
         }
         expect(loft_l10n_add_macos(code, text), path);
@@ -140,6 +141,7 @@ static void test_packs(void) {
     }
     loft_l10n_set("ru");
     expect(loft_streq(loft_t("settings"), "Настройки"), "restored external translation");
+    expect(loft_streq(loft_t("appearance.system"), "Системное"), "appearance menu");
     for (i = 0; i < LOFT_LANGS; i++) {
         loft_l10n_set(loft_lang_code(i));
         test_update_view();
@@ -316,6 +318,12 @@ static void test_prefs(void) {
     expect(loft_prefs_load(&p, buf) && p.hold && p.socks_port == 1088, "preference round-trip");
     expect(!loft_prefs_load(&p, "auto: true\nsocks_port: 80oops\n") && !p.auto_connect, "discard partial prefs");
     expect(!loft_prefs_load(&p, "auto: false\nauto: true\n") && !p.auto_connect, "ambiguous preference");
+    expect(!p.native_ui, "Loft styling for legacy settings");
+    expect(loft_prefs_load(&p, "native_ui: true\nsimple: false\n") && p.native_ui && !p.simple,
+           "light appearance independent of simple mode");
+    expect(loft_prefs_save(&p, buf, sizeof buf) && loft_prefs_load(&p, buf) && p.native_ui && !p.simple,
+           "system appearance round-trip");
+    expect(!loft_prefs_load(&p, "native_ui: false\nnative_ui: true\n"), "duplicate theme");
     expect(!loft_prefs_load(&p, "hold: unknown\n"), "invalid hold state");
 }
 
@@ -444,4 +452,3 @@ int main(void) {
     puts("Profiles, split CIDRs, manual priority, exclusions, mixed DNS and protected routes passed");
     return 0;
 }
-

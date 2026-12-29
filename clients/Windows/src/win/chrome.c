@@ -35,10 +35,23 @@ static int is_pop(int kind) { return pop_kind(kind); }
 /* round_hwnd clips the window to a rounded rectangle (16 px corners at 96 DPI). */
 static void round_hwnd(HWND hwnd) {
     RECT rc;
+    if (g.prefs.native_ui) { SetWindowRgn(hwnd, NULL, TRUE); return; }
     int rad = sc(16);
     GetWindowRect(hwnd, &rc);
     HRGN region = CreateRoundRectRgn(0, 0, (rc.right - rc.left) + 1, (rc.bottom - rc.top) + 1, rad, rad);
     if (region && !SetWindowRgn(hwnd, region, TRUE)) DeleteObject(region);
+}
+
+/* Keep handles, input buffers and selection intact across a style switch. */
+void chrome_theme(void) {
+    draw_init();
+    for (int kind = WK_MAIN; kind < WK_COUNT; kind++) {
+        Win *w = &g.wins[kind];
+        if (!w->hwnd) continue;
+        draw_stop_motion(w);
+        if (!IsIconic(w->hwnd)) round_hwnd(w->hwnd);
+        RedrawWindow(w->hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN);
+    }
 }
 
 void chrome_work(HMONITOR monitor, RECT *work) {
@@ -382,25 +395,64 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         ww = rc.right;
         hh = rc.bottom;
         mem = back_buffer(w, dc, ww, hh);
+        /* Skip expensive off-clip paths during a switch animation. */
+        int save = mem != dc ? SaveDC(mem) : 0;
+        if (save) IntersectClipRect(mem, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right, ps.rcPaint.bottom);
         bg = (w && is_pop(w->kind)) ? g.br_fly : g.br_ink;
+        if (g.prefs.native_ui) bg = GetSysColorBrush(COLOR_WINDOW);
         FillRect(mem, &rc, bg ? bg : g.br_ink);
         paint_begin(hwnd, mem);
         if (w) ui_layout(hwnd, w, ww, hh);
-        pen = (HPEN)SelectObject(mem, g.pen_edge);
-        SelectObject(mem, GetStockObject(NULL_BRUSH));
-        Rectangle(mem, 0, 0, ww, hh);
-        SelectObject(mem, pen);
-        if (mem != dc) BitBlt(dc, 0, 0, ww, hh, mem, 0, 0, SRCCOPY);
+        if (g.prefs.native_ui) FrameRect(mem, &rc, GetSysColorBrush(COLOR_WINDOWFRAME));
+        else {
+            pen = SelectObject(mem, g.pen_edge);
+            SelectObject(mem, GetStockObject(NULL_BRUSH));
+            RoundRect(mem, 0, 0, ww, hh, sc(16), sc(16));
+            SelectObject(mem, pen);
+        }
+        if (save) RestoreDC(mem, save);
+        if (mem != dc) {
+            RECT paint = ps.rcPaint;
+            BitBlt(dc, paint.left, paint.top, paint.right - paint.left, paint.bottom - paint.top,
+                   mem, paint.left, paint.top, SRCCOPY);
+        }
         EndPaint(hwnd, &ps);
         return 0;
     }
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORSTATIC: {
         HDC dc = (HDC)wp;
+        if (g.prefs.native_ui) {
+            SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+            SetBkColor(dc, GetSysColor(COLOR_WINDOW));
+            return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
+        }
         SetTextColor(dc, C_SNOW);
         SetBkColor(dc, C_FIELD);
         return (LRESULT)g.br_field;
     }
+    case WM_SYSCOLORCHANGE:
+    case WM_SETTINGCHANGE:
+        if (w) {
+            draw_init();
+            draw_stop_motion(w);
+            RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN);
+        }
+        break;
+    case WM_TIMER:
+        if (w && wp == T_SWITCH && w->switch_timer) {
+            if (IsWindowVisible(hwnd) && !IsIconic(hwnd)) InvalidateRect(hwnd, &w->switch_dirty, FALSE);
+            else draw_stop_motion(w);
+            return 0;
+        }
+        break;
+    case WM_SHOWWINDOW:
+        if (w && !wp) draw_stop_motion(w);
+        break;
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+        InvalidateRect(hwnd, NULL, FALSE);
+        break;
     case WM_MOUSEWHEEL:
         if (w && w->limit) {
             w->wheel += GET_WHEEL_DELTA_WPARAM(wp);
@@ -420,7 +472,9 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         ww = rc.right;
         if (w && w->dragging) { scroll_to(w, y); return 0; }
         if (w) {
-            int hot = ui_click(hwnd, w, x, y, ww, rc.bottom);
+            int hot = draw_hover(w, x, y);
+            if (!is_pop(w->kind) && y >= 0 && y < sc(32) && x >= ww - sc(92) && x < ww)
+                hot = x < ww - sc(46) ? HIT_MIN : HIT_CLOSE;
             if (hot != w->hot) { w->hot = hot; InvalidateRect(hwnd, NULL, FALSE); }
         }
         on = w && !is_pop(w->kind) && y < sc(32) && x >= ww - sc(46);
@@ -445,7 +499,10 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_CAPTURECHANGED:
     case WM_CANCELMODE:
-        if (w) w->pressed = w->dragging = 0;
+        if (w && (w->pressed || w->dragging)) {
+            w->pressed = w->dragging = 0;
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
         return 0;
     case WM_LBUTTONDBLCLK:
     case WM_LBUTTONDOWN:
@@ -466,7 +523,7 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 w->dragging = 1;
                 scroll_to(w, y);
             } else {
-                w->pressed = ui_click(hwnd, w, x, y, rc.right, rc.bottom);
+                w->hot = w->pressed = ui_click(hwnd, w, x, y, rc.right, rc.bottom);
                 same_target(w, w->pressed, 1);
             }
             InvalidateRect(hwnd, NULL, FALSE);
@@ -481,6 +538,7 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int accepted = id && id == w->pressed && !w->dragging && same_target(w, id, 0);
             w->pressed = w->dragging = 0;
             if (GetCapture() == hwnd) ReleaseCapture();
+            InvalidateRect(hwnd, NULL, FALSE);
             if (!accepted) return 0;
             if (id == HIT_MIN) ShowWindow(hwnd, SW_MINIMIZE);
             else if (id == HIT_CLOSE) chrome_hide(hwnd);
@@ -494,6 +552,7 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
        the T_FOCUS timer in main.c, so moving between our popups does not close
        them. */
     case WM_ACTIVATE:
+        if (w && g.prefs.native_ui) InvalidateRect(hwnd, NULL, FALSE);
         if (LOWORD(wp) == WA_INACTIVE && w && is_pop(w->kind)) {
             HWND other = (HWND)lp;
             Win *o = chrome_win(other);
@@ -501,7 +560,10 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_COMMAND:
-        if (w && HIWORD(wp) == EN_SETFOCUS) { w->focus = 0; InvalidateRect(hwnd, NULL, FALSE); }
+        if (w && (HIWORD(wp) == EN_SETFOCUS || HIWORD(wp) == EN_KILLFOCUS)) {
+            if (HIWORD(wp) == EN_SETFOCUS) w->focus = 0;
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
         return 0;
     case WM_DROPFILES: {
         HDROP drop = (HDROP)wp;
@@ -520,6 +582,7 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         DragAcceptFiles(hwnd, FALSE);
         return 0;
     case WM_NCDESTROY:
+        if (w) draw_stop_motion(w);
         free_buffer(w);
         if (w) w->hwnd = NULL;
         break;

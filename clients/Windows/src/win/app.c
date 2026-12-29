@@ -150,7 +150,7 @@ void journal_add(const char *line) {
 typedef struct Fonts {
     struct Fonts *next;
     int dpi;
-    HFONT ui, med, semi, mono, small;
+    HFONT ui, med, semi, mono, small, title;
     HPEN menu, check;
 } Fonts;
 static Fonts *cache;
@@ -161,7 +161,7 @@ void dpi_select(int dpi) {
     for (Fonts *f = cache; f; f = f->next) {
         if (f->dpi != dpi) continue;
         g.f_ui = f->ui; g.f_med = f->med; g.f_semi = f->semi;
-        g.f_mono = f->mono; g.f_small = f->small;
+        g.f_mono = f->mono; g.f_small = f->small; g.f_title = f->title;
         g.pen_menu = f->menu; g.pen_check = f->check;
         return;
     }
@@ -178,7 +178,7 @@ void fonts_make(void) {
     Fonts *f = calloc(1, sizeof *f);
     if (!f) return;
     memset(&lf, 0, sizeof lf);
-    lf.lfHeight = -sc(13);
+    lf.lfHeight = -sc(14);
     lf.lfWeight = FW_NORMAL;
     lf.lfQuality = CLEARTYPE_QUALITY;
     lf.lfCharSet = DEFAULT_CHARSET;
@@ -190,16 +190,17 @@ void fonts_make(void) {
     lf.lfHeight = -sc(16);
     lf.lfWeight = FW_SEMIBOLD;
     g.f_semi = CreateFontIndirectW(&lf);
+    lf.lfHeight = -sc(20);
+    g.f_title = CreateFontIndirectW(&lf);
     lf.lfHeight = -sc(12);
     lf.lfWeight = FW_NORMAL;
     wcscpy(lf.lfFaceName, L"Consolas");
     g.f_mono = CreateFontIndirectW(&lf);
-    lf.lfHeight = -sc(11);
     wcscpy(lf.lfFaceName, L"Segoe UI");
     g.f_small = CreateFontIndirectW(&lf);
     g.pen_menu = CreatePen(PS_SOLID, sc(2), C_STONE);
     g.pen_check = CreatePen(PS_SOLID, sc(2), C_LAMP);
-    *f = (Fonts){cache, g.dpi, g.f_ui, g.f_med, g.f_semi, g.f_mono, g.f_small,
+    *f = (Fonts){cache, g.dpi, g.f_ui, g.f_med, g.f_semi, g.f_mono, g.f_small, g.f_title,
                  g.pen_menu, g.pen_check};
     cache = f;
 }
@@ -208,6 +209,7 @@ void fonts_make(void) {
    palette colour from common.h, so painting code never creates GDI objects. */
 void brushes_make(void) {
     if (g.br_ink) return;
+    draw_init();
     g.br_ink = CreateSolidBrush(C_INK);
     g.br_ink2 = CreateSolidBrush(C_INK2);
     g.br_field = CreateSolidBrush(C_FIELD);
@@ -223,11 +225,12 @@ void brushes_make(void) {
 
 /* fonts_free deletes all shared fonts, brushes and the pen and clears them. */
 void fonts_free(void) {
+    draw_shutdown();
     while (cache) {
         Fonts *f = cache;
         cache = f->next;
         DeleteObject(f->ui); DeleteObject(f->med); DeleteObject(f->semi);
-        DeleteObject(f->mono); DeleteObject(f->small);
+        DeleteObject(f->mono); DeleteObject(f->small); DeleteObject(f->title);
         DeleteObject(f->menu); DeleteObject(f->check);
         free(f);
     }
@@ -242,7 +245,7 @@ void fonts_free(void) {
     if (g.br_edge) DeleteObject(g.br_edge);
     if (g.br_close) DeleteObject(g.br_close);
     if (g.pen_edge) DeleteObject(g.pen_edge);
-    g.f_ui = g.f_med = g.f_semi = g.f_mono = g.f_small = NULL;
+    g.f_ui = g.f_med = g.f_semi = g.f_mono = g.f_small = g.f_title = NULL;
     g.br_ink = g.br_ink2 = g.br_field = g.br_fly = g.br_copper = NULL;
     g.br_lamp = g.br_err = g.br_slate = g.br_edge = g.br_close = NULL;
     g.pen_edge = g.pen_menu = g.pen_check = NULL;

@@ -10,11 +10,11 @@ The client follows macOS v1: [`../../macOS/design/DESIGN.md`](../../macOS/design
 
 ## 1. Platform
 
-The minimum version is **Windows 7 SP1** for x86 and x64. arm64 is **Windows 10 on ARM / Windows 11 ARM**. It looks the same on 7, 8.1, 10 and 11 because the app draws its own UI. No Mica, Acrylic, Aero Glass, system theme or system accent colour. Window ground is Ink `#1A1714`; the accent is the lamp.
+The minimum version is **Windows 7 SP1** for x86 and x64. arm64 is **Windows 10 on ARM / Windows 11 ARM**. The default Loft style uses Ink `#1A1714`, the lamp accent and rounded controls. The System style uses the Windows colour scheme and standard Win32 drawing.
 
 UI type is **Segoe UI** (in Windows since Vista). Avenir Next is not bundled. Weights follow the brand: headings Semibold 600, buttons and tabs 500, body Regular 400. The word `loft` in About is Segoe UI in the lamp colour: the brand SVG is still a `<text>` element, so v1 does not stroke outlines. Monospace is Consolas.
 
-Builds: **x86, x64, and arm64**. x86/x64: mingw-w64. arm64: llvm-mingw. The UI is **native Win32** with its own drawing (no WebView, no system visual styles).
+Builds: **x86, x64, and arm64**. x86/x64: mingw-w64. arm64: llvm-mingw. The UI is **native Win32** with its own drawing (no WebView).
 
 ---
 
@@ -55,7 +55,7 @@ Differences:
 - Closes on focus loss and on Esc.
 - "Connection ›" opens the profile list to the left of the flyout (macOS uses an `NSMenu`).
 
-Size is 300 × hug, as on macOS.
+The tray panel is 340 logical pixels wide and grows with its contents.
 
 ---
 
@@ -95,7 +95,11 @@ Window sizes are as in macOS §11, plus the 32 px title bar.
 
 ## 6. Settings
 
-Tabs and items are as on macOS. Two items on the General tab differ:
+In **Settings → General → Appearance**, choose **Loft** (default) or **System**. System uses Windows colours, buttons and checkboxes without switch animations. The choice applies immediately to windows and tray menus. Simplified interface is a separate option.
+
+The two styles share the same layout, keyboard navigation and native edit fields. The preference is stored as `native_ui` in `prefs.yaml`. Loft uses 36 × 22 switches and 56-pixel minimum row height at 96 DPI. Labels wrap as needed. Switches move for 180 ms unless Windows animations are off or the session is remote.
+
+The following options depend on the platform.
 
 | macOS | Windows | Caption |
 |-------|---------|---------|
@@ -156,7 +160,7 @@ As on macOS, texts use *route*, *direct Internet*, *reset*; never "kill switch" 
 
 Closed in the v1 tree under [`../`](../). Build and run notes: [`../README.md`](../README.md).
 
-1. **UI.** C11, Win32, GDI. No WebView and no system visual styles. `_WIN32_WINNT=0x0601`. x86 and x64 with mingw-w64; arm64 with llvm-mingw (`-mwindows -static -municode`). Segoe UI and Consolas. Windows 7 ships Regular and Bold only; the UI asks for Medium and Semibold and takes the GDI mapping. DPI is `GetDeviceCaps(LOGPIXELSX)` plus `SetProcessDPIAware`. The manifest lists Windows 7, 8, 8.1 and 10, `dpiAware` true, `asInvoker`. No Vista id. About shows `LOFT_VERSION` from [`../VERSION`](../VERSION) (1.0.0), not the macOS about string.
+1. **UI.** C11, Win32, GDI and GDI+ in the Loft style. `_WIN32_WINNT=0x0601`. x86 and x64 with mingw-w64; arm64 with llvm-mingw (`-mwindows -static -municode`). Segoe UI and Consolas. Windows 7 ships Regular and Bold only; the UI asks for Medium and Semibold and takes the GDI mapping. DPI is `GetDeviceCaps(LOGPIXELSX)` plus `SetProcessDPIAware`. The manifest lists Windows 7, 8, 8.1 and 10, `dpiAware` true, `asInvoker`. No Vista id. About shows `LOFT_VERSION` from [`../VERSION`](../VERSION) (1.0.0), not the macOS about string.
 2. **Session.** `bin/loft-core.exe` relative to `loft.exe`. The module is Go 1.26. Official Go 1.21+ cannot target Windows 7, so the x86/x64 core is built with patched XTLS/go-win7 (`make core GO_WIN7=...`). arm64 core uses official Go (`make core-arm64`) before Dist overwrites GOROOT. The UI does not link Go. Without `GO_WIN7`, `make` skips the Win7 binaries. go1.27.3 via that toolchain already ran on Windows 7 SP1 x64 in [`wintun-check`](../wintun-check/).
 3. **TUN.** Wintun 0.14.1 only. Not songgao/water and not `netsh`. The service creates adapter name `Loft`, type `Loft`, sets the address with `CreateUnicastIpAddressEntry`, MTU (default 1280) with `SetIpInterfaceEntry`, and routes with `CreateIpForwardEntry2`. Packets cross `\\.\pipe\loft-tun-<pid>-<id>` in byte mode: u32le length plus the IP packet, maximum 65535. `loft-core` runs the userspace stack. `WintunDeleteDriver` runs only on `--uninstall-driver`. The adapter GUID is the same 16 bytes as `wintun-check` (`6c 6f 66 74 2d 77 69 6e 74 75 6e 2d 63 68 6b 01`); Windows shows `{74666F6C-772D-6E69-7475-6E2D63686B01}`. Session capacity `0x400000`. The UI installs the overlay address as /32. If the default route is off, it also sends the overlay /24.
 4. **Service.** Name `loft`, display name `Loft`, own process, auto start, depends on Tcpip. Binary `bin/loft-service.exe`. Control pipe `\\.\pipe\loft-ctl` (message mode). If the previous channel is still open after a restart, the new service uses `\\.\pipe\loft-ctl-<PID>`. No MSI. `--install` elevates when needed. SOCKS does not need the service; the first TUN connect offers to install it. Pipe SDDL `D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;IU)`. The service binds a tunnel to the GUI process and attempt ID. Protocol v2 sends a complete configuration. The service verifies the core PID on the packet pipe before applying the settings and acknowledging them. It rolls back failed changes and removes only its own routes on disconnect. The system default route stays in place. Temporary WFP filters implement hold. DNS is the `NameServer` value on the adapter interface key, then `DnsFlushResolverCache` and `DhcpNotifyConfigChange`. Log `%ProgramData%\loft\svc.log`, cap 1 MB, no failure restart.
