@@ -1,4 +1,4 @@
-# loft 1.0.58
+# loft 1.0.59
 
 **English** · [Русский](#русский) · [中文](#中文)
 
@@ -6,7 +6,11 @@ loft is an overlay that runs inside TLS 1.3. Apps talk to local SOCKS5 or TUN. S
 
 Typical use is operator access: a lab LAN from outside, a server fleet, site-to-site.
 
-**macOS 1.0.58** lets you choose which profiles connect when Loft starts. In the profile editor or connection menu, choose **Don’t connect**, **Always connect** or **Remember state**. If you update from an older version, you may need to reconnect once.
+**Windows 1.0.59** refreshes the settings, profile editor and tray. Choose **Settings → General → Appearance** to switch between **Loft** and **System**. System uses Windows colours and checkboxes without animation. You can change the appearance while connected.
+
+**macOS 1.0.59** fixes connection recovery when you install an update from **About**. Loft reconnects the profiles that were active before the restart, including those started manually. A circled minus marks **Don’t connect**.
+
+**Upgrading from 1.0.58 on Mac?** If you start this update from About, you may need to reconnect once. The fix applies to updates started from 1.0.59 onward.
 
 **macOS 1.0.57** fixes an issue where a profile filename could contain an access key. On first launch, Loft renames saved profiles and their session files automatically. You can keep using the selected profile without importing it again.
 
@@ -14,29 +18,29 @@ Typical use is operator access: a lab LAN from outside, a server fleet, site-to-
 
 If your portable client reports that another copy manages the service, check whether you have the old `Program Files\Loft\loft-svc.exe`. Disconnect the old client, turn off traffic blocking and exit it. Open the new portable client, choose **Settings → Route → Update service** and approve the Windows prompt once. The button appears only for a recognized legacy installation. Update the desktop and core together.
 
-For a standard installation, use the [x64 installer](https://github.com/a3app/loft/releases/download/v1.0.58/loft-windows-1.0.58-x64-setup.exe) or [x86 installer](https://github.com/a3app/loft/releases/download/v1.0.58/loft-windows-1.0.58-x86-setup.exe).
+For a standard installation, use the [x64 installer](https://github.com/a3app/loft/releases/download/v1.0.59/loft-windows-1.0.59-x64-setup.exe) or [x86 installer](https://github.com/a3app/loft/releases/download/v1.0.59/loft-windows-1.0.59-x86-setup.exe).
 
-For manual extraction, choose [x64](https://github.com/a3app/loft/releases/download/v1.0.58/loft-windows-1.0.58-amd64-portable.zip), [x86](https://github.com/a3app/loft/releases/download/v1.0.58/loft-windows-1.0.58-386-portable.zip) or [ARM64](https://github.com/a3app/loft/releases/download/v1.0.58/loft-windows-1.0.58-arm64-portable.zip) and open `loft-portable/loft.exe`. The built-in updater uses the other three ZIPs. The Windows checksum list comes with a detached signature, `loft-windows-1.0.58-update.sig`.
+For manual extraction, choose [x64](https://github.com/a3app/loft/releases/download/v1.0.59/loft-windows-1.0.59-amd64-portable.zip), [x86](https://github.com/a3app/loft/releases/download/v1.0.59/loft-windows-1.0.59-386-portable.zip) or [ARM64](https://github.com/a3app/loft/releases/download/v1.0.59/loft-windows-1.0.59-arm64-portable.zip) and open `loft-portable/loft.exe`. The built-in updater uses the other three ZIPs. The Windows checksum list comes with a detached signature, `loft-windows-1.0.59-update.sig`.
 
 ## In this Dist
 
 | | Apple Silicon / arm64 | Intel / amd64 |
 |--|--|--|
-| macOS app (10.13+, ad-hoc signed) | `loft-macos-1.0.58-arm64.dmg` | `loft-macos-1.0.58-amd64.dmg` |
-| macOS CLI | `loft-clients-1.0.58-darwin-arm64.tar.gz` | `loft-clients-1.0.58-darwin-amd64.tar.gz` |
-| Linux CLI | `loft-clients-1.0.58-linux-arm64.tar.gz` | `loft-clients-1.0.58-linux-amd64.tar.gz` |
-| Node | `loft-node-1.0.58-linux-arm64.tar.gz` · `loft-node_1.0.58_arm64.deb` | `loft-node-1.0.58-linux-amd64.tar.gz` · `loft-node_1.0.58_amd64.deb` |
-| Panel | `loft-panel-1.0.58-linux-arm64.tar.gz` · `loft-panel_1.0.58_arm64.deb` | `loft-panel-1.0.58-linux-amd64.tar.gz` · `loft-panel_1.0.58_amd64.deb` |
-| Android (sideload, GitHub channel) | `loft-android-1.0.58.apk` · `loft-androidtv-1.0.58.apk` | same fat APKs |
-| Windows portable (GitHub) | `loft-windows-1.0.58-arm64-portable.zip` | `loft-windows-1.0.58-amd64-portable.zip` · `loft-windows-1.0.58-386-portable.zip` |
-| Windows automatic updates | `loft-windows-1.0.58-arm64.zip` | `loft-windows-1.0.58-amd64.zip` · `loft-windows-1.0.58-386.zip` |
-| Windows setup | — | `loft-windows-1.0.58-x64-setup.exe` · `loft-windows-1.0.58-x86-setup.exe` |
-| MikroTik container | `loft-mikrotik-1.0.58-arm64.tar` · `loft-mikrotik-1.0.58-armv7.tar` | `loft-mikrotik-1.0.58-amd64.tar` |
-| Keenetic Entware | `loft-ndms-1.0.58-aarch64.ipk` · `loft-ndms-1.0.58-armv7.ipk` | `loft-ndms-1.0.58-mipsel.ipk` |
+| macOS app (10.13+, ad-hoc signed) | `loft-macos-1.0.59-arm64.dmg` | `loft-macos-1.0.59-amd64.dmg` |
+| macOS CLI | `loft-clients-1.0.59-darwin-arm64.tar.gz` | `loft-clients-1.0.59-darwin-amd64.tar.gz` |
+| Linux CLI | `loft-clients-1.0.59-linux-arm64.tar.gz` | `loft-clients-1.0.59-linux-amd64.tar.gz` |
+| Node | `loft-node-1.0.59-linux-arm64.tar.gz` · `loft-node_1.0.59_arm64.deb` | `loft-node-1.0.59-linux-amd64.tar.gz` · `loft-node_1.0.59_amd64.deb` |
+| Panel | `loft-panel-1.0.59-linux-arm64.tar.gz` · `loft-panel_1.0.59_arm64.deb` | `loft-panel-1.0.59-linux-amd64.tar.gz` · `loft-panel_1.0.59_amd64.deb` |
+| Android (sideload, GitHub channel) | `loft-android-1.0.59.apk` · `loft-androidtv-1.0.59.apk` | same fat APKs |
+| Windows portable (GitHub) | `loft-windows-1.0.59-arm64-portable.zip` | `loft-windows-1.0.59-amd64-portable.zip` · `loft-windows-1.0.59-386-portable.zip` |
+| Windows automatic updates | `loft-windows-1.0.59-arm64.zip` | `loft-windows-1.0.59-amd64.zip` · `loft-windows-1.0.59-386.zip` |
+| Windows setup | — | `loft-windows-1.0.59-x64-setup.exe` · `loft-windows-1.0.59-x86-setup.exe` |
+| MikroTik container | `loft-mikrotik-1.0.59-arm64.tar` · `loft-mikrotik-1.0.59-armv7.tar` | `loft-mikrotik-1.0.59-amd64.tar` |
+| Keenetic Entware | `loft-ndms-1.0.59-aarch64.ipk` · `loft-ndms-1.0.59-armv7.ipk` | `loft-ndms-1.0.59-mipsel.ipk` |
 
-Checksum files include `loft-clients-1.0.58-SHA256SUMS.txt`, `loft-node-1.0.58-SHA256SUMS.txt`, `loft-panel-1.0.58-SHA256SUMS.txt`, `loft-android-1.0.58-SHA256SUMS.txt`, `loft-windows-1.0.58-SHA256SUMS.txt`, `loft-mikrotik-1.0.58-SHA256SUMS.txt`, `loft-ndms-1.0.58-SHA256SUMS.txt`.
+Checksum files include `loft-clients-1.0.59-SHA256SUMS.txt`, `loft-node-1.0.59-SHA256SUMS.txt`, `loft-panel-1.0.59-SHA256SUMS.txt`, `loft-android-1.0.59-SHA256SUMS.txt`, `loft-windows-1.0.59-SHA256SUMS.txt`, `loft-mikrotik-1.0.59-SHA256SUMS.txt`, `loft-ndms-1.0.59-SHA256SUMS.txt`.
 
-CLI archives contain `loft`, `loft-front`, `loft-probe`, `loft-bench`. Windows amd64 and 386 are Win7 SP1+; arm64 is Win10/11 ARM. MikroTik image is also `ghcr.io/a3app/loft-mikrotik:1.0.58`. Keenetic ipk arches are Entware aarch64-3.10, armv7-3.2 soft-float, and mipsel-3.4 soft-float. Each ipk has a `.sha256` sidecar of the same name.
+CLI archives contain `loft`, `loft-front`, `loft-probe`, `loft-bench`. Windows amd64 and 386 are Win7 SP1+; arm64 is Win10/11 ARM. MikroTik image is also `ghcr.io/a3app/loft-mikrotik:1.0.59`. Keenetic ipk arches are Entware aarch64-3.10, armv7-3.2 soft-float, and mipsel-3.4 soft-float. Each ipk has a `.sha256` sidecar of the same name.
 
 Not in Dist: iOS / Sailfish clients (catalog and mocks).
 
@@ -59,6 +63,19 @@ Not in Dist: iOS / Sailfish clients (catalog and mocks).
 - **loft-panel** — web admin on the node: wizard, members, packages, domains, release updates.
 - **loft-probe / loft-bench** — overlay ICMP/TCP/HTTP checks and GET/WS throughput.
 
+## 1.0.59
+
+### Windows
+
+- Loft uses rounded switches and buttons. Labels wrap, and you can click anywhere in a settings row. The taskbar, speed units, language and protocol selectors open lists of choices.
+- System appearance uses Win32 controls drawn in system colours. It works independently of the simplified interface. Loft also skips switch animations over Remote Desktop and when Windows animations are off.
+- Tested the windows and tray on x86 and x64 at 100%, 125%, 150% and 200% scaling.
+
+### macOS
+
+- About and the automatic update prompt now share the same restart logic. If you have disconnected all profiles, Loft stays disconnected after the update. The next normal launch follows each profile’s startup preference.
+- A circled minus, lightning bolt and clock identify the three startup modes in the editor and connection menus.
+
 ## 1.0.58
 
 ### macOS
@@ -66,7 +83,7 @@ Not in Dist: iOS / Sailfish clients (catalog and mocks).
 - Set a startup preference for each profile in the editor or connection menu. A lightning bolt marks profiles that always connect. A clock marks profiles that remember their state. Disconnecting manually clears that state. Losing the network preserves it.
 - New and imported profiles start manually. Startup preferences stay on this Mac. If automatic connection was enabled before the update, Loft carries it over to the selected profile.
 - In multiple connection mode, all eligible profiles connect. In single connection mode, Loft prefers the last remembered profile, then the selected always-on profile, then the first always-on profile by name.
-- Starting with updates launched from 1.0.58, Loft tries to restore the connections that were active before the update restart.
+- The automatic update prompt restores the connections that were active before the restart. Version 1.0.59 extends this to About.
 
 ## 1.0.57
 
@@ -626,11 +643,11 @@ macOS:
 
 В Dist: приложение macOS (DMG `macos-arm` и `macos-intel`), CLI Linux/macOS (`loft`, `loft-front`, `loft-probe`, `loft-bench`), нода (tar.gz и .deb amd64/arm64), панель (tar.gz и .deb), Android sideload APK (телефон и TV), установщики Windows x64 и x86, архивы Windows для amd64, 386 и arm64, контейнер MikroTik, пакет Entware Keenetic (`loft-ndms` aarch64, armv7, mipsel, у каждого `.sha256`). Сборка GitHub заменяет свой каталог из zip следующего релиза. iOS и Sailfish в этот Dist не входят.
 
-**macOS 1.0.58** позволяет выбрать для каждого профиля, как подключаться при запуске Loft. В редакторе или меню подключения доступны три режима — «Не подключать», «Подключать всегда» и «Запоминать состояние». В последнем режиме ручное отключение отменяет восстановление, а обрыв сети сохраняет его. Новые и импортированные профили по умолчанию подключаются вручную. Эти настройки остаются на вашем Mac.
+**Windows 1.0.59** обновляет настройки, редактор профилей и меню трея. В разделе **Настройки → Общие → Оформление** можно выбрать **Loft** или **Системное**. В системном режиме используются цвета Windows и флажки без анимации. Оформление можно менять во время подключения. Упрощённый интерфейс включается отдельно.
 
-В режиме «Несколько исходящих» Loft запускает все подходящие подключения. В одиночном режиме приоритет получает последнее запомненное подключение, затем выбранный профиль с постоянным автозапуском, затем первый такой профиль по алфавиту.
+**macOS 1.0.59** исправляет восстановление подключений при обновлении через «О программе». После перезапуска Loft один раз подключает только те профили, которые были активны перед выходом, в том числе запущенные вручную. Настройки обычного запуска сохраняются. Режим «Не подключать» отмечен минусом в круге.
 
-При переходе на 1.0.58 с более ранней версии может понадобиться подключиться вручную. При следующих обновлениях через приложение Loft попытается восстановить подключения, которые работали перед перезапуском.
+При переходе с 1.0.58 через «О программе» может потребоваться один раз подключиться вручную. Исправление действует при запуске обновления из 1.0.59 и более новых версий.
 
 **macOS 1.0.57** исправляет ошибку, из-за которой ключ доступа мог попасть в имя файла. При первом запуске Loft присваивает профилям и связанным файлам сессий случайные UUID. Выбранный профиль, заданные названия и параметры подключения сохраняются. Если перенос прервётся, Loft продолжит его при следующем запуске.
 
@@ -646,7 +663,7 @@ macOS:
 
 Loft переносит реквизиты из адресов SSTP, Trojan и VLESS в хранилище Windows DPAPI и передаёт ключ ядру через отдельный канал. При конфликте ключей клиент пропускает профиль и сохраняет исходный файл. Экспортированный файл по-прежнему содержит ключ. После прерванной записи Loft восстанавливает данные при запуске. При удалении профиля удаляются ключ и файл сессии.
 
-Для обычной установки выберите установщик [x64](https://github.com/a3app/loft/releases/download/v1.0.58/loft-windows-1.0.58-x64-setup.exe) или [x86](https://github.com/a3app/loft/releases/download/v1.0.58/loft-windows-1.0.58-x86-setup.exe). Для ручной распаковки выберите архив с окончанием `-portable.zip` и откройте `loft-portable/loft.exe`.
+Для обычной установки выберите установщик [x64](https://github.com/a3app/loft/releases/download/v1.0.59/loft-windows-1.0.59-x64-setup.exe) или [x86](https://github.com/a3app/loft/releases/download/v1.0.59/loft-windows-1.0.59-x86-setup.exe). Для ручной распаковки выберите архив с окончанием `-portable.zip` и откройте `loft-portable/loft.exe`.
 
 **Windows 1.0.55** позволяет выбрать DNS для каждого профиля. Можно оставить системные настройки, получить адреса от сервера или указать свои IPv4-адреса. После изменения переподключите TUN. Служба проверит маршрут до каждого выбранного DNS через Wintun.
 
@@ -732,11 +749,11 @@ loft 是跑在 TLS 1.3 里面的覆盖网。应用走本机 SOCKS5 或 TUN。流
 
 本 Dist：macOS 应用（`macos-arm` / `macos-intel` DMG）、Linux/macOS CLI（`loft`、`loft-front`、`loft-probe`、`loft-bench`）、节点（tar.gz 和 .deb）、面板（tar.gz 和 .deb）、Android 旁路 APK（手机和电视）、Windows x64 和 x86 安装程序、amd64、386 和 arm64 压缩包、MikroTik 容器、Keenetic Entware 包（`loft-ndms` aarch64、armv7、mipsel，各带 `.sha256`）。GitHub 版本用下一份发布里的 zip 替换自己的目录。iOS / Sailfish 不在这次包里。
 
-**macOS 1.0.58** 支持为每个配置单独设置启动方式。在配置编辑器或连接菜单中，可以选择不连接、始终连接或记住状态。选择记住状态后，手动断开将取消恢复，网络中断则保留恢复设置。新建和导入的配置默认手动连接。这些设置仅保存在本机。
+**Windows 1.0.59** 更新了设置、配置编辑器和托盘菜单。打开**设置 → 通用 → 外观**，可在 **Loft** 和**系统**之间切换。系统模式使用 Windows 配色和复选框，关闭动画。更改外观不会中断连接。简化界面仍可单独设置。
 
-允许多条连接时，Loft 会启动所有符合条件的配置。单连接模式下，优先使用最后记住的配置，然后是当前选中的始终连接配置，最后按名称排序选择第一个始终连接的配置。
+**macOS 1.0.59** 修复了从“关于”窗口更新后连接未恢复的问题。更新后首次启动时，Loft 只恢复退出前已连接的配置，包括手动建立的连接。正常启动设置保持不变。圆圈中的减号表示“不连接”。
 
-从旧版升级至 1.0.58 时，可能需要手动重新连接。此后通过应用内更新时，Loft 会尝试恢复重启前已建立的连接。
+从 1.0.58 的“关于”窗口升级时，可能仍需手动连接一次。此修复适用于从 1.0.59 或更高版本发起的更新。
 
 **macOS 1.0.57** 修复了访问密钥可能出现在文件名中的问题。首次启动时，Loft 会为已保存的配置及对应的会话文件分配随机 UUID，同时保留当前选择、已设置的显示名称和连接参数。若迁移中断，下次启动时会继续。
 
@@ -752,7 +769,7 @@ loft 是跑在 TLS 1.3 里面的覆盖网。应用走本机 SOCKS5 或 TUN。流
 
 Loft 会将 SSTP、Trojan 和 VLESS 地址中的凭据移至 Windows DPAPI，通过独立管道向核心传递密钥。密钥冲突时跳过该配置并保留原文件。导出文件仍包含密钥。写入中断后会在下次启动时恢复，删除配置时也会删除密钥和会话文件。
 
-常规安装请选择 [x64 安装程序](https://github.com/a3app/loft/releases/download/v1.0.58/loft-windows-1.0.58-x64-setup.exe) 或 [x86 安装程序](https://github.com/a3app/loft/releases/download/v1.0.58/loft-windows-1.0.58-x86-setup.exe)。手动解压请选择以 `-portable.zip` 结尾的文件，然后运行 `loft-portable/loft.exe`。
+常规安装请选择 [x64 安装程序](https://github.com/a3app/loft/releases/download/v1.0.59/loft-windows-1.0.59-x64-setup.exe) 或 [x86 安装程序](https://github.com/a3app/loft/releases/download/v1.0.59/loft-windows-1.0.59-x86-setup.exe)。手动解压请选择以 `-portable.zip` 结尾的文件，然后运行 `loft-portable/loft.exe`。
 
 **Windows 1.0.55** 支持为每个配置单独选择系统 DNS、节点提供的 DNS 或自定义 IPv4 地址。更改后请重新连接 TUN。服务会检查到每个所选 DNS 服务器的路由是否经过 Wintun。
 
