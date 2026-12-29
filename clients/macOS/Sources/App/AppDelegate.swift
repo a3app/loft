@@ -13,8 +13,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static var shared: AppDelegate? { NSApp.delegate as? AppDelegate }
 
     let engine = SessionController()
-    var restartingForUpdate = false
-    private let resumeKey = "LoftUpdateConnections"
+    private enum UpdatePhase { case idle, installing, restarting }
+    private var updatePhase = UpdatePhase.idle
+    private lazy var installer = Updater()
     private var item: NSStatusItem!
     private var popView: PopoverView!
     private var popPanel: NSPanel!
@@ -148,11 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 6. Optional auto-connect, first draw, Dock policy and the update check.
         // A one-time restart with --connect leaves the saved preference alone.
-        let args = CommandLine.arguments
-        let defaults = UserDefaults.standard
-        let resume = args.contains("--resume-update") ? defaults.stringArray(forKey: resumeKey) : nil
-        defaults.removeObject(forKey: resumeKey)
-        for id in engine.store.startupIDs(resume: resume, once: args.contains("--connect")) {
+        for id in engine.store.launchIDs(arguments: CommandLine.arguments) {
             engine.connect(id)
         }
         refresh()
@@ -161,11 +158,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         maybeOfferUpdate()
     }
 
-    /// Tears the session down so loft-priv and loft-front die before quit.
+    /// Both update windows share the installer and the restart, even if the
+    /// initiating window closes while the download is in progress.
+    func installUpdate(_ offer: Updater.Offer, status: @escaping (String, Bool) -> Void) {
+        guard updatePhase == .idle else { return }
+        updatePhase = .installing
+        status(String(format: L10n.t("upd_downloading"), 0), true)
+        installer.install(offer, progress: { p in
+            let text = p >= 1 ? L10n.t("upd_installing")
+                : String(format: L10n.t("upd_downloading"), Int((p * 100).rounded()))
+            status(text, true)
+        }, done: { [weak self] error in
+            guard let self = self else { return }
+            if let error = error {
+                self.updatePhase = .idle
+                status(Updater.failureText(error), false)
+                return
+            }
+            self.updatePhase = .restarting
+            status(L10n.t("upd_relaunch"), true)
+            // Quit on the next run-loop turn so halt can reply on the main queue.
+            NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
+        })
+    }
+
+    /// Capture the final live set before halt tears down any sessions.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if restartingForUpdate {
-            let live = engine.store.profiles.filter { engine.state(of: $0.id) == .on }
-            UserDefaults.standard.set(live.map(\.id), forKey: resumeKey)
+        if updatePhase == .restarting {
+            engine.store.saveUpdateConnections { engine.state(of: $0) == .on }
         }
         engine.halt { NSApp.reply(toApplicationShouldTerminate: true) }
         return .terminateLater

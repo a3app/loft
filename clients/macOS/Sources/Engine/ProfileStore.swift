@@ -360,11 +360,34 @@ final class ProfileStore {
         savePrefs()
     }
 
+    private static let updateConnectionsKey = "LoftUpdateConnections"
+
+    /// An empty snapshot matters: it suppresses normal automatic connections
+    /// for this restart when the user had disconnected every profile.
+    func saveUpdateConnections(to defaults: UserDefaults = .standard, isConnected: (String) -> Bool) {
+        let ids = profiles.map(\.id).filter(isConnected)
+        defaults.set(ids, forKey: Self.updateConnectionsKey)
+    }
+
+    func launchIDs(arguments: [String], defaults: UserDefaults = .standard) -> [String] {
+        let resume = arguments.contains("--resume-update") ? defaults.stringArray(forKey: Self.updateConnectionsKey) : nil
+        defaults.removeObject(forKey: Self.updateConnectionsKey)
+        return startupIDs(resume: resume, once: arguments.contains("--connect"))
+    }
+
     func startupIDs(resume: [String]? = nil, once: Bool = false) -> [String] {
         let ids = profiles.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }.map(\.id)
         if once { return active().map { [$0.id] } ?? [] }
         if let resume = resume {
-            let live = ids.filter { resume.contains($0) }
+            let saved = Set(resume)
+            var live = ids.filter { saved.contains($0) }
+            // connect() selects each pending connection. Start the previous
+            // selection last so the shared SOCKS proxy keeps its profile.
+            if let index = live.firstIndex(of: activeID) {
+                if !multi { return [activeID] }
+                live.remove(at: index)
+                live.append(activeID)
+            }
             return multi ? live : Array(live.prefix(1))
         }
         let always = ids.filter { startup($0) == .always }

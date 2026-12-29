@@ -280,8 +280,9 @@ final class PopoverView: FlippedView {
         let subH: CGFloat = 16
         let dotS: CGFloat = 7
         subDot.frame = NSRect(x: textX, y: subY + round((subH - dotS) / 2) + 3, width: dotS, height: dotS)
-        let mode = engine.store.startup(p?.id ?? "")
-        let nameWidth = min(Palette.textWidth(name, font: Palette.body(12)) + 4, max(20, textW - 11 - mode.space))
+        let mode = p.map { engine.store.startup($0.id) }
+        let badgeWidth = mode == nil ? 0 : ProfileStore.Startup.iconSpace
+        let nameWidth = min(Palette.textWidth(name, font: Palette.body(12)) + 4, max(20, textW - 11 - badgeWidth))
         subLab.frame = NSRect(x: textX + 11, y: subY, width: nameWidth, height: subH)
         startupBadge.place(mode, after: subLab.frame)
         connHit.contextProfileID = p?.id
@@ -441,7 +442,7 @@ final class PopoverView: FlippedView {
             let st = menuStatus(engine, p.id)
             return (p, st.isEmpty ? name : "\(name)  ·  \(st)")
         }
-        let rowW = max(160, rows.map { ConnPickRow.width(for: $0.1) + engine.store.startup($0.0.id).space }.max() ?? 160)
+        let rowW = max(160, rows.map { ConnPickRow.width(for: $0.1) + ProfileStore.Startup.iconSpace }.max() ?? 160)
         for (p, title) in rows {
             let it = NSMenuItem(title: title, action: multi ? #selector(menuPrefer(_:)) : nil, keyEquivalent: "")
             it.target = multi ? self : nil
@@ -673,7 +674,7 @@ private final class ConnPickRow: NSView {
         let sz = (title as NSString).size(withAttributes: attrs)
         let y = ((bounds.height - sz.height) / 2).rounded()
         (title as NSString).draw(at: NSPoint(x: Self.checkW, y: y), withAttributes: attrs)
-        mode.icon(color: ink)?.draw(in: NSRect(x: Self.checkW + ceil(sz.width) + 4,
+        mode.icon(color: ink).draw(in: NSRect(x: Self.checkW + ceil(sz.width) + 4,
                                                y: (bounds.height - 14) / 2, width: 14, height: 14),
                                     from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         let chev = "›"

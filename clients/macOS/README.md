@@ -55,9 +55,11 @@ First Open asks for an administrator password (`ifconfig` / `route`). Hold close
 
 Use **Open Loft…** to import, export or edit profiles. Under `~/Library/Application Support/loft/`, Loft stores each profile as `profiles/<UUID>.yaml` and its session as `sessions/<UUID>.instance`. On startup Loft migrates legacy names and updates the selection in `active`. Changing a display name keeps the same UUID. An exported `.loft` file contains the access key.
 
-Choose **When Loft starts** in the profile editor or by right-clicking a connection. New and imported profiles start manually. A lightning bolt means “Always connect”. A clock with an arrow means “Remember state”. Disconnect manually to stop restoration. A network drop preserves it. This preference stays on this Mac.
+Choose **When Loft starts** in the profile editor or by right-clicking a connection. New and imported profiles start manually. A circled minus means “Don’t connect”. A lightning bolt means “Always connect”. A clock with an arrow means “Remember state”. Disconnect manually to stop restoration. A network drop preserves it. This preference stays on this Mac.
 
 Multi-profile mode starts all eligible connections. Single-profile mode tries the most recently remembered connection first, then the selected “Always connect” profile, then the first “Always connect” profile in the list.
+
+When you install an update from About or the update prompt, Loft remembers which profiles are connected just before it quits. On the first restart it reconnects only those profiles, including connections started manually. If none were connected, Loft stays disconnected. Subsequent launches use the usual startup settings.
 
 To connect the selected profile once when launching Loft, run `open -a Loft --args --connect` while the app is closed. This leaves the automatic connection preference unchanged.
 

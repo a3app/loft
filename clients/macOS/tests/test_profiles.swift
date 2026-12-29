@@ -244,8 +244,44 @@ struct ProfileTests {
         precondition(final.startupIDs().isEmpty && final.startup(a) == .off)
     }
 
+    static func updateRestart(_ dir: URL, _ paths: ProfileFiles) throws {
+        let a = UUID().uuidString, b = UUID().uuidString, c = UUID().uuidString
+        for (id, name) in [(a, "A"), (b, "B"), (c, "C")] {
+            try put(sample.replacingOccurrences(of: "Original", with: name), paths.profile(id))
+        }
+        let domain = "loft.test." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: domain)!
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let store = ProfileStore(dir: dir)
+        try store.load()
+        store.multi = true
+        store.select(a)
+        store.setStartup(.always, for: b, connected: false)
+        store.setStartup(.remember, for: c, connected: true)
+        store.saveUpdateConnections(to: defaults) { $0 == a || $0 == c }
+        store.flush()
+
+        let next = ProfileStore(dir: dir)
+        try next.load()
+        let update = ["loft", "--resume-update"]
+        // A was connected manually. B was idle, despite its startup rule.
+        precondition(next.launchIDs(arguments: update, defaults: defaults) == [c, a])
+        precondition(next.activeID == a && next.startup(a) == .off)
+        precondition(next.launchIDs(arguments: update, defaults: defaults) == [b, c])
+        next.saveUpdateConnections(to: defaults) { _ in false }
+        precondition(next.launchIDs(arguments: update, defaults: defaults).isEmpty)
+        next.saveUpdateConnections(to: defaults) { $0 == a }
+        precondition(next.launchIDs(arguments: ["loft"], defaults: defaults) == [b, c])
+        precondition(next.launchIDs(arguments: update, defaults: defaults) == [b, c])
+        next.saveUpdateConnections(to: defaults) { _ in true }
+        next.remove(c)
+        precondition(next.launchIDs(arguments: update, defaults: defaults) == [b, a])
+        next.flush()
+    }
+
     static func main() throws {
         try fixture(startup)
+        try fixture(updateRestart)
         try fixture(migration)
         try fixture(creation)
         try fixture(longName)

@@ -85,14 +85,14 @@ final class SessionRow: FlippedView {
         dot.frame = NSRect(x: inset, y: round((h - dotS) / 2), width: dotS, height: dotS)
         // The name keeps at least ~55% of the room; uptime or status gets what is left.
         let nameX = inset + dotS + 8
-        let room = act.frame.minX - 8 - nameX - mode.space
+        let room = act.frame.minX - 8 - nameX - ProfileStore.Startup.iconSpace
         let nameNeed = Palette.textWidth(label, font: name.font ?? Palette.body(12.5)) + 4
         let timeNeed = Palette.textWidth(time.stringValue, font: time.font ?? Palette.body(11.5)) + 4
         let nameMin = min(nameNeed, round(room * 0.55))
         let timeW = max(0, min(timeNeed, room - 8 - nameMin))
         let timeX = act.frame.minX - 8 - timeW
         time.frame = NSRect(x: timeX, y: round((h - 18) / 2), width: timeW, height: 18)
-        name.frame = NSRect(x: nameX, y: round((h - 18) / 2), width: min(nameNeed, max(20, timeX - 8 - nameX - mode.space)), height: 18)
+        name.frame = NSRect(x: nameX, y: round((h - 18) / 2), width: min(nameNeed, max(20, timeX - 8 - nameX - ProfileStore.Startup.iconSpace)), height: 18)
         badge.place(mode, after: name.frame)
     }
 

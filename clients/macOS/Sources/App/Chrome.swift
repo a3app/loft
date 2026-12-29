@@ -1135,6 +1135,7 @@ final class LoftSelect: FlippedView {
     /// Menu entries, in order.
     var titles: [String] = [] { didSet { syncTitle() } }
     var configureItem: ((Int, NSMenuItem) -> Void)?
+    var leadingIcon: NSImage? { didSet { needsLayout = true; needsDisplay = true } }
     var value = 0 { didSet { syncTitle() } }
     /// Called with the new index after the user picks an entry.
     var onChange: ((Int) -> Void)?
@@ -1179,7 +1180,8 @@ final class LoftSelect: FlippedView {
         let inset: CGFloat = 6
         let chevW: CGFloat = 16
         let h = max(8, bounds.height - inset * 2)
-        lab.frame = NSRect(x: 12, y: inset, width: max(8, bounds.width - 12 - 8 - chevW), height: h)
+        let start: CGFloat = 12 + (leadingIcon.map { $0.size.width + 5 } ?? 0)
+        lab.frame = NSRect(x: start, y: inset, width: max(8, bounds.width - start - 8 - chevW), height: h)
         chev.frame = NSRect(x: bounds.width - 12 - chevW, y: inset, width: chevW, height: h)
     }
 
@@ -1217,13 +1219,17 @@ final class LoftSelect: FlippedView {
         onChange?(value)
     }
 
-    /// Field plate only; title lives in `lab`.
+    /// Field plate and optional icon. The title lives in `lab`.
     override func draw(_ dirtyRect: NSRect) {
         var fill = Palette.field
         if pressed { fill = loftPress(fill) }
         fill.setFill()
         loftRound(bounds, radius: 10).fill()
         loftStrokeInside(bounds, radius: 10, color: Palette.slate)
+        if let icon = leadingIcon {
+            let box = NSRect(origin: NSPoint(x: 12, y: round((bounds.height - icon.size.height) / 2)), size: icon.size)
+            icon.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
     }
 }
 

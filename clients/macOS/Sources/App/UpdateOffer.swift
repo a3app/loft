@@ -10,8 +10,6 @@ import AppKit
 final class UpdateOfferWindowController: NSWindowController {
     /// The release being offered (version and DMG asset).
     private let offer: Updater.Offer
-    /// Own updater instance; it lives as long as this window does.
-    private let updater = Updater()
     private let go = PillButton(frame: .zero)
     private let later = GhostButton(frame: .zero)
     private let check = LoftCheck(frame: .zero)
@@ -120,37 +118,17 @@ final class UpdateOfferWindowController: NSWindowController {
         later.isHidden = busy
     }
 
-    /// Runs `Updater.install`: shows download percent, then "installing", and on
-    /// success quits the app so the relaunch script can replace the bundle. On
-    /// failure the button becomes enabled again with the error text, so a click retries.
     private func startInstall() {
-        busy = true
-        later.isHidden = true
-        setBtn(String(format: L10n.t("upd_downloading"), 0), lamp: false, enabled: false)
-        updater.install(offer, progress: { [weak self] p in
-            guard let self = self else { return }
-            if p >= 1 {
-                self.setBtn(L10n.t("upd_installing"), lamp: false, enabled: false)
-            } else {
-                self.setBtn(String(format: L10n.t("upd_downloading"), Int((p * 100).rounded())), lamp: false, enabled: false)
-            }
-        }, done: { [weak self] err in
-            guard let self = self else { return }
-            if let err = err {
-                self.busy = false
-                self.later.isHidden = false
-                self.setBtn(self.failText(err), lamp: false, enabled: true)
-                return
-            }
-            self.setBtn(L10n.t("upd_relaunch"), lamp: false, enabled: false)
-            AppDelegate.shared?.restartingForUpdate = true
-            // After the GCD drain returns; terminate from a drain deadlocks halt's main.async reply.
-            NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
-        })
+        AppDelegate.shared?.installUpdate(offer) { [weak self] title, busy in
+            self?.busy = busy
+            self?.setBtn(title, lamp: false, enabled: !busy)
+        }
     }
+}
 
+extension Updater {
     /// Maps an updater error to a short localized message for the button.
-    private func failText(_ e: Error) -> String {
+    static func failureText(_ e: Error) -> String {
         guard let f = e as? Updater.Fail else { return L10n.t("upd_err") }
         switch f {
         case .noAsset: return L10n.t("upd_err_asset")

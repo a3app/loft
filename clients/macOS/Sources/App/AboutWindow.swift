@@ -62,7 +62,7 @@ final class AboutWindowController: NSWindowController {
             self.busy = false
             switch result {
             case .failure(let e):
-                self.setBtn(self.failText(e), lamp: false, enabled: true)
+                self.setBtn(Updater.failureText(e), lamp: false, enabled: true)
             case .success(let offer):
                 if let offer = offer {
                     self.offer = offer
@@ -191,42 +191,11 @@ final class AboutWindowController: NSWindowController {
         checkNow()
     }
 
-    /// Downloads and installs `offer` through Updater, showing progress on the
-    /// button; on success the app quits so the relaunch script can swap it.
     private func startInstall(_ offer: Updater.Offer) {
         guard !busy else { return }
-        busy = true
-        setBtn(String(format: L10n.t("upd_downloading"), 0), lamp: false, enabled: false)
-        updater.install(offer, progress: { [weak self] p in
-            guard let self = self else { return }
-            if p >= 1 {
-                self.setBtn(L10n.t("upd_installing"), lamp: false, enabled: false)
-            } else {
-                self.setBtn(String(format: L10n.t("upd_downloading"), Int((p * 100).rounded())), lamp: false, enabled: false)
-            }
-        }, done: { [weak self] err in
-            guard let self = self else { return }
-            if let err = err {
-                self.busy = false
-                self.setBtn(self.failText(err), lamp: false, enabled: true)
-                return
-            }
-            self.setBtn(L10n.t("upd_relaunch"), lamp: false, enabled: false)
-            // After the GCD drain returns; terminate from a drain deadlocks halt's main.async reply.
-            NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
-        })
-    }
-
-    /// Maps an updater error to a short localized message for the button.
-    private func failText(_ e: Error) -> String {
-        guard let f = e as? Updater.Fail else { return L10n.t("upd_err") }
-        switch f {
-        case .noAsset: return L10n.t("upd_err_asset")
-        case .checksum: return L10n.t("upd_err_sum")
-        case .mount: return L10n.t("upd_err_mount")
-        case .copy: return L10n.t("upd_err_copy")
-        case .network: return L10n.t("upd_err_net")
-        case .badHTTP: return L10n.t("upd_err")
+        AppDelegate.shared?.installUpdate(offer) { [weak self] title, busy in
+            self?.busy = busy
+            self?.setBtn(title, lamp: false, enabled: !busy)
         }
     }
 }
