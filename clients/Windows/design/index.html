@@ -558,45 +558,35 @@
     .toggle.on i { left: 16px; }
 
     .about {
-      width: 360px; height: 448px; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      width: 360px; min-height: 452px; left: 50%; top: 50%; transform: translate(-50%, -50%);
       text-align: center; display: flex; flex-direction: column;
     }
-    .about .body {
-      padding: 8px 32px 14px;
+    .about > .body {
+      padding: 8px 28px 14px;
       display: flex; flex-direction: column;
-      min-height: 0; flex: 1;
+      flex: 1;
     }
-    .about .mark { width: 72px; height: 72px; margin: 8px auto 10px; }
-    .about .ver { margin: 2px 0 0; font-size: 12.5px; color: var(--mute); }
-    .about .spec-cap {
-      margin: 24px 0 8px; font-size: 11px; line-height: 1.45; color: var(--mute); font-weight: 500;
-    }
+    .about .mark { width: 72px; height: 72px; margin: 0 auto 4px; }
+    .about h1 { font-size: 22px; line-height: 28px; }
+    .about .ver { margin: 0 0 2px; font-size: 12.5px; line-height: 18px; color: var(--mute); }
+    .about .spec-cap { margin: 0 0 2px; font-size: 11px; line-height: 16px; color: var(--mute); }
     .about .spec {
-      display: grid; grid-template-columns: auto 1fr; gap: 3px 10px;
-      width: 100%; margin: 0; box-sizing: border-box;
-      text-align: left; font-size: 12.5px;
+      display: grid; grid-template-columns: minmax(52px, 1fr) max-content; column-gap: 10px;
+      margin: 0 -12px; text-align: left; font-size: 12.5px; line-height: 18px;
     }
     .about .spec .k { color: var(--mute); text-align: right; }
     .about .spec .v { font-family: var(--mono); font-size: 12px; }
     .about .blurb {
-      margin: 16px 0 0; font-size: 13.5px; line-height: 1.45;
-      letter-spacing: -0.02em; color: var(--stone); font-weight: 500;
+      margin: 6px 0 0; min-height: 48px; font-size: 13.5px; line-height: 1.35;
+      color: var(--stone);
     }
-    .about .upd-slot {
-      flex: 1;
-      display: flex;
-      align-items: center;
-      margin: 8px 0;
-    }
-    .about .upd { margin: 0; }
+    .about .upd-slot { display: flex; align-items: center; min-height: 110px; }
+    .about .upd { margin: 0; height: 36px; border-radius: 8px; padding: 0 8px; font-size: 13px; }
     .about .madeby {
-      margin-top: 0; font-size: 12px; font-weight: 500;
-      color: var(--mute); letter-spacing: -0.01em;
+      margin: 0; font-size: 12px; line-height: 20px; color: var(--mute);
+      display: flex; gap: 4px; align-items: center; justify-content: center;
     }
-    .about .madeby .heart {
-      color: var(--lamp); vertical-align: -1px; margin: 0 3px;
-    }
-    .about .madeby sup { font-size: 0.65em; }
+    .about .madeby .heart { color: var(--lamp); }
 
     .offer {
       width: 360px; height: auto;
@@ -1827,13 +1817,13 @@ outbounds:
             <p class="ver">${t("about.ver")}</p>
             <div class="spec-cap">${t("protos")}</div>
             <div class="spec">
-              <span class="k">loft/1.0</span><span class="v">get · ws · h2 · quic · h3 · l3 · mask</span>
-              <span class="k">SSTP</span><span class="v">ppp · mschapv2 · pap</span>
-              <span class="k">VLESS</span><span class="v">tcp · tls</span>
+              ${["loft", "sstp", "vless", "trojan"].map(p =>
+                `<span class="k">${t("about." + p)}</span><span class="v">${t("about." + p + ".v")}</span>`
+              ).join("")}
             </div>
             <p class="blurb">${t("blurb").replace(/\n/g, "<br>")}</p>
-            <div class="upd-slot"><button class="btn connect on upd" data-updcheck>${aboutChecked ? t("upd_current") : t("upd_check")}</button></div>
-            <p class="madeby">Made with love ${HEART} by A<sup>3</sup></p>
+            <div class="upd-slot"><button class="btn connect upd" data-updcheck>${aboutChecked ? t("upd_current") : t("upd_check")}</button></div>
+            <p class="madeby">Made with love ${HEART} by A³</p>
           </div>
         </div>`,
       upd: () => `

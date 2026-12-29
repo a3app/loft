@@ -87,20 +87,6 @@ static void move_ed(HWND ed, int x, int y, int w, int h, int show) {
     if (!show && IsWindowVisible(ed)) ShowWindow(ed, SW_HIDE);
 }
 
-/* nobr copies a translated string and turns each "<br>" into a newline.
-   The shared texts use <br> as a line break. */
-static void nobr(const char *s, char *d, int n) {
-    int i = 0;
-    if (!s) s = "";
-    while (*s && i < n - 1) {
-        if (s[0] == '<' && s[1] == 'b' && s[2] == 'r' && s[3] == '>') {
-            d[i++] = '\n';
-            s += 4;
-        } else d[i++] = *s++;
-    }
-    d[i] = 0;
-}
-
 /* phase_name returns the translated label for a session phase (PH_*). */
 static const char *phase_name(int ph) {
     if (ph == PH_ON) return loft_t("pill_on");
@@ -621,7 +607,7 @@ static void layout_first(HWND hwnd, Win *w, int ww, int hh) {
 
 /* Both windows use the same operation. A busy action is a label, so it
    drops out of both hit testing and the keyboard navigation order. */
-static void update_action(int x, int y, int width) {
+static int update_action(int x, int y, int width) {
     char label[256];
     const char *error = update_error_key(&g.update);
     update_label(&g.update, label, sizeof label);
@@ -636,37 +622,72 @@ static void update_action(int x, int y, int width) {
         int install = g.update.version[0] != 0;
         ui_button(install ? ID_DOWNLOAD : ID_CHECK_UPDATE, x, y, width, sc(36), label, install ? 1 : 0);
     }
-    if (error) ui_text(x, y + sc(40), width, sc(32), loft_t(error), C_ERR, g.f_small, DT_CENTER | DT_WORDBREAK);
+    int bottom = y + sc(36);
+    if (error) {
+        int h = ui_wrap_height(loft_t(error), width, g.f_small);
+        ui_text(x, y + sc(40), width, h, loft_t(error), C_ERR, g.f_small, DT_CENTER | DT_WORDBREAK);
+        bottom = y + sc(40) + h;
+    }
+    return bottom;
 }
 
+/* Match the Mac HeartView grid. Whole device pixels keep the heart crisp
+   even at fractional scaling and on Windows 7 without an emoji font. */
+static void about_credit(int ww, int y) {
+    const char *left = "Made with love", *right = "by A³";
+    int a = ui_text_width(left, g.f_small), b = ui_text_width(right, g.f_small);
+    int h = sc(20), gap = sc(4), box = sc(12);
+    int x = (ww - a - b - box - 2 * gap) / 2;
+    unsigned align = DT_VCENTER | DT_SINGLELINE;
+    ui_text(x, y, a, h, left, C_MUTE, g.f_small, align);
+    x += a + gap;
+    ui_text(x + box + gap, y, b, h, right, C_MUTE, g.f_small, align);
+    int u = max(1, min(box / 7, sc(10) / 6));
+    x += (box - 7 * u) / 2;
+    y += (h - 6 * u) / 2;
+    ui_fill(x + u, y, 2 * u, u, g.br_lamp);
+    ui_fill(x + 4 * u, y, 2 * u, u, g.br_lamp);
+    ui_fill(x, y + u, 7 * u, 2 * u, g.br_lamp);
+    for (int i = 1; i <= 3; i++)
+        ui_fill(x + i * u, y + (i + 2) * u, (7 - 2 * i) * u, u, g.br_lamp);
+}
+
+/* AboutWindow.swift uses a 360 x 420 body below the title bar. Keep
+   Windows' extra protocol row and let narrow windows and translations grow. */
 static void layout_about(int ww) {
     static const char *names[] = {"about.loft", "about.sstp", "about.vless", "about.trojan"};
     static const char *values[] = {"about.loft.v", "about.sstp.v", "about.vless.v", "about.trojan.v"};
-    int x = sc(24), y = ui_bar(ww, 1) + sc(14), bw = ww - 2 * x;
+    int top = ui_bar(ww, 1), x = sc(28), bw = ww - 2 * x;
     unsigned center = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
-    char blurb[400];
-    ui_app_icon((ww - sc(56)) / 2, y, sc(56));
-    y += sc(60);
-    ui_text(x, y, bw, sc(24), "loft", C_LAMP, g.f_title, center);
-    y += sc(24);
-    ui_text(x, y, bw, sc(18), LOFT_VERSION, C_STONE, g.f_ui, center);
-    y += sc(26);
-    ui_text(x, y, bw, sc(16), loft_t("protos"), C_MUTE, g.f_small, center);
-    y += sc(20);
-    for (int i = 0; i < 4; i++) {
-        ui_text(x, y, sc(70), sc(18), loft_t(names[i]), C_STONE, g.f_ui, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-        ui_text(x + sc(82), y, bw - sc(82), sc(18), loft_t(values[i]), C_SNOW, g.f_mono,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        y += sc(19);
+    ui_app_icon((ww - sc(72)) / 2, top + sc(8), sc(72));
+    ui_text(x, top + sc(84), bw, sc(28), "loft", C_SNOW, g.f_title, center);
+    ui_text(x, top + sc(112), bw, sc(18), LOFT_VERSION, C_MUTE, g.f_med, center);
+    ui_text(x, top + sc(132), bw, sc(16), loft_t("protos"), C_MUTE, g.f_small, center);
+
+    int pad = sc(16), gap = sc(10), y = top + sc(150);
+    int space = ww - 2 * pad - gap;
+    int longest = ui_text_width(loft_t(values[0]), g.f_mono);
+    int key = max(sc(52), min(sc(70), space - longest));
+    int value = max(1, space - key);
+    for (unsigned i = 0; i < ARRAYSIZE(names); i++) {
+        const char *text = loft_t(values[i]);
+        int h = ui_wrap_height(text, value, g.f_mono);
+        ui_text(pad, y, key, sc(18), loft_t(names[i]), C_MUTE, g.f_med, DT_RIGHT | DT_SINGLELINE);
+        ui_text(pad + key + gap, y, value, h, text, C_SNOW, g.f_mono, DT_LEFT | DT_WORDBREAK);
+        y += max(sc(18), h);
     }
-    y += sc(16);
-    nobr(loft_t("about.blurb"), blurb, sizeof blurb);
-    paragraph(x, &y, bw, blurb, C_PAPER, g.f_ui, DT_CENTER);
+    const char *blurb = loft_t("blurb");
+    int lines = ui_wrap_height(blurb, bw, g.f_ui);
+    y += sc(6);
+    ui_text(x, y, bw, lines, blurb, C_STONE, g.f_ui, DT_CENTER | DT_WORDBREAK);
+    y += max(sc(48), lines);
 #ifndef LOFT_STORE
-    update_action(x, y, bw);
-    y += sc(76);
+    int bottom = update_action(x, y + sc(37), bw);
+    y = max(y + sc(110), bottom + sc(4));
+#else
+    y += sc(14);
 #endif
-    ui_text(x, y, bw, sc(20), loft_t("about.sig"), C_MUTE, g.f_small, center);
+    about_credit(ww, y);
 }
 
 /* Only the automatic check at launch may present this offer. */
@@ -675,8 +696,8 @@ static void layout_update(int ww) {
     ui_text(x, y, bw, sc(24), loft_t("upd_offer_title"), C_SNOW, g.f_semi, DT_CENTER | DT_SINGLELINE);
     y += sc(34);
     paragraph(x, &y, bw, loft_t("upd_offer_body"), C_STONE, g.f_ui, DT_CENTER);
-    update_action(x, y, bw);
-    y += sc(76);
+    int bottom = update_action(x, y, bw);
+    y = max(y + sc(76), bottom + sc(4));
     if (update_busy(&g.update)) return;
     ui_button(ID_LATER, x, y, bw, sc(26), loft_t("upd_later"), 2);
     y += sc(34);
@@ -688,6 +709,7 @@ static void repaint_update(void) {
     for (int i = 0; i < 3; i++) {
         HWND h = chrome_find(kinds[i]);
         if (!h || !IsWindowVisible(h)) continue;
+        if (kinds[i] != WK_SET && g.update.phase != UV_DOWNLOADING) chrome_fit(chrome_win(h));
         InvalidateRect(h, NULL, FALSE);
         if (g.update.phase == UV_RELAUNCH) UpdateWindow(h);
     }
@@ -843,7 +865,7 @@ int ui_measure(Win *w, int ww) {
     ui_layout(NULL, w, ww, 800);
     b = draw_bottom();
     draw_set_mode(0);
-    return b + sc(10);
+    return b + sc(w->kind == WK_ABOUT ? 14 : 10);
 }
 
 /* ui_click runs the layout in hit mode and returns the id of the control
@@ -1409,7 +1431,7 @@ void open_about(void) {
     HWND offer = chrome_find(WK_UPDATE);
     if (offer) ShowWindow(offer, SW_HIDE);
     update_about_open(&g.update);
-    if (!h) h = chrome_open(WK_ABOUT, sc(406), sc(380));
+    if (!h) h = chrome_open(WK_ABOUT, sc(ABOUT_WIDTH), 0);
     show_wnd(h);
 }
 

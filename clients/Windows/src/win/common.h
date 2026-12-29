@@ -43,6 +43,9 @@
    lines kept in memory. */
 #define LOFT_JOURNAL 400
 
+/* About body width before DPI scaling. */
+#define ABOUT_WIDTH 360
+
 /* Palette from the design (design/DESIGN.md): dark ink backgrounds, light
    snow/paper text, copper and lamp accents, ok green and error red. */
 #define C_INK RGB(0x1A, 0x17, 0x14)
@@ -294,6 +297,7 @@ void draw_shutdown(void);
 void draw_stop_motion(Win *w);
 void ui_journal_scroll(Win *w);
 void ui_field(HWND ed, int x, int y, int w, int h);
+int ui_text_width(const char *text, HFONT font);
 int ui_wrap_height(const char *text, int width, HFONT font);
 int ui_choice(int id, int x, int y, int w, const char *title, const char *sub, const char *value);
 void paint_begin(HWND hwnd, HDC dc);

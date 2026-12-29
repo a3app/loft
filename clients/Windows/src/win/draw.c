@@ -144,7 +144,7 @@ void ui_field(HWND ed, int x, int y, int w, int h) {
 }
 
 /* Use the very same font, wrapping and width for measure, hit and paint. */
-int ui_wrap_height(const char *text, int width, HFONT font) {
+static int measure_text(const char *text, int width, HFONT font, unsigned format) {
     if (!text || !*text) return 0;
     if (!pdc && !measure_dc) measure_dc = GetDC(NULL);
     HDC dc = pdc ? pdc : measure_dc;
@@ -153,10 +153,18 @@ int ui_wrap_height(const char *text, int width, HFONT font) {
     widen(text, buf, ARRAYSIZE(buf));
     RECT r = {0, 0, max(1, width), 0};
     HFONT old = SelectObject(dc, font);
-    DrawTextW(dc, buf, -1, &r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    DrawTextW(dc, buf, -1, &r, DT_CALCRECT | format | DT_NOPREFIX);
     SelectObject(dc, old);
     if (!view && measure_dc) { ReleaseDC(NULL, measure_dc); measure_dc = NULL; }
-    return r.bottom;
+    return format == DT_SINGLELINE ? r.right : r.bottom;
+}
+
+int ui_wrap_height(const char *text, int width, HFONT font) {
+    return measure_text(text, width, font, DT_WORDBREAK);
+}
+
+int ui_text_width(const char *text, HFONT font) {
+    return measure_text(text, 0, font, DT_SINGLELINE);
 }
 
 static void clip_body(void) {
@@ -472,6 +480,9 @@ int ui_button(int id, int x, int y, int w, int h, const char *label, int style) 
             fill = pressed(id) ? C_COPPER : hot ? C_LAMPHI : C_LAMP;
             edge = focused(id) ? C_SNOW : fill;
             fg = C_INK;
+        } else if (id == ID_CHECK_UPDATE) {
+            fill = pressed(id) ? C_FIELD : hot ? C_EDGE : C_SLATE;
+            edge = focused(id) ? C_LAMP : fill;
         } else if (style == 4) {
             fg = C_SNOW;
             fill = C_CLOSE;

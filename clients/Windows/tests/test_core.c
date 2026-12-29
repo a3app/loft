@@ -144,6 +144,7 @@ static void test_packs(void) {
     expect(loft_streq(loft_t("appearance.system"), "Системное"), "appearance menu");
     for (i = 0; i < LOFT_LANGS; i++) {
         loft_l10n_set(loft_lang_code(i));
+        expect(strchr(loft_t("blurb"), '\n') != NULL, "About uses the shared two-line description");
         test_update_view();
     }
     loft_l10n_reset();

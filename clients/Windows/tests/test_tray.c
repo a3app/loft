@@ -274,12 +274,34 @@ static HBRUSH background(int kind) {
     return g.prefs.native_ui ? GetSysColorBrush(COLOR_WINDOW) : pop_kind(kind) ? g.br_fly : g.br_ink;
 }
 
+/* Verify the credit as rendered, including both lobes, the notch and the
+   single-cell tip. No emoji fonts or image decoders are involved. */
+static void check_about_credit(HDC canvas, Win *w, int width, int height) {
+    static const char *grid[] = {"0110110", "1111111", "1111111", "0111110", "0011100", "0001000"};
+    int a = ui_text_width("Made with love", g.f_small), b = ui_text_width("by A³", g.f_small);
+    int box = sc(12), gap = sc(4), u = max(1, min(box / 7, sc(10) / 6));
+    int left = (width - a - b - box - 2 * gap) / 2;
+    int x = left + a + gap + (box - 7 * u) / 2;
+    int y = height - sc(14) - sc(20) + (sc(20) - 6 * u) / 2;
+    assert(a > b && b > 0 && left > 0);
+    assert(w->nitems == 1 && w->items[0].id == ID_CHECK_UPDATE);
+    assert(w->items[0].x == sc(28) && w->items[0].w == width - 2 * sc(28));
+    assert(w->items[0].y + w->items[0].h < y);
+    if (!g.prefs.native_ui)
+        assert(GetPixel(canvas, w->items[0].x + sc(12), w->items[0].y + sc(18)) == C_SLATE);
+    COLORREF fg = g.prefs.native_ui ? GetSysColor(COLOR_HIGHLIGHT) : C_LAMP;
+    COLORREF bg = g.prefs.native_ui ? GetSysColor(COLOR_WINDOW) : C_INK;
+    for (int j = 0; j < 6; j++)
+        for (int i = 0; i < 7; i++)
+            assert(GetPixel(canvas, x + i * u, y + j * u) == (grid[j][i] == '1' ? fg : bg));
+}
+
 /* Hit-test the centre of every rendered action, including the tray's
    second page. Full-height DCs keep this independent of monitor size. */
 static void check_views(HDC screen, HDC canvas) {
     static const struct { int kind, width, tab; const wchar_t *name; } views[] = {
         {WK_SET, 480, 1, L"routing"}, {WK_SET, 480, 2, NULL},
-        {WK_MAIN, 440, 0, L"main"}, {WK_ABOUT, 406, 0, L"about"},
+        {WK_MAIN, 440, 0, L"main"}, {WK_ABOUT, ABOUT_WIDTH, 0, L"about"},
         {WK_FLY, 340, 0, L"flyout"}, {WK_LIST, 380, 0, L"profiles"},
         {WK_MENU, 300, 0, L"menu"}, {WK_MENU, 300, 1, L"languages"},
         {WK_FIRST, 440, 0, NULL}, {WK_EDIT, 440, 0, NULL},
@@ -296,6 +318,7 @@ static void check_views(HDC screen, HDC canvas) {
         FillRect(canvas, &bounds, background(w.kind));
         paint_begin(NULL, canvas);
         ui_layout(NULL, &w, width, height);
+        if (w.kind == WK_ABOUT) check_about_credit(canvas, &w, width, height);
         SelectObject(canvas, prev);
         if (views[j].name) save_render(bitmap, views[j].name);
         DeleteObject(bitmap);
