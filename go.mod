@@ -38,3 +38,6 @@ tool (
 )
 
 replace github.com/quic-go/quic-go => github.com/a3app/quic-go v0.59.1-loft.1
+
+// These files replace different standard library packages during the macOS build.
+ignore ./clients/macOS/gooverlay
