@@ -130,6 +130,7 @@ L10N_PACKS["zh"] = {
   "err_no_reply": "服务器没有应答",
   "err_no_tcp": "流量绕过 Loft：节点不响应 TCP",
   "err_policy": "节点按规则丢弃了连接",
+  "err_profile_store": "无法加载配置。请检查 Loft 文件夹的访问权限和磁盘可用空间，然后重新启动应用。",
   "err_reality": "Reality 握手失败",
   "err_refused": "前置拒绝了连接",
   "err_reset": "前置重置了连接",

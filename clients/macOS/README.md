@@ -53,6 +53,8 @@ The UI binary is Swift 5 + AppKit (in-process Go cannot target 10.13 after Go 1.
 
 First Open asks for an administrator password (`ifconfig` / `route`). Hold closes the native default when Loft dies. **Reset routes** puts it back.
 
-A profile is one `client.yaml` / `.loft` under `~/Library/Application Support/loft/profiles/`. Import, export, and manual edit are in **Open Loft…**.
+Use **Open Loft…** to import, export or edit profiles. Under `~/Library/Application Support/loft/`, Loft stores each profile as `profiles/<UUID>.yaml` and its session as `sessions/<UUID>.instance`. On startup Loft migrates legacy names and updates the selection in `active`. Changing a display name keeps the same UUID. An exported `.loft` file contains the access key.
+
+To connect the selected profile once when launching Loft, run `open -a Loft --args --connect` while the app is closed. This leaves the automatic connection preference unchanged.
 
 Icons: `../../docs/brand/` (`app/loft.icns`, `menubar/loftTemplate.png`). Mark, palette, type: [`brand/README.md`](../../docs/brand/README.md).

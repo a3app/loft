@@ -130,6 +130,7 @@ L10N_PACKS["ko"] = {
   "err_no_reply": "서버가 응답하지 않음",
   "err_no_tcp": "인터넷이 Loft를 우회: 노드가 TCP에 응답하지 않음",
   "err_policy": "노드가 규칙으로 연결을 버림",
+  "err_profile_store": "프로필을 불러올 수 없습니다. Loft 폴더의 접근 권한과 디스크 여유 공간을 확인한 후 앱을 다시 시작하세요.",
   "err_reality": "Reality 핸드셰이크 실패",
   "err_refused": "프론트가 연결을 거절함",
   "err_reset": "프론트가 연결을 재설정함",

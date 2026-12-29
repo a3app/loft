@@ -130,6 +130,7 @@ L10N_PACKS["en"] = {
   "err_no_reply": "the server is not answering",
   "err_no_tcp": "internet bypasses Loft: the node is not answering TCP",
   "err_policy": "the node dropped this by policy",
+  "err_profile_store": "Loft could not load your profiles. Check folder permissions and free disk space, then restart Loft.",
   "err_reality": "Reality handshake failed",
   "err_refused": "the front refused the connection",
   "err_reset": "the front reset the connection",

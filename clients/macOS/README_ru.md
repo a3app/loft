@@ -53,6 +53,8 @@ CODESIGN_IDENTITY=auto NOTARY_PROFILE=loft make dmg
 
 При первом Open запрашивается пароль администратора (для `ifconfig` / `route`). Если Loft падает, Hold перекрывает нативный маршрут по умолчанию. **Reset routes** возвращает его.
 
-Профиль — это один файл `client.yaml` / `.loft` в `~/Library/Application Support/loft/profiles/`. Импорт, экспорт и правка вручную — в **Open Loft…**.
+Импорт, экспорт и редактирование профилей доступны в **Open Loft…**. В каталоге `~/Library/Application Support/loft/` клиент хранит профиль в `profiles/<UUID>.yaml`, а его сессию в `sessions/<UUID>.instance`. При запуске Loft переименовывает старые файлы и обновляет выбор профиля в `active`. Изменение названия в интерфейсе сохраняет UUID. Экспортированный файл `.loft` содержит ключ доступа.
+
+Чтобы при запуске один раз подключить выбранный профиль, закройте Loft и выполните `open -a Loft --args --connect`. Настройка автоматического подключения останется прежней.
 
 Иконки: `../../docs/brand/` (`app/loft.icns`, `menubar/loftTemplate.png`). Знак, палитра, шрифт: [`brand/README_ru.md`](../../docs/brand/README_ru.md).

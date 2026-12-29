@@ -130,6 +130,7 @@ L10N_PACKS["ja"] = {
   "err_no_reply": "サーバーが応答しない",
   "err_no_tcp": "インターネットが Loft を迂回：ノードが TCP に答えない",
   "err_policy": "ノードが規則で接続を捨てた",
+  "err_profile_store": "プロファイルを読み込めません。Loft フォルダのアクセス権とディスクの空き容量を確認してから、アプリを再起動してください。",
   "err_reality": "Reality ハンドシェイク失敗",
   "err_refused": "フロントが接続を拒否",
   "err_reset": "フロントが接続をリセット",

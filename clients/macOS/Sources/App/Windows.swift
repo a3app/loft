@@ -710,7 +710,7 @@ final class ConnectionsWindowController: NSWindowController {
         if alert.runModal() != .alertFirstButtonReturn { return }
         let p = NSSavePanel()
         p.allowedFileTypes = ["loft"]
-        p.nameFieldStringValue = "\(prof.name).loft"
+        p.nameFieldStringValue = "\(prof.id).loft"
         p.begin { [weak self] r in
             if r == NSApplication.ModalResponse.OK, let u = p.url {
                 try? self?.engine.store.exportYAML(prof).write(to: u, atomically: true, encoding: .utf8)
@@ -1876,15 +1876,9 @@ final class EditWindowController: NSWindowController {
             p.mux = false
         }
         if !p.tun && !p.socksOn { p.tun = true }
-        // 3. New profile: make an id from the name. Then save and close.
-        if p.id.isEmpty {
-            p.id = engine.store.slug(p.name)
-            if p.id.isEmpty { p.id = UUID().uuidString }
-        }
         if p.name.isEmpty { p.name = Palette.hostOf(p.url) }
         engine.applyEdited(p)
         engine.store.ensureActive()
-        if engine.store.activeID.isEmpty { engine.store.select(p.id) }
         window?.close()
     }
 
@@ -2096,11 +2090,9 @@ final class OnboardWindowController: NSWindowController {
         path = pathF?.stringValue ?? path
         if url.isEmpty || url == "https://" { return }
         let pathNow = kind == "get" ? (path.isEmpty ? "/static/v3/build" : path) : ""
-        var p = LoftProfile(id: "", name: Palette.hostOf(url), token: token, url: url, kind: kind, path: pathNow, socks: "auto", tun: true, mux: kind != "l3", instanceID: "", file: "")
-        p.id = engine.store.slug(p.name)
-        if p.id.isEmpty { p.id = UUID().uuidString }
-        engine.store.saveEdited(p)
-        engine.store.select(p.id)
+        let p = LoftProfile(id: "", name: Palette.hostOf(url), token: token, url: url, kind: kind, path: pathNow, socks: "auto", tun: true, mux: kind != "l3", instanceID: "", file: "")
+        let saved = engine.store.saveEdited(p)
+        engine.store.select(saved.id)
         NotificationCenter.default.post(name: .loftState, object: engine)
         window?.close()
         engine.connect()

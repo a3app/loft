@@ -53,6 +53,8 @@ CODESIGN_IDENTITY=auto NOTARY_PROFILE=loft make dmg
 
 第一次打开会要管理员密码（`ifconfig` / `route`）。Hold 在 Loft 挂了之后关掉直连默认路由。**重置路由** 把它还回去。
 
-一条配置是 `~/Library/Application Support/loft/profiles/` 下的一份 `client.yaml` / `.loft`。导入、导出、手工改都在 **打开 Loft…**。
+在 **打开 Loft…** 中可以导入、导出或编辑配置。Loft 在 `~/Library/Application Support/loft/` 下将配置保存为 `profiles/<UUID>.yaml`，对应的会话保存为 `sessions/<UUID>.instance`。启动时会自动迁移旧文件名，并更新 `active` 中选中的配置。更改显示名称不会改变 UUID。导出的 `.loft` 文件包含访问密钥。
+
+如需在本次启动时连接所选配置，请先退出 Loft，再运行 `open -a Loft --args --connect`。自动连接设置不会更改。
 
 图标：`../../docs/brand/`（`app/loft.icns`，`menubar/loftTemplate.png`）。标志、色板、字体：[`brand/README_zh.md`](../../docs/brand/README_zh.md)。

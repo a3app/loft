@@ -5,7 +5,10 @@ import AppKit
 
 if CommandLine.arguments.contains("--probe") {
     let engine = SessionController()
-    engine.store.load()
+    do { try engine.store.load() } catch {
+        fputs("Cannot load Loft profiles. Check the profile folder and retry.\n", stderr)
+        exit(1)
+    }
     FrontHelper.reapOrphans()
     let list = engine.store.profiles
     if list.isEmpty {
@@ -34,7 +37,10 @@ if CommandLine.arguments.contains("--shot") {
     L10n.lang = .ru
     let engine = SessionController()
     // Load prefs only. `boot()` reaps loft-front / loft-priv and must not run beside a live session.
-    engine.store.load()
+    do { try engine.store.load() } catch {
+        fputs("Cannot load Loft profiles. Check the profile folder and retry.\n", stderr)
+        exit(1)
+    }
     let dir = "/tmp/loft-shots"
     try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
     /// Writes `view` as PNG under `/tmp/loft-shots/{name}.png`.

@@ -130,6 +130,7 @@ L10N_PACKS["pt"] = {
   "err_no_reply": "o servidor não responde",
   "err_no_tcp": "a internet ignora o Loft: o nó não responde em TCP",
   "err_policy": "o nó descartou isto por política",
+  "err_profile_store": "Não foi possível carregar os perfis. Verifique as permissões da pasta Loft e o espaço livre em disco e reinicie o aplicativo.",
   "err_reality": "handshake Reality falhou",
   "err_refused": "o front recusou a conexão",
   "err_reset": "o front resetou a conexão",

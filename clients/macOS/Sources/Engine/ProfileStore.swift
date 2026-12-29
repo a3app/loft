@@ -305,7 +305,7 @@ final class ProfileStore {
 
     private(set) var profiles: [LoftProfile] = []
     /// Selected profile id (the one Connect uses), saved in the "active" file.
-    var activeID: String = ""
+    private(set) var activeID: String = ""
     /// "Several on": allow more than one connection at a time.
     var multi = false
     /// Apps use one shared SOCKS port (`socksPort`) instead of each session's own.
@@ -367,16 +367,16 @@ final class ProfileStore {
         return n
     }
 
-    var dir: URL {
-        let b = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return b.appendingPathComponent("loft", isDirectory: true)
+    let dir: URL
+    private var files: ProfileFiles { ProfileFiles(dir: dir) }
+
+    init(dir: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("loft", isDirectory: true)) {
+        self.dir = dir
     }
 
     /// Loads prefs.yaml, active id, and every profile YAML.
-    func load() {
-        let fm = FileManager.default
-        let profilesDir = dir.appendingPathComponent("profiles", isDirectory: true)
-        try? fm.createDirectory(at: profilesDir, withIntermediateDirectories: true)
+    func load() throws {
         let prefs = dir.appendingPathComponent("prefs.yaml")
         var hadSocksPort = false
         // 1. App settings from prefs.yaml (simple "key: value" lines).
@@ -439,15 +439,9 @@ final class ProfileStore {
             if let v = flag("check_updates") { checkUpdates = v }
         }
         // 2. The last selected profile, then every profile file in profiles/.
-        let activeFile = dir.appendingPathComponent("active")
-        activeID = (try? String(contentsOf: activeFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        var list: [LoftProfile] = []
-        if let files = try? fm.contentsOfDirectory(at: profilesDir, includingPropertiesForKeys: nil) {
-            for u in files where u.pathExtension == "yaml" || u.pathExtension == "loft" {
-                if let p = parse(url: u) { list.append(p) }
-            }
-        }
-        profiles = list.sorted { $0.name < $1.name }
+        let loaded = try files.load(parse: parse(url:))
+        activeID = loaded.selected
+        profiles = loaded.profiles.sorted { $0.name < $1.name }
         routes.load(dir: dir)
         ensureActive()
         // 3. Older prefs had no socks_port: move profiles pinned to port 1080 to
@@ -540,8 +534,13 @@ final class ProfileStore {
     }
 
     /// Writes `p` as YAML, preserving original keys when `p.yaml` is set.
-    func save(_ p: LoftProfile) {
+    @discardableResult
+    private func save(_ p: LoftProfile) -> LoftProfile {
         var p = p
+        let index = profiles.firstIndex { $0.id == p.id }
+        // Only a known profile being edited may keep its id.
+        if index == nil { p.id = UUID().uuidString }
+        p.file = p.id
         let profilesDir = dir.appendingPathComponent("profiles", isDirectory: true)
         try? FileManager.default.createDirectory(at: profilesDir, withIntermediateDirectories: true)
         let yaml: String
@@ -551,16 +550,18 @@ final class ProfileStore {
             yaml = exportYAML(p)
         }
         p.yaml = yaml
-        let u = profilesDir.appendingPathComponent(p.id + ".yaml")
-        if let i = profiles.firstIndex(where: { $0.id == p.id }) { profiles[i] = p } else { profiles.append(p) }
+        let u = files.profile(p.id)
+        if let i = index { profiles[i] = p } else { profiles.append(p) }
         io.async { try? yaml.write(to: u, atomically: true, encoding: .utf8) }
+        return p
     }
 
     /// Saves `p` from the editor, regenerating YAML.
-    func saveEdited(_ p: LoftProfile) {
+    @discardableResult
+    func saveEdited(_ p: LoftProfile) -> LoftProfile {
         var p = p
         p.yaml = ""
-        save(p)
+        return save(p)
     }
 
     /// Replaces or appends `key: val` in a YAML blob.
@@ -583,66 +584,37 @@ final class ProfileStore {
 
     /// Parses `url`. One outbound → one profile; several → one profile each.
     func importFile(_ url: URL) -> LoftProfile? {
-        let list = parseAll(url: url)
-        guard !list.isEmpty else { return nil }
-        var saved: [LoftProfile] = []
-        for var p in list {
-            p.yaml = ""
-            p.id = uniqueID(p.name)
-            save(p)
-            saved.append(p)
-        }
-        profiles.sort { $0.name < $1.name }
-        let primary = saved.first(where: { $0.kind == "get" }) ?? saved.first
-        ensureActive()
-        if activeID.isEmpty, let p = primary { activeID = p.id; savePrefs() }
-        return primary
+        importProfiles(parseAll(url: url))
     }
 
     /// Saves profiles parsed from already-decoded QR payloads. Call on the main queue.
     func importPayloads(_ payloads: [String], fileName: String) -> LoftProfile? {
-        var list: [LoftProfile] = []
-        var seen = Set<String>()
-        for payload in payloads {
-            for p in parseBlob(payload, fileName: fileName) {
-                let k = p.kind + "\n" + p.url + "\n" + p.token
-                if seen.insert(k).inserted { list.append(p) }
-            }
-        }
+        importProfiles(parseSharePayloads(payloads, fileName: fileName))
+    }
+
+    private func importProfiles(_ list: [LoftProfile]) -> LoftProfile? {
         guard !list.isEmpty else { return nil }
-        var saved: [LoftProfile] = []
-        for var p in list {
-            p.yaml = ""
-            p.id = uniqueID(p.name)
-            save(p)
-            saved.append(p)
+        let saved = list.map { source -> LoftProfile in
+            var p = source
+            // The input filename is untrusted, even if it matches an existing UUID.
+            p.id = ""
+            return saveEdited(p)
         }
         profiles.sort { $0.name < $1.name }
-        let primary = saved.first(where: { $0.kind == "get" }) ?? saved.first
         ensureActive()
-        if activeID.isEmpty, let p = primary { activeID = p.id; savePrefs() }
-        return primary
+        return saved.first(where: { $0.kind == "get" }) ?? saved.first
     }
 
-    /// Slug from `name`, with `-2`, `-3`… if that id is already in the store.
-    func uniqueID(_ name: String) -> String {
-        var id = slug(name)
-        if id.isEmpty { id = UUID().uuidString }
-        let base = id
-        var n = 2
-        while profiles.contains(where: { $0.id == id }) {
-            id = "\(base)-\(n)"
-            n += 1
-        }
-        return id
-    }
-
-    /// Deletes the profile YAML and picks a new active id if needed.
+    /// Serialize deletion behind any pending edits, so a queued save cannot
+    /// bring the old profile back after the next launch.
     func remove(_ id: String) {
-        if id.isEmpty { return }
+        guard UUID(uuidString: id) != nil, profiles.contains(where: { $0.id == id }) else { return }
+        let paths = files
+        io.sync {
+            try? FileManager.default.removeItem(at: paths.profile(id))
+            try? FileManager.default.removeItem(at: paths.session(id))
+        }
         profiles.removeAll { $0.id == id }
-        let u = dir.appendingPathComponent("profiles", isDirectory: true).appendingPathComponent(id + ".yaml")
-        try? FileManager.default.removeItem(at: u)
         if activeID == id || !profiles.contains(where: { $0.id == activeID }) {
             activeID = profiles.first?.id ?? ""
             savePrefs()
@@ -810,15 +782,15 @@ final class ProfileStore {
 
     /// Sets the active id and writes prefs.
     func select(_ id: String) {
+        guard id.isEmpty || profiles.contains(where: { $0.id == id }) else { return }
         activeID = id
         savePrefs()
     }
 
     /// Persist path for this profile's overlay `instance_id` (one file per connection).
     func instanceFile(for id: String) -> String {
-        let d = dir.appendingPathComponent("sessions", isDirectory: true)
-        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        return d.appendingPathComponent(id + ".instance").path
+        guard UUID(uuidString: id) != nil else { return "" }
+        return files.session(id).path
     }
 
     /// Local SOCKS bind for `p`. Shared uses `socksPort`; otherwise unique, dedicated first.
@@ -932,13 +904,6 @@ final class ProfileStore {
         if let n = v as? NSNumber { return n.intValue }
         if let s = v as? String, let n = Int(s) { return n }
         return 0
-    }
-
-    /// Lowercase id from `name`: alphanumerics, dash, underscore.
-    func slug(_ name: String) -> String {
-        let s = name.lowercased().replacingOccurrences(of: " ", with: "-")
-        let extra = CharacterSet(charactersIn: "-_")
-        return String(s.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || extra.contains($0) })
     }
 
     /// Parses a client.yaml / .loft file. Nil without a token.
@@ -1144,7 +1109,10 @@ final class ProfileStore {
             if LoftProfile.knownFront(rawKind) { kind = rawKind }
             else if LoftProfile.knownFront(head) { kind = head }
             else { kind = "get" }
-            let name = ob.name.isEmpty ? (headName.isEmpty ? fileName : headName) : ob.name
+            // A filename can be an old access key or a local UUID. Do not
+            // display it or copy it to a new profile when the label is absent.
+            let label = ob.name.isEmpty ? headName : ob.name
+            let name = label.isEmpty ? (URLComponents(string: ob.url)?.host ?? kind) : label
             let path: String
             if !ob.path.isEmpty {
                 path = ob.path

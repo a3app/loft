@@ -47,7 +47,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Boots the engine, status item, popover, and optional auto-connect.
     func applicationDidFinishLaunching(_ notification: Notification) {
-        engine.boot()
+        do {
+            try engine.boot()
+        } catch {
+            // File errors can include the original name and its credentials.
+            L10n.apply(engine.store.lang)
+            let alert = NSAlert()
+            alert.messageText = L10n.t("err_profile_store")
+            alert.runModal()
+            // Never flush an unloaded store over the existing selection.
+            exit(EXIT_FAILURE)
+        }
         L10n.apply(engine.store.lang)
         installKeyMenu()
 
@@ -135,7 +145,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let t = sparkTimer { RunLoop.main.add(t, forMode: .common) }
 
         // 6. Optional auto-connect, first draw, Dock policy and the update check.
-        if engine.store.autoConnect, engine.store.active() != nil {
+        // A one-time restart with --connect leaves the saved preference alone.
+        if engine.store.autoConnect || CommandLine.arguments.contains("--connect"), engine.store.active() != nil {
             engine.connect()
         }
         refresh()

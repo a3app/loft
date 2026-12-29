@@ -130,6 +130,7 @@ L10N_PACKS["fr"] = {
   "err_no_reply": "le serveur ne répond pas",
   "err_no_tcp": "l’internet contourne Loft : le nœud ne répond pas en TCP",
   "err_policy": "le nœud a rejeté ceci par politique",
+  "err_profile_store": "Impossible de charger les profils. Vérifiez les autorisations du dossier Loft et l’espace disque disponible, puis relancez l’application.",
   "err_reality": "échec du handshake Reality",
   "err_refused": "le front a refusé la connexion",
   "err_reset": "le front a réinitialisé la connexion",

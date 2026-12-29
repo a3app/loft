@@ -151,8 +151,8 @@ final class SessionController {
     private var splitGen = 0
 
     /// Loads profiles, installs loft-priv if needed, and reaps stale holders.
-    func boot() {
-        store.load()
+    func boot() throws {
+        try store.load()
         try? Priv.ensureSetuid()
         FrontHelper.reapOrphans()
         Priv.reapStale()
@@ -722,9 +722,9 @@ final class SessionController {
     }
 
     /// Saves `p`. SOCKS on a live session rebinds without a new handshake; TUN still restarts.
-    func applyEdited(_ p: LoftProfile) {
-        let wasTun = store.profiles.first(where: { $0.id == p.id })?.tun
-        store.saveEdited(p)
+    func applyEdited(_ draft: LoftProfile) {
+        let wasTun = store.profiles.first(where: { $0.id == draft.id })?.tun
+        let p = store.saveEdited(draft)
         syncSystemDNS()
         let st = state(of: p.id)
         if st == .on || st == .connecting || st == .error {

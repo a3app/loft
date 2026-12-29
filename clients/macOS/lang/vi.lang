@@ -130,6 +130,7 @@ L10N_PACKS["vi"] = {
   "err_no_reply": "server không trả lời",
   "err_no_tcp": "internet đang né Loft: node không trả TCP",
   "err_policy": "node drop theo policy",
+  "err_profile_store": "Không thể tải hồ sơ. Hãy kiểm tra quyền truy cập thư mục Loft và dung lượng đĩa trống, sau đó khởi động lại ứng dụng.",
   "err_reality": "handshake Reality thất bại",
   "err_refused": "front từ chối kết nối",
   "err_reset": "front reset kết nối",
