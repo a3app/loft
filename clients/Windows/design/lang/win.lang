@@ -4,6 +4,12 @@
 var WIN_PACKS = {};
 
 WIN_PACKS["en"] = {
+  "appearance": "Appearance",
+  "appearance.d": "System uses Windows colours and turns off animations.",
+  "appearance.system": "System",
+  "defaults": "Reset",
+  "simple_d": "Show just the connection controls.",
+  "upd_launch_d": "Look for a new version on GitHub.",
   "svc.upgrade": "Update service",
   "svc.legacy": "Old service in Program Files\\Loft. Update it in Settings → Route.",
   "import.preview": "Add these profiles without connecting?",
@@ -88,6 +94,12 @@ WIN_PACKS["en"] = {
 };
 
 WIN_PACKS["ru"] = {
+  "appearance": "Оформление",
+  "appearance.d": "Системное использует цвета Windows и отключает анимацию.",
+  "appearance.system": "Системное",
+  "defaults": "Сбросить",
+  "simple_d": "Только подключение и отключение.",
+  "upd_launch_d": "Искать новую версию на GitHub.",
   "svc.upgrade": "Обновить службу",
   "svc.legacy": "Старая служба в Program Files\\Loft. Обновите её в «Настройки → Маршрут».",
   "import.preview": "Добавить профили без подключения?",
@@ -172,6 +184,12 @@ WIN_PACKS["ru"] = {
 };
 
 WIN_PACKS["zh"] = {
+  "appearance": "外观",
+  "appearance.d": "系统模式使用 Windows 配色并关闭动画。",
+  "appearance.system": "系统",
+  "defaults": "重置",
+  "simple_d": "只显示连接和断开操作。",
+  "upd_launch_d": "在 GitHub 上检查新版本。",
   "svc.upgrade": "更新服务",
   "svc.legacy": "Program Files\\Loft 中有旧版服务。请在设置 → 路由中更新。",
   "import.preview": "添加以下配置但不连接？",
@@ -253,4 +271,67 @@ WIN_PACKS["zh"] = {
   "err.core": "找不到 bin/loft-core.exe。",
   "held.note": "路由已保持。直连互联网保持关闭。",
   "store.tun": "Store 版本没有隧道，只有 SOCKS。GitHub 版本安装服务和 Wintun。"
+};
+
+WIN_PACKS["fr"] = {
+  "appearance": "Apparence",
+  "appearance.d": "Le mode système reprend les couleurs de Windows et désactive les animations.",
+  "appearance.system": "Système",
+  "defaults": "Réinitialiser",
+  "simple_d": "Afficher uniquement les commandes de connexion.",
+  "upd_launch_d": "Rechercher une nouvelle version sur GitHub."
+};
+
+WIN_PACKS["de"] = {
+  "appearance": "Darstellung",
+  "appearance.d": "Im Systemmodus gelten die Windows-Farben. Animationen sind aus.",
+  "appearance.system": "System",
+  "defaults": "Zurücksetzen",
+  "simple_d": "Nur die Verbindungssteuerung anzeigen.",
+  "upd_launch_d": "Auf GitHub nach einer neuen Version suchen."
+};
+
+WIN_PACKS["it"] = {
+  "appearance": "Aspetto",
+  "appearance.d": "La modalità di sistema usa i colori di Windows e disattiva le animazioni.",
+  "appearance.system": "Sistema",
+  "defaults": "Ripristina",
+  "simple_d": "Mostra solo i comandi di connessione.",
+  "upd_launch_d": "Cerca una nuova versione su GitHub."
+};
+
+WIN_PACKS["pt"] = {
+  "appearance": "Aparência",
+  "appearance.d": "O modo do sistema usa as cores do Windows e desativa as animações.",
+  "appearance.system": "Sistema",
+  "defaults": "Redefinir",
+  "simple_d": "Mostrar apenas os controles de conexão.",
+  "upd_launch_d": "Procurar uma nova versão no GitHub."
+};
+
+WIN_PACKS["vi"] = {
+  "appearance": "Giao diện",
+  "appearance.d": "Chế độ hệ thống dùng màu của Windows và tắt hiệu ứng chuyển động.",
+  "appearance.system": "Hệ thống",
+  "defaults": "Đặt lại",
+  "simple_d": "Chỉ hiển thị các nút điều khiển kết nối.",
+  "upd_launch_d": "Tìm phiên bản mới trên GitHub."
+};
+
+WIN_PACKS["ja"] = {
+  "appearance": "外観",
+  "appearance.d": "システムでは Windows の配色を使い、アニメーションを無効にします。",
+  "appearance.system": "システム",
+  "defaults": "リセット",
+  "simple_d": "接続と切断の操作だけを表示します。",
+  "upd_launch_d": "GitHub で新しいバージョンを確認します。"
+};
+
+WIN_PACKS["ko"] = {
+  "appearance": "모양",
+  "appearance.d": "시스템 모드는 Windows 색상을 사용하고 애니메이션을 끕니다.",
+  "appearance.system": "시스템",
+  "defaults": "초기화",
+  "simple_d": "연결 및 연결 해제 버튼만 표시합니다.",
+  "upd_launch_d": "GitHub에서 새 버전을 확인합니다."
 };

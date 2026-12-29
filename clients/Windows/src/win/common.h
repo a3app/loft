@@ -54,12 +54,12 @@
 #define C_LAMPHI RGB(0xF3, 0xD2, 0x7A)
 #define C_SNOW RGB(0xF3, 0xED, 0xE4)
 #define C_PAPER RGB(0xE8, 0xDF, 0xD2)
-#define C_MUTE RGB(0x8A, 0x7E, 0x72)
+#define C_MUTE RGB(0xB3, 0xA6, 0x99)
 #define C_OK RGB(0x7D, 0xBA, 0x6A)
 #define C_ERR RGB(0xE2, 0x4B, 0x4B)
 #define C_FIELD RGB(0x21, 0x1C, 0x19)
 #define C_FLY RGB(0x20, 0x1C, 0x19)
-#define C_EDGE RGB(0x2E, 0x28, 0x24)
+#define C_EDGE RGB(0x33, 0x2D, 0x28)
 #define C_CLOSE RGB(0xC4, 0x2B, 0x1C)
 
 /* Private messages to the hidden message window (main.c msg_proc). Worker
@@ -84,6 +84,8 @@
 #define T_BLINK 2
 #define T_FOCUS 3
 #define T_TRAY 5
+/* On the individual window, only while a switch is moving. */
+#define T_SWITCH 6
 
 /* Window kinds (Win.kind). WK_FLY, WK_LIST, WK_MENU and WK_LANG are popups;
    WK_FIRST is the welcome window shown on first run. */
@@ -135,6 +137,7 @@ enum {
     ID_LANG,
     ID_MENU_BACK,
     ID_DOCK,
+    ID_APPEARANCE,
     ID_RATE,
     ID_KIND,
     ID_TUN,
@@ -159,6 +162,7 @@ enum {
     ID_CONN_ROW,
     ID_STOP_ALL,
     ID_SELECTED,
+    ID_OPTION = 80,
     ID_SESSION = 100,
     ID_PROF = 200,
     ID_ZONE = 260,
@@ -171,9 +175,13 @@ enum {
 
 #include "session.h"
 
-/* Win is attached to each of our windows: its kind, child edit controls,
-   the selected tab, extra per-kind ints (for example which profile an edit
-   window shows), viewport, keyboard order and backing bitmap. */
+typedef struct SwitchMotion {
+    int id, from, to;
+    DWORD start;
+} SwitchMotion;
+
+/* Per-window state including keyboard order, selectors, viewport and
+   the backing bitmap. Switch state is local to this window and its DPI. */
 typedef struct Win {
     HWND hwnd;
     int kind;
@@ -186,8 +194,13 @@ typedef struct Win {
     int press_phase, press_profile;
     int menu_x, menu_y;
     int showing_languages, menu_scroll;
+    SwitchMotion switches[10];
+    int switch_timer;
+    RECT switch_dirty;
+    int nchoices;
+    struct { int id; RECT rect; } choices[5];
     int nitems;
-    struct { int id, y, h, fixed; } items[LOFT_SETS + LOFT_ZONES + 64];
+    struct { int id, x, y, w, h, fixed; } items[LOFT_SETS + LOFT_ZONES + 64];
     HDC buffer;
     HBITMAP bitmap, original;
     int bw, bh;
@@ -217,7 +230,7 @@ typedef struct App {
     Win wins[WK_COUNT];
     HICON icon[4];
     NOTIFYICONDATAW nid;
-    HFONT f_ui, f_med, f_semi, f_mono, f_small;
+    HFONT f_ui, f_med, f_semi, f_mono, f_small, f_title;
     HBRUSH br_ink, br_ink2, br_field, br_fly, br_copper, br_lamp, br_err, br_slate, br_edge, br_close;
     HPEN pen_edge, pen_menu, pen_check;
     LoftPrefs prefs;
@@ -272,6 +285,12 @@ int assoc_apply(int change);
 int login_apply(int change);
 
 /* draw.c: drawing that doubles as hit testing and measuring. */
+void draw_init(void);
+void draw_shutdown(void);
+void draw_stop_motion(Win *w);
+void ui_field(HWND ed, int x, int y, int w, int h);
+int ui_wrap_height(const char *text, int width, HFONT font);
+int ui_choice(int id, int x, int y, int w, const char *title, const char *sub, const char *value);
 void paint_begin(HWND hwnd, HDC dc);
 void hit_begin(int x, int y);
 int hit_id(void);
@@ -318,7 +337,7 @@ void fly_close(void);
 void menu_popup(void);
 void menu_languages(Win *menu, int show);
 void list_popup(HWND anchor);
-void lang_popup(HWND anchor);
+void choice_popup(HWND anchor, int id);
 void pop_close(void);
 int pop_kind(int kind);
 
@@ -347,13 +366,15 @@ void place_fly(HWND hwnd, int w, int h);
 int chrome_close_hot(HWND hwnd);
 void chrome_set_close_hot(HWND hwnd, int on);
 void chrome_taskbar(void);
+void chrome_theme(void);
 void draw_set_mode(int mode);
 void draw_view(Win *w, int width, int height);
 int draw_footer(int y, int space);
 int draw_offset(void);
 void draw_end(void);
 int draw_mode(void);
-void draw_item(int id, int y, int h);
+void draw_item(int id, int x, int y, int width, int h);
+int draw_hover(const Win *w, int x, int y);
 int draw_bottom(void);
 
 void journal_sync(void);

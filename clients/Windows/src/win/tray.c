@@ -245,6 +245,15 @@ void popup_place(Win *w, int width, int height) {
         POINT p = {w->menu_x, w->menu_y};
         SetRect(&anchor, p.x, p.y, p.x + 1, p.y + 1);
     }
+    if (w->kind == WK_LANG) {
+        Win *owner = chrome_win(w->anchor);
+        for (int i = 0; owner && i < owner->nchoices; i++) {
+            if (owner->choices[i].id != w->extra[0]) continue;
+            anchor = owner->choices[i].rect;
+            MapWindowPoints(w->anchor, NULL, (POINT *)&anchor, 2);
+            break;
+        }
+    }
     chrome_work(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &work);
     width = min(width, work.right - work.left);
     height = min(height, work.bottom - work.top);
@@ -258,19 +267,22 @@ void popup_place(Win *w, int width, int height) {
         x = anchor.left - width - 4;
         if (x < work.left) x = anchor.right + 4;
     } else if (w->kind == WK_LANG) {
-        y = anchor.bottom + 4;
-        if (y + height > work.bottom) y = anchor.top - height - 4;
+        x = anchor.right - width;
+        y = anchor.bottom + sc(4);
+        if (y + height > work.bottom && anchor.top - work.top > work.bottom - anchor.bottom)
+            y = anchor.top - height - sc(4);
     } else if (y + height > work.bottom) y -= height;
     x = max(work.left, min(x, work.right - width));
     y = max(work.top, min(y, work.bottom - height));
     SetWindowPos(w->hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE);
 }
 
-static void popup(int kind, int width, HWND anchor) {
+static void popup(int kind, int width, HWND anchor, int choice) {
     HWND h = chrome_open(kind, sc(width), 0);
     Win *w = chrome_win(h);
     if (!w) return;
     w->anchor = anchor;
+    if (kind == WK_LANG) w->extra[0] = choice;
     if (kind == WK_MENU) {
         POINT pt = {0};
         GetCursorPos(&pt);
@@ -278,6 +290,7 @@ static void popup(int kind, int width, HWND anchor) {
         w->menu_y = pt.y;
         w->showing_languages = w->menu_scroll = 0;
     }
+    w->pressed = w->dragging = 0;
     w->scroll = w->wheel = w->focus = w->hot = 0;
     chrome_fit(w);
     show_pop(h);
@@ -287,12 +300,12 @@ static void popup(int kind, int width, HWND anchor) {
 void fly_toggle(void) {
     int visible = IsWindowVisible(chrome_find(WK_FLY));
     pop_close();
-    if (!visible) popup(WK_FLY, 320, NULL);
+    if (!visible) popup(WK_FLY, 340, NULL, 0);
 }
 
 void menu_popup(void) {
     pop_close();
-    popup(WK_MENU, 290, NULL);
+    popup(WK_MENU, 300, NULL, 0);
 }
 
 void menu_languages(Win *menu, int show) {
@@ -307,5 +320,5 @@ void menu_languages(Win *menu, int show) {
     InvalidateRect(menu->hwnd, NULL, FALSE);
 }
 
-void list_popup(HWND anchor) { popup(WK_LIST, 350, anchor); }
-void lang_popup(HWND anchor) { popup(WK_LANG, 190, anchor); }
+void list_popup(HWND anchor) { popup(WK_LIST, 380, anchor, 0); }
+void choice_popup(HWND anchor, int id) { popup(WK_LANG, id == ID_DOCK ? 220 : 190, anchor, id); }

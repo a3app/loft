@@ -1,5 +1,6 @@
 /* Exercise real Win32 popups without loading user settings or starting Loft. */
 #include "common.h"
+#include <gdiplus.h>
 #include <assert.h>
 #include "store_tx.h"
 int test_import_profiles(LoftParsed *ps, int n);
@@ -202,6 +203,24 @@ static void test_profiles(void) {
     assert(RemoveDirectoryW(file));
     open_settings();
     Win *settings = &g.wins[WK_SET];
+    HWND original = settings->hwnd;
+    HWND port = settings->ed[0];
+    int simple = g.prefs.simple;
+    assert(!g.prefs.native_ui);
+    UpdateWindow(original);
+    ui_command(original, settings, ID_APPEARANCE);
+    Win *choices = &g.wins[WK_LANG];
+    assert(IsWindowVisible(choices->hwnd) && choices->extra[0] == ID_APPEARANCE);
+    ui_command(choices->hwnd, choices, ID_OPTION + 1);
+    UpdateWindow(original);
+    assert(settings->hwnd == original && settings->ed[0] == port && !settings->switch_timer);
+    assert(g.prefs.simple == simple && g.prefs.native_ui);
+    assert(GetPixel(settings->buffer, sc(8), sc(40)) == GetSysColor(COLOR_WINDOW));
+    store_load();
+    assert(g.prefs.native_ui && g.prefs.simple == simple);
+    ui_command(original, settings, ID_RATE);
+    ui_command(choices->hwnd, choices, ID_OPTION);
+    assert(!g.prefs.rate_bits && g.prefs.native_ui);
     settings->tab = 2;
     SetWindowTextW(settings->ed[0], L"7777");
     SetWindowTextW(settings->ed[1], L"https://example.invalid");
@@ -209,7 +228,7 @@ static void test_profiles(void) {
     ui_command(settings->hwnd, settings, ID_DEFAULTS);
     chrome_hide(settings->hwnd);
     store_load();
-    assert(g.prefs.socks_port == 1080 && !strcmp(g.prefs.ext_ip_url, "https://api.ipify.org"));
+    assert(!g.prefs.native_ui && g.prefs.socks_port == 1080 && !strcmp(g.prefs.ext_ip_url, "https://api.ipify.org"));
     test_menu();
     ui_command(settings->hwnd, settings, ID_LANG);
     HWND picker = chrome_find(WK_LANG);
@@ -235,6 +254,182 @@ static int item_y(Win *w, int id) {
     return -1;
 }
 
+/* These PNGs come from the test DC alone, never the desktop or user data.
+   HBITMAP must be deselected before handing it to the PNG encoder. */
+static const wchar_t *shot_dir;
+
+static void save_render(HBITMAP bitmap, const wchar_t *name) {
+    if (!shot_dir) return;
+    static const CLSID png = {0x557cf406, 0x1a04, 0x11d3, {0x9a,0x73,0x00,0x00,0xf8,0x1e,0xf3,0x2e}};
+    wchar_t file[MAX_PATH];
+    assert(swprintf(file, MAX_PATH, L"%ls\\%ls-%ls-%d.png", shot_dir, name,
+                    g.prefs.native_ui ? L"system" : L"loft", g.dpi) > 0);
+    GpBitmap *image = NULL;
+    assert(GdipCreateBitmapFromHBITMAP(bitmap, NULL, &image) == Ok);
+    assert(GdipSaveImageToFile((GpImage *)image, file, &png, NULL) == Ok);
+    GdipDisposeImage((GpImage *)image);
+}
+
+static HBRUSH background(int kind) {
+    return g.prefs.native_ui ? GetSysColorBrush(COLOR_WINDOW) : pop_kind(kind) ? g.br_fly : g.br_ink;
+}
+
+/* Hit-test the centre of every rendered action, including the tray's
+   second page. Full-height DCs keep this independent of monitor size. */
+static void check_views(HDC screen, HDC canvas) {
+    static const struct { int kind, width, tab; const wchar_t *name; } views[] = {
+        {WK_SET, 480, 1, L"routing"}, {WK_SET, 480, 2, NULL},
+        {WK_MAIN, 440, 0, L"main"}, {WK_ABOUT, 406, 0, L"about"},
+        {WK_FLY, 340, 0, L"flyout"}, {WK_LIST, 380, 0, L"profiles"},
+        {WK_MENU, 300, 0, L"menu"}, {WK_MENU, 300, 1, L"languages"},
+        {WK_FIRST, 440, 0, NULL}, {WK_EDIT, 440, 0, NULL},
+        {WK_ROUTES, 480, 0, NULL}, {WK_UPDATE, 406, 0, NULL}
+    };
+    for (unsigned j = 0; j < ARRAYSIZE(views); ++j) {
+        Win w = {.kind = views[j].kind, .tab = views[j].tab};
+        if (w.kind == WK_MENU) w.showing_languages = w.tab;
+        int width = sc(views[j].width), height = ui_measure(&w, width);
+        HBITMAP bitmap = CreateCompatibleBitmap(screen, width, height);
+        assert(bitmap);
+        HGDIOBJ prev = SelectObject(canvas, bitmap);
+        RECT bounds = {0, 0, width, height};
+        FillRect(canvas, &bounds, background(w.kind));
+        paint_begin(NULL, canvas);
+        ui_layout(NULL, &w, width, height);
+        SelectObject(canvas, prev);
+        if (views[j].name) save_render(bitmap, views[j].name);
+        DeleteObject(bitmap);
+        assert(w.nitems > 0);
+        for (int i = 0; i < w.nitems; ++i) {
+            int id = w.items[i].id;
+            int x = w.items[i].x + w.items[i].w / 2, y = w.items[i].y + w.items[i].h / 2;
+            assert(w.items[i].x >= 0 && w.items[i].x + w.items[i].w <= width);
+            assert(w.items[i].y >= w.top && w.items[i].y + w.items[i].h <= height);
+            assert(draw_hover(&w, x, y) == id);
+            assert(ui_click(NULL, &w, x, y, width, height) == id);
+        }
+        if (w.kind == WK_MENU) {
+            assert(w.items[0].id == (w.showing_languages ? ID_MENU_BACK : ID_CONNECT));
+            int target = w.showing_languages ? ID_LANGI + loft_lang_index("ru") : ID_SPLIT_GO;
+            assert(draw_hover(&w, sc(21), item_y(&w, target) + sc(12)) == target);
+        }
+    }
+}
+
+/* Also exercise real HWNDs. Supply WM_DPICHANGED's suggested bounds without
+   changing display settings on the runner. Test the menu in both directions. */
+static void check_window_dpi(int dpi) {
+    int prev = g.dpi;
+    dpi_select(96);
+    open_settings();
+    Win *settings = &g.wins[WK_SET];
+    menu_popup();
+    Win *menu = &g.wins[WK_MENU];
+    Win *windows[] = {settings, menu};
+    for (unsigned i = 0; i < ARRAYSIZE(windows); ++i) {
+        Win *w = windows[i];
+        RECT bounds;
+        GetWindowRect(w->hwnd, &bounds);
+        bounds.right = bounds.left + MulDiv(w->width, dpi, 96);
+        SendMessageW(w->hwnd, 0x02E0, MAKEWPARAM(dpi, dpi), (LPARAM)&bounds);
+        chrome_fit(w);
+        UpdateWindow(w->hwnd);
+        assert(w->dpi == dpi && w->buffer && w->nitems);
+    }
+    dpi_select(dpi);
+    assert(settings->nchoices == 4 && !settings->switch_timer);
+    assert(item_y(settings, ID_TAB0) < item_y(settings, ID_LOGIN));
+    assert(item_y(settings, ID_JOURNAL) >= settings->bottom);
+    assert(menu->items[0].id == ID_CONNECT);
+    menu->focus = ID_LANG;
+    MSG key = {.hwnd = menu->hwnd, .message = WM_KEYDOWN, .wParam = VK_RIGHT};
+    assert(chrome_key(&key));
+    UpdateWindow(menu->hwnd);
+    assert(menu->showing_languages && menu->items[0].id == ID_MENU_BACK);
+    key.wParam = VK_LEFT;
+    assert(chrome_key(&key) && !menu->showing_languages && menu->focus == ID_LANG);
+    pop_close();
+    DestroyWindow(menu->hwnd);
+    DestroyWindow(settings->hwnd);
+    dpi_select(prev);
+}
+
+/* Exercise the real layout and renderer, even on single-DPI CI displays.
+   No HWND means no animations, persistence or network actions. */
+static void test_preferences_dpi(int full) {
+    const int scales[] = {96, 120, 144, 192};
+    int original = g.dpi;
+    HDC screen = GetDC(NULL);
+    HDC canvas = CreateCompatibleDC(screen);
+    assert(screen && canvas);
+    for (int k = 0; k < 4; k++) {
+        dpi_select(scales[k]);
+        Win w = {.kind = WK_SET};
+        int width = sc(480), height = ui_measure(&w, width);
+        HBITMAP image = CreateCompatibleBitmap(screen, width, height);
+        assert(image);
+        HGDIOBJ prev = SelectObject(canvas, image);
+        RECT rect = {0, 0, width, height};
+        FillRect(canvas, &rect, background(WK_SET));
+        paint_begin(NULL, canvas);
+        ui_layout(NULL, &w, width, height);
+        assert(w.nchoices == 4 && !w.switch_timer);
+        int right = width - sc(22);
+        for (int i = 0; i < w.nchoices; i++)
+            assert(w.choices[i].rect.right == right);
+        int off = item_y(&w, ID_LOGIN);
+        int on = item_y(&w, ID_UPD);
+        int a = (off + item_y(&w, ID_DOCK)) / 2;
+        int b = (on + item_y(&w, ID_DIAG)) / 2;
+        assert(item_y(&w, ID_DOCK) - off >= sc(56));
+        assert(a < b && b < w.bottom);
+        SelectObject(canvas, prev);
+        save_render(image, L"settings");
+        SelectObject(canvas, image);
+        if (g.prefs.native_ui) {
+            assert(GetPixel(canvas, sc(10), a) == GetSysColor(COLOR_WINDOW));
+            int different = 0;
+            for (int x = right - sc(25); x < right - sc(11); ++x)
+                for (int y = -sc(7); y <= sc(7); ++y)
+                    different += GetPixel(canvas, x, a + y) != GetPixel(canvas, x, b + y);
+            assert(different > 0);
+        } else {
+            assert(GetPixel(canvas, right - sc(25), a) == RGB(255,255,255));
+            assert(GetPixel(canvas, right - sc(11), a) == C_SLATE);
+            assert(GetPixel(canvas, right - sc(11), b) == RGB(255,255,255));
+            assert(GetPixel(canvas, right - sc(25), b) == C_LAMP);
+            assert(GetPixel(canvas, right - 1, b - sc(10)) == C_INK);
+        }
+        assert(draw_hover(&w, right - sc(4), a) == ID_LOGIN);
+        assert(draw_hover(&w, sc(26), b) == ID_UPD);
+        assert(!draw_hover(&w, sc(6), b));
+        assert(ui_click(NULL, &w, right - sc(4), a, width, height) == ID_LOGIN);
+        assert(ui_click(NULL, &w, sc(26), a, width, height) == ID_LOGIN);
+        assert(ui_click(NULL, &w, sc(26), b, width, height) == ID_UPD);
+        int small = sc(380);
+        w.limit = height - small;
+        w.scroll = w.limit;
+        paint_begin(NULL, canvas);
+        ui_layout(NULL, &w, width, small);
+        assert(item_y(&w, ID_ASSOC_L) < w.bottom && item_y(&w, ID_JOURNAL) >= w.bottom);
+        assert(draw_hover(&w, sc(40), item_y(&w, ID_JOURNAL) + sc(8)) == ID_JOURNAL);
+        assert(ui_click(NULL, &w, sc(40), item_y(&w, ID_JOURNAL) + sc(8), width, small) == ID_JOURNAL);
+        assert(ui_wrap_height("First line\nSecond line", width, g.f_small) > sc(16));
+        SelectObject(canvas, prev);
+        DeleteObject(image);
+        if (full) {
+            check_views(screen, canvas);
+            check_window_dpi(scales[k]);
+            printf("Win32 %u-bit %s %d DPI (%d%%): settings, switches, tray/menu, keyboard, WM_DPICHANGED, views and hit tests OK\n",
+                   (unsigned)sizeof(void *) * 8, g.prefs.native_ui ? "System" : "Loft", scales[k], MulDiv(scales[k], 100, 96));
+        }
+    }
+    DeleteDC(canvas);
+    ReleaseDC(NULL, screen);
+    dpi_select(original);
+    puts("Win32: DPI 100/125/150/200, switch pixels, wrap, row targets and pinned footer OK");
+}
+
 static void click_row(Win *menu, int id, int x) {
     UpdateWindow(menu->hwnd);
     LPARAM point = MAKELPARAM(x, item_y(menu, id) + sc(13));
@@ -244,8 +439,11 @@ static void click_row(Win *menu, int id, int x) {
     UpdateWindow(menu->hwnd);
 }
 
-/* Find the first painted column inside a row, ignoring its hover frame. */
+/* Remove the hover fill before measuring the glyph column. */
 static int first_ink(Win *menu, int id, int left) {
+    menu->hot = menu->focus = 0;
+    InvalidateRect(menu->hwnd, NULL, FALSE);
+    UpdateWindow(menu->hwnd);
     int y = item_y(menu, id);
     assert(menu->buffer);
     for (int x = sc(left); x < sc(75); x++) {
@@ -602,6 +800,32 @@ int wmain(int argc, wchar_t **argv) {
 
     /* A non-Loft window may use GWLP_USERDATA for its own purposes. */
     g.msg = CreateWindowW(L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, g.inst, NULL);
+    if (argc >= 2 && !wcscmp(argv[1], L"--appearance")) {
+        assert(g.msg && loft_lang_available(loft_lang_index("ru")));
+        loft_l10n_set("ru");
+        ULONG_PTR encoder = 0;
+        if (argc == 3) {
+            shot_dir = argv[2];
+            GdiplusStartupInput input = {0};
+            input.GdiplusVersion = 1;
+            assert(GdiplusStartup(&encoder, &input, NULL) == Ok);
+        }
+        g.nprof = 1;
+        g.active = 0;
+        strcpy(g.prof[0].name, "Office");
+        g.prefs.split = 1;
+        g.service_state = SVC_ABSENT;
+        loft_routes_default(&g.routes);
+        test_preferences_dpi(1);
+        g.prefs.native_ui = 1;
+        chrome_theme();
+        test_preferences_dpi(1);
+        if (encoder) GdiplusShutdown(encoder);
+        DestroyWindow(g.msg);
+        loft_l10n_reset();
+        fonts_free();
+        return 0;
+    }
     if (argc == 4 && !wcscmp(argv[1], L"--reconnect"))
         return test_reconnect(_wtoi(argv[2]), argv[3]);
     assert(g.msg);
@@ -634,6 +858,7 @@ int wmain(int argc, wchar_t **argv) {
     test_icons();
     puts("Win32: classic icons at 16/20/24/28/32 px and simulated shell recovery OK");
     test_shell();
+    test_preferences_dpi(0);
     test_profiles();
     puts("Win32: DPAPI, profile rename, failed key write rollback and settings reset OK");
     test_about();

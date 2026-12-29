@@ -430,7 +430,7 @@ int loft_prefs_load(LoftPrefs *p, const char *yaml) {
         {"auto",&next.auto_connect}, {"failover",&next.failover}, {"default_route",&next.defroute},
         {"reconnect",&next.reconnect}, {"socks_share",&next.socks_share}, {"ext_ip",&next.ext_ip},
         {"diag",&next.diag}, {"update_check",&next.update_check}, {"first_done",&next.first_done},
-        {"rate_bits",&next.rate_bits}
+        {"rate_bits",&next.rate_bits}, {"native_ui",&next.native_ui}
     };
     unsigned seen = 0;
     while (*yaml) {
@@ -497,7 +497,7 @@ int loft_prefs_save(const LoftPrefs *p, char *dst, size_t n) {
                     "assoc_file: %s\nassoc_link: %s\nhold: %s\nauto: %s\n"
                     "failover: %s\ndefault_route: %s\nreconnect: %s\n"
                     "socks_share: %s\next_ip: %s\ndiag: %s\nupdate_check: %s\n"
-                    "first_done: %s\nsocks_port: %d\nrate_bits: %s\n",
+                    "first_done: %s\nsocks_port: %d\nrate_bits: %s\nnative_ui: %s\n",
                     p->lang, p->active, p->ext_ip_url, p->taskbar,
                     p->multi ? "true" : "false", p->split ? "true" : "false",
                     p->simple ? "true" : "false", p->login ? "true" : "false",
@@ -507,7 +507,7 @@ int loft_prefs_save(const LoftPrefs *p, char *dst, size_t n) {
                     p->reconnect ? "true" : "false", p->socks_share ? "true" : "false",
                     p->ext_ip ? "true" : "false", p->diag ? "true" : "false",
                     p->update_check ? "true" : "false", p->first_done ? "true" : "false",
-                    p->socks_port, p->rate_bits ? "true" : "false");
+                    p->socks_port, p->rate_bits ? "true" : "false", p->native_ui ? "true" : "false");
     return used > 0 && (size_t)used < n;
 }
 
@@ -579,4 +579,3 @@ int loft_parse_status(const char *line, LoftStatus *st) {
     }
     return st->state[0] != 0;
 }
-
