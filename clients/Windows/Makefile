@@ -122,7 +122,7 @@ $(DIST)/obj/x86/service.res: $(DIST)/obj/loft-trust.pem res/service.rc res/app.m
 	mkdir -p $(@D)
 	$(WR86) -O coff -I $(ROOT)/docs/brand/windows -I $(DIST)/obj -o $@ res/service.rc
 
-$(DIST)/x64/bin/loft-service.exe: $(SERVICE_SRC) service/network.h service/hold.h src/tunnel.h $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/x64/service.res
+$(DIST)/x64/bin/loft-service.exe: $(SERVICE_SRC) service/network.h service/readiness.h service/hold.h src/tunnel.h $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/x64/service.res
 	mkdir -p $(@D)
 	$(CC64) $(CFLAGS) -o $@ $(SERVICE_SRC) $(DIST)/obj/x64/service.res $(SERVICE_LIBS)
 
@@ -160,7 +160,7 @@ test-service: $(DIST)/obj/x64/service.res
 	$(CC64) $(CFLAGS) -DLOFT_PREVIOUS_FIXTURE -ULOFT_VERSION -DLOFT_VERSION=\"0.0.0\" -o $(DIST)/obj/x64/previous-service.exe \
 		$(SERVICE_SRC) $< $(SERVICE_LIBS)
 
-$(DIST)/x86/bin/loft-service.exe: $(SERVICE_SRC) service/network.h service/hold.h src/tunnel.h $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/x86/service.res
+$(DIST)/x86/bin/loft-service.exe: $(SERVICE_SRC) service/network.h service/readiness.h service/hold.h src/tunnel.h $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/x86/service.res
 	mkdir -p $(@D)
 	$(CC86) $(CFLAGS) -o $@ $(SERVICE_SRC) $(DIST)/obj/x86/service.res $(SERVICE_LIBS)
 
@@ -176,7 +176,7 @@ $(DIST)/arm64/loft.exe: $(GUI_SRC) $(HDR) $(DIST)/obj/version $(DIST)/obj/arm64/
 	mkdir -p $(@D)
 	$(CCARM) $(CFLAGS) -o $@ $(GUI_SRC) $(DIST)/obj/arm64/app.res $(GUI_LIBS)
 
-$(DIST)/arm64/bin/loft-service.exe: $(SERVICE_SRC) service/network.h service/hold.h src/tunnel.h $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/arm64/service.res
+$(DIST)/arm64/bin/loft-service.exe: $(SERVICE_SRC) service/network.h service/readiness.h service/hold.h src/tunnel.h $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/arm64/service.res
 	mkdir -p $(@D)
 	$(CCARM) $(CFLAGS) -o $@ $(SERVICE_SRC) $(DIST)/obj/arm64/service.res $(SERVICE_LIBS)
 

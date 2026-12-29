@@ -71,6 +71,10 @@ def request(op, attempt=0, *, prefix=32, pid=None, reject=False, dns="", via=Tru
         magic, error, owner, held, active, message = REPLY.unpack(pipe.read(REPLY.size))
     if magic != MAGIC or held or bool(error) != reject:
         raise RuntimeError(f"op={op} error={error} owner={owner} held={held} {message.rstrip(bytes(1))!r}")
+    if apply and not error:
+        detail = message.rstrip(bytes(1))
+        assert detail.startswith(b"apply tun=") and re.search(rb" wait=[0-9]+[+][0-9]+ms", detail), detail
+        assert (b"dns=system" in detail) == (not dns), detail
     return owner, active
 
 

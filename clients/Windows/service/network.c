@@ -6,6 +6,16 @@
 #include <iphlpapi.h>
 #include <stdio.h>
 #include "network.h"
+#include "readiness.h"
+
+typedef struct {
+    Readiness address, routes;
+    const char *initial, *dad;
+    int connected, skip;
+    DWORD error, first_route_error;
+    ULONG via, first_via;
+    char resolver[16];
+} PathChecks;
 
 static struct {
     NET_LUID luid;
@@ -21,6 +31,9 @@ static struct {
     unsigned added, removed, borrowed, dns_writes;
     const char *stage;
     char report[128];
+    PathChecks checks;
+    DWORD (*wait)(DWORD);
+    void (*log)(const char *);
     DWORD initial_mtu, initial_metric, old_type, old_size;
     BOOLEAN initial_auto;
     WCHAR old_dns[1024];
@@ -159,6 +172,69 @@ static int address(uint32_t old_ip, uint32_t ip) {
     return 1;
 }
 
+static uint32_t clock_ms(void) { return GetTickCount(); }
+
+static int wait_ms(uint32_t ms) {
+    DWORD e = net.wait(ms);
+    return !e || fail("cancel", e);
+}
+
+static int pending(DWORD e) {
+    net.checks.error = e;
+    switch (e) {
+    case ERROR_NOT_FOUND:
+    case ERROR_FILE_NOT_FOUND:
+    case ERROR_NOT_READY:
+    case ERROR_HOST_UNREACHABLE:
+    case ERROR_NETWORK_UNREACHABLE:
+        return PROBE_PENDING;
+    default:
+        return PROBE_FAILED;
+    }
+}
+
+/* CreateUnicastIpAddressEntry can succeed before Windows finishes DAD.
+   Query a fresh row: the state passed to Create is not evidence of readiness. */
+static int probe_address(const void *arg) {
+    PathChecks *c = &net.checks;
+    MIB_UNICASTIPADDRESS_ROW row = {0};
+    row.InterfaceLuid = net.luid;
+    row.Address.si_family = AF_INET;
+    row.Address.Ipv4.sin_addr.s_addr = htonl(*(const uint32_t *)arg);
+    DWORD e = GetUnicastIpAddressEntry(&row);
+    c->dad = "unknown";
+    c->skip = c->connected = -1;
+    if (!e) {
+        c->skip = row.SkipAsSource;
+        switch (row.DadState) {
+        case IpDadStatePreferred: c->dad = "preferred"; break;
+        case IpDadStateTentative: c->dad = "tentative"; break;
+        case IpDadStateDuplicate: c->dad = "duplicate"; e = ERROR_DUP_NAME; break;
+        case IpDadStateDeprecated: c->dad = "deprecated"; e = ERROR_INVALID_ADDRESS; break;
+        default: c->dad = "invalid"; e = ERROR_INVALID_ADDRESS; break;
+        }
+    }
+    if (!c->initial) c->initial = c->dad;
+    if (e) return pending(e);
+    MIB_IPINTERFACE_ROW ir;
+    InitializeIpInterfaceEntry(&ir);
+    ir.Family = AF_INET;
+    ir.InterfaceLuid = net.luid;
+    e = GetIpInterfaceEntry(&ir);
+    if (e) return pending(e);
+    c->connected = ir.Connected;
+    if (!ir.Connected || row.SkipAsSource || row.DadState != IpDadStatePreferred)
+        return pending(ERROR_NOT_READY);
+    c->error = 0;
+    return PROBE_READY;
+}
+
+static int address_ready(uint32_t ip) {
+    Readiness *r = &net.checks.address;
+    if (await_ready(r, 5000, clock_ms, wait_ms, probe_address, &ip)) return 1;
+    return fail("address-ready", r->expired ? ERROR_TIMEOUT : net.checks.error);
+}
+
 static int mtu(uint32_t value) {
     MIB_IPINTERFACE_ROW ir;
     InitializeIpInterfaceEntry(&ir);
@@ -278,34 +354,51 @@ static int dns(const char *servers) {
     return 1;
 }
 
-/* A duplicate route in another adapter can win on metric even if our
-   Create succeeded. Ask Windows before publishing this resolver list. */
-static int verify_paths(const TunnelConfig *cfg) {
+/* Check the global IPv4 decision, without forcing a source or an adapter.
+   A competing route can win even if our CreateIpForwardEntry2 succeeded. */
+static int probe_paths(const void *arg) {
+    const TunnelConfig *cfg = arg;
+    PathChecks *c = &net.checks;
     char list[TC_DNS], *next;
     strcpy(list, cfg->dns);
     for (char *p = list; p && *p; p = next) {
         next = strchr(p, ',');
         if (next) *next++ = 0;
-        SOCKADDR_INET dest = {0}, source = {0};
-        MIB_IPFORWARD_ROW2 best;
-        dest.si_family = AF_INET;
         uint32_t ip;
-        if (!tc_ipv4(p, &ip)) return fail("dns-ip", ERROR_INVALID_DATA);
-        dest.Ipv4.sin_addr.s_addr = htonl(ip);
-        DWORD e = GetBestRoute2(NULL, 0, NULL, &dest, 0, &best, &source);
-        if (e || best.InterfaceLuid.Value != net.luid.Value)
-            return fail("dns-route", e ? e : ERROR_NETWORK_UNREACHABLE);
+        if (!tc_ipv4(p, &ip)) return pending(ERROR_INVALID_DATA);
+        MIB_IPFORWARDROW best;
+        DWORD e = GetBestRoute(htonl(ip), 0, &best);
+        c->via = e ? 0 : best.dwForwardIfIndex;
+        snprintf(c->resolver, sizeof c->resolver, "%u.%u.%u.%u",
+                 ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
+        if (!e && c->via == net.index) continue;
+        if (!e) e = ERROR_NETWORK_UNREACHABLE;
+        if (!c->first_route_error) {
+            c->first_route_error = e;
+            c->first_via = c->via;
+        }
+        return pending(e);
     }
-    return 1;
+    c->error = 0;
+    return PROBE_READY;
 }
 
-static const TunnelOps ops = {add, remove_route, address, mtu, dns, exists, dns_matches, select_path, verify_paths};
+static int verify_paths(const TunnelConfig *cfg) {
+    if (!*cfg->dns) return 1;
+    if (await_ready(&net.checks.routes, 1500, clock_ms, wait_ms, probe_paths, cfg)) return 1;
+    return fail("dns-route", net.checks.error);
+}
 
-int network_init(NET_LUID luid, NET_IFINDEX index) {
+static const TunnelOps ops = {add, remove_route, address, mtu, dns, exists, dns_matches, select_path,
+                              verify_paths, address_ready};
+
+int network_init(NET_LUID luid, NET_IFINDEX index, DWORD (*wait)(DWORD), void (*log)(const char *)) {
     memset(&net, 0, sizeof net);
     if (ConvertInterfaceLuidToGuid(&luid, &net.guid)) return 0;
     net.luid = luid;
     net.index = index;
+    net.wait = wait;
+    net.log = log;
     guid_key(&net.guid, net.key, 300);
     /* Notification support is an optimization. Poll as a fallback. */
     NotifyRouteChange2(AF_INET, route_changed, NULL, FALSE, &net.route_watch);
@@ -321,6 +414,8 @@ static int configure(const TunnelConfig *cfg, int refresh) {
     net.checked = GetTickCount();
     net.added = net.removed = net.borrowed = net.dns_writes = net.error = net.dns_warning = 0;
     net.stage = "plan";
+    PathChecks *c = &net.checks;
+    *c = (PathChecks){.dad = "-", .connected = -1, .skip = -1};
     DWORD e = GetIpForwardTable2(AF_INET, &net.table);
     if (!e) e = GetIpInterfaceTable(AF_INET, &net.interfaces);
     RouteKey empty = {0};
@@ -329,23 +424,45 @@ static int configure(const TunnelConfig *cfg, int refresh) {
     if (net.interfaces) FreeMibTable(net.interfaces);
     net.table = NULL;
     net.interfaces = NULL;
+    int report = !refresh || net.added || net.removed || net.dns_writes;
+    const char *outcome = result == 1 ? "ok" : result ? "rollback incomplete" : "rolled back";
+    const char *method = !*cfg->dns ? "system" : net.modern ? "api" : "registry";
+    if (result != 1 || report || c->address.attempts > 1 || c->routes.attempts > 1) {
+        char detail[512];
+        uint32_t ip = cfg->ip;
+        snprintf(detail, sizeof detail,
+                 "network %s %s stage=%s win32=%lu tun=%lu ip=%u.%u.%u.%u dad=%s->%s connected=%d skip=%d"
+                 " address=%ums/%u dns=%s via=%lu firstVia=%lu firstError=%lu routes=%ums/%u"
+                 " timeout=%d lastError=%lu +%u -%u shared=%u writes=%u notify=%lu",
+                 refresh ? "refresh" : "apply", outcome, result == 1 ? "done" : net.stage, net.error,
+                 (unsigned long)net.index, ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255,
+                 c->initial ? c->initial : "-", c->dad, c->connected, c->skip, c->address.elapsed,
+                 c->address.attempts, *c->resolver ? c->resolver : "-", c->via, c->first_via,
+                 c->first_route_error, c->routes.elapsed, c->routes.attempts, c->address.expired || c->routes.expired,
+                 c->error, net.added, net.removed, net.borrowed, net.dns_writes, net.dns_warning);
+        net.log(detail);
+    }
     if (result != 1) {
-        snprintf(net.report, sizeof net.report, "network %s stage=%s win32=%lu",
-                 result ? "rollback incomplete" : "rolled back", net.stage, net.error);
+        char info[64];
+        if (c->routes.attempts)
+            snprintf(info, sizeof info, "dns=%s via=%lu %ums", c->resolver, c->via, c->routes.elapsed);
+        else snprintf(info, sizeof info, "dad=%s link=%d %ums", c->dad, c->connected, c->address.elapsed);
+        snprintf(net.report, sizeof net.report, "network %s stage=%s win32=%lu tun=%lu %s",
+                 outcome, net.stage, net.error, (unsigned long)net.index, info);
         SetLastError(net.error ? net.error : ERROR_INVALID_DATA);
         return result;
     }
     if (!refresh) net.applied = *cfg;
-    if (!refresh || net.added || net.removed || net.dns_writes) {
+    if (report) {
         RouteKey via = {0};
         for (unsigned i = 0; i < net.state.count; i++)
             if (net.state.owned[i].index) { via = net.state.owned[i]; break; }
         uint32_t h = via.hop;
         snprintf(net.report, sizeof net.report,
-                 "%s tun=%lu if=%u gw=%u.%u.%u.%u +%u -%u shared=%u dns=%s notify=%lu",
+                 "%s tun=%lu if=%u gw=%u.%u.%u.%u +%u -%u shared=%u dns=%s wait=%u+%ums notify=%lu",
                  refresh ? "repair" : "apply", (unsigned long)net.index, via.index,
                  h >> 24, (h >> 16) & 255, (h >> 8) & 255, h & 255, net.added,
-                 net.removed, net.borrowed, !*cfg->dns ? "system" : net.modern ? "api" : "registry", net.dns_warning);
+                 net.removed, net.borrowed, method, c->address.elapsed, c->routes.elapsed, net.dns_warning);
     }
     return 1;
 }
