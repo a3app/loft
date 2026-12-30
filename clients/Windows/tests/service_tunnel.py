@@ -8,6 +8,7 @@ from contextlib import contextmanager
 import ctypes
 import ipaddress
 import os
+from pathlib import Path
 import re
 import socket
 import struct
@@ -57,7 +58,7 @@ def require_runner():
         raise RuntimeError("requires an isolated hosted Windows runner")
 
 
-def request(op, attempt=0, *, prefix=32, pid=None, reject=False, dns="", via=True):
+def request(op, attempt=0, *, prefix=32, pid=None, reject=False, dns="", via=True, backend=None):
     apply = op == APPLY
     data = struct.pack("<8I256s", MAGIC, op, attempt, 0, pid if pid is not None else os.getpid(),
                        LOCAL if apply else 0,
@@ -75,6 +76,10 @@ def request(op, attempt=0, *, prefix=32, pid=None, reject=False, dns="", via=Tru
         detail = message.rstrip(bytes(1))
         assert detail.startswith(b"apply tun=") and re.search(rb" wait=[0-9]+[+][0-9]+ms", detail), detail
         assert (b"dns=system" in detail) == (not dns), detail
+        assert b"notify=0" in detail.split() and b"flush=0" in detail.split(), detail
+        if backend:
+            assert f"dns={backend}".encode() in detail.split(), detail
+            print(detail.decode("ascii"))
     return owner, active
 
 
@@ -108,7 +113,7 @@ def check_split(attempt):
     print("Split /32 switched from Wintun to direct and back without stale entries")
 
 
-def check_network_repair(attempt, pipe):
+def check_network_repair(attempt, pipe, backend):
     import winreg
 
     # Match the test lease and adapter before editing its single host route.
@@ -146,24 +151,50 @@ def check_network_repair(attempt, pipe):
             except FileNotFoundError:
                 return None
 
+    def effective_dns():
+        return adapter(
+            "(Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4)"
+            ".ServerAddresses -join ','"
+        )
+
     # No public query is sent. The only configured resolver here is the
     # directly attached test peer. Keep this interval as short as possible.
     previous = current_dns()
+    previous_effective = effective_dns()
+    log = Path(os.environ["ProgramData"]) / "loft" / "svc.log"
+    offset = log.stat().st_size
+    # A resolver routed outside the tunnel must be rejected before publication.
+    assert request(APPLY, attempt, via=False, dns=PEER, reject=True) == (attempt, 1)
+    assert peer_interfaces() == [str(ipaddress.IPv4Address(LOCAL))]
+    assert current_dns() == previous
+    print("Off-tunnel DNS rejected, previous host route restored")
     try:
-        assert request(APPLY, attempt, dns=PEER) == (attempt, 1)
+        assert request(APPLY, attempt, dns=PEER, backend=backend) == (attempt, 1)
         assert current_dns() == PEER
+        assert effective_dns() == PEER, "resolver missing from the Windows DNS client"
         receive_probe(pipe, dns=True)
         print("DNS query to the configured resolver captured on Wintun (UDP/53)")
         assert request(APPLY, attempt, dns="not-an-ip", reject=True) == (attempt, 1)
         assert current_dns() == PEER
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key, 0, winreg.KEY_SET_VALUE) as handle:
             winreg.SetValueEx(handle, "NameServer", 0, winreg.REG_SZ, "")
-        assert request(APPLY, attempt, dns=PEER) == (attempt, 1)
+        assert request(APPLY, attempt, dns=PEER, backend=backend) == (attempt, 1)
         assert current_dns() == PEER, "DNS drift not repaired"
     finally:
         assert request(APPLY, attempt) == (attempt, 1)
     assert current_dns() == previous, "original DNS not restored"
-    print("Wintun route repair, invalid DNS, DNS repair and restoration passed")
+    assert effective_dns() == previous_effective, "Windows DNS client settings not restored"
+    if backend == "registry":
+        # Verify the actual notifications, including any watchdog repair. A
+        # default zero in the reply alone does not prove a call took place.
+        changes = [line.lower() for line in log.read_bytes()[offset:].splitlines()
+                   if b"dns registry " in line]
+        suffix = f"adapter={guid} notify=0 flush=0".lower().encode()
+        assert len(changes) >= 3 and all(line.endswith(suffix) for line in changes), changes
+        assert all(b"registry set " in line for line in changes[:-1]), changes
+        assert b"registry restore " in changes[-1], changes
+        print(f"Registry DNS on Wintun {guid}: {len(changes)} notifications, notify=0 flush=0")
+    print(f"Wintun route repair, invalid DNS, DNS repair and restoration passed ({backend})")
 
 
 def receive_probe(pipe, *, blocked=False, dns=False):
@@ -244,8 +275,9 @@ def check_wfp(pipe):
     print("WFP live UDP check passed: delivered, blocked, delivered after release")
 
 
-def test_tunnel():
+def test_tunnel(*, backend):
     require_runner()
+    print(f"Testing Wintun with DNS backend {backend}")
     assert request(STATUS) == (0, 0) and not has_route()
     # The control connection is short-lived. The monitored GUI owns the
     # adapter even between commands and can die before starting loft-core.
@@ -264,7 +296,7 @@ def test_tunnel():
         assert has_route()
         check_split(attempt)
         check_wfp(pipe)
-        check_network_repair(attempt, pipe)
+        check_network_repair(attempt, pipe, backend)
         assert request(APPLY, attempt, prefix=33, reject=True) == (attempt, 1)
         assert request(CLOSE, attempt - 1, reject=True) == (attempt, 1)
         subprocess.run([sys.executable, __file__, "other"], check=True, timeout=15)

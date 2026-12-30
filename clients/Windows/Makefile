@@ -155,9 +155,9 @@ test-portable: $(DIST)/obj/x64/app.res
 	$(CC64) $(CFLAGS) -mconsole -ULOFT_VERSION -DLOFT_VERSION=\"0.0.0\" -o $(DIST)/obj/x64/test-portable.exe \
 		tests/test_portable.c service/verify.c src/win/update_manifest.c $(UPDATE_COMMON) $(INSTALL_SRC) $< $(GUI_LIBS)
 
-# Build a previous service that accepts the current release.
+# The previous service also exercises the Win7 registry DNS path on modern Windows.
 test-service: $(DIST)/obj/x64/service.res
-	$(CC64) $(CFLAGS) -DLOFT_PREVIOUS_FIXTURE -ULOFT_VERSION -DLOFT_VERSION=\"0.0.0\" -o $(DIST)/obj/x64/previous-service.exe \
+	$(CC64) $(CFLAGS) -DLOFT_PREVIOUS_FIXTURE -DLOFT_TEST_REGISTRY_DNS -ULOFT_VERSION -DLOFT_VERSION=\"0.0.0\" -o $(DIST)/obj/x64/previous-service.exe \
 		$(SERVICE_SRC) $< $(SERVICE_LIBS)
 
 $(DIST)/x86/bin/loft-service.exe: $(SERVICE_SRC) service/network.h service/readiness.h service/hold.h src/tunnel.h $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/x86/service.res

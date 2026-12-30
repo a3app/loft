@@ -245,6 +245,9 @@ def main():
         registered = True
         initial = running_pid()
         print(f"Previous service running with PID {initial}")
+        if os.getenv("LOFT_TEST_TUNNEL") == "1":
+            test_tunnel(backend="registry")
+            assert running_pid() == initial
         exchange(version, data, sums, bytes(384), reject=True)
         exchange(version, data[:-1] + bytes([data[-1] ^ 1]), sums, signature, reject=True)
         assert running_pid() == initial and snapshot(root) == old
@@ -261,7 +264,7 @@ def main():
         assert running_pid() == updated and snapshot(root) == new
         print("Windows service signature, rollback, restart and replay check passed")
         if os.getenv("LOFT_TEST_TUNNEL") == "1":
-            test_tunnel()
+            test_tunnel(backend="api")
             assert running_pid() == updated
     finally:
         if registered:

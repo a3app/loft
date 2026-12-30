@@ -97,6 +97,8 @@ Windows 7 需要 KB4474419 和 KB4490628，否则不接受 Wintun 的签名。�
 
 日志中的 `wait=900+50ms` 表示等待地址就绪用了 900 毫秒，检查 DNS 路由用了 50 毫秒。在 `%ProgramData%\loft\svc.log` 中，`dad` 显示重复地址检测的初始和最终状态，`address` 和 `routes` 显示耗时（毫秒）和检查次数。出现 `stage=dns-route` 错误时，请比较隧道接口索引 `tun` 和选中的接口索引 `via`。`via=0` 表示 Windows 未返回路由。即使关闭客户端诊断，服务日志仍可能包含内部地址。
 
+通过注册表配置 DNS 时，服务会记录 Wintun 适配器的 GUID 和两个返回码。`notify` 表示通知 Windows 的结果，`flush` 表示清空 DNS 缓存的结果。零表示成功。请查看 `dns registry set` 和 `dns registry restore` 记录，确认应用和恢复设置的适配器。
+
 双击 `loft.exe`。第二次启动把命令行交给已经在运行的实例（`Local\LoftClient`）。
 
 用户文件在 `%APPDATA%\loft`：配置、DPAPI 密钥、首选项、路由、日志，以及按配置分开的实例文件（`loft-core` 的 `-instance-file`）。配置 YAML 不含密钥。导出为 `.loft` 会带上密钥，并先询问。

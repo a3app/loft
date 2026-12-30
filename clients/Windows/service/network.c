@@ -4,6 +4,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <iphlpapi.h>
+#include <objbase.h>
 #include <stdio.h>
 #include "network.h"
 #include "readiness.h"
@@ -17,6 +18,8 @@ typedef struct {
     char resolver[16];
 } PathChecks;
 
+static const WCHAR interfaces_key[] = L"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\";
+
 static struct {
     NET_LUID luid;
     NET_IFINDEX index;
@@ -26,7 +29,7 @@ static struct {
     PMIB_IPINTERFACE_TABLE interfaces;
     HANDLE route_watch, interface_watch;
     GUID guid;
-    DWORD checked, error, dns_warning;
+    DWORD checked, error, notify_error, flush_error;
     int modern;
     unsigned added, removed, borrowed, dns_writes;
     const char *stage;
@@ -38,7 +41,7 @@ static struct {
     BOOLEAN initial_auto;
     WCHAR old_dns[1024];
     int saved, had_dns;
-    WCHAR key[300];
+    WCHAR adapter[39], key[ARRAYSIZE(interfaces_key) + 38];
 } net;
 
 /* Never enter the service lock from an IP Helper callback. Notifications
@@ -256,37 +259,28 @@ static int mtu(uint32_t value) {
     return !e || fail("mtu", e);
 }
 
-/* dns_flush clears the Windows DNS cache and tells the TCP/IP stack that the
-   adapter settings changed, so a new NameServer takes effect without a reboot.
-   Both functions are looked up at run time; a missing one is skipped. */
-static DWORD dns_flush(void) {
-    DWORD warning = 0;
-    HMODULE dns = LoadLibraryW(L"dnsapi.dll");
+/* On the registry path, notify only the interface whose NameServer
+   changed. NULL denotes the local machine in the first parameter. The
+   second parameter must be the adapter's braced GUID, even for DNS only.
+   Leave both the lease and the DHCP mode unchanged. */
+static DWORD dns_notify(WCHAR *adapter) {
+    typedef DWORD (WINAPI *Notify)(LPWSTR, LPWSTR, BOOL, DWORD, DWORD, DWORD, int);
     HMODULE dhcp = LoadLibraryW(L"dhcpcsvc.dll");
-    if (dns) {
-        BOOL(WINAPI * fn)(void) = (BOOL(WINAPI *)(void))(void *)GetProcAddress(dns, "DnsFlushResolverCache");
-        if (!fn || !fn()) warning = ERROR_GEN_FAILURE;
-        FreeLibrary(dns);
-    }
-    if (dhcp) {
-        DWORD(WINAPI * fn)(LPCWSTR, LPCWSTR, BOOL, DWORD, DWORD, DWORD, int) =
-            (DWORD(WINAPI *)(LPCWSTR, LPCWSTR, BOOL, DWORD, DWORD, DWORD, int))(void *)GetProcAddress(dhcp, "DhcpNotifyConfigChange");
-        DWORD e = fn ? fn(NULL, NULL, FALSE, 0, 0, 0, 0) : ERROR_PROC_NOT_FOUND;
-        if (e) warning = e;
-        FreeLibrary(dhcp);
-    }
-    return dns && dhcp ? warning : ERROR_MOD_NOT_FOUND;
+    if (!dhcp) return GetLastError();
+    Notify fn = (Notify)(void *)GetProcAddress(dhcp, "DhcpNotifyConfigChange");
+    DWORD e = fn ? fn(NULL, adapter, FALSE, 0, 0, 0, 0) : ERROR_PROC_NOT_FOUND;
+    FreeLibrary(dhcp);
+    return e;
 }
 
-/* guid_key builds the registry path that holds the TCP/IP settings of the adapter
-   with GUID g (under HKLM). */
-static void guid_key(const GUID *g, WCHAR *dst, int n) {
-    _snwprintf(dst, (size_t)n,
-               L"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\{%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}",
-               g->Data1, (unsigned)g->Data2, (unsigned)g->Data3, (unsigned)g->Data4[0], (unsigned)g->Data4[1],
-               (unsigned)g->Data4[2], (unsigned)g->Data4[3], (unsigned)g->Data4[4], (unsigned)g->Data4[5],
-               (unsigned)g->Data4[6], (unsigned)g->Data4[7]);
-    dst[n - 1] = 0;
+static DWORD dns_flush(void) {
+    typedef BOOL (WINAPI *Flush)(void);
+    HMODULE dns = LoadLibraryW(L"dnsapi.dll");
+    if (!dns) return GetLastError();
+    Flush fn = (Flush)(void *)GetProcAddress(dns, "DnsFlushResolverCache");
+    DWORD e = !fn ? ERROR_PROC_NOT_FOUND : fn() ? ERROR_SUCCESS : ERROR_GEN_FAILURE;
+    FreeLibrary(dns);
+    return e;
 }
 
 /* Win7 SDKs lack DNS_INTERFACE_SETTINGS. Keep the v1 ABI and load the
@@ -326,9 +320,13 @@ static int dns(const char *servers) {
             e = ERROR_INVALID_DATA;
         net.saved = !e;
     }
-    SetDns set = (SetDns)(void *)GetProcAddress(GetModuleHandleW(L"iphlpapi.dll"), "SetInterfaceDnsSettings");
+    SetDns set = NULL;
+#ifndef LOFT_TEST_REGISTRY_DNS
+    set = (SetDns)(void *)GetProcAddress(GetModuleHandleW(L"iphlpapi.dll"), "SetInterfaceDnsSettings");
+#endif
     int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, servers, -1, value, TC_DNS);
     if (!n) e = ERROR_INVALID_DATA;
+    if (!set) net.modern = 0;
     if (!e && set) {
         DnsSettings settings = {0};
         settings.version = 1;
@@ -350,7 +348,14 @@ static int dns(const char *servers) {
     RegCloseKey(key);
     if (e) return fail("dns-write", e);
     net.dns_writes++;
-    if (!net.modern) net.dns_warning = dns_flush();
+    if (!net.modern) {
+        char detail[160];
+        net.notify_error = dns_notify(net.adapter);
+        net.flush_error = dns_flush();
+        snprintf(detail, sizeof detail, "dns registry %s adapter=%.38ls notify=%lu flush=%lu",
+                 *servers ? "set" : "restore", net.adapter, net.notify_error, net.flush_error);
+        net.log(detail);
+    }
     return 1;
 }
 
@@ -399,7 +404,9 @@ int network_init(NET_LUID luid, NET_IFINDEX index, DWORD (*wait)(DWORD), void (*
     net.index = index;
     net.wait = wait;
     net.log = log;
-    guid_key(&net.guid, net.key, 300);
+    if (!StringFromGUID2(&net.guid, net.adapter, ARRAYSIZE(net.adapter))) return 0;
+    wcscpy(net.key, interfaces_key);
+    wcscat(net.key, net.adapter);
     /* Notification support is an optimization. Poll as a fallback. */
     NotifyRouteChange2(AF_INET, route_changed, NULL, FALSE, &net.route_watch);
     NotifyIpInterfaceChange(AF_INET, interface_changed, NULL, FALSE, &net.interface_watch);
@@ -412,7 +419,8 @@ void network_report_clear(void) { net.report[0] = 0; }
 static int configure(const TunnelConfig *cfg, int refresh) {
     InterlockedExchange(&changed, 0);
     net.checked = GetTickCount();
-    net.added = net.removed = net.borrowed = net.dns_writes = net.error = net.dns_warning = 0;
+    net.added = net.removed = net.borrowed = net.dns_writes = 0;
+    net.error = net.notify_error = net.flush_error = 0;
     net.stage = "plan";
     PathChecks *c = &net.checks;
     *c = (PathChecks){.dad = "-", .connected = -1, .skip = -1};
@@ -433,13 +441,13 @@ static int configure(const TunnelConfig *cfg, int refresh) {
         snprintf(detail, sizeof detail,
                  "network %s %s stage=%s win32=%lu tun=%lu ip=%u.%u.%u.%u dad=%s->%s connected=%d skip=%d"
                  " address=%ums/%u dns=%s via=%lu firstVia=%lu firstError=%lu routes=%ums/%u"
-                 " timeout=%d lastError=%lu +%u -%u shared=%u writes=%u notify=%lu",
+                 " timeout=%d lastError=%lu +%u -%u shared=%u writes=%u notify=%lu flush=%lu",
                  refresh ? "refresh" : "apply", outcome, result == 1 ? "done" : net.stage, net.error,
                  (unsigned long)net.index, ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255,
                  c->initial ? c->initial : "-", c->dad, c->connected, c->skip, c->address.elapsed,
                  c->address.attempts, *c->resolver ? c->resolver : "-", c->via, c->first_via,
                  c->first_route_error, c->routes.elapsed, c->routes.attempts, c->address.expired || c->routes.expired,
-                 c->error, net.added, net.removed, net.borrowed, net.dns_writes, net.dns_warning);
+                 c->error, net.added, net.removed, net.borrowed, net.dns_writes, net.notify_error, net.flush_error);
         net.log(detail);
     }
     if (result != 1) {
@@ -459,10 +467,10 @@ static int configure(const TunnelConfig *cfg, int refresh) {
             if (net.state.owned[i].index) { via = net.state.owned[i]; break; }
         uint32_t h = via.hop;
         snprintf(net.report, sizeof net.report,
-                 "%s tun=%lu if=%u gw=%u.%u.%u.%u +%u -%u shared=%u dns=%s wait=%u+%ums notify=%lu",
+                 "%s tun=%lu if=%u gw=%u.%u.%u.%u +%u -%u shared=%u dns=%s wait=%u+%ums notify=%lu flush=%lu",
                  refresh ? "repair" : "apply", (unsigned long)net.index, via.index,
                  h >> 24, (h >> 16) & 255, (h >> 8) & 255, h & 255, net.added,
-                 net.removed, net.borrowed, method, c->address.elapsed, c->routes.elapsed, net.dns_warning);
+                 net.removed, net.borrowed, method, c->address.elapsed, c->routes.elapsed, net.notify_error, net.flush_error);
     }
     return 1;
 }
