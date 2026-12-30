@@ -420,6 +420,9 @@ Selected protocol is the maximum of the intersection of the two ranges. Empty in
 | 28 | h3_mark | h3 on a decoy node: the Initial MUST carry the loft mark (§11.3) |
 | 29 | l3 | HTTP/2 CONNECT carrying IP datagrams (no mux) |
 | 30 | lists_inline | the node serves address lists inside the session with the Lists command (§6, §10.3) |
+| 31 | multi_vlan | multiple segment leases on one overlay port |
+
+When both sides advertise `multi_vlan`, Status may append `VL` (ASCII), `u8 flags`, `u16be count` after the primary IPv4 prefix length. Each additional binding is `u16be VLAN, u8 prefix, IPv4 address, IPv4 gateway` (11 bytes, zero gateway means absent). Bit 0 of flags indicates that the primary address is tagged. Other flag bits are reserved. The node assigns the source according to the destination segment. The reserved mux datagram target `loft.udp:0` carries one complete, unfragmented IPv4 UDP packet and is consumed locally. Ports with tags use the node for forwarding.
 
 A node that disables a front MUST clear that bit. A client that will not use a front MUST clear it. SOCKS, TUN, CDN vendor, OS, git, and origin hostnames are not capabilities. Bits 31–63 have no name in this revision (§13.1).
 

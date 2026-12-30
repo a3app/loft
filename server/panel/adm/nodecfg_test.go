@@ -67,6 +67,10 @@ func TestNodeSave(t *testing.T) {
 	if !strings.Contains(string(b), "relay de-1 url https://de1.example.net weight 10") || !strings.Contains(string(b), "decoy_proxy enable") || strings.Contains(string(b), "keep_keys") {
 		t.Fatalf("node.conf:\n%s", b)
 	}
+	if _, err := o.NodeSave(ctx, v); err == nil || !strings.Contains(err.Error(), "changed since") {
+		t.Fatalf("stale config accepted: %v", err)
+	}
+	in.SHA256 = sum(b)
 	// Inner ciphers: a restart. ChaCha stays implied.
 	in.Inner = []string{"aes", "hiae"}
 	fn.calls = nil
@@ -77,6 +81,7 @@ func TestNodeSave(t *testing.T) {
 	if !strings.Contains(string(bInner), "inner aes hiae\n") {
 		t.Fatalf("inner:\n%s", bInner)
 	}
+	in.SHA256 = sum(bInner)
 	in.Inner = []string{"nope"}
 	if _, err := o.NodeSave(ctx, in); err == nil {
 		t.Fatal("bad inner")
@@ -90,6 +95,10 @@ func TestNodeSave(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(fn.calls, "\n"), "restart loft-node.service") {
 		t.Fatalf("calls %v", fn.calls)
+	}
+	in, err = o.NodeConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
 	// A node that does not come back gets the old file.
 	fn.active = func() string { return "failed" }

@@ -130,8 +130,9 @@ components:
     Me:
       type: object
       additionalProperties: false
-      required: [login, role, role_name, perms, csrf]
+      required: [login, role, role_name, perms, csrf, version]
       properties:
+        version: {type: string, description: "Panel build version returned with the signed-in user."}
         login: {type: string}
         name: {type: string}
         role: {type: string}
@@ -175,6 +176,7 @@ components:
         legacy:
           type: boolean
           description: Read from network.yaml
+        check: {$ref: "#/components/schemas/Check"}
     NetworkText:
       type: object
       additionalProperties: false
@@ -187,6 +189,10 @@ components:
       required: [text, expect]
       properties:
         text: {type: string}
+        vlan_moves:
+          type: object
+          description: Mapping of removed VLAN numbers to replacement numbers for exit rules.
+          additionalProperties: {type: integer, minimum: 1, maximum: 4094}
         expect:
           type: string
           description: sha256 from GET /api/network; empty = file must not exist
@@ -197,6 +203,7 @@ components:
       properties:
         ok: {type: boolean}
         error: {type: string}
+        model: {type: object, description: Parsed network when model=1}
     MemberID:
       type: object
       additionalProperties: false
@@ -255,6 +262,9 @@ components:
         version: {type: string}
     NodeConfig:
       type: object
+      required: [sha256]
+      properties:
+        sha256: {type: string, description: Version returned by GET /api/nodecfg. Required on save.}
       additionalProperties: true
       description: node.conf fields the panel edits (role, listen, advertise, fronts, inner, decoy, mask, paths, relays, cdn_peers, …) plus shown-only mask_pub, controller_pub, lists, node.
     NodeLists:
@@ -677,6 +687,8 @@ paths:
   /api/network:
     get:
       operationId: networkGet
+      parameters:
+        - {name: model, in: query, schema: {type: integer, enum: [1]}, description: Include the parsed network for the visual editor.}
       tags: [overlay]
       summary: "network.conf as text plus sha256. Next apply must quote sha256 as expect."
       x-loft-perm: "members,segments:view"
@@ -703,6 +715,8 @@ paths:
   /api/network/check:
     post:
       operationId: networkCheck
+      parameters:
+        - {name: model, in: query, schema: {type: integer, enum: [1]}, description: Include the parsed network for the visual editor.}
       tags: [overlay]
       summary: "Parse network.conf text without writing. Audit skipped."
       x-loft-perm: "members,segments:view"
@@ -3801,6 +3815,42 @@ paths:
           $ref: "#/components/responses/Error"
         "503":
           $ref: "#/components/responses/AdmDown"
+  /api/system/backup/retry:
+    post:
+      operationId: backupRetry
+      tags: [system]
+      summary: "Retry delivery of an existing backup to its store."
+      x-loft-perm: "system:change"
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id:
+                  type: string
+                  description: ID of the failed backup run
+      responses:
+        "200":
+          description: Queued run
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Object"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
   /api/system/backup/fetch:
     post:
       operationId: backupFetch

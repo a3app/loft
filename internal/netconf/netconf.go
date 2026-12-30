@@ -102,6 +102,8 @@ type Member struct {
 	KeySHA256  string        `yaml:"key_sha256,omitempty" json:"key_sha256,omitempty"`
 	IP         string        `yaml:"ip,omitempty" json:"ip,omitempty"`
 	VLAN       int           `yaml:"vlan,omitempty" json:"vlan,omitempty"`
+	Tagged     []int         `yaml:"tagged,omitempty" json:"tagged,omitempty"`
+	NoNative   bool          `yaml:"no_native,omitempty" json:"no_native,omitempty"`
 	Tags       []string      `yaml:"tags,omitempty" json:"tags,omitempty"`
 	Authorized bool          `yaml:"authorized" json:"authorized"`
 	Multi      bool          `yaml:"multi,omitempty" json:"multi,omitempty"`
@@ -303,7 +305,10 @@ func (n *Network) Validate() error {
 	if err := n.validateDNS(); err != nil {
 		return err
 	}
-	return n.validateSegs()
+	if err := n.validateSegs(); err != nil {
+		return err
+	}
+	return n.validateMemberships()
 }
 
 // ValidTag is a member group name: letter, then letters, digits, _ or -.

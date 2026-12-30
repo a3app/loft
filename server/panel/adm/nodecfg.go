@@ -76,11 +76,15 @@ func (o *Ops) maskPubB64() string {
 // node-status.json and whether the service is running. Missing extras are
 // left empty instead of failing the whole read.
 func (o *Ops) NodeConfig(ctx context.Context) (admproto.NodeConfig, error) {
-	c, err := config.LoadServer(o.nodeConf())
+	text, err := os.ReadFile(o.nodeConf())
 	if err != nil {
 		return admproto.NodeConfig{}, fmt.Errorf("node.conf: %w", err)
 	}
-	v := admproto.NodeConfig{Role: firstNonEmpty(c.Role, "controller"), Listen: c.Listen, Advertise: c.Advertise, Fronts: c.EnabledFronts(),
+	c, err := config.ParseServer(text)
+	if err != nil {
+		return admproto.NodeConfig{}, fmt.Errorf("node.conf: %w", err)
+	}
+	v := admproto.NodeConfig{SHA256: sum(text), Role: firstNonEmpty(c.Role, "controller"), Listen: c.Listen, Advertise: c.Advertise, Fronts: c.EnabledFronts(),
 		Inner: extraInner(c.Inner), GetH2: max(c.GetH2, 1), GetDown: int(lwire.ClampGetDown(c.GetDown)), PadMax: int(lwire.ClampPadMax(c.PadMax)), Decoy: c.Decoy, Mask: c.Mask, CoverDir: c.CoverDir, GetPath: c.GetPath, WSPath: c.WSPath, H2Path: c.H2Path,
 		RosterPath: c.RosterPath, ListsPath: c.ListsPath, AuthShared: c.AuthShared, Trace: c.Trace != "",
 		CDNPeers: c.CDNPeers, Relays: []admproto.Relay{}}
@@ -167,6 +171,9 @@ func (o *Ops) NodeSave(ctx context.Context, in admproto.NodeConfig) (admproto.No
 	oldText, err := os.ReadFile(o.nodeConf())
 	if err != nil {
 		return admproto.NodeConfig{}, err
+	}
+	if in.SHA256 != sum(oldText) {
+		return admproto.NodeConfig{}, errors.New("node.conf changed since it was opened")
 	}
 	c, err := config.ParseCommands(string(oldText))
 	if err != nil {

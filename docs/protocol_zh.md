@@ -418,6 +418,9 @@ u8    cc || u32be cc_up || u32be cc_down   可选，位于 controller_pin 之后
 | 28 | h3_mark | 诱饵节点上的 h3：Initial 必须携带 loft 标记（§11.3） |
 | 29 | l3 | HTTP/2 CONNECT 承载 IP 数据报（无 mux） |
 | 30 | lists_inline | 节点在会话内用 Lists 命令下发地址列表（§6、§10.3） |
+| 31 | multi_vlan | 一个端口分配多个网段地址 |
+
+双方均声明 `multi_vlan` 时，Status 可在主 IPv4 前缀长度后附加 `VL`（ASCII）、`u8 flags`、`u16be count`。每个附加地址占 11 字节（`u16be VLAN, u8 prefix, IPv4 地址, IPv4 网关`）。网关全零表示无网关。flags 的位 0 表示主地址也带标签，其余位保留。节点按目的网段选择源地址。mux 内部目标 `loft.udp:0` 携带完整且未分片的 IPv4 UDP 包，仅在本地处理。带标签的端口通过节点转发流量。
 
 节点关闭某前置必须清该位。客户端不使用某前置必须清该位。SOCKS、TUN、CDN 厂商、操作系统、git 与源站主机名不是能力。第 31–63 位在本修订中没有名称（§13.1）。
 

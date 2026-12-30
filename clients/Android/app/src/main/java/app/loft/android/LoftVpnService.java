@@ -452,7 +452,7 @@ public final class LoftVpnService extends VpnService implements PacketSink, Sock
         // 1. Nothing the TUN depends on changed: keep it.
         String key = ip + "/" + snap.getPrefix() + "|" + ip6 + "/" + snap.getPrefix6()
                 + "|" + snap.getDNS() + "|" + snap.getFrontIPs() + "|" + snap.getMTU()
-                + "|" + snap.getRoutes() + "|" + routeGen.get();
+                + "|" + snap.getRoutes() + "|" + snap.getVLANs() + "|" + routeGen.get();
         if (key.equals(lastKey) && tun != null) {
             return true;
         }

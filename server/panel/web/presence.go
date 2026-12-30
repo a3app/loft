@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/a3app/loft/internal/wire"
 	"github.com/a3app/loft/server/panel/admproto"
 	"github.com/a3app/loft/server/panel/store"
 )
@@ -25,19 +26,9 @@ import (
 // written, each attached device, and each relay with its load and last
 // heartbeat.
 type nodeStatus struct {
-	At      time.Time `json:"at"`
-	Members []struct {
-		Member string    `json:"member"`
-		IP     string    `json:"ip"`
-		Inst   string    `json:"inst"`
-		From   string    `json:"from"`
-		Front  string    `json:"front,omitempty"`
-		Since  time.Time `json:"since"`
-		Rx     uint64    `json:"rx,omitempty"`
-		Tx     uint64    `json:"tx,omitempty"`
-		Key    string    `json:"key,omitempty"` // "current" or "old" controller key; empty when unknown
-	} `json:"members"`
-	Relays []struct {
+	At      time.Time    `json:"at"`
+	Members []nodeMember `json:"members"`
+	Relays  []struct {
 		ID    string    `json:"id"`
 		URL   string    `json:"url"`
 		Load  int       `json:"load"`
@@ -46,6 +37,19 @@ type nodeStatus struct {
 		// StateAt is when a standby controller last got this node's state.
 		StateAt time.Time `json:"state_at,omitzero"`
 	} `json:"relays"`
+}
+
+type nodeMember struct {
+	Tagged []wire.VLANAddress `json:"tagged,omitempty"`
+	Member string             `json:"member"`
+	IP     string             `json:"ip"`
+	Inst   string             `json:"inst"`
+	From   string             `json:"from"`
+	Front  string             `json:"front,omitempty"`
+	Since  time.Time          `json:"since"`
+	Rx     uint64             `json:"rx,omitempty"`
+	Tx     uint64             `json:"tx,omitempty"`
+	Key    string             `json:"key,omitempty"` // "current" or "old" controller key; empty when unknown
 }
 
 // presence is the last-seen memory, loaded from path on first use and
@@ -59,14 +63,15 @@ type presence struct {
 // memberConn is one live device of a member: the node reports it right now.
 // The member window's Connections tab draws a card per entry.
 type memberConn struct {
-	Inst  string    `json:"inst"`            // device id the client sent (or the node minted)
-	IP    string    `json:"ip,omitempty"`    // the device's address inside the overlay
-	From  string    `json:"from,omitempty"`  // where the device connects from
-	Front string    `json:"front,omitempty"` // how it carries loft over HTTPS
-	Since time.Time `json:"since,omitzero"`  // when this device attached
-	Rx    uint64    `json:"rx,omitempty"`
-	Tx    uint64    `json:"tx,omitempty"`
-	Key   string    `json:"key,omitempty"` // "current" or "old" controller key
+	Tagged []wire.VLANAddress `json:"tagged,omitempty"`
+	Inst   string             `json:"inst"`            // device id the client sent (or the node minted)
+	IP     string             `json:"ip,omitempty"`    // the device's address inside the overlay
+	From   string             `json:"from,omitempty"`  // where the device connects from
+	Front  string             `json:"front,omitempty"` // how it carries loft over HTTPS
+	Since  time.Time          `json:"since,omitzero"`  // when this device attached
+	Rx     uint64             `json:"rx,omitempty"`
+	Tx     uint64             `json:"tx,omitempty"`
+	Key    string             `json:"key,omitempty"` // "current" or "old" controller key
 }
 
 // memberPresence is one member's line in the UI: how many devices are online
@@ -138,7 +143,7 @@ func (s *Server) track(st nodeStatus) map[string]memberPresence {
 				x.Key = m.Key
 			}
 			x.Conns = append(x.Conns, memberConn{
-				Inst: m.Inst, IP: m.IP, From: m.From, Front: m.Front,
+				Inst: m.Inst, IP: m.IP, Tagged: m.Tagged, From: m.From, Front: m.Front,
 				Since: m.Since, Rx: m.Rx, Tx: m.Tx, Key: m.Key,
 			})
 			out[m.Member] = x

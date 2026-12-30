@@ -13,6 +13,7 @@ import (
 	"net"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -32,13 +33,25 @@ type Device struct {
 	// its prefix. It is nil when someone else owns the address (the system's
 	// network manager, a router, the app around us); then Readdress does
 	// nothing and that owner must follow the "ip=" of the STATUS line.
-	addr *net.IPNet
+	addr        *net.IPNet
+	managed     []string
+	undoManaged func()
 }
 
 // Attach hooks ICMP/UDP datagrams on the current mux session, or an L3 IP pump.
 func (d *Device) Attach(dial transport.Dialer) {
 	if d == nil {
 		return
+	}
+	if d.addr != nil && d.ifc != nil {
+		next := transport.OverlayRoutes()
+		if !slices.Equal(d.managed, next) {
+			if d.undoManaged != nil {
+				d.undoManaged()
+			}
+			d.managed = next
+			d.undoManaged = addExtraCIDRs(d.ifc.Name(), d.addr, next)
+		}
 	}
 	if l, ok := dial.(interface{ Live() transport.Dialer }); ok {
 		if inner := l.Live(); inner != nil {
@@ -78,6 +91,10 @@ func (d *Device) Close() error {
 	if d == nil {
 		return nil
 	}
+	if d.undoManaged != nil {
+		d.undoManaged()
+		d.undoManaged = nil
+	}
 	if d.undo != nil {
 		d.undo()
 		d.undo = nil
@@ -101,6 +118,9 @@ func (d *Device) Close() error {
 // OverlayCIDR is Status.IP with the prefix from tun_addr (default /24).
 func OverlayCIDR(overlayIP, tunAddr string) string {
 	ones := 24
+	if prefix := transport.OverlayPort().PrimaryPrefix(overlayIP); prefix > 0 {
+		ones = prefix
+	}
 	if tunAddr != "" {
 		if _, n, err := net.ParseCIDR(tunAddr); err == nil {
 			if o, _ := n.Mask.Size(); o > 0 {
@@ -147,20 +167,32 @@ func StartTUN(device, cidr string, killSwitch bool, d transport.Dialer, exclude 
 // left in place every reply to the new one is dropped and the member stays
 // cut off until the client restarts.
 //
-// It keeps the prefix length the interface had and does nothing when the
-// address is the same or not ours to change (see Device.addr).
+// Follow prefix changes learned with a new lease on a managed TUN.
+// Externally configured interfaces are left alone (see Device.addr).
 func (d *Device) Readdress(ip string) error {
 	if d == nil || d.addr == nil || d.ifc == nil {
 		return nil
 	}
 	nip := net.ParseIP(ip).To4()
-	if nip == nil || nip.Equal(d.addr.IP) {
+	mask := d.addr.Mask
+	if bits := transport.OverlayPort().PrimaryPrefix(ip); bits > 0 {
+		mask = net.CIDRMask(bits, 32)
+	}
+	if nip == nil || nip.Equal(d.addr.IP) && slices.Equal(d.addr.Mask, mask) {
 		return nil
 	}
-	if err := readdressTUN(d.ifc.Name(), d.addr.IP, nip, d.addr.Mask); err != nil {
+	// A former extra network may become primary and vice versa.
+	if d.undoManaged != nil {
+		d.undoManaged()
+		d.undoManaged = nil
+	}
+	if err := readdressTUN(d.ifc.Name(), d.addr, nip, mask); err != nil {
+		d.undoManaged = addExtraCIDRs(d.ifc.Name(), d.addr, d.managed)
 		return err
 	}
-	d.addr = &net.IPNet{IP: nip, Mask: d.addr.Mask}
+	d.addr = &net.IPNet{IP: nip, Mask: mask}
+	d.managed = transport.OverlayRoutes()
+	d.undoManaged = addExtraCIDRs(d.ifc.Name(), d.addr, d.managed)
 	return nil
 }
 
@@ -333,8 +365,8 @@ func openDevice(ifc tunIO, st *tunStack, extraUndo func(), killSwitch bool, excl
 		undo, _ = addSplitDefault(ifc.Name(), exclude)
 	}
 	dnsUndo := applyDNS(ifc.Name(), transport.OverlayDNS())
-	undo = chainUndo(undo, dnsUndo, extraUndo)
-	return &Device{ts: st, ifc: ifc, undo: undo}, nil
+	undo = chainUndo(undo, dnsUndo)
+	return &Device{ts: st, ifc: ifc, undo: undo, managed: transport.OverlayRoutes(), undoManaged: extraUndo}, nil
 }
 
 // chainUndo runs undos in reverse order. Nil funcs are skipped.
@@ -363,7 +395,7 @@ func addExtraCIDRs(name string, overlay *net.IPNet, cidrs []string) func() {
 		if err != nil {
 			continue
 		}
-		if overlay != nil && overlay.String() == n.String() {
+		if overlay != nil && overlay.IP.Mask(overlay.Mask).Equal(n.IP) && slices.Equal(overlay.Mask, n.Mask) {
 			continue
 		}
 		if err := addHostRoute(name, c); err == nil {
@@ -438,9 +470,8 @@ func configureTUN(name string, ip net.IP, n *net.IPNet) error {
 }
 
 // readdressTUN replaces the address old with nip on the interface name,
-// keeping the prefix mask. The routes into the TUN (split default, managed
-// CIDRs) point at the interface, not at the address, so they stay.
-func readdressTUN(name string, old, nip net.IP, mask net.IPMask) error {
+// preserving the split default routes through the interface.
+func readdressTUN(name string, old *net.IPNet, nip net.IP, mask net.IPMask) error {
 	ones, _ := mask.Size()
 	switch runtime.GOOS {
 	case "darwin":
@@ -452,6 +483,10 @@ func readdressTUN(name string, old, nip net.IP, mask net.IPMask) error {
 			return err
 		}
 		netn := nip.Mask(mask).String() + "/" + strconv.Itoa(ones)
+		oldNet := (&net.IPNet{IP: old.IP.Mask(old.Mask), Mask: old.Mask}).String()
+		if oldNet != netn {
+			_ = run("route", "-n", "delete", "-inet", oldNet, "-interface", name)
+		}
 		_ = run("route", "-n", "add", "-inet", netn, "-interface", name)
 		return nil
 	case "linux":
@@ -468,7 +503,7 @@ func readdressTUN(name string, old, nip net.IP, mask net.IPMask) error {
 		if err := b.AddrAdd(name, &net.IPNet{IP: nip, Mask: mask}); err != nil {
 			return err
 		}
-		return b.AddrDel(name, &net.IPNet{IP: old, Mask: mask})
+		return b.AddrDel(name, old)
 	default:
 		return fmt.Errorf("tun: os %s", runtime.GOOS)
 	}

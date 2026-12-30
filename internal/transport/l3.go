@@ -139,14 +139,14 @@ func (l *L3) Rebind() error {
 	if err != nil {
 		return err
 	}
-	key, _, err := l3Handshake(stream, l.token, l.offer, addr, sni)
+	key, st, err := l3Handshake(stream, l.token, l.offer, addr, sni)
 	if err != nil {
 		_ = c.Close()
 		return err
 	}
 	old := l.conn
 	l.conn = c
-	l.inner.adopt(stream, key)
+	l.inner.adoptPort(stream, key, portView(st))
 	if old != nil && old != c {
 		_ = old.Close()
 	}
@@ -228,7 +228,8 @@ func (s *l3Sess) die() {
 }
 
 // adopt swaps the live CONNECT and AEAD key. Old readLoop returns without die().
-func (s *l3Sess) adopt(conn net.Conn, key []byte) {
+func (s *l3Sess) adopt(conn net.Conn, key []byte) { s.adoptPort(conn, key, PortView{}) }
+func (s *l3Sess) adoptPort(conn net.Conn, key []byte, v PortView) {
 	s.wmu.Lock()
 	_ = s.flushLocked()
 	s.mu.Lock()
@@ -238,7 +239,7 @@ func (s *l3Sess) adopt(conn net.Conn, key []byte) {
 	s.werr = nil
 	s.mu.Unlock()
 	s.wmu.Unlock()
-	go s.readLoop(conn, key)
+	go s.readPortLoop(conn, key, v)
 	if old != nil && old != conn {
 		_ = old.Close()
 	}
@@ -417,8 +418,8 @@ func l3Deliver(plain []byte, emit func([]byte)) {
 }
 
 // l3Handshake writes 0x02 and reads AEAD(Status). On error it closes conn.
-// The bool is true when the node agreed to l3 shaping (CapL3Shape).
-func l3Handshake(conn net.Conn, token []byte, offer wire.Cap, addr, sni string) ([]byte, bool, error) {
+// Return this connection’s Status so aliases cannot leak across sessions.
+func l3Handshake(conn net.Conn, token []byte, offer wire.Cap, addr, sni string) ([]byte, wire.Status, error) {
 	if l3ShapeAsk.Load() {
 		offer |= wire.CapL3Shape
 	}
@@ -426,37 +427,37 @@ func l3Handshake(conn net.Conn, token []byte, offer wire.Cap, addr, sni string) 
 	proof, nonce, sk, err := ecrypto.MakeAuth(token)
 	if err != nil {
 		conn.Close()
-		return nil, false, err
+		return nil, wire.Status{}, err
 	}
 	auth := append(proof, hello.Encode()...)
 	if err := writeMsg(conn, auth); err != nil {
 		conn.Close()
-		return nil, false, err
+		return nil, wire.Status{}, err
 	}
 	raw, err := readMsg(conn)
 	if err != nil {
 		conn.Close()
-		return nil, false, afterProof(err)
+		return nil, wire.Status{}, afterProof(err)
 	}
 	key, plain, err := ecrypto.OpenHello(sk, nonce, raw, nil)
 	if err != nil {
 		conn.Close()
-		return nil, false, err
+		return nil, wire.Status{}, err
 	}
 	st, err := wire.DecodeStatus(plain)
 	if err != nil {
 		conn.Close()
-		return nil, false, err
+		return nil, wire.Status{}, err
 	}
 	if !st.Code.OK() {
 		conn.Close()
-		return nil, false, wire.Fail(st.Code, st.Program)
+		return nil, wire.Status{}, wire.Fail(st.Code, st.Program)
 	}
 	// A node that did not enable l3 still answers 0x02 on the h2 path and
 	// then speaks mux. CapL3 is the only signal that the body is IP frames.
 	if !st.Caps.Has(wire.CapL3) {
 		conn.Close()
-		return nil, false, fmt.Errorf("l3: node has no l3")
+		return nil, wire.Status{}, fmt.Errorf("l3: node has no l3")
 	}
 	RememberVis(st)
 	if addr == "" {
@@ -464,17 +465,17 @@ func l3Handshake(conn net.Conn, token []byte, offer wire.Cap, addr, sni string) 
 	}
 	if err := adoptDecoy(addr, sni, st, true); err != nil {
 		conn.Close()
-		return nil, false, err
+		return nil, wire.Status{}, err
 	}
 	takeInner(wire.FrontL3, key, st)
 	takeCC(st, nil)
-	return key, st.Caps.Has(wire.CapL3Shape), nil
+	return key, st, nil
 }
 
 // startL3 writes 0x02, reads AEAD(Status), and pumps IP frames.
 func startL3(ctx context.Context, conn net.Conn, token []byte, offer wire.Cap, addr, sni string) (*l3Sess, error) {
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	key, shape, err := l3Handshake(conn, token, offer, addr, sni)
+	key, status, err := l3Handshake(conn, token, offer, addr, sni)
 	if !stop() {
 		return nil, ctx.Err()
 	}
@@ -482,17 +483,18 @@ func startL3(ctx context.Context, conn net.Conn, token []byte, offer wire.Cap, a
 		return nil, err
 	}
 	s := &l3Sess{conn: conn, key: key, in: make(chan []byte, l3InCap), done: make(chan struct{})}
-	if shape {
+	if status.Caps.Has(wire.CapL3Shape) {
 		s.enableShape()
 	}
-	go s.readLoop(conn, key)
+	go s.readPortLoop(conn, key, portView(status))
 	return s, nil
 }
 
 // readLoop decrypts messages from conn into the inbound queue. Messages
 // that fail to decrypt are skipped. When conn ends, the session dies only
 // if conn is still the live one; after a Rebind the old loop just exits.
-func (s *l3Sess) readLoop(conn net.Conn, key []byte) {
+func (s *l3Sess) readLoop(conn net.Conn, key []byte) { s.readPortLoop(conn, key, PortView{}) }
+func (s *l3Sess) readPortLoop(conn net.Conn, key []byte, v PortView) {
 	defer func() {
 		s.mu.Lock()
 		replaced := s.conn != conn
@@ -514,7 +516,7 @@ func (s *l3Sess) readLoop(conn net.Conn, key []byte) {
 		l3Deliver(plain, func(pkt []byte) {
 			s.noteRecv(pkt)
 			select {
-			case s.in <- pkt:
+			case s.in <- v.LocalPacket(pkt):
 			case <-s.done:
 			}
 		})
@@ -534,6 +536,12 @@ func (s *l3Sess) readLoop(conn net.Conn, key []byte) {
 func serveL3(conn net.Conn, info NodeInfo, a ecrypto.Auth, sock any) {
 	defer conn.Close()
 	link := &l3Sess{conn: conn, key: a.Key, in: make(chan []byte, l3InCap), done: make(chan struct{})}
+	defer func() {
+		link.die()
+		if o := NetSwitch(); o != nil {
+			o.DetachL3(link)
+		}
+	}()
 	st := info.Status("l3")
 	finishStatusL3(&st, a.Token, a.Rest, link, conn.RemoteAddr())
 	applyInner(&st, wire.FrontL3, a.Rest)
@@ -551,12 +559,9 @@ func serveL3(conn net.Conn, info NodeInfo, a ecrypto.Auth, sock any) {
 	if err := writeMsg(conn, ecrypto.WrapHello(a.EphN, sealed)); err != nil {
 		return
 	}
-	defer func() {
-		link.die()
-		if o := NetSwitch(); o != nil {
-			o.DetachL3(link)
-		}
-	}()
+	if !st.Code.OK() {
+		return
+	}
 	for {
 		raw, err := readMsg(conn)
 		if err != nil {

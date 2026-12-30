@@ -67,7 +67,7 @@ func (o *Overlay) whoMember(member string) egress.Who {
 	if n := o.N(); member != "" && n != nil {
 		if m := n.MemberByID(member); m != nil {
 			w.Tags = m.Tags
-			w.VLAN = m.VLAN
+			w.VLAN = m.PrimaryVLAN()
 		}
 	}
 	return w
@@ -75,14 +75,15 @@ func (o *Overlay) whoMember(member string) egress.Who {
 
 // Peer is one attached member session, for the status file.
 type Peer struct {
-	Member string    `json:"member"`
-	IP     string    `json:"ip"`
-	Inst   string    `json:"inst,omitempty"`
-	From   string    `json:"from,omitempty"`
-	Front  string    `json:"front,omitempty"` // live bulk mux front (get/ws/h2/quic/h3/l3)
-	Since  time.Time `json:"since"`
-	Rx     uint64    `json:"rx,omitempty"` // CmdData/CmdDgram from the member
-	Tx     uint64    `json:"tx,omitempty"` // CmdData/CmdDgram to the member
+	Tagged []wire.VLANAddress `json:"tagged,omitempty"`
+	Member string             `json:"member"`
+	IP     string             `json:"ip"`
+	Inst   string             `json:"inst,omitempty"`
+	From   string             `json:"from,omitempty"`
+	Front  string             `json:"front,omitempty"` // live bulk mux front (get/ws/h2/quic/h3/l3)
+	Since  time.Time          `json:"since"`
+	Rx     uint64             `json:"rx,omitempty"` // CmdData/CmdDgram from the member
+	Tx     uint64             `json:"tx,omitempty"` // CmdData/CmdDgram to the member
 	// Key is "current" when the member's client trusts this controller's key
 	// now, "old" when it still trusts another (during a key roll), empty when
 	// the client did not say.
@@ -124,6 +125,9 @@ func (o *Overlay) Peers() []Peer {
 	defer o.mu.Unlock()
 	out := make([]Peer, 0, len(o.tab))
 	for _, p := range o.tab {
+		if p.root != nil {
+			continue
+		}
 		front := ""
 		if p.l3 != nil {
 			front = wire.FrontL3
@@ -134,7 +138,7 @@ func (o *Overlay) Peers() []Peer {
 		if p.sess != nil {
 			tx, rx = p.sess.Bytes()
 		}
-		out = append(out, Peer{Member: p.member, IP: p.ip, Inst: p.inst, From: p.seen, Front: front, Since: p.at, Rx: rx, Tx: tx, Key: keyState(p.pin)})
+		out = append(out, Peer{Tagged: append([]wire.VLANAddress(nil), p.tagged...), Member: p.member, IP: p.ip, Inst: p.inst, From: p.seen, Front: front, Since: p.at, Rx: rx, Tx: tx, Key: keyState(p.pin)})
 	}
 	return out
 }

@@ -56,24 +56,7 @@ type backupStore struct {
 	HostKey string `json:"host_key,omitempty"`
 }
 
-// backupRun is one line of the backup history shown in the panel: a backup
-// or a restore, who started it, what it contained and how it ended. While
-// the helper is still working, Job holds the helper's job id so the run can
-// be followed (also after a panel restart).
-type backupRun struct {
-	ID     string    `json:"id"`
-	Kind   string    `json:"kind"` // backup | restore
-	At     time.Time `json:"at"`
-	Name   string    `json:"name,omitempty"`
-	Size   int64     `json:"size,omitempty"`
-	Store  string    `json:"store,omitempty"` // store id; empty: this server only
-	Parts  []string  `json:"parts"`
-	OK     bool      `json:"ok"`
-	Error  string    `json:"error,omitempty"`
-	By     string    `json:"by,omitempty"`
-	Job    string    `json:"job,omitempty"`    // the helper's job, while it runs
-	Upload bool      `json:"upload,omitempty"` // being carried to the store
-}
+type backupRun = backup.Run
 
 // backupConf is the whole content of backup.json: the schedule, how many
 // copies to keep, the chosen store, the list of stores and the recent runs.
@@ -122,8 +105,8 @@ func (s *Server) loadBackup() backupConf {
 // and keeps only the 60 newest runs so the history does not grow forever.
 // The caller holds s.bk.mu.
 func (s *Server) saveBackup(c backupConf) error {
-	if len(c.Runs) > 60 {
-		c.Runs = c.Runs[:60]
+	if len(c.Runs) > backup.HistoryLimit {
+		c.Runs = c.Runs[:backup.HistoryLimit]
 	}
 	b, _ := json.MarshalIndent(c, "", "  ")
 	return store.WriteAtomic(s.backupPath("backup.json"), append(b, '\n'), 0o600)
@@ -400,15 +383,17 @@ func (s *Server) backupStoreSave(w http.ResponseWriter, r *http.Request) {
 
 // backupParts is what a copy holds: the node and the panel always, mail
 // when it is installed and chosen.
-func (s *Server) backupParts(ctx context.Context, c backupConf) []string {
+func (s *Server) backupParts(ctx context.Context, c backupConf) ([]string, error) {
 	parts := []string{"node", "panel"}
 	if c.Mail {
 		var v admproto.MailView
-		if err := s.Adm("backup").Call(ctx, admproto.OpMail, nil, &v); err == nil && v.Installed {
+		if err := s.Adm("backup").Call(ctx, admproto.OpMail, nil, &v); err != nil {
+			return nil, fmt.Errorf("cannot determine mail backup contents: %w", err)
+		} else if v.Installed {
 			parts = append(parts, "mail")
 		}
 	}
-	return parts
+	return parts, nil
 }
 
 // startBackup starts the helper's job and follows it.
@@ -416,10 +401,21 @@ func (s *Server) startBackup(ctx context.Context, by string, manual bool) (backu
 	s.bk.mu.Lock()
 	c := s.loadBackup()
 	s.bk.mu.Unlock()
-	run := backupRun{ID: newID("r-"), Kind: "backup", At: time.Now().UTC(), Store: c.Store, Parts: s.backupParts(ctx, c), By: by}
+	run := backupRun{ID: newID("r-"), Kind: "backup", At: time.Now().UTC(), Store: c.Store, By: by}
 	if !manual {
 		run.By = "schedule"
 	}
+	parts, err := s.backupParts(ctx, c)
+	if err != nil {
+		// Record a failed preflight once per scheduled run. Never silently omit mail.
+		run.Error = err.Error()
+		if saveErr := s.recordBackup(run, manual); saveErr != nil {
+			return run, errors.Join(err, saveErr)
+		}
+		s.notifyBackupFailure(ctx, run)
+		return run, err
+	}
+	run.Parts = parts
 	req := admproto.BackupJob{Parts: run.Parts}
 	if st := c.store(c.Store); st != nil && st.Kind == "dir" {
 		req.Dir, req.Keep = st.Dir, c.Keep
@@ -429,16 +425,32 @@ func (s *Server) startBackup(ctx context.Context, by string, manual bool) (backu
 		return run, admErr(err)
 	}
 	run.Job = j.ID
+	if err := s.recordBackup(run, manual); err != nil {
+		return run, err
+	}
+	go s.followBackups(context.WithoutCancel(ctx))
+	return run, nil
+}
+
+func (s *Server) recordBackup(run backupRun, manual bool) error {
 	s.bk.mu.Lock()
-	c = s.loadBackup()
+	defer s.bk.mu.Unlock()
+	c := s.loadBackup()
 	c.Runs = append([]backupRun{run}, c.Runs...)
 	if !manual {
 		c.LastAuto = time.Now()
 	}
-	s.saveBackup(c)
-	s.bk.mu.Unlock()
-	go s.followBackups(context.WithoutCancel(ctx))
-	return run, nil
+	return s.saveBackup(c)
+}
+
+func (s *Server) notifyBackupFailure(ctx context.Context, run backupRun) {
+	if run.By != "schedule" || s.Settings == nil {
+		return
+	}
+	st, err := s.Settings.Get()
+	if err == nil && eventOn(st, EventBackup) {
+		s.notify(ctx, st, "Backup failed", "The scheduled backup did not finish: "+run.Error, func(*store.Notify) {})
+	}
 }
 
 // backupRunNow is the "Back up now" button: it starts a manual backup.
@@ -449,6 +461,43 @@ func (s *Server) backupRunNow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, run)
+}
+
+// backupRetry requeues a delivery without creating a new copy. The run
+// determines both the filename and the destination, just as on restart.
+func (s *Server) backupRetry(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ID string `json:"id"`
+	}
+	if !readJSON(w, r, 1024, &in) {
+		return
+	}
+	run, err := s.requeueBackup(in.ID)
+	if err != nil {
+		fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	auditTarget(r, run.Name)
+	go s.followBackups(context.WithoutCancel(r.Context()))
+	ok(w, run)
+}
+
+func (s *Server) requeueBackup(id string) (backupRun, error) {
+	s.bk.mu.Lock()
+	defer s.bk.mu.Unlock()
+	c := s.loadBackup()
+	for i := range c.Runs {
+		r := &c.Runs[i]
+		if r.ID != id || r.Kind != "backup" || r.Pending() || r.OK || r.Name == "" {
+			continue
+		}
+		if st := c.store(r.Store); st == nil || st.Kind == "dir" {
+			break
+		}
+		r.Upload, r.Error = true, ""
+		return *r, s.saveBackup(c)
+	}
+	return backupRun{}, errors.New("backup delivery cannot be retried")
 }
 
 // followBackups waits for the runs whose helper job is still going, then
@@ -462,17 +511,54 @@ func (s *Server) followBackups(ctx context.Context) {
 	}
 	s.bk.busy = true
 	s.bk.mu.Unlock()
-	defer func() { s.bk.mu.Lock(); s.bk.busy = false; s.bk.mu.Unlock() }()
+	// Release busy while holding the same lock as the empty-queue check,
+	// so an enqueue on the way out always starts a new follower.
+	owned := true
+	defer func() {
+		if owned {
+			s.bk.mu.Lock()
+			s.bk.busy = false
+			s.bk.mu.Unlock()
+		}
+	}()
 	for {
 		s.bk.mu.Lock()
 		c := s.loadBackup()
-		s.bk.mu.Unlock()
-		// 1. Take the next run still waiting for its helper job; stop when none.
-		i := slices.IndexFunc(c.Runs, func(x backupRun) bool { return x.Job != "" })
+		i := slices.IndexFunc(c.Runs, backup.Run.Pending)
 		if i < 0 {
+			s.bk.busy, owned = false, false
+			s.bk.mu.Unlock()
 			return
 		}
+		s.bk.mu.Unlock()
 		run := c.Runs[i]
+		if run.Upload {
+			// A persisted upload has no helper job. Reconcile a completed PUT
+			// before repeating it, including after local rotation.
+			st := c.store(run.Store)
+			var err error
+			if st == nil || st.Kind == "dir" {
+				err = errors.New("remote store not available")
+			} else {
+				err = s.resumeUpload(ctx, *st, run, c.Keep)
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			run.Upload = false
+			run.OK = err == nil
+			run.Error = ""
+			if err != nil {
+				run.Error = "the copy was made but not carried to the store: " + err.Error()
+			}
+			if !s.putRun(run) {
+				return
+			}
+			if !run.OK {
+				s.notifyBackupFailure(ctx, run)
+			}
+			continue
+		}
 		var j admproto.Job
 		if err := s.Adm("backup").Call(ctx, admproto.OpJobGet, nil, &j); err != nil {
 			select {
@@ -505,39 +591,53 @@ func (s *Server) followBackups(ctx context.Context) {
 			}
 			run.OK = true
 		}
-		// 3. A finished backup for a remote store is uploaded now; Upload marks
-		// the run as "being carried" so the page can show it.
+		// Persist the delivery phase before touching the remote store.
 		if run.OK && run.Kind == "backup" {
-			if st := c.store(run.Store); st != nil && st.Kind != "dir" {
-				run.Upload = true
-				s.putRun(run)
-				if err := s.carry(ctx, *st, run.Name, c.Keep); err != nil {
-					run.OK, run.Error = false, "the copy was made but not carried to the store: "+err.Error()
-				}
-				run.Upload = false
+			switch st := c.store(run.Store); {
+			case run.Name == "":
+				run.OK, run.Error = false, "missing archive name"
+			case run.Store != "" && st == nil:
+				run.OK, run.Error = false, "backup store no longer exists"
+			case st != nil && st.Kind != "dir":
+				run.OK, run.Upload = false, true
 			}
 		}
-		s.putRun(run)
-		// 4. Tell the admin when a scheduled backup failed (nobody is watching it).
-		if !run.OK && run.By == "schedule" {
-			st, _ := s.Settings.Get()
-			if eventOn(st, EventBackup) {
-				s.notify(ctx, st, "Backup failed", "The scheduled backup did not finish: "+run.Error, func(*store.Notify) {})
-			}
+		if !s.putRun(run) {
+			return
+		}
+		if !run.OK && !run.Upload {
+			s.notifyBackupFailure(ctx, run)
 		}
 	}
 }
 
+func (s *Server) resumeUpload(ctx context.Context, st backupStore, run backupRun, keep int) error {
+	d, err := s.destOf(st)
+	if err != nil {
+		return err
+	}
+	list, err := d.List(ctx)
+	if err == nil && run.Size > 0 && slices.ContainsFunc(list, func(f admproto.BackupFile) bool { return f.Name == run.Name && f.Size == run.Size }) {
+		pruneStore(ctx, d, list, keep)
+		return nil
+	}
+	return s.carry(ctx, st, run.Name, keep)
+}
+
 // putRun replaces the saved run with the same id, so the history shows the
 // latest state of a run while it is being followed.
-func (s *Server) putRun(run backupRun) {
+func (s *Server) putRun(run backupRun) bool {
 	s.bk.mu.Lock()
 	defer s.bk.mu.Unlock()
 	c := s.loadBackup()
 	if i := slices.IndexFunc(c.Runs, func(x backupRun) bool { return x.ID == run.ID }); i >= 0 {
 		c.Runs[i] = run
-		s.saveBackup(c)
+		if err := s.saveBackup(c); err != nil {
+			s.logf("backup history: %v", err)
+			return false
+		}
 	}
+	return true
 }
 
 // carry uploads a copy and keeps the newest keep copies in the store.
@@ -555,7 +655,10 @@ func (s *Server) carry(ctx context.Context, st backupStore, name string, keep in
 		return err
 	}
 	defer f.Close()
-	fi, _ := f.Stat()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
 	if err := d.Put(ctx, name, bufio.NewReaderSize(f, 1<<20), fi.Size()); err != nil {
 		return err
 	}
@@ -563,6 +666,11 @@ func (s *Server) carry(ctx context.Context, st backupStore, name string, keep in
 	if err != nil {
 		return nil // uploaded; pruning waits for the next run
 	}
+	pruneStore(ctx, d, l, keep)
+	return nil
+}
+
+func pruneStore(ctx context.Context, d dest, l []admproto.BackupFile, keep int) {
 	n := 0
 	for _, x := range l { // newest first
 		if strings.HasSuffix(x.Name, "-before-restore.lpbak") {
@@ -572,18 +680,21 @@ func (s *Server) carry(ctx context.Context, st backupStore, name string, keep in
 			d.Delete(ctx, x.Name)
 		}
 	}
-	return nil
 }
 
 // watchBackups runs the schedule: daily or on Sundays at 04:00 server time.
 func (s *Server) watchBackups(ctx context.Context) {
+	s.watchBackupsAt(ctx, time.Now())
+}
+
+func (s *Server) watchBackupsAt(ctx context.Context, now time.Time) {
 	if s.bk.dir == "" {
 		return
 	}
 	s.bk.mu.Lock()
 	c := s.loadBackup()
 	s.bk.mu.Unlock()
-	if slices.ContainsFunc(c.Runs, func(x backupRun) bool { return x.Job != "" }) {
+	if slices.ContainsFunc(c.Runs, backup.Run.Pending) {
 		go s.followBackups(ctx)
 	}
 	if c.Schedule == "off" {
@@ -592,12 +703,21 @@ func (s *Server) watchBackups(ctx context.Context) {
 	// The due time is today at 04:00 (for weekly: last Sunday at 04:00). A run
 	// starts only within 6 hours after it and only if none ran since, so a panel
 	// that was down at 04:00 still catches up the same morning.
-	now := time.Now()
-	due := time.Date(now.Year(), now.Month(), now.Day(), 4, 0, 0, 0, time.Local)
+	due := time.Date(now.Year(), now.Month(), now.Day(), 4, 0, 0, 0, now.Location())
 	if c.Schedule == "weekly" {
 		due = due.AddDate(0, 0, -int(due.Weekday()))
 	}
 	if now.Before(due) || !c.LastAuto.Before(due) || now.Sub(due) > 6*time.Hour {
+		return
+	}
+	// A saved schedule waits for its recovery key. Do not start a job or
+	// consume today's slot while setup is incomplete.
+	var state admproto.BackupState
+	if err := s.Adm("schedule").Call(ctx, admproto.OpBackupState, nil, &state); err != nil {
+		s.logf("scheduled backup: cannot check recovery key: %v", err)
+		return
+	}
+	if state.Key == nil {
 		return
 	}
 	if _, err := s.startBackup(ctx, "schedule", false); err != nil {
@@ -747,7 +867,7 @@ func (s *Server) backupRestore(w http.ResponseWriter, r *http.Request) {
 		admFail(w, err)
 		return
 	}
-	run := backupRun{ID: newID("r-"), Kind: "restore", At: time.Now().UTC(), Name: filepath.Base(in.File), Parts: in.Parts, By: userOf(r).Login, Job: j.ID}
+	run := backup.RestoreRun(j.ID, userOf(r).Login, j.Started, in.File, in.Parts)
 	s.bk.mu.Lock()
 	c := s.loadBackup()
 	c.Runs = append([]backupRun{run}, c.Runs...)

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/a3app/loft/internal/version"
 	"github.com/a3app/loft/server/panel/admproto"
 	"github.com/a3app/loft/server/panel/auth"
 	"github.com/a3app/loft/server/panel/store"
@@ -241,7 +242,7 @@ func (e *env) owner() (*http.Cookie, string) {
 
 func TestSetupNeedsCode(t *testing.T) {
 	e := newEnv(t)
-	if r := e.do("GET", "/api/state", nil, nil, ""); r.body["setup"] != true {
+	if r := e.do("GET", "/api/state", nil, nil, ""); r.body["setup"] != true || r.body["version"] != nil {
 		t.Fatalf("state %v", r.body)
 	}
 	r := e.do("POST", "/api/setup", map[string]string{"login": "admin", "password": "correct horse battery", "code": "wrong"}, nil, "")
@@ -258,7 +259,7 @@ func TestSetupNeedsCode(t *testing.T) {
 	if r := e.do("POST", "/api/setup", map[string]string{"login": "eve", "password": "correct horse battery", "code": "123456-abcdef"}, nil, ""); r.code != 409 {
 		t.Fatalf("second setup %d", r.code)
 	}
-	if r := e.do("GET", "/api/state", nil, c, ""); r.body["setup"] != false || r.body["me"].(map[string]any)["csrf"] != csrf {
+	if r := e.do("GET", "/api/state", nil, c, ""); r.body["setup"] != false || r.body["me"].(map[string]any)["csrf"] != csrf || r.body["version"] != version.Version {
 		t.Fatalf("state after %v", r.body)
 	}
 }
@@ -273,7 +274,7 @@ func TestLogin(t *testing.T) {
 		t.Fatal("unknown user must look the same")
 	}
 	r := e.do("POST", "/api/login", map[string]string{"login": "admin", "password": "correct horse battery"}, nil, "")
-	if r.code != 200 || r.cookie == nil || r.body["role"] != "owner" {
+	if r.code != 200 || r.cookie == nil || r.body["role"] != "owner" || r.body["version"] != version.Version {
 		t.Fatalf("login %d %v", r.code, r.body)
 	}
 	if r.cookie.MaxAge != 0 {
@@ -341,6 +342,38 @@ func TestCSRFAndRoles(t *testing.T) {
 	}
 	if r := e.do("GET", "/api/network", nil, c, ""); r.code != 401 {
 		t.Fatalf("after logout %d", r.code)
+	}
+}
+
+func TestNetworkEditorModel(t *testing.T) {
+	e := newEnv(t)
+	c, csrf := e.owner()
+	r := e.do("GET", "/api/network?model=1", nil, c, "")
+	if r.code != 200 || r.body["check"].(map[string]any)["model"] == nil {
+		t.Fatalf("initial model: %v", r.body)
+	}
+	text := `network main
+ipif overlay 10.77.0.0/24
+create member lab
+config member lab tags lab
+config member lab rate_bps 2000000
+session ttl_ms 86400000
+session rate_bps 20000000
+ip route 192.168.10.0/24 member lab description lab lan
+ip route 10.20.0.0/16 tag lab
+`
+	r = e.do("POST", "/api/network/check?model=1", map[string]string{"text": text}, c, csrf)
+	if r.body["ok"] != true {
+		t.Fatalf("check: %v", r.body)
+	}
+	m := r.body["model"].(map[string]any)
+	s := m["session"].(map[string]any)
+	member := m["members"].([]any)[0].(map[string]any)
+	routes := m["routes"].([]any)
+	if s["ttl_ms"] != float64(86400000) || s["rate_bps"] != float64(20000000) ||
+		member["session"].(map[string]any)["rate_bps"] != float64(2000000) ||
+		routes[0].(map[string]any)["member"] != "lab" || routes[1].(map[string]any)["tag"] != "lab" {
+		t.Fatalf("incomplete model: %v", m)
 	}
 }
 

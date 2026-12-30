@@ -13,6 +13,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 
 // Lease binds one running instance of a subscriber key to an overlay IP.
 type Lease struct {
+	Extra      []Address
 	MemberID   string
 	InstanceID string
 	IP         string
@@ -64,53 +66,112 @@ func newInstanceID() string {
 // Admit checks the key's policy and returns the overlay IP for this instance.
 // Empty instanceID is minted. The same instance reconnects (OKResumed) without a new IP.
 func (r *Registry) Admit(memberID, instanceID string) (ip string, inst string, code wire.Code) {
+	l, c := r.AdmitPort(memberID, instanceID, true)
+	return l.IP, l.InstanceID, c
+}
+
+// Address is an additional IP of the same instance. It does not count as
+// another session, use another key or get its own lease timer.
+type Address struct {
+	VLAN int    `json:"vlan"`
+	IP   string `json:"ip"`
+}
+
+// AdmitPort reserves the complete address set before publishing any of it.
+// A legacy client receives only its native address.
+func (r *Registry) AdmitPort(memberID, instanceID string, multiVLAN bool) (Lease, wire.Code) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.gc()
-
+	l := Lease{MemberID: memberID, InstanceID: instanceID}
 	if !r.net.Enabled {
-		return "", instanceID, wire.NetDisabled
+		return l, wire.NetDisabled
 	}
 	m := r.net.MemberByID(memberID)
 	if m == nil {
-		return "", instanceID, wire.AuthBadKey
+		return l, wire.AuthBadKey
 	}
 	if !m.Authorized {
-		return "", instanceID, wire.AuthNotAuthorized
+		return l, wire.AuthNotAuthorized
+	}
+	if m.PrimaryVLAN() < 0 || m.NoNative && !multiVLAN {
+		return l, wire.VLANDenied
 	}
 	if instanceID == "" {
-		instanceID = newInstanceID()
+		l.InstanceID = newInstanceID()
 	}
-
-	pol := DefaultSession().Merge(r.net.Session).Merge(m.Session)
-	k := keyOf(memberID, instanceID)
-	if old := r.leases[k]; old != nil {
-		old.Online = true
-		old.Seen = r.now()
-		return old.IP, instanceID, wire.OKResumed
-	}
-
+	k := keyOf(memberID, l.InstanceID)
+	old := r.leases[k]
 	online := r.onlineOf(memberID)
-	if !m.Multi && len(online) > 0 {
-		return "", instanceID, wire.AuthAlreadyOnline
+	code := wire.OK
+	if old != nil {
+		l = *old
+		code = wire.OKResumed
+	} else {
+		if !m.Multi && len(online) > 0 {
+			return l, wire.AuthAlreadyOnline
+		}
+		if len(online) >= m.MaxSessions() {
+			return l, wire.AuthLimit
+		}
+		var err error
+		l.IP, l.Sticky, err = r.pickIP(m)
+		if err != nil {
+			return l, wire.IPPool
+		}
 	}
-	if len(online) >= m.MaxSessions() {
-		return "", instanceID, wire.AuthLimit
+	if multiVLAN && len(m.ExtraVLANs()) != len(l.Extra) {
+		used := r.used()
+		used[l.IP] = true
+		kept := map[int]string{}
+		for _, a := range l.Extra {
+			kept[a.VLAN] = a.IP
+		}
+		l.Extra = nil
+		for _, id := range m.ExtraVLANs() {
+			ip := kept[id]
+			if ip == "" {
+				var err error
+				ip, err = r.net.nextFreeIn(id, used)
+				if err != nil {
+					return Lease{InstanceID: l.InstanceID}, wire.IPPool
+				}
+				used[ip] = true
+			}
+			l.Extra = append(l.Extra, Address{VLAN: id, IP: ip})
+		}
 	}
+	l.Online = true
+	l.Seen = r.now()
+	changed := old == nil || !slices.Equal(old.Extra, l.Extra)
+	r.leases[k] = &l
+	r.byIP[l.IP] = &l
+	for _, a := range l.Extra {
+		r.byIP[a.IP] = &l
+	}
+	if changed {
+		r.save()
+	}
+	out := l
+	if multiVLAN {
+		out.Extra = slices.Clone(l.Extra)
+	} else {
+		out.Extra = nil
+	}
+	return out, code
+}
 
-	ip, sticky, err := r.pickIP(m, online)
-	if err != nil {
-		return "", instanceID, wire.IPPool
+// drop releases all indexes together, including tagged addresses.
+func (r *Registry) drop(k string, l *Lease) {
+	delete(r.leases, k)
+	if r.byIP[l.IP] == l {
+		delete(r.byIP, l.IP)
 	}
-	l := &Lease{
-		MemberID: memberID, InstanceID: instanceID, IP: ip,
-		Online: true, Sticky: sticky, Seen: r.now(),
+	for _, a := range l.Extra {
+		if r.byIP[a.IP] == l {
+			delete(r.byIP, a.IP)
+		}
 	}
-	r.leases[k] = l
-	r.byIP[ip] = l
-	r.save() // a new lease: write it so a restart does not lose this IP
-	_ = pol
-	return ip, instanceID, wire.OK
 }
 
 // Release marks the instance offline; the IP stays reserved until Hold elapses.
@@ -137,11 +198,11 @@ func (r *Registry) onlineOf(memberID string) []*Lease {
 // pickIP prefers the member sticky IP when not held and still in the
 // member's segment, else the next free address in that segment. Other
 // members' sticky IPs stay reserved so a pool assign cannot steal them.
-func (r *Registry) pickIP(m *Member, online []*Lease) (ip string, sticky bool, err error) {
+func (r *Registry) pickIP(m *Member) (ip string, sticky bool, err error) {
 	used := r.used()
 	stickyIP := m.StickyIP()
 	if stickyIP != "" {
-		s := r.net.Seg(m.VLAN)
+		s := r.net.Seg(m.PrimaryVLAN())
 		_, cidr, e := net.ParseCIDR(s.CIDR)
 		if e != nil || !cidr.Contains(net.ParseIP(stickyIP)) {
 			stickyIP = ""
@@ -154,7 +215,7 @@ func (r *Registry) pickIP(m *Member, online []*Lease) (ip string, sticky bool, e
 			return stickyIP, true, nil
 		}
 	}
-	ip, err = r.net.nextFreeIn(m.VLAN, used)
+	ip, err = r.net.nextFreeIn(m.PrimaryVLAN(), used)
 	return ip, false, err
 }
 
@@ -174,12 +235,9 @@ func (r *Registry) used() map[string]bool {
 			}
 		}
 	}
-	hold := DefaultSession().Merge(r.net.Session).Hold()
-	now := r.now()
-	for _, l := range r.leases {
-		if l.Online || now.Sub(l.Seen) < hold {
-			u[l.IP] = true
-		}
+	// Admit runs GC first, including member-specific hold intervals.
+	for ip := range r.byIP {
+		u[ip] = true
 	}
 	return u
 }
@@ -206,10 +264,7 @@ func (r *Registry) gc() {
 			h = r.hold(m)
 		}
 		if !l.Online && now.Sub(l.Seen) >= h {
-			delete(r.leases, k)
-			if r.byIP[l.IP] == l {
-				delete(r.byIP, l.IP)
-			}
+			r.drop(k, l)
 			dropped = true
 		}
 	}
@@ -272,22 +327,65 @@ func (n *Network) nextFreeIn(vlan int, used map[string]bool) (string, error) {
 	return "", errPool
 }
 
-// SetNetwork points the registry at n (a reload). Leases of members that
-// are gone, and leases whose IP left every segment CIDR, are dropped; the rest keep
-// their IPs.
+// SetNetwork checks each reservation against its own segment, not just
+// the union of all subnets. New tags are allocated at the next admission.
 func (r *Registry) SetNetwork(n *Network) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	old := r.net
 	r.net = n
 	for k, l := range r.leases {
-		gone := n.MemberByID(l.MemberID) == nil && l.MemberID != ""
-		out := !n.ContainsIP(net.ParseIP(l.IP))
-		if gone || out {
-			delete(r.leases, k)
-			if r.byIP[l.IP] == l {
-				delete(r.byIP, l.IP)
+		m := n.MemberByID(l.MemberID)
+		before := old.MemberByID(l.MemberID)
+		if m == nil || before == nil || before.IP != m.IP || !m.Authorized || !r.validAddress(m.PrimaryVLAN(), l.IP, m.ID, true) {
+			r.drop(k, l)
+			continue
+		}
+		l.Extra = slices.DeleteFunc(l.Extra, func(a Address) bool {
+			if slices.Contains(m.ExtraVLANs(), a.VLAN) && r.validAddress(a.VLAN, a.IP, m.ID, false) {
+				return false
 			}
+			delete(r.byIP, a.IP)
+			return true
+		})
+	}
+	r.save()
+}
+
+func (r *Registry) validAddress(id int, ip, member string, primary bool) bool {
+	if id < 0 || r.net.IsGateway(ip) {
+		return false
+	}
+	_, network, err := net.ParseCIDR(r.net.Seg(id).CIDR)
+	addr := net.ParseIP(ip).To4()
+	if err != nil || addr == nil || !network.Contains(addr) || addr.Equal(network.IP) || isBroadcast(addr, network) {
+		return false
+	}
+	for _, m := range r.net.Members {
+		if m.IP == ip && (m.ID != member || !primary) {
+			return false
 		}
 	}
-	r.save() // the reload may have dropped leases; keep the file in step
+	return true
+}
+
+// AllocateAnonymous reserves an address until the shared-token session
+// disconnects. Named leases and their tags must skip it too.
+func (r *Registry) AllocateAnonymous() (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.gc()
+	ip, err := r.net.nextFreeIn(0, r.used())
+	if err == nil {
+		r.byIP[ip] = &Lease{IP: ip, Online: true}
+	}
+	return ip, err
+}
+
+func (r *Registry) ReleaseAnonymous(ip string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if l := r.byIP[ip]; l != nil && l.MemberID == "" {
+		delete(r.byIP, ip)
+	}
 }

@@ -48,14 +48,19 @@ func icmpEchoSwap(pkt []byte) ([]byte, bool) {
 // packet. That is done incrementally (RFC 1624), which also works for the
 // first fragment of a datagram whose rest the node never sees.
 func rewriteIPv4Src(pkt []byte, src net.IP) []byte {
-	ip4 := src.To4()
+	return rewriteIPv4Address(pkt, src, 12)
+}
+
+// offset is 12 for the source or 16 for the destination.
+func rewriteIPv4Address(pkt []byte, addr net.IP, offset int) []byte {
+	ip4 := addr.To4()
 	if ip4 == nil || len(pkt) < 20 {
 		return pkt
 	}
 	out := append([]byte(nil), pkt...)
 	var old [4]byte
-	copy(old[:], out[12:16])
-	copy(out[12:16], ip4)
+	copy(old[:], out[offset:offset+4])
+	copy(out[offset:offset+4], ip4)
 	ihl := int(out[0]&0x0f) * 4
 	if ihl < 20 || ihl > len(out) {
 		return out

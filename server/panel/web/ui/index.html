@@ -61,7 +61,7 @@ button{font:inherit}
 select.hdr-pill{color-scheme:dark;padding-right:8px}
 
 .body{flex:1 1 auto;min-height:0;display:flex;position:relative}
-.side{flex:0 0 var(--side);width:var(--side);display:flex;flex-direction:column;background:var(--menu);color:var(--menu-text);min-height:0;z-index:20}
+.side{flex:0 0 var(--side);width:var(--side);display:flex;flex-direction:column;background:var(--menu);color:var(--menu-text);min-height:0;overflow:hidden;z-index:20}
 .side-scroll{flex:1 1 auto;overflow-y:auto;overflow-x:hidden;padding:8px 0;scrollbar-width:thin;scrollbar-color:#4A423A transparent}
 .grp-h{display:flex;align-items:center;min-height:52px;padding:16px 24px 8px 0;color:var(--lamp);font-size:12px;line-height:18px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
 .grp-h svg{flex:0 0 24px;margin:0 12px 0 24px;overflow:visible}
@@ -75,13 +75,31 @@ select.hdr-pill{color-scheme:dark;padding-right:8px}
 .side-mob{display:none}
 /* свёрнутое меню: только значки групп */
 .app.rail .side{flex-basis:var(--rail);width:var(--rail)}
-.app.rail .grp-h{justify-content:center;padding:0;min-height:72px;border-top:1px solid var(--menu-line)}
+.app.rail .grp-h{position:relative;justify-content:center;padding:0;min-height:72px;width:100%;border:0;border-top:1px solid var(--menu-line);background:transparent;cursor:pointer;touch-action:manipulation}
 .app.rail .grp:first-child .grp-h{border-top:0}
 .app.rail .grp-h svg{margin:0}
-.app.rail .grp-h span,.app.rail .lnk,.app.rail .fold span{display:none}
+.app.rail .fold span{display:none}
 .app.rail .grp.on .grp-h{background:var(--menu-on)}
 .app.rail .fold{justify-content:center;padding:0}
-.app.rail .grp-h{cursor:pointer}
+.app.rail .grp-h:focus-visible{outline-offset:-3px}
+@media(min-width:600px) and (prefers-reduced-motion:no-preference){
+  .side{transition:flex-basis .20s cubic-bezier(.2,.7,.25,1),width .20s cubic-bezier(.2,.7,.25,1)}
+}
+.app.rail .grp-h:hover{background:var(--menu-hover)}
+.app.rail .grp-h::after{content:'';position:absolute;right:9px;top:calc(50% - 3px);width:5px;height:5px;border-right:1px solid currentColor;border-top:1px solid currentColor;transform:rotate(45deg);opacity:.48}
+.app.rail .grp-h[aria-expanded=true]{background:#42382E;box-shadow:inset 3px 0 var(--lamp)}
+.app.rail .grp-h[aria-expanded=true]::after{opacity:1}
+.rail-links[hidden]{display:none}
+.rail-links{position:fixed;left:calc(var(--rail) + 8px);z-index:25;width:252px;max-width:calc(100vw - var(--rail) - 24px);max-height:calc(100dvh - var(--hdr) - 18px);overflow-y:auto;scrollbar-width:thin;padding:6px;border:1px solid #494036;border-radius:10px;background:var(--menu);box-shadow:0 12px 30px rgba(27,22,18,.24),0 2px 6px rgba(27,22,18,.15)}
+.rail-title{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;line-height:18px;color:var(--lamp);padding:8px 12px}
+.app.rail .rail-links .lnk{display:flex;justify-content:space-between;gap:8px;min-height:40px;padding:8px 12px;border-radius:5px;line-height:21px;white-space:normal}
+.app.rail .rail-links .lnk.on::after{content:'';background:var(--lamp);border-radius:50%;height:6px;width:6px;flex-shrink:0}
+.app.rail .rail-links .lnk:hover{color:var(--snow);background:#473D32}
+.app.rail .rail-links .lnk:focus-visible{outline-offset:-2px}
+@media (prefers-reduced-motion:no-preference){
+ .rail-links:not([hidden]){animation:menu-slide .14s cubic-bezier(.2,.7,.25,1)}
+ @keyframes menu-slide{from{opacity:0;transform:translateX(-5px)}to{opacity:1;transform:translateX(0)}}
+}
 
 .main{flex:1 1 auto;min-width:0;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column}
 .main>.page{flex:1 0 auto;width:100%;box-sizing:border-box}
@@ -114,6 +132,10 @@ select.hdr-pill{color-scheme:dark;padding-right:8px}
 .tab{flex:0 0 auto;min-height:44px;padding:0;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;color:var(--mute);font-weight:500;cursor:pointer;white-space:nowrap}
 .tab.on{color:var(--text);border-bottom-color:var(--ink)}
 .tabs+.tabs{margin-top:-12px}
+@media(max-width:599px){
+ .tabs{flex-wrap:wrap;column-gap:16px;row-gap:2px;overflow:visible}
+ .tabs .tab{max-width:100%;white-space:normal;text-align:left;overflow-wrap:anywhere}
+}
 .tab.plus{color:var(--link);min-width:44px;padding:0 4px;display:inline-flex;align-items:center;justify-content:center}
 .tab.plus svg{width:20px;height:20px}
 
@@ -218,6 +240,7 @@ tr.off td{color:var(--mute)}
 .pl-sec{font-weight:600;margin:4px 0 10px}
 .m-chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
 .m-chip{display:inline-flex;align-items:center;gap:8px;padding:6px 12px 6px 8px;border:1px solid var(--stroke);border-radius:4px;background:var(--field);cursor:grab;font-size:14px}
+button.m-chip{color:inherit;font-family:inherit;max-width:100%;overflow-wrap:anywhere}
 .m-chip.tag{background:var(--ok-bg);border-color:transparent}
 @media (max-width:900px){.pl-wrap,.pl-head{grid-template-columns:1fr}.pl-head span:not(:first-child){display:none}.pl-side{border-right:0}.pl-row{grid-template-columns:22px 28px 14px 1fr 40px}.pl-lim{display:none}}
 .plain{margin:0;padding:0 0 0 18px;line-height:1.7}
@@ -346,7 +369,7 @@ tr.off td{color:var(--mute)}
 .netchip .mono{color:var(--mute);font-size:12px}
 .netchip .dot{margin:0}
 .netchip.on{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
-.face{background:#524A42;color:var(--snow);border-radius:6px;padding:16px 20px 14px;box-shadow:inset 0 -3px 0 #2A2520}
+.face{--edge:20px;container-type:inline-size;background:#524A42;color:var(--snow);border-radius:6px;padding:16px var(--edge) 14px;box-shadow:inset 0 -3px 0 #2A2520}
 .face-id{display:flex;align-items:center;gap:10px;margin-bottom:14px;font-size:13px}
 .face-id>span:nth-child(2){display:flex;flex-direction:column;line-height:16px}
 .face-id .mono{font-size:11px;color:var(--menu-mute)}
@@ -383,16 +406,58 @@ tr.off td{color:var(--mute)}
 .legend i{width:10px;height:10px;border-radius:2px;display:inline-block}
 .legend .led{width:6px;height:6px;min-width:6px;min-height:6px;padding:0;border-radius:3px;background:#2A2520}
 .legend .led.rect{width:8px;height:5px;min-width:8px;min-height:5px;border-radius:1px}
-.sg-wrap{overflow-x:auto;margin:0 -4px;padding:0 4px}
-.sg{display:grid;align-items:start;column-gap:8px;row-gap:10px;min-width:max-content}
-.sg-lab{min-width:128px;max-width:168px;padding:6px 8px 0 0;display:flex;flex-direction:column;justify-content:center;gap:2px;color:var(--snow)}
+.sg{display:grid;margin-right:calc(-1 * var(--edge));grid-template-columns:fit-content(clamp(82px,18%,148px)) minmax(0,1fr) clamp(64px,10%,80px);--row:40px;--pitch:68px}
+.sg.compact .sg-side{display:none}
+.sg.compact .sg-wrap{grid-column:span 2}
+.sg-side,.sg-ports{display:grid;align-content:start;align-items:center;grid-auto-rows:var(--row);grid-template-rows:auto;row-gap:8px}
+.sg-side{grid-template-columns:minmax(0,1fr);margin-left:calc(-1 * var(--edge));padding-inline:16px;box-shadow:inset -1px 0 var(--menu-line)}
+.sg-lab{display:flex;flex-direction:column;justify-content:center;align-items:center;min-width:0;color:var(--snow)}
+.sg-lab b,.sg-lab .sub{max-width:100%}
 .sg-lab b{font-size:14px;font-weight:600;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sg-lab .sub{font-size:12px;line-height:16px;color:var(--menu-mute)}
-.sg-wan{display:flex;flex-direction:column;align-items:center;align-self:stretch;padding:0 8px 8px;border:1px dashed var(--menu-line-strong);border-radius:6px;min-width:72px}
-.sg-globe{margin-top:auto;margin-bottom:auto;padding-top:12px;color:var(--menu-mute);opacity:.55}
-.sg .port{width:56px}
+.sg-wrap{min-width:0;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory}
+.sg-wrap.moving{scroll-snap-type:none}
+.sg-wrap.ready{scrollbar-width:none}
+.sg-wrap.ready::-webkit-scrollbar{display:none}
+.sg-ports{grid-template-columns:repeat(var(--count),var(--pitch));width:max-content}
+.sg-ports .port{scroll-snap-align:start}
+.sg .port{width:100%;min-width:0}
+.sg .port .pn{max-width:calc(100% - 4px);color:var(--menu-text)}
+.sg-ports .port .pn{font-size:clamp(10px,calc(var(--pitch) / 6),11px)}
+.sg .port:focus-visible{outline-offset:-2px;border-radius:4px}
 .sg .port.gw{margin-right:0}
-.pj{width:36px;height:32px;margin:0 auto;display:inline-flex;align-items:center;justify-content:center;gap:3px;border:1px solid var(--menu-line-strong);border-radius:4px;background:transparent;color:var(--snow);cursor:pointer;font:inherit;padding:0}
+.sg-add{box-shadow:inset 1px 0 var(--menu-line)}
+.sg-add .jack{padding-top:0}
+.sg-add .jack::before{top:7px;bottom:7px}
+.sg-add .jack .jnum{font-size:20px;font-weight:400;line-height:1}
+.sg-add .port:hover .jack{border-color:var(--lamp);color:var(--lamp)}
+.sg-nav{display:flex;align-items:center;gap:12px;margin:8px 0 -6px}
+.sg-nav[hidden]{display:none}
+.sg-nav button{flex:none;display:grid;place-items:center;width:36px;height:36px;padding:0;background:transparent;border:1px solid rgba(243,237,228,.22);color:var(--snow);border-radius:6px;cursor:pointer;touch-action:manipulation}
+.sg-nav button:hover:enabled{background:var(--menu-line);border-color:var(--menu-mute)}
+.sg-nav button:active:enabled{background:rgba(232,184,74,.16);border-color:var(--lamp);color:var(--lamp)}
+@media (prefers-reduced-motion:no-preference){
+ .sg-nav button{transition:transform .18s ease-out,background-color .16s,border-color .16s,color .16s,opacity .16s}
+ .sg-nav button:active:enabled{transform:translateY(1px) scale(.93);transition-duration:.06s}
+}
+.sg-nav button:disabled{opacity:.35;cursor:default}
+.sg-nav button:first-child svg{transform:rotate(180deg)}
+.sg-nav input{appearance:none;min-width:0;flex:1;margin:0;height:36px;cursor:pointer;background:transparent;--track:#362F29}
+.sg-nav input::-webkit-slider-runnable-track{height:8px;border-radius:5px;background:var(--track)}
+.sg-nav input::-moz-range-track{height:8px;border-radius:5px;background:var(--track)}
+.sg-nav input::-webkit-slider-thumb{appearance:none;width:var(--thumb);height:8px;border-radius:5px;background:var(--lamp);cursor:grab}
+.sg-nav input::-moz-range-thumb{width:var(--thumb);height:8px;border:0;border-radius:5px;background:var(--lamp);cursor:grab}
+.sg-nav input:is(:active,:hover){--lamp:#FACF6A}
+.sg-nav input:focus-visible{outline-offset:-2px}
+.face .legend{overflow-wrap:anywhere}
+.face .legend i{flex:none}
+@container (max-width:440px){
+ .sg-side{padding-inline:12px}
+ .sg-lab b{font-size:13px}.sg-lab .sub{font-size:11px}
+ .sg .port .jack{width:40px}.sg .port .pn{font-size:10px}
+}
+.pj{width:40px;height:36px;margin:0 auto;display:inline-flex;align-items:center;justify-content:center;gap:3px;border:1px solid rgba(243,237,228,.22);border-radius:5px;background:transparent;color:var(--snow);cursor:pointer;font:inherit;padding:0}
+.pj.in{background:var(--menu-line);border-color:rgba(243,237,228,.34)}
 .pj:hover{border-color:var(--menu-mute)}
 .pj.on{border-color:var(--lamp);box-shadow:0 0 0 1px var(--lamp)}
 .pj .pj-ico{font-size:14px;font-weight:700;line-height:1;width:12px;text-align:center}
@@ -405,6 +470,64 @@ tr.off td{color:var(--mute)}
 .pj-menu button:disabled{opacity:.45;cursor:not-allowed}
 .pj-menu button:disabled:hover{background:none}
 .pj-menu .pj-ico{width:16px;flex:0 0 16px;text-align:center;font-weight:700}
+.sg-lab .sub{display:flex;align-items:center;gap:5px;color:#d7cbbb}
+.swatch{width:8px;height:8px;border-radius:2px;display:inline-block;background:var(--swatch);flex:none}
+.sg .sg-ports .port .jack{border-bottom:0;padding:1px 0 0}
+.sg .sg-ports .port .jack::before{bottom:11px}
+.stripe{position:absolute;display:flex;inset:auto 0 0;height:5px;gap:1px;background:#28221c}
+.stripe i{flex:1}
+.sg-ports .port:hover .jack{box-shadow:0 0 0 1px var(--lamp)}
+.sg-ports .port:active .jack{transform:translateY(1px)}
+.sg-ports .pj{width:44px;height:36px;border-radius:6px;gap:5px;touch-action:manipulation}
+.pj.out{color:#d1c6b8;border-color:#ffffff30}
+.pj.in{background:#ffffff24;border-color:#ffffff69;color:white}
+.pj.tag{color:#ffda79;border-color:#e4b450b5;background:#d998181d}
+.pj.tag .pj-ico{font-weight:750}
+.pj:hover{border-color:var(--snow);background:#ffffff24}
+.pj.on{border-color:var(--lamp)}
+.pj:active{transform:scale(.94)}
+.face .legend{display:flex;align-items:center;justify-content:center;gap:8px 26px;color:#efe7dc;margin-top:12px;padding-top:12px}
+.legend b{width:18px;height:18px;display:inline-grid;place-items:center;line-height:1;color:#f8f2e8;font-size:13px;font-weight:650}
+.legend .tag,.pj-menu .tag .pj-ico{color:#ffda79}
+.pj-menu{width:302px;min-width:0;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow-y:auto;scrollbar-width:thin;padding:5px;border:1px solid #554b41;border-radius:10px;background:#241f1a;box-shadow:0 10px 24px #1e130c47,0 2px 6px #1e130c1a}
+.picker-head{display:flex;justify-content:space-between;align-items:baseline;color:#ffda79;gap:12px;font-size:13px;line-height:18px;margin:0 6px 4px;padding:8px 3px 10px;border-bottom:1px solid #ffffff20}
+.picker-head strong,.picker-head span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.picker-head span{color:var(--menu-text);text-align:right}
+.pj-menu button{position:relative;line-height:19px;border-radius:6px;min-height:44px;padding:9px 12px 9px 9px;gap:9px}
+.pj-menu button[aria-checked=true]::after{content:'';position:absolute;right:11px;top:calc(50% - 3px);width:6px;height:6px;border-radius:50%;background:var(--lamp)}
+.pj-menu button:hover:enabled{background:#483f36}
+.pj-menu button:focus-visible{outline-offset:-2px}
+.pj-menu button:disabled{opacity:.6}
+.pj-menu button small,.port-row small{display:block;color:#c7baad;font-size:12px;line-height:16px;margin-top:3px;overflow-wrap:anywhere}
+.pj-menu button.in .pj-ico{font-size:16px}
+.port-row,.chooser,.port-row>span,.chooser-key{display:flex;align-items:center;gap:8px}
+.port-row{justify-content:space-between;padding:10px 0;min-height:60px;border-bottom:1px solid var(--line-soft)}
+.port-row>span{font-weight:500;overflow-wrap:anywhere}
+.port-row small{color:var(--mute);font-weight:400;margin:0}
+.chooser{gap:2px;border-radius:8px;background:var(--th);padding:3px;flex-shrink:0}
+.chooser button{width:44px;height:36px;background:none;border:0;cursor:pointer;border-radius:6px;font-size:15px;font-weight:650;color:var(--text-2)}
+.chooser button:hover:enabled{background:#fffcf6}
+.chooser button:disabled{opacity:.26;cursor:not-allowed}
+.chooser button[aria-pressed=true]:enabled{background:var(--menu);color:var(--snow)}
+.chooser button[aria-pressed=true][data-mode=tag]:enabled{color:#ffda79}
+.chooser-key{gap:4px 18px;flex-wrap:wrap;font-size:13px;color:var(--mute)}
+.chooser-key{margin-top:10px}
+#member-segments .port-list{max-height:285px;overflow-y:auto}
+#member-segments .port-row>span{min-width:0}
+@container(max-width:440px){
+ .face .legend{gap:4px 12px}.legend span{gap:4px}.legend b{width:auto}
+ .sg-lab .sub{font-size:10px;gap:3px;white-space:nowrap}
+ .sg-lab .swatch{height:7px;width:7px}
+}
+@container(max-width:315px){.face .legend{font-size:11px;column-gap:8px}.sg-side{padding-inline:8px}}
+@media(max-width:599px){.chooser button{height:40px}}
+@media(max-width:360px){.chooser button{width:37px}}
+@media(prefers-reduced-motion:no-preference){
+ .pj,.sg-ports .port .jack{transition:background .12s,border-color .12s,transform .12s}
+ .pj-menu{animation:pj-appear .12s ease-out}
+ @keyframes pj-appear{from{opacity:0;transform:translateY(3px)}}
+}
+
 .sg-more{margin-top:16px}
 .sg-vid{display:flex;align-items:center;gap:16px;margin:0;max-width:560px}
 .sg-vid .fld{flex:0 0 180px;margin:0}
@@ -443,7 +566,7 @@ pre.diff .dk{color:var(--mute)}
 pre.diff .da{background:var(--diff-a)}
 pre.diff .dr{background:var(--diff-r);text-decoration:line-through;text-decoration-color:rgba(138,31,23,.4)}
 .toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:200;background:var(--ink);color:var(--snow);padding:10px 16px;border-radius:4px;box-shadow:0 6px 20px rgba(26,23,20,.35);max-width:calc(100% - 32px)}
-@media (max-width:599px){.face{padding:14px 12px}.port{width:56px}.port .jack{width:40px}.port.gw{margin-right:0}.face-st{display:none}.sg-lab{min-width:100px}.cfg{height:60vh}.selbar .fld{flex:1 1 100%}}
+@media (max-width:599px){.face{--edge:12px;padding:14px var(--edge)}.port{width:56px}.port .jack{width:40px}.port.gw{margin-right:0}.face-st{display:none}.cfg{height:60vh}.selbar .fld{flex:1 1 100%}}
 
 
 /* ── планшет ── */
@@ -459,13 +582,8 @@ pre.diff .dr{background:var(--diff-r);text-decoration:line-through;text-decorati
   .hdr-toggle{display:inline-flex}
   .hdr-brand{padding-left:16px}
   .hdr-pill{display:none}
-  .side,.app.rail .side{position:absolute;inset:0;width:100%;flex-basis:auto;display:none}
+  .side{position:absolute;inset:0;width:100%;flex-basis:auto;display:none}
   .app.menu-open .side{display:flex}
-  .app.rail .grp-h{justify-content:flex-start;padding:16px 24px 8px 0;min-height:52px;border-top:0}
-  .app.rail .grp-h svg{margin:0 12px 0 24px}
-  .app.rail .grp-h span{display:inline}
-  .app.rail .lnk{display:flex}
-  .app.rail .grp.on .grp-h{background:transparent}
   .side-foot{display:none}
   .side-mob{display:flex;flex-direction:column;gap:16px;padding:20px 20px 24px;border-top:1px solid var(--menu-line)}
   .side-mob .row{display:flex;align-items:center;gap:8px}
@@ -535,7 +653,7 @@ pre.diff .dr{background:var(--diff-r);text-decoration:line-through;text-decorati
   <div class="body">
     <nav class="side" id="side" aria-label="Разделы">
       <div class="side-scroll" id="menu"></div>
-      <div class="side-foot"><button class="fold" id="foldBtn" type="button"><svg width="24" height="24" id="foldIc"><use href="#i-back"/></svg><span id="foldTx">Свернуть меню</span></button></div>
+      <div class="side-foot"><button class="fold" id="foldBtn" type="button" aria-controls="menu"><svg width="24" height="24" id="foldIc"><use href="#i-back"/></svg><span id="foldTx">Свернуть меню</span></button></div>
       <div class="side-mob">
         <div class="row" id="mobSt" style="font-size:12px;color:var(--menu-mute)"><span class="dot on"></span>нода loft 1.0.61 · работает</div>
         <div class="row">
@@ -563,7 +681,11 @@ const MENU=[
   {id:'adm',ic:'i-gear',t:'Управление',items:[['packages','Пакеты'],['users','Пользователи'],['system','Система'],['settings','Настройки']]}
 ];
 const S={route:'main',tab:{users:'list',node:'main',prio:'lists'},prio:'direct',rail:false,open:false,prioDraft:null,defUse:null};
-try{S.rail=localStorage.getItem('lp-rail')==='1'}catch(e){}
+// Auto-collapse is temporary and never overwrites the desktop preference.
+const sidebarMode=()=>innerWidth<600?'phone':innerWidth<960?'tablet':'wide';
+let sidebarLayout=sidebarMode(),desktopRail=false;
+try{desktopRail=localStorage.getItem('lp-rail')==='1'}catch(e){}
+S.rail=sidebarLayout==='tablet'||(sidebarLayout==='wide'&&desktopRail);
 const $=s=>document.querySelector(s);
 const ic=(id,s=20)=>`<svg width="${s}" height="${s}" aria-hidden="true"><use href="#${id}"/></svg>`;
 const pill=(t,k='')=>`<span class="pill ${k}">${t}</span>`;
@@ -614,7 +736,7 @@ V.members=()=>{
   `<div class="acts"><button class="btn pri" type="button" onclick="openMember('new')">${ic('i-plus')}Добавить участника</button></div>`+
   table(['Участник','Сеть · VLAN','IP в сети','Протоколы','Устройств','Последний вход'],all.map(([n,m])=>{const x=EXTRA[m.id]||['loft','0 / 1','—',0],v=n.vlans.find(y=>y.id===m.vlan);return `<tr class="click" onclick="openMember('${m.id}')">
    <td>${who(`<label class="sw" onclick="event.stopPropagation()"><input type="checkbox" ${m.authorized?'checked':''} aria-label="Включён" onchange="setMemberAuth('${m.id}',this.checked)"><i></i></label>`,esc(m.name),`<span class="sub mono">${esc(m.id)}</span>`)}</td>
-   <td><span class="sq" style="background:${vcol(n,m.vlan)}"></span>${n.id}${v?' · '+v.id+' '+esc(v.name):''}</td><td class="mono">${m.ip||'—'}</td><td>${protoText(m)}</td><td class="num">${m.multi?x[1].split(' / ')[0]+' / '+(m.multi_limit||8):x[1].split(' / ')[0]+' / 1'}</td><td><span class="dot ${x[3]?'on':''}"></span>${x[2]}</td></tr>`}).join('')));
+   <td>${m.no_native?'':`<span class="sq" style="background:${vcol(n,m.vlan)}"></span>${esc(n.id)}${v?' · '+v.id+' '+esc(v.name):''}`}${m.tagged?.length?`<span class="sub">T ${esc(m.tagged.join(', '))}</span>`:m.no_native?'Нет подключений':''}</td><td class="mono">${m.ip||'—'}</td><td>${protoText(m)}</td><td class="num">${m.multi?x[1].split(' / ')[0]+' / '+(m.multi_limit||8):x[1].split(' / ')[0]+' / 1'}</td><td><span class="dot ${x[3]?'on':''}"></span>${x[2]}</td></tr>`}).join('')));
 };
 V.adapters=()=>pageHead('Адаптеры','Сетевые адаптеры сервера, их адреса и маршруты. Сети loft — в Сегментах, туннели — во Внешних каналах.')+pingCheckBox(S.pc||{kind:'auto',every:10,fails:5,probe:''},'up',true)+netAddr();
 V.addrs=()=>V.adapters();
@@ -796,7 +918,7 @@ function prioUse(){
  const of=(m,v)=>EXR.filter(r=>r[0]===m&&r[1]===v).map(r=>r[2])[0];
  const sel=S.prio;
  const tagsOf=m=>NETS.flatMap(n=>n.members.filter(x=>x.id===m).flatMap(x=>x.tags));
- const vlanOf=m=>(NETS.flatMap(n=>n.members).find(x=>x.id===m)||{}).vlan||0;
+ const vlanOf=m=>primaryOf(NETS.flatMap(n=>n.members).find(x=>x.id===m)||{});
  const memIn=i=>all.filter(m=>i==='direct'?of('member',m)==null&&!tagsOf(m).some(t=>of('tag',t)!=null)&&of('vlan',String(vlanOf(m)))==null:i==='block'?of('member',m)==='block':of('member',m)===i);
  const tagIn=i=>tags.filter(t=>i==='direct'?of('tag',t)==null:i==='block'?of('tag',t)==='block':of('tag',t)===i);
  const segIn=i=>segs.filter(s=>i==='direct'?of('vlan',String(s.id))==null:i==='block'?of('vlan',String(s.id))==='block':of('vlan',String(s.id))===i);
@@ -1365,6 +1487,7 @@ function connsOf(id){return (window.liveConns?window.liveConns(id):CONNS[id])||[
    so i18n can translate it; ids, addresses and versions stay as data. */
 function connCard(c){
  return `<div class="conn">
+  ${(c.tagged||[]).map(a=>`<div class="meta">VLAN ${esc(a.vlan)} · <span class="mono">${esc(a.ip)}/${esc(a.prefix)}</span></div>`).join('')}
   <div class="conn-h"><span class="dot live" aria-hidden="true"></span>${(c.prog||c.ver)?`<b>${esc(c.prog)} ${esc(c.ver)}</b>`:''}<span class="mono">instance ${esc(c.inst)} · ${esc(c.ov)}</span></div>
   <div class="meta"><span>${FRONTLABEL[c.front]||esc(c.front)}</span><span>·</span><span>${c.relay?'через ретранслятор <b>'+esc(c.relay)+'</b>':'напрямую'}</span></div>
   <div class="meta"><span>адрес <span class="mono">${esc(c.addr)}</span></span><span>·</span><span>в сети <span class="mono">${esc(c.since)}</span></span><span>·</span><span>активность <span class="mono">${esc(c.seen)}</span></span></div>
@@ -1386,8 +1509,8 @@ const curNet=()=>netById(S.net)||NETS[0];
 
 /* ── конфиг: вывод (RenderCommands) ── */
 function renderACL(r){
- const a=x=>!x?'any':x.includes('/')?x:'host '+x;
- let s=`${r.action==='drop'?'deny':'permit'} ${r.proto||'ip'} ${a(r.src)} ${a(r.dst)}`;
+ const a=(x,t)=>t?'tag '+t:!x?'any':x.includes('/')?x:'host '+x;
+ let s=`${r.action==='drop'?'deny':'permit'} ${r.proto||'ip'} ${a(r.src,r.src_tag)} ${a(r.dst,r.dst_tag)}`;
  if(r.dport.length)s+=' eq '+r.dport.join(' ');
  if(r.src_vlan!=null){s+=' vlan '+r.src_vlan;if(r.dst_vlan!=null)s+=' '+r.dst_vlan}
  return s;
@@ -1402,11 +1525,13 @@ function renderConf(n){
  n.vlans.forEach(v=>{p(`create vlan ${v.id}`+(v.name?' name '+v.name:''));if(v.cidr)p(`config vlan ${v.id} cidr ${v.cidr}`);if(v.gateway)p(`config vlan ${v.id} gateway ${v.gateway}`);if(v.pool_from&&v.pool_to)p(`config vlan ${v.id} pool ${v.pool_from} ${v.pool_to}`);
   if(v.dns&&v.dns.enabled!=null)p(`config vlan ${v.id} dns ${v.dns.enabled?'enable':'disable'}`);(v.dns&&v.dns.servers||[]).forEach(x=>p(`config vlan ${v.id} dns ${x}`));(v.dns&&v.dns.upstream||[]).forEach(x=>p(`config vlan ${v.id} dns upstream ${x}`));if(v.peers)p(`config vlan ${v.id} peers ${v.peers}`)});
  n.members.forEach(m=>{const c=`config member ${m.id} `;p('create member '+m.id);if(m.name&&m.name!==m.id)p(c+'name '+m.name);if(m.ip)p(c+'ipaddress '+m.ip);
-  if(m.vlan)p(c+'vlan '+m.vlan);if(m.key_sha256)p(c+'key_sha256 '+m.key_sha256);if(m.pubkey)p(c+'pubkey '+m.pubkey);
-  if(m.multi)p(c+'multi enable'+(m.multi_limit>0?' '+m.multi_limit:''));if(m.tags.length)p(c+'tags '+m.tags.join(' '));p((m.authorized?'enable':'disable')+' member '+m.id)});
- n.routes.forEach(r=>p('ip route '+r.dst+(r.via?' '+r.via:'')+(r.note?' description '+r.note:'')));
- if(n.rules.length){p('ip access-list overlay');n.rules.forEach(r=>p('  '+renderACL(r)))}
- ['handshake_ms','idle_ms','keepalive_ms','lease_hold_ms','reconnect_min_ms','reconnect_max_ms','reconnect_fast_n','reconnect_fast_for_ms','gap_hold_ms'].forEach(k=>{if(n.session[k])p(`session ${k} ${n.session[k]}`)});
+  if(m.no_native)p(c+'native none');else if(m.vlan)p(c+'vlan '+m.vlan);
+  if(m.tagged?.length)p(c+'tagged '+m.tagged.join(' '));
+  if(m.key_sha256)p(c+'key_sha256 '+m.key_sha256);if(m.pubkey)p(c+'pubkey '+m.pubkey);
+  if(m.multi)p(c+'multi enable'+(m.multi_limit>0?' '+m.multi_limit:''));if(m.tags.length)p(c+'tags '+m.tags.join(' '));if(m.session?.rate_bps)p(c+'rate_bps '+m.session.rate_bps);p((m.authorized?'enable':'disable')+' member '+m.id)});
+ n.routes.forEach(r=>p('ip route '+r.dst+(r.member?' member '+r.member:r.tag?' tag '+r.tag:r.via?' '+r.via:'')+(r.note?' description '+r.note:'')));
+ if(n.rules.length||n.acl_default==='drop'){p('ip access-list overlay');if(n.acl_default==='drop')p('  default deny');n.rules.forEach(r=>p('  '+renderACL(r)))}
+ ['handshake_ms','idle_ms','keepalive_ms','lease_hold_ms','reconnect_min_ms','reconnect_max_ms','reconnect_fast_n','reconnect_fast_for_ms','gap_hold_ms','ttl_ms','rate_bps'].forEach(k=>{if(n.session[k])p(`session ${k} ${n.session[k]}`)});
  return L.join('\n')+'\n';
 }
 
@@ -1415,14 +1540,14 @@ const isIP=s=>/^(\d{1,3})(\.\d{1,3}){3}$/.test(s)&&s.split('.').every(x=>+x<256)
 const isCIDR=s=>{const [a,b]=String(s).split('/');return b!==undefined&&/^\d+$/.test(b)&&isIP(a)&&+b<=(a.includes(':')?128:32)};
 const onoff=s=>({enable:1,enabled:1,on:1,true:1,yes:1}[s.toLowerCase()]?true:{disable:1,disabled:1,off:1,false:1,no:1}[s.toLowerCase()]?false:null);
 function takeAddr(t){const w=(t[0]||'').toLowerCase();if(!t.length)throw'acl: missing address';if(w==='any')return['',1];
- if(w==='host'){if(!isIP(t[1]||''))throw`acl: bad host "${t[1]||''}"`;return[t[1],2]}if(isCIDR(t[0])||isIP(t[0]))return[t[0],1];throw`acl: bad address "${t[0]}"`}
+ if(w==='tag'&&t[1])return['',2,t[1]];if(w==='host'){if(!isIP(t[1]||''))throw`acl: bad host "${t[1]||''}"`;return[t[1],2]}if(isCIDR(t[0])||isIP(t[0]))return[t[0],1];throw`acl: bad address "${t[0]}"`}
 function parseACL(t){
  const r={action:'',proto:'',src:'',dst:'',dport:[],src_vlan:null,dst_vlan:null};const w=x=>(x||'').toLowerCase();
  if(t.length<2)throw'acl: want permit|deny PROTO SRC DST';
  r.action={permit:'accept',accept:'accept',deny:'drop',drop:'drop'}[w(t[0])];if(!r.action)throw'acl: want permit or deny';
  let i=1;const pr=w(t[1]);if(pr==='ip'||pr==='any')i++;else if(['tcp','udp','icmp'].includes(pr)){r.proto=pr;i++}else throw`acl: unknown proto "${t[1]}"`;
- if(i>=t.length)throw'acl: missing source';let [a,k]=takeAddr(t.slice(i));r.src=a;i+=k;
- if(i>=t.length)throw'acl: missing destination';[a,k]=takeAddr(t.slice(i));r.dst=a;i+=k;
+ if(i>=t.length)throw'acl: missing source';let [a,k,tag]=takeAddr(t.slice(i));r.src=a;r.src_tag=tag;i+=k;
+ if(i>=t.length)throw'acl: missing destination';[a,k,tag]=takeAddr(t.slice(i));r.dst=a;r.dst_tag=tag;i+=k;
  while(i<t.length){const x=w(t[i]);
   if(x==='eq'){i++;while(i<t.length&&!['vlan','range','eq'].includes(w(t[i]))){const p=+t[i];if(!(p>0&&p<=65535)||!/^\d+$/.test(t[i]))throw`acl: bad port "${t[i]}"`;r.dport.push(p);i++}}
   else if(x==='range'){const A=+t[i+1],B=+t[i+2];if(!(A>0&&B>=A&&B<=65535))throw'acl: bad range';if(B-A>64)throw'acl: range too wide';for(let p=A;p<=B;p++)r.dport.push(p);i+=3}
@@ -1450,7 +1575,7 @@ function parseConf(body){
     else if(c==='listen'){if(t.length<3)throw'listen wants IP PORT';const l={ip:t[1],port:+t[2],front:'',domain:'',sni:''};if(!(l.port>0))throw'listen: bad port';
      for(let i=3;i<t.length;i++){const k=W(t[i]);if(!['front','domain','sni'].includes(k))throw`listen: unexpected "${t[i]}"`;if(!t[i+1])throw`listen ${k} wants a name`;l[k]=t[++i]}n.listen.push(l)}
     else throw`ipif: unknown "${t[0]}"`;return}
-   if(ctx==='acl'&&ind){if(W(t[0])==='remark')return;n.rules.push(parseACL(t));return}
+   if(ctx==='acl'&&ind){if(W(t[0])==='remark')return;if(W(t[0])==='default'){n.acl_default=['deny','drop'].includes(W(t[1]))?'drop':'';return}n.rules.push(parseACL(t));return}
    if(ind)throw'unexpected indent';
    const c=W(t[0]);
    if(c==='network'){if(!t[1])throw'network wants an id';n.id=t[1]}
@@ -1469,15 +1594,18 @@ function parseConf(body){
      else if(key==='peers'){if(!val)throw'vlan peers wants hub|mesh';v.peers=W(val)}else throw`config vlan: unknown "${t[3]}"`}
     else if(k==='member'){const m=ens(t[2]);
      if(key==='name')m.name=t.slice(4).join(' ');else if(key==='ipaddress'||key==='ip'){if(!val)throw'member ipaddress wants an IP';m.ip=val}
-     else if(key==='vlan'){if(!val)throw'member vlan wants an id';m.vlan=parseInt(val)||0}else if(key==='key_sha256'){if(!val)throw'member key_sha256 wants a hash';m.key_sha256=val}
+     else if(key==='vlan'){if(!/^\d+$/.test(val)||+val>4094)throw'member vlan wants an id';m.vlan=+val}
+     else if(key==='native'&&val==='none')m.no_native=true
+     else if(key==='tagged'){if(!val||t.slice(4).some(x=>!/^\d+$/.test(x)||+x<1||+x>4094))throw'bad vlan id';m.tagged=(m.tagged||[]).concat(t.slice(4).map(Number)).sort((a,b)=>a-b)}
+     else if(key==='key_sha256'){if(!val)throw'member key_sha256 wants a hash';m.key_sha256=val}
      else if(key==='pubkey'){if(!val)throw'member pubkey wants a key';m.pubkey=val}
      else if(key==='multi'){const v=onoff(val||'');if(v===null)throw'member multi: want enable|disable';m.multi=v;if(v&&t[5])m.multi_limit=parseInt(t[5])||0}
-     else if(key==='tags')m.tags=t.slice(4);else throw`config member: unknown "${t[3]}"`}
+     else if(key==='rate_bps')m.session={rate_bps:+val};else if(key==='tags')m.tags=t.slice(4);else throw`config member: unknown "${t[3]}"`}
     else throw`config ${t[1]}: unknown`}
-   else if(c==='ip'){const k=W(t[1]);if(k==='route'){if(!t[2])throw'ip route wants a destination';const r={dst:t[2],via:'',note:''};if(t[3]&&W(t[3])!=='description')r.via=t[3];
+   else if(c==='ip'){const k=W(t[1]);if(k==='route'){if(!t[2])throw'ip route wants a destination';const r={dst:t[2],via:'',note:''};if(['member','tag'].includes(W(t[3])))r[W(t[3])]=t[4];else if(t[3]&&W(t[3])!=='description')r.via=t[3];
      const d=t.findIndex(x=>W(x)==='description');if(d>=0)r.note=t.slice(d+1).join(' ');n.routes.push(r)}else if(k==='access-list')ctx='acl';else throw`ip ${t[1]||''}: unknown`}
    else if(c==='session'){if(t.length<3)throw'session wants KEY VALUE';if(!/^-?\d+$/.test(t[2]))throw'session: bad number';
-    if(!['handshake_ms','idle_ms','keepalive_ms','lease_hold_ms','reconnect_min_ms','reconnect_max_ms','reconnect_fast_n','reconnect_fast_for_ms','gap_hold_ms'].includes(W(t[1])))throw`session: unknown "${t[1]}"`;n.session[W(t[1])]=+t[2]}
+    if(!['handshake_ms','idle_ms','keepalive_ms','lease_hold_ms','reconnect_min_ms','reconnect_max_ms','reconnect_fast_n','reconnect_fast_for_ms','gap_hold_ms','ttl_ms','rate_bps'].includes(W(t[1])))throw`session: unknown "${t[1]}"`;n.session[W(t[1])]=+t[2]}
    else throw`unknown command "${t[0]}"`;
   }catch(e){throw{line:N,msg:String(e)}}
  });
@@ -1492,22 +1620,44 @@ function parseConf(body){
 /* ── применённое состояние: то, что нода прочитала при последнем запуске ── */
 const APPLIED={};NETS.forEach(n=>APPLIED[n.id]=renderConf(n));
 const CFG={};/* черновик текста, пока в нём ошибка: {text,err} */
-function diffLines(a,b){a=a.split('\n');b=b.split('\n');const m=a.length,n=b.length,T=Array.from({length:m+1},()=>new Int32Array(n+1));
- for(let i=m-1;i>=0;i--)for(let j=n-1;j>=0;j--)T[i][j]=a[i]===b[j]?T[i+1][j+1]+1:Math.max(T[i+1][j],T[i][j+1]);
- const out=[];let i=0,j=0;while(i<m&&j<n){if(a[i]===b[j]){out.push([' ',a[i]]);i++;j++}else if(T[i+1][j]>=T[i][j+1])out.push(['-',a[i++]]);else out.push(['+',b[j++]])}
- while(i<m)out.push(['-',a[i++]]);while(j<n)out.push(['+',b[j++]]);return out.filter(x=>x[1]!==''||x[0]!==' ')}
+// Walk both files once. Matching lines anchor each run of insertions and
+// deletions. Bounded lookahead keeps long rewrites linear in file size.
+function diffLines(a,b){
+ const left=a.split('\n'),right=b.split('\n'),out=[];
+ let i=0,j=0;
+ while(i<left.length&&j<right.length){
+  if(left[i]===right[j]){out.push([' ',left[i++]]);j++;continue}
+  let advance=0;
+  for(let k=1;k<=32;k++){
+   if(left[i+k]===right[j]){advance=-k;break}
+   if(right[j+k]===left[i]){advance=k;break}
+  }
+  if(advance===0){out.push(['-',left[i++]],['+',right[j++]]);continue}
+  if(advance<0)for(let k=0;k< -advance;k++)out.push(['-',left[i++]]);
+  else for(let k=0;k<advance;k++)out.push(['+',right[j++]]);
+ }
+ while(i<left.length)out.push(['-',left[i++]]);
+ while(j<right.length)out.push(['+',right[j++]]);
+ return out;
+}
 const hunks=d=>{const near=i=>d.slice(Math.max(0,i-2),i+3).some(x=>x[0]!==' ');const o=[];d.forEach((x,i)=>{if(x[0]!==' '||near(i))o.push(x);else if(o.length&&o[o.length-1][0]!=='…')o.push(['…',''])});return o};
-const changed=()=>NETS.filter(n=>renderConf(n)!==APPLIED[n.id]);
+const netBefore=n=>window.LIVE?.source??APPLIED[n.id];
+function netAfter(n){
+ if(window.LIVE?.draft)return LIVE.draft.text;
+ const text=renderConf(n);
+ return text===APPLIED[n.id]?netBefore(n):text;
+}
+const changed=()=>NETS.filter(n=>netBefore(n)!==netAfter(n));
+const applyDisabled=()=>window.LIVE?.saving||window.LIVE?.draft?.pending||window.LIVE?.draft?.err?'disabled':'';
 function pendNet(){
  const c=changed();if(!c.length)return '';
- const k=c.reduce((s,n)=>s+diffLines(APPLIED[n.id],renderConf(n)).filter(x=>x[0]!==' ').length,0);
- return `<div class="note" role="status"><span><b>Не применено: ${k} ${plural(k,'строка','строки','строк')} в ${c.map(n=>n.id).join(', ')}.</b> <span class="mute">Нода перечитает сеть на лету: переподключатся только участники, которых касается изменение.</span></span><span class="note-acts"><button class="btn sm" type="button" onclick="showDiff()">Что изменено</button><button class="btn sm ghost" type="button" onclick="revertAll()">Отменить</button><button class="btn sm pri" type="button" onclick="applyAll()">Применить</button></span></div>`;
+ return `<div class="note net-pending" role="status"><span><b>Не применено: network.conf</b> <span class="mute">Нода перечитает сеть на лету: переподключатся только участники, которых касается изменение.</span></span><span class="note-acts"><button class="btn sm" type="button" onclick="showDiff()">Что изменено</button><button class="btn sm ghost" type="button" onclick="revertAll()">Отменить</button><button class="btn sm pri" type="button" onclick="applyAll()" ${applyDisabled()}>Применить</button></span></div>`;
 }
 const plural=(n,a,b,c)=>{const d=n%10,h=n%100;return d===1&&h!==11?a:d>=2&&d<=4&&(h<12||h>14)?b:c};
 function showDiff(){
  const c=changed();
- dialog('Что изменено','Разница между тем, что работает сейчас, и черновиком.',c.map(n=>`<div class="dlg-sec">network.conf · ${n.id}</div><pre class="diff">${hunks(diffLines(APPLIED[n.id],renderConf(n))).map(([k,l])=>k==='…'?`<span class="dk">…</span>`:`<span class="d${k==='+'?'a':k==='-'?'r':''}">${k} ${esc(l)}</span>`).join('')}</pre>`).join('')||'<p class="mute">Изменений нет.</p>',
-  `<button class="btn pri" type="button" onclick="applyAll()">Применить</button><button class="btn" type="button" onclick="closeDlg()">Закрыть</button>`);
+ dialog('Что изменено','Разница между тем, что работает сейчас, и черновиком.',c.map(n=>`<div class="dlg-sec">network.conf · ${esc(n.id)}</div><pre class="diff">${hunks(diffLines(netBefore(n),netAfter(n))).map(([k,l])=>k==='…'?`<span class="dk">…</span>`:`<span class="d${k==='+'?'a':k==='-'?'r':''}">${k} ${esc(l)}</span>`).join('')}</pre>`).join('')||'<p class="mute">Изменений нет.</p>',
+  `<button class="btn pri" type="button" onclick="applyAll()" ${applyDisabled()}>Применить</button><button class="btn" type="button" onclick="closeDlg()">Закрыть</button>`);
 }
 function applyAll(){NETS.forEach(n=>APPLIED[n.id]=renderConf(n));Object.keys(CFG).forEach(k=>delete CFG[k]);closeDlg();toast('Нода loft перезапущена, сети применены');render()}
 function revertAll(){NETS.forEach((n,i)=>{const p=parseConf(APPLIED[n.id]);NETS[i]=p;APPLIED[p.id]=APPLIED[n.id]});Object.keys(CFG).forEach(k=>delete CFG[k]);toast('Черновик сброшен');render()}
@@ -1564,8 +1714,9 @@ function access(n,s,d){
  for(let i=0;i<n.rules.length;i++){const r=n.rules[i];
   if(r.src_vlan!=null&&r.src_vlan!==s)continue;if(r.dst_vlan!=null&&r.dst_vlan!==d)continue;
   const a=cover(r.src,sc,!s),b=cover(r.dst,dc,!d);if(!a||!b)continue;
-  if(a===2&&b===2&&!r.proto&&!r.dport.length)return{v:r.action==='accept',by:'правило '+(i+1),part};
+  if(a===2&&b===2&&!r.proto&&!r.dport.length&&!r.src_tag&&!r.dst_tag)return{v:r.action==='accept',by:'правило '+(i+1),part};
   part.push({i:i+1,r});}
+ if(n.acl_default==='drop')return{v:false,by:'default deny',part};
  let pe=n.peers;const sv=n.vlans.find(v=>v.id===s);if(sv&&sv.peers)pe=sv.peers;
  const v=pe==='mesh'?true:pe==='vlan'?!!s&&s===d:false;
  return{v,by:'режим '+pe,part};
@@ -1578,10 +1729,11 @@ function portLeds(link,busy,warn){
  if(portActOn()) return `<span class="leds"><i class="led${link?' on':''}${warn?' warn':''}"></i><i class="led act${busy?' on':''}"></i></span>`;
  return `<i class="led${link?' on':''}${warn?' warn':''}"></i>`;
 }
-function portBody(num,link,busy,vc,warn){
+function portBody(num,link,busy,vc,warn,colors){
+ const stripe=colors?`<span class="stripe" aria-hidden="true">${colors.map(c=>`<i style="background:${c}"></i>`).join('')}</span>`:'';
  const leds=portLeds(!!link,!!busy,!!warn);
- if(portActOn()) return `<span class="jack"${vc?` style="--vc:${vc}"`:''}>${leds}<span class="jnum">${num}</span></span>`;
- return `${leds}<span class="jack"${vc?` style="--vc:${vc}"`:''}><span class="jnum">${num}</span></span>`;
+ if(portActOn()) return `<span class="jack"${vc?` style="--vc:${vc}"`:''}>${leds}<span class="jnum">${num}</span>${stripe}</span>`;
+ return `${num==='+'?'':leds}<span class="jack"${vc?` style="--vc:${vc}"`:''}><span class="jnum">${num}</span>${stripe}</span>`;
 }
 const segsOf=(n)=>{n=n||curNet();if(!n)return[];
  const one=(id,name,cidr,gw,from,to,dns,peers)=>({id,name,cidr,gateway:gw,pool_from:from,pool_to:to,dns:dns||{enabled:null,servers:[],upstream:[]},peers});
@@ -1596,7 +1748,7 @@ const portsOf=(n)=>{
  const rank=new Map(segsOf(n).map((s,i)=>[s.id,i]));
  const cmp=(a,b)=>String(a).localeCompare(String(b),'ru',{numeric:true,sensitivity:'base'});
  return (n.members||[]).slice().sort((a,b)=>{
-  const d=(rank.get(a.vlan||0)??9999)-(rank.get(b.vlan||0)??9999);
+  const d=(rank.get(primaryOf(a))??9999)-(rank.get(primaryOf(b))??9999);
   return d||cmp(a.name||a.id,b.name||b.id)||cmp(a.id,b.id);
  });
 };
@@ -1604,7 +1756,7 @@ const segTitle=id=>{const s=segsOf().find(x=>String(x.id)===String(id));return s
 V.segments=()=>{
  if(!NETS.length) return pageHead('Сегменты сети','Сеть loft — свитч: сегмент это мост со своим IP, DHCP, DNS и шлюзом. Участник сети — порт. Вкладки сверху — сегменты, плюс добавляет новый.')+`<div class="empty"><b>Сеть не прочитана</b><p>Порты появятся, когда нода отдаст network.conf.</p></div>`;
  const n=curNet();
- const err=CFG[n.id]&&CFG[n.id].err;
+ const err=window.LIVE?.draft?.err||CFG[n.id]?.err;
  const named=S.arg!=='';
  let t=named?'ports':(S.tab.seg||'ports');
  let id=0;
@@ -1618,77 +1770,252 @@ V.segments=()=>{
  (NETS.length>1?`<div class="netbar" role="tablist" aria-label="Сеть">${NETS.map(x=>`<button type="button" role="tab" aria-selected="${x.id===n.id}" class="netchip ${x.id===n.id?'on':''}" onclick="S.net='${x.id}';S.sel.clear();render()"><span class="dot ${x.enabled?'on':''}"></span><b>${esc(x.name||x.id)}</b><span class="mono">${x.cidr}</span></button>`).join('')}
   <button type="button" class="btn" onclick="openNet('new')">${ic('i-plus')}Сеть</button></div>`:'')+
  `<div class="tabs" role="tablist">${[['ports','Сегменты'],['acl','Правила доступа'],['set','Настройки сети'],['conf','Конфиг']].map(([k,x])=>`<button class="tab ${t===k?'on':''}" role="tab" aria-selected="${t===k}" type="button" onclick="S.tab.seg='${k}';${k==='ports'?"S.arg?render():go('segments/0')":"S.arg?go('segments'):render()"}">${x}${k==='conf'&&err?' <span class="pill warn">ошибка</span>':''}</button>`).join('')}</div>`+
- (err&&t!=='conf'?`<div class="note bad"><span><b>В тексте конфига ошибка — строка ${err.line||'—'}.</b> <span class="mute">Здесь показана последняя верная версия; правки на схеме заменят текст с ошибкой.</span></span><span class="note-acts"><button class="btn sm" type="button" onclick="S.tab.seg='conf';S.arg?go('segments'):render()">К конфигу</button></span></div>`:'')+
+ (err&&t!=='conf'?`<div class="note bad"><span><b>В тексте конфига ошибка — строка ${err.line||'—'}.</b> <span class="mute">Здесь показана последняя верная версия. Исправьте ошибку перед применением.</span></span><span class="note-acts"><button class="btn sm" type="button" onclick="S.tab.seg='conf';S.arg?go('segments'):render()">К конфигу</button></span></div>`:'')+
  (t==='ports'?segPage(id):({acl:segACL,set:segSet,conf:segConf}[t])(n));
 };
 
 function faceplate(n,id){
  const segs=segsOf(n),more=!!S.segMore,ports=portsOf(n);
  const rows=[segs.find(s=>s.id===id)].concat(more?segs.filter(s=>s.id!==id):[]).filter(Boolean);
- const rspan=1+rows.length;
  const gw=segL3(n,id).gateway||n.gateway||'';
  const act=portActOn()?' leds-in':'';
  const jack=(m,i)=>{const x=EXTRA[m.id]||[];
   const lit=m.authorized&&x[3];
   const why=x[5]?' · '+x[5]:'';
-  return `<button type="button" class="port ${m.authorized?'':'off'}${act}" data-mid="${esc(m.id)}" title="${esc(m.id)} · ${m.vlan?'VLAN '+m.vlan:'без VLAN'}${m.authorized?'':' · выключен'}${why}" onclick="openMember('${m.id}')">
-   ${portBody(i+1,!!lit,lit&&x[3]===2,vcol(n,m.vlan),!!x[4])}<span class="pn">${esc(m.id)}</span></button>`};
- const pj=(m,seg)=>{const on=(m.vlan||0)===seg;
-  return `<button type="button" class="pj" aria-haspopup="menu" aria-label="${on?'Входит в сегмент':'Не входит в сегмент'}" onclick="event.stopPropagation();openJoin('${m.id}',${seg},this)"><span class="pj-ico">${on?'✓':'—'}</span><i class="chev"></i></button>`};
+  return `<button type="button" class="port ${m.authorized?'':'off'}${act}" id="sg-port-${i}" data-mid="${esc(m.id)}" title="${esc(m.id)} · ${esc(portLabel(m))}${m.authorized?'':' · выключен'}${why}" onclick="openMember('${m.id}')">
+   ${portBody(i+1,!!lit,lit&&x[3]===2,vcol(n,m.vlan),!!x[4],portNetworks(m).map(v=>segmentColor(n,v)))}<span class="pn">${esc(m.id)}</span></button>`};
+ const pj=(m,seg,i)=>{
+  const mode=joinOf(m,seg),[symbol,name]=joinModes[mode];
+  return `<button type="button" class="pj ${mode}" aria-haspopup="menu" aria-expanded="false" id="sg-cell-${seg}-${i}" aria-labelledby="sg-port-${i} sg-label-${seg} sg-cell-${seg}-${i}" aria-label="${name}" onclick="event.stopPropagation();openJoin('${m.id}',${seg},this)"><span class="pj-ico">${symbol}</span><i class="chev"></i></button>`};
  return `<div class="face" aria-label="Порты сети ${esc(n.id)}">
-  <div class="sg-wrap"><div class="sg" style="grid-template-columns:minmax(120px,160px) 76px repeat(${ports.length+1},56px)">
-   <div></div>
-   <div class="sg-wan" style="grid-column:2;grid-row:1 / span ${rspan}">
-    <div class="port gw${act}" title="Шлюз ${esc(gw)}">${portBody('G',true,false)}<span class="pn">шлюз</span></div>
-    <span class="sg-globe" title="Шлюз">${ic('i-net',20)}</span>
+  <div class="sg${rows.length>1?'':' compact'}">
+   <div class="sg-side">
+    <div class="sg-wan port gw${act}" title="Шлюз ${esc(gw)}">${portBody('G',true,false)}<span class="pn">шлюз</span></div>
+    ${rows.map(s=>`<div class="sg-lab" id="sg-label-${s.id}" title="${esc(s.name)}"><b>${esc(s.name)}</b><span class="sub"><i class="swatch" style="--swatch:${segmentColor(n,s.id)}"></i>${s.id?'VLAN '+s.id:'без VLAN'}</span></div>`).join('')}
    </div>
-   ${ports.map(jack).join('')}
-   <button type="button" class="port add${act}" onclick="openMember('new')" aria-label="Добавить порт">${portBody('+',false,false)}<span class="pn">добавить</span></button>
-   ${rows.map(s=>`<div class="sg-lab"><b>${esc(s.name)}</b>${s.id?`<span class="sub">VLAN ${s.id}</span>`:''}</div>${ports.map(m=>pj(m,s.id)).join('')}<div></div>`).join('')}
-  </div></div>
-  <div class="legend">${n.vlans.map(v=>`<span><i style="background:${vcol(n,v.id)}"></i>${v.id} ${esc(v.name)}</span>`).join('')}<span><i style="background:var(--menu-line-strong)"></i>без VLAN</span></div>
+   <div class="sg-wrap" id="sg-ports" data-net="${esc(n.id)}">
+    <div class="sg-ports" style="--count:${Math.max(1,ports.length)}">
+     ${ports.map(jack).join('')}
+     ${rows.map(s=>ports.map((m,i)=>pj(m,s.id,i)).join('')).join('')}
+    </div>
+   </div>
+   <div class="sg-add"><button type="button" class="port add${act}" onclick="openMember('new')" aria-label="Добавить порт">${portBody('+',false,false)}<span class="pn">добавить</span></button></div>
+  </div>
+  <div class="sg-nav" hidden>
+   <button type="button" aria-controls="sg-ports" aria-label="Предыдущий порт">${ic('i-next',18)}</button>
+   <input type="range" min="0" value="0" aria-controls="sg-ports" aria-label="Прокрутка портов">
+   <button type="button" aria-controls="sg-ports" aria-label="Следующий порт">${ic('i-next',18)}</button>
+  </div>
+  <div class="legend"><span><b>✓</b>Без тега</span><span><b class="tag">T</b>С тегом VLAN</span><span><b>—</b>Не входит</span></div>
  </div>
  ${segs.length>1?`<div class="sg-more"><button class="btn" type="button" onclick="S.segMore=!S.segMore;render()">${more?'Скрыть другие сегменты':'Показать другие сегменты'}</button></div>`:''}`;
+}
+let portObserver;
+function setupPorts(previous){
+ const wrap=$('.sg-wrap');
+ if(!wrap||!window.ResizeObserver)return;
+ const count=wrap.querySelectorAll('.port').length;
+ if(!count)return;
+ const nav=$('.sg-nav'),[prev,range,next]=nav.children;
+ let frame=0,pitch=0,first=wrap.dataset.net===previous?.dataset.net?Number(previous.dataset.first)||0:0;
+ function sync(index){
+  first=Math.max(0,Math.min(index,+range.max));
+  wrap.dataset.first=first;
+  range.value=first;
+  prev.disabled=first===0;
+  next.disabled=first===+range.max;
+ }
+ function stop(){
+  if(!frame)return;
+  cancelAnimationFrame(frame);
+  frame=0;
+  range.step='1';
+  wrap.classList.remove('moving');
+ }
+ function move(index,animate=false){
+  const start=wrap.scrollLeft;
+  sync(index);
+  const end=first*pitch;
+  if(!animate||matchMedia('(prefers-reduced-motion: reduce)').matches){
+   stop();
+   wrap.scrollLeft=end;
+   return;
+  }
+  // Keep the requested port for rapid clicks, but start each glide at the current pixel.
+  cancelAnimationFrame(frame);
+  wrap.classList.add('moving');
+  range.step='any';
+  range.value=start/pitch;
+  const begin=performance.now();
+  function glide(now){
+   const t=Math.max(0,Math.min(1,(now-begin)/220));
+   const left=end+(start-end)*(1-t)**3;
+   wrap.scrollLeft=left;
+   range.value=left/pitch;
+   if(t<1&&wrap.isConnected)frame=requestAnimationFrame(glide);
+   else stop();
+  }
+  frame=requestAnimationFrame(glide);
+ }
+ prev.onclick=()=>move(first-1,true);
+ next.onclick=()=>move(first+1,true);
+ wrap.onpointerdown=range.onpointerdown=range.onkeydown=stop;
+ wrap.addEventListener('wheel',stop,{passive:true});
+ range.oninput=()=>move(+range.value);
+ wrap.onscroll=()=>{
+  if($('.pj-menu'))closeJoin();
+  if(pitch&&!frame)sync(Math.round(wrap.scrollLeft/pitch));
+ };
+ // Fit whole ports between the fixed columns, even as the side menu changes width.
+ portObserver=new ResizeObserver(([entry])=>{
+  const width=entry.contentRect.width;
+  if(!width)return;
+  const visible=Math.min(count,Math.max(1,Math.floor(width/56)));
+  pitch=Math.min(100,width/visible);
+  wrap.style.setProperty('--pitch',pitch+'px');
+  range.max=count-visible;
+  range.style.setProperty('--thumb',`max(32px,${100*visible/count}%)`);
+  nav.hidden=visible===count;
+  wrap.classList.add('ready');
+  move(first);
+ });
+ portObserver.observe(wrap);
 }
 function vlanIdRow(id){
  if(!id) return `<div class="sg-vid"><div class="fld"><label for="sgVid">VLAN ID</label><input id="sgVid" disabled></div><span class="mute">Не используется</span></div>`;
  return `<div class="sg-vid"><div class="fld"><label for="sgVid">VLAN ID</label><input id="sgVid" class="num" inputmode="numeric" value="${id}"></div><div class="hint">Номер VLAN этого моста, 1–4094. Уникален в сети.</div></div>`;
 }
-function closeJoin(){
- document.querySelectorAll('.pj-menu').forEach(e=>e.remove());
- document.querySelectorAll('.pj.on').forEach(e=>e.classList.remove('on'));
+// One native segment (including the default segment 0), plus distinct tags.
+// A tagged-only port uses its lowest tag for its primary IP, just like the node.
+const joinModes={out:['—','Не входит в сегмент'],in:['✓','Входит в сегмент'],tag:['T','Входит в сегмент с VLAN']};
+const nativeOf=m=>m.no_native?null:(m.vlan||0);
+const primaryOf=m=>nativeOf(m)??m.tagged?.[0]??null;
+const joinOf=(m,id)=>nativeOf(m)===id?'in':m.tagged?.includes(id)?'tag':'out';
+const portNetworks=m=>[nativeOf(m),...(m.tagged||[])].filter(x=>x!==null);
+const segmentColor=(n,id)=>id?vcol(n,id):'#CCBCA9';
+function portLabel(m){
+ const title=[];
+ if(!m.no_native)title.push(m.vlan?'✓ '+m.vlan:'Без тега');
+ if(m.tagged?.length)title.push('T '+m.tagged.join(', '));
+ return title.join(' · ')||'Нет подключений';
 }
-function openJoin(mid,seg,el){
- const already=el.classList.contains('on');
- closeJoin();
- if(already)return;
- el.classList.add('on');
- const n=curNet(),m=n.members.find(x=>x.id===mid);
- const cur=m&&(m.vlan||0)===seg?'in':'out';
- const menu=document.createElement('div');
- menu.className='pj-menu';
- menu.setAttribute('role','menu');
- menu.innerHTML=`<button type="button" role="menuitemradio" aria-checked="${cur==='out'}" onclick="setJoin('${mid}',${seg},'out')"><span class="pj-ico">—</span>Не входит в сегмент</button>
-<button type="button" role="menuitemradio" aria-checked="${cur==='in'}" onclick="setJoin('${mid}',${seg},'in')"><span class="pj-ico">✓</span>Входит в сегмент</button>
-<button type="button" role="menuitem" disabled aria-disabled="true" title="Порт с тегом (trunk) нода пока не поддерживает."><span class="pj-ico">T</span>Входит в сегмент с VLAN</button>`;
- document.body.appendChild(menu);
- const r=el.getBoundingClientRect();
- let top=r.bottom+4,left=r.left;
- const mw=menu.offsetWidth,mh=menu.offsetHeight;
- if(left+mw>innerWidth-8)left=Math.max(8,innerWidth-mw-8);
- if(top+mh>innerHeight-8)top=Math.max(8,r.top-mh-4);
- menu.style.top=top+'px';menu.style.left=left+'px';
+function assignJoin(m,id,mode){
+ if(!Object.hasOwn(joinModes,mode)||(!id&&mode==='tag'))return;
+ const tagged=(m.tagged||[]).filter(t=>t!==id);
+ if(nativeOf(m)===id){m.no_native=true;m.vlan=0}
+ if(mode==='in'){m.vlan=id;m.no_native=false}
+ if(mode==='tag')tagged.push(id);
+ m.tagged=tagged.sort((a,b)=>a-b);
+}
+function syncPortIP(n,m,prev){
+ const v=primaryOf(m);
+ if(v===null||m.no_native&&v!==prev)m.ip='';
+ else if(v!==prev&&!inRange(m.ip,segL3(n,v).cidr))m.ip='';
 }
 function setJoin(mid,seg,mode){
  closeJoin();
- if(mode==='tag'){toast('Порт с тегом (trunk) нода пока не поддерживает.');return}
- const n=curNet(),m=n.members.find(x=>x.id===mid);if(!m)return;
- const cur=m.vlan||0;
- if(mode==='in'){joinSeg(mid,seg);return}
- if(cur!==seg)return;
- if(!seg){toast('Порт всегда в каком-то сегменте. Сначала включите его в другой.');return}
- joinSeg(mid,0);
+ const n=curNet(),m=n.members.find(x=>x.id===mid);
+ if(!m||!segsOf(n).some(s=>s.id===seg)||joinOf(m,seg)===mode)return;
+ const prev=primaryOf(m);
+ assignJoin(m,seg,mode);
+ syncPortIP(n,m,prev);
+ render();
 }
+let openCell=null;
+function closeJoin(restore=false){
+ $('.pj-menu')?.remove();
+ if(!openCell)return;
+ openCell.classList.remove('on');
+ openCell.setAttribute('aria-expanded','false');
+ if(restore)openCell.focus({preventScroll:true});
+ openCell=null;
+}
+function openJoin(mid,seg,el){
+ const same=openCell===el;
+ closeJoin();
+ if(same)return;
+ const n=curNet(),m=n.members.find(x=>x.id===mid),s=segsOf(n).find(x=>x.id===seg);
+ if(!m||!s)return;
+ const cur=joinOf(m,seg),native=nativeOf(m);
+ openCell=el;
+ el.classList.add('on');
+ el.setAttribute('aria-expanded','true');
+ const menu=document.createElement('div');
+ menu.className='pj-menu';
+ menu.setAttribute('role','menu');
+ menu.setAttribute('aria-label',mid+' · '+s.name);
+ const tips={
+  out:cur==='out'?'':portNetworks(m).length===1?'Порт останется без сети':'Остальные сети сохранятся',
+  in:native!==null&&native!==seg?'Без тега вместо «'+segTitle(native)+'»':'Трафик без тега',
+  tag:!seg?'У сегмента нет VLAN ID':'VLAN '+seg+(cur==='in'?' · Галочка будет снята':'')
+ };
+ menu.innerHTML=`<div class="picker-head"><strong>${esc(mid)}</strong><span>${esc(s.name)}${seg?' · '+seg:''}</span></div>`+
+ Object.entries(joinModes).map(([key,[icon,name]])=>`<button type="button" class="${key}" role="menuitemradio" aria-checked="${cur===key}" ${!seg&&key==='tag'?'disabled':''} data-mode="${key}">
+ <span class="pj-ico" aria-hidden="true">${icon}</span><span>${name}${tips[key]?`<small>${esc(tips[key])}</small>`:''}</span></button>`).join('');
+ menu.onclick=async e=>{
+  const b=e.target.closest('button');
+  if(!b||b.disabled)return;
+  closeJoin(true);
+  if(cur===b.dataset.mode)return;
+  await setJoin(mid,seg,b.dataset.mode);
+  if(document.activeElement===document.body){
+   const i=portsOf(n).findIndex(x=>x.id===mid);
+   document.getElementById('sg-cell-'+seg+'-'+i)?.focus({preventScroll:true});
+  }
+ };
+ menu.onkeydown=e=>{
+  if(e.key==='Escape'||e.key==='Tab'){
+   e.stopPropagation();
+   if(e.key==='Escape')e.preventDefault();
+   closeJoin(true);
+   return;
+  }
+  const buttons=[...menu.querySelectorAll('button:enabled')],pos=buttons.indexOf(document.activeElement);
+  const next=({ArrowUp:pos-1,ArrowDown:pos+1,Home:0,End:buttons.length-1})[e.key];
+  if(next!==undefined){e.preventDefault();buttons[(next+buttons.length)%buttons.length].focus()}
+ };
+ document.body.appendChild(menu);
+ window.I18N?.apply(menu);
+ const r=el.getBoundingClientRect(),mw=menu.offsetWidth,mh=menu.offsetHeight;
+ const top=r.bottom+6+mh<=innerHeight-8?r.bottom+6:r.top-6-mh>=8?r.top-6-mh:Math.max(8,Math.min(innerHeight-mh-8,r.top+r.height/2-mh/2));
+ menu.style.top=top+'px';
+ menu.style.left=Math.max(8,Math.min(innerWidth-mw-8,r.left+r.width/2-mw/2))+'px';
+ menu.querySelector('[aria-checked=true]').focus({preventScroll:true});
+}
+$('#main').addEventListener('scroll',()=>closeJoin(),{passive:true});
+window.addEventListener('resize',()=>closeJoin());
+
+// The member editor owns a private draft until Save.
+let portDraft;
+function memberSegments(n,m){
+ portDraft={vlan:m.vlan||0,no_native:!!m.no_native,tagged:[...(m.tagged||[])]};
+ return `<div id="member-segments">
+ <div class="dlg-sec">Порты и VLAN</div>
+ <div class="port-list">${segsOf(n).map(s=>`<div class="port-row">
+ <span><i class="swatch" style="--swatch:${segmentColor(n,s.id)}"></i><span>${esc(s.name)}${s.id?`<small>VLAN ${s.id}</small>`:''}</span></span>
+ <div role="group" aria-label="${esc(s.name)}" class="chooser">${Object.entries(joinModes).map(([key,[mark,label]])=>
+ `<button type="button" data-netid="${s.id}" data-mode="${key}" onclick="chooseMemberSegment(this)" aria-pressed="${joinOf(portDraft,s.id)===key}" title="${!s.id&&key==='tag'?'У сегмента нет VLAN ID':label}" aria-label="${label}" ${key==='tag'&&!s.id?'disabled':''}>${mark}</button>`).join('')}</div>
+ </div>`).join('')}</div>
+ <div class="chooser-key"><span>— Не входит</span><span>✓ Без тега</span><span>T С тегом VLAN</span></div>
+ <div class="hint" id="join-info" role="status">${portHint(portDraft)}</div></div>`;
+}
+function portHint(m){
+ return primaryOf(m)===null?'Порт останется без сети':m.no_native?'Основной адрес выдаст VLAN '+primaryOf(m):'Дополнительные адреса выдаются из пулов VLAN.';
+}
+function chooseMemberSegment(b){
+ const n=netById($('#m5').value.split('|')[0]),prev=primaryOf(portDraft);
+ assignJoin(portDraft,+b.dataset.netid,b.dataset.mode);
+ for(const btn of document.querySelectorAll('#member-segments .chooser button'))btn.setAttribute('aria-pressed',joinOf(portDraft,+btn.dataset.netid)===btn.dataset.mode);
+ $('#m5').value=n.id+'|'+(primaryOf(portDraft)??0);
+ $('#join-info').textContent=portHint(portDraft);
+ window.I18N?.apply($('#join-info'));
+ if(prev!==primaryOf(portDraft)){
+  $('#m3').value='';
+  $('#m3').placeholder=primaryOf(portDraft)===null?'—':nextIP(n,primaryOf(portDraft))||'из пула';
+  $('#m3').disabled=primaryOf(portDraft)===null;
+ }
+}
+
 function selPort(id){S.sel.has(id)?S.sel.delete(id):S.sel.add(id);render()}
 function selBar(n){
  if(!S.sel.size)return `<p class="hint" style="margin:12px 0 0">Нажмите на порты, чтобы выбрать один или несколько.</p>`;
@@ -1699,12 +2026,12 @@ function selBar(n){
   ${one?`<button class="btn sm pri" type="button" onclick="openMember('${one}')">Настроить порт</button>`:''}
   <button class="btn sm ghost" type="button" onclick="S.sel.clear();render()">Снять выбор</button></div>`;
 }
-function moveVlan(n,m,v){m.vlan=v;if(!inRange(m.ip,v?(n.vlans.find(x=>x.id===v)||{}).cidr:n.cidr))m.ip=nextIP(n,v)}
+function moveVlan(n,m,v){const prev=primaryOf(m);assignJoin(m,v,'in');syncPortIP(n,m,prev)}
 function bulkVlan(v){if(v==='')return;const n=curNet();n.members.filter(m=>S.sel.has(m.id)).forEach(m=>moveVlan(n,m,+v));toast('VLAN назначен, адреса вне диапазона выданы заново');render()}
 function bulkAuth(on){const n=curNet();n.members.filter(m=>S.sel.has(m.id)).forEach(m=>m.authorized=on);render()}
-function cellVlan(id,v){const n=curNet(),m=n.members.find(x=>x.id===id);if(m.vlan===v)return;moveVlan(n,m,v);render()}
+function cellVlan(id,v){const n=curNet(),m=n.members.find(x=>x.id===id);if(nativeOf(m)===v)return;moveVlan(n,m,v);render()}
 
-function joinSeg(mid,vlan){const n=curNet(),m=n.members.find(x=>x.id===mid);if(!m||(m.vlan||0)===vlan)return;moveVlan(n,m,vlan);render()}
+function joinSeg(mid,vlan){const n=curNet(),m=n.members.find(x=>x.id===mid);if(!m||nativeOf(m)===vlan)return;moveVlan(n,m,vlan);render()}
 function segTabs(n,id){
  return `<div class="tabs" role="tablist" aria-label="Сегменты">${segsOf(n).map(s=>`<button class="tab ${s.id===id?'on':''}" role="tab" aria-selected="${s.id===id}" type="button" onclick="go('segments/${s.id}')">${esc(s.name)}</button>`).join('')}<button class="tab plus" type="button" aria-label="Добавить сегмент" title="Добавить сегмент" onclick="addSeg()">${ic('i-plus')}</button></div>`;
 }
@@ -1748,13 +2075,18 @@ function saveSeg(id){
   Object.assign(v,{name,cidr,gateway:gw,pool_from:from,pool_to:to,peers});
   v.dns.enabled=dnsOn?null:false;
   if(nid!==id){
-   n.members.forEach(m=>{if((m.vlan||0)===id)m.vlan=nid});
+   n.members.forEach(m=>{
+    const prev=primaryOf(m);
+    if(nativeOf(m)===id)m.vlan=nid;
+    if(m.tagged?.includes(id))m.tagged=m.tagged.map(t=>t===id?nid:t).sort((a,b)=>a-b);
+    if(m.no_native&&(prev===id?nid:prev)!==primaryOf(m))m.ip='';
+   });
    n.rules.forEach(r=>{if(r.src_vlan===id)r.src_vlan=nid;if(r.dst_vlan===id)r.dst_vlan=nid});
    v.id=nid;n.vlans.sort((a,b)=>a.id-b.id);id=nid;
   }
  }
- n.members.forEach(m=>{if((m.vlan||0)===id&&m.ip&&cidr&&!inRange(m.ip,cidr))m.ip=nextIP(n,id)});
- toast('Сохранено');
+ n.members.forEach(m=>{if(primaryOf(m)===id&&m.ip&&cidr&&!inRange(m.ip,cidr))m.ip=''});
+ if(!window.LIVE)toast('Сохранено');
  if(id&&String(S.arg)!==String(id)){S.arg=String(id);go('segments/'+id);return}
  render();
 }
@@ -1771,7 +2103,7 @@ function segPage(id){
  const isoOpts=id?[['','как в сети'],['hub','абоненты видят только шлюз'],['mesh','абоненты видят друг друга']]:[['hub','только через шлюз (hub)'],['mesh','напрямую между собой (mesh)'],['vlan','внутри своего VLAN (vlan)']];
  const isoFld=`<div style="grid-column:1/-1;max-width:640px"><div class="fld"><label for="sgPeers">${id?'Изоляция абонентов':'Между портами'}</label><select id="sgPeers">${isoOpts.map(([p,l])=>`<option value="${p}" ${peers===p?'selected':''}>${l}</option>`).join('')}</select></div><div class="hint">${id?isoHint:peersHint}</div></div>`;
  return segTabs(n,id)+
-  blk('Порты и VLAN','Как порт входит в этот сегмент. Порт с тегом (trunk) нода пока не поддерживает.',
+  blk('Порты и VLAN','На порту может быть один сегмент без тега и несколько VLAN с тегами.',
    faceplate(n,id))+
   `<form onsubmit="event.preventDefault();saveSeg(${id})">`+
   (id?blk('Изоляция абонентов','Абоненты сегмента не видят друг друга — только шлюз, через который выходят в интернет и к DNS.',
@@ -1807,11 +2139,11 @@ function segACL(n){
   `<div class="acts"><button class="btn" type="button" onclick="openRule(-1)">${ic('i-plus')}Добавить правило</button></div>`+
   table(['№','Действие','Протокол','Откуда','Куда','Порты',{t:'',r:1}],n.rules.map((r,i)=>`<tr class="click" onclick="openRule(${i})"><td class="num"><b>${i+1}</b></td>
    <td>${pill(r.action==='accept'?'разрешить':'запретить',r.action==='accept'?'ok':'warn')}</td><td class="mono">${r.proto||'любой'}</td>
-   <td>${r.src_vlan!=null?'VLAN '+esc(vname(r.src_vlan)):''}${r.src?`<span class="sub mono">${r.src}</span>`:r.src_vlan==null?'любой':''}</td>
-   <td>${r.dst_vlan!=null?'VLAN '+esc(vname(r.dst_vlan)):''}${r.dst?`<span class="${r.dst_vlan!=null?'sub ':''}mono">${r.dst}</span>`:r.dst_vlan==null?'любой':''}</td>
+   <td>${r.src_vlan!=null?'VLAN '+esc(vname(r.src_vlan)):''}${r.src_tag?`<span class="sub mono">tag ${esc(r.src_tag)}</span>`:r.src?`<span class="sub mono">${esc(r.src)}</span>`:r.src_vlan==null?'любой':''}</td>
+   <td>${r.dst_vlan!=null?'VLAN '+esc(vname(r.dst_vlan)):''}${r.dst_tag?`<span class="sub mono">tag ${esc(r.dst_tag)}</span>`:r.dst?`<span class="${r.dst_vlan!=null?'sub ':''}mono">${esc(r.dst)}</span>`:r.dst_vlan==null?'любой':''}</td>
    <td class="mono">${r.dport.join(', ')||'все'}</td>
    <td class="r"><div class="cell-acts"><button class="icb" type="button" aria-label="Выше" ${i?'':'disabled'} onclick="event.stopPropagation();mvRule(${i},-1)">↑</button><button class="icb" type="button" aria-label="Ниже" ${i<n.rules.length-1?'':'disabled'} onclick="event.stopPropagation();mvRule(${i},1)">↓</button><button class="icb del" type="button" aria-label="Удалить правило" onclick="event.stopPropagation();dropRule(${i})">${ic('i-trash')}</button></div></td></tr>`).join('')+
-  `<tr><td class="num">∗</td><td colspan="6" class="mute">иначе — режим сети: ${peersText(n.peers)}${n.vlans.filter(v=>v.peers).map(v=>`; VLAN ${v.id}: ${peersText(v.peers)}`).join('')}</td></tr>`));
+  `<tr><td class="num">∗</td><td colspan="6" class="mute">${n.acl_default==='drop'?'default deny':`иначе — режим сети: ${peersText(n.peers)}${n.vlans.filter(v=>v.peers).map(v=>`; VLAN ${v.id}: ${peersText(v.peers)}`).join('')}`}</td></tr>`));
 }
 function mvRule(i,d){const r=curNet().rules;[r[i],r[i+d]]=[r[i+d],r[i]];render()}
 function dropRule(i){curNet().rules.splice(i,1);render()}
@@ -1828,8 +2160,8 @@ function segSet(n){
   <div style="grid-column:1/-1"><details class="adv"><summary>Таймеры сессии, мс</summary><div class="fgrid" style="margin-top:20px">${T.map(([k,l])=>`<div class="fld"><label for="t_${k}">${l}</label><input id="t_${k}" class="num" value="${s[k]||''}" placeholder="по умолчанию"></div>`).join('')}</div></details></div>
   <div class="acts" style="grid-column:1/-1;margin:0"><button class="btn pri" type="submit">Сохранить</button><button class="btn danger" type="button" style="margin-left:auto" onclick="delNet()">Удалить сеть</button></div></form>`)+
  blk('Маршруты для участников','Подсети за портами — например, офисная сеть за роутером. Участники получают их вместе с адресом.',
-  table(['Назначение','Через','Описание'],n.routes.map(r=>`<tr><td class="mono">${r.dst}</td><td class="mono">${r.via||'—'}</td><td>${esc(r.note)}</td></tr>`).join('')||`<tr><td colspan="3" class="mute">нет</td></tr>`)+
-  `<p class="hint">Нода пока принимает маршруты, но участникам их не отдаёт.</p>`);
+  table(['Назначение','Через','Описание'],n.routes.map(r=>`<tr><td class="mono">${r.dst}</td><td class="mono">${esc(r.member?'member '+r.member:r.tag?'tag '+r.tag:r.via||'—')}</td><td>${esc(r.note||'')}</td></tr>`).join('')||`<tr><td colspan="3" class="mute">нет</td></tr>`)+
+  ``);
 }
 function saveNet(){
  const n=curNet(),g=id=>$('#'+id).value.trim(),old=n.id;
@@ -1837,23 +2169,23 @@ function saveNet(){
  n.p2p=g('s9')===''?null:g('s9')==='1';n.dns.upstream=g('s11')?g('s11').split(/\s+/):[];n.enabled=$('#s12').checked;
  ['handshake_ms','idle_ms','keepalive_ms','lease_hold_ms','reconnect_min_ms','reconnect_max_ms','gap_hold_ms'].forEach(k=>{const v=+g('t_'+k);if(v)n.session[k]=v;else delete n.session[k]});
  if(old!==n.id){APPLIED[n.id]=APPLIED[old];delete APPLIED[old];S.net=n.id}
- delete CFG[n.id];toast('Сохранено');render();
+ delete CFG[n.id];if(!window.LIVE)toast('Сохранено');render();
 }
 function delNet(){if(NETS.length<2){toast('Последнюю сеть удалить нельзя');return}const i=NETS.indexOf(curNet());NETS.splice(i,1);S.net=NETS[0].id;render()}
 
 function segConf(n){
- const c=CFG[n.id],text=c?c.text:renderConf(n),err=c&&c.err;
+ const c=window.LIVE?.draft||CFG[n.id],text=c?c.text:netAfter(n),err=c&&c.err;
  const nl=text.split('\n').length;
  return blk(`network.conf · ${esc(n.id)}`,'Тот же файл, что читает нода, в её синтаксисе. Правка сразу видна на схеме; ошибку покажем с номером строки, как её покажет нода.',
-  `<div class="acts"><button class="btn" type="button" onclick="showDiff()">Что изменено</button><button class="btn" type="button" onclick="copyConf()">Копировать</button><button class="btn" type="button" onclick="delete CFG['${n.id}'];NETS[NETS.indexOf(curNet())]=parseConf(APPLIED['${n.id}']);render()">Вернуть работающий</button></div>
+  `<div class="acts"><button class="btn" type="button" onclick="showDiff()">Что изменено</button><button class="btn" type="button" onclick="copyConf()">Копировать</button><button class="btn" type="button" onclick="revertAll()">Вернуть работающий</button></div>
   <div class="cfg ${err?'bad':''}"><pre class="cfg-ln" id="cfgLn" aria-hidden="true">${Array.from({length:nl},(_,i)=>`<span class="${err&&err.line===i+1?'e':''}">${i+1}</span>`).join('\n')}</pre>
-   <textarea id="cfgTx" class="cfg-tx" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" aria-label="Текст network.conf" oninput="cfgInput(this)" onscroll="$('#cfgLn').scrollTop=this.scrollTop">${esc(text)}</textarea></div>
-  <div class="cfg-st" id="cfgSt" role="status">${err?`<span class="pill warn">ошибка</span> ${err.line?'строка '+err.line+': ':''}${esc(err.msg)}`:'<span class="pill ok">верно</span> Схема и текст совпадают.'}</div>`)+
+   <textarea id="cfgTx" ${window.LIVE?.saving?'readonly':''} class="cfg-tx" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" aria-label="Текст network.conf" oninput="cfgInput(this)" onscroll="$('#cfgLn').scrollTop=this.scrollTop">${esc(text)}</textarea></div>
+  <div class="cfg-st" id="cfgSt" role="status">${c?.pending?'Проверяю…':err?`<span class="pill warn">ошибка</span> ${err.line?'строка '+err.line+': ':''}${esc(err.msg)}`:'<span class="pill ok">верно</span> Схема и текст совпадают.'}</div>`)+
  blk('Синтаксис','',`<div class="syn mono">${[
   ['network ID · name … · enable|disable','сеть'],['ipif overlay CIDR','диапазон; под ним с отступом:'],['  gateway IP · pool FROM TO · mtu N','шлюз, пул, MTU'],['  peers hub|mesh|vlan · p2p enable|disable','связь между портами'],
   ['  dns enable|disable · dns IP · dns upstream URL','DNS'],['create vlan N [name …] · config vlan N cidr|gateway|pool|dns|peers|name …','сегмент'],
-  ['create member ID · config member ID name|ipaddress|vlan|multi enable [N]|tags …','порт'],['enable|disable member ID','включить порт'],['ip route DST [VIA] [description …]','маршрут'],
-  ['ip access-list overlay','правила; под ним с отступом:'],['  permit|deny ip|tcp|udp|icmp SRC DST [eq P…|range A B] [vlan S [D]]','SRC/DST: any, host IP, CIDR'],['session KEY MS','таймеры'],['# …','комментарий']
+  ['create member ID · config member ID name|ipaddress|vlan|native none|tagged VID …|multi enable [N]|tags …|rate_bps N','порт'],['enable|disable member ID','включить порт'],['ip route DST [VIA|member ID|tag NAME] [description …]','маршрут'],
+  ['ip access-list overlay','правила; под ним с отступом:'],['  permit|deny ip|tcp|udp|icmp SRC DST [eq P…|range A B] [vlan S [D]]','SRC/DST: any, host IP, CIDR, tag NAME'],['session KEY MS · ttl_ms · rate_bps','таймеры'],['# …','комментарий']
  ].map(([a,b])=>`<div><code>${esc(a)}</code><span>${b}</span></div>`).join('')}</div>`);
 }
 let cfgT;
@@ -1867,7 +2199,15 @@ function cfgInput(el){
    if(e.line){const s=$('#cfgLn').children[e.line-1];s&&s.classList.add('e')}}
  },250);
 }
-function refreshPend(){const o=$('.page .note:not(.bad)'),h=pendNet();if(o)o.outerHTML=h||'';else if(h){const a=$('.page .tabs')||$('.netbar');if(a)a.insertAdjacentHTML('beforebegin',h)}}
+function refreshPend(){
+ const old=$('.page .net-pending'),html=pendNet();
+ if(old)old.outerHTML=html;
+ else if(html){
+  const before=$('.page .tabs')||$('.netbar')||$('.page .blk');
+  if(before)before.insertAdjacentHTML('beforebegin',html);
+ }
+ if(html)window.I18N?.apply($('.page .net-pending'));
+}
 function copyConf(){const t=$('#cfgTx');try{navigator.clipboard.writeText(t.value).then(()=>toast('Скопировано'),()=>{t.select();toast('Выделено — скопируйте вручную')})}catch(e){t.select()}}
 function copyUri(btn){
  const u=btn.closest('.uri');
@@ -1892,7 +2232,8 @@ function openNet(id){
 }
 function addNet(){const g=i=>$('#'+i).value.trim(),n=parseConf(`network ${g('n2')||'net'}\n${g('n1')?'name '+g('n1')+'\n':''}enable\nipif overlay ${g('n3')}\n  gateway ${g('n4')}\n  peers ${g('n5')}\n`);NETS.push(n);APPLIED[n.id]='';S.net=n.id;closeDlg();render()}
 
-function delVlan(id){const n=curNet();n.vlans=n.vlans.filter(v=>v.id!==id);n.members.forEach(m=>{if(m.vlan===id)moveVlan(n,m,0)});n.rules=n.rules.filter(r=>r.src_vlan!==id&&r.dst_vlan!==id);closeDlg();if(S.route==='segments'&&String(S.arg)===String(id)){go('segments/0');return}render()}
+function removeSegment(n,m,id){if(nativeOf(m)===id)moveVlan(n,m,0);if(m.tagged?.includes(id)){const prev=primaryOf(m);assignJoin(m,id,'out');syncPortIP(n,m,prev)}}
+function delVlan(id){const n=curNet();n.vlans=n.vlans.filter(v=>v.id!==id);n.members.forEach(m=>removeSegment(n,m,id));n.rules=n.rules.filter(r=>r.src_vlan!==id&&r.dst_vlan!==id);closeDlg();if(S.route==='segments'&&String(S.arg)===String(id)){go('segments/0');return}render()}
 function openRule(i){
  const n=curNet(),r=n.rules[i]||{action:'accept',proto:'',src:'',dst:'',dport:[],src_vlan:null,dst_vlan:null},nw=i<0;
  const vs=(id,cur)=>`<select id="${id}"><option value="">любой</option>${n.vlans.map(v=>`<option value="${v.id}" ${cur===v.id?'selected':''}>${v.id} ${esc(v.name)}</option>`).join('')}</select>`;
@@ -1901,10 +2242,10 @@ function openRule(i){
   <div class="fld"><label for="r2">Протокол</label><select id="r2">${['','tcp','udp','icmp'].map(p=>`<option value="${p}" ${r.proto===p?'selected':''}>${p||'любой (ip)'}</option>`).join('')}</select></div>
   <div class="dlg-sec">Откуда</div>
   <div class="fld"><label for="r3">VLAN</label>${vs('r3',r.src_vlan)}</div>
-  <div class="fld"><label for="r4">Адрес или подсеть</label><input id="r4" class="mono" value="${r.src}" placeholder="любой"></div>
+  <div class="fld"><label for="r4">Адрес или подсеть</label><input id="r4" class="mono" value="${esc(r.src_tag?'tag '+r.src_tag:r.src)}" placeholder="любой"></div>
   <div class="dlg-sec">Куда</div>
   <div class="fld"><label for="r5">VLAN</label>${vs('r5',r.dst_vlan)}</div>
-  <div class="fld"><label for="r6">Адрес или подсеть</label><input id="r6" class="mono" value="${r.dst}" placeholder="любой"></div>
+  <div class="fld"><label for="r6">Адрес или подсеть</label><input id="r6" class="mono" value="${esc(r.dst_tag?'tag '+r.dst_tag:r.dst)}" placeholder="любой"></div>
   <div><div class="fld"><label for="r7">Порты назначения</label><input id="r7" class="mono" value="${r.dport.join(', ')}" placeholder="все"></div><div class="hint">Через запятую или диапазон 8000-8010 (не шире 64). Только для tcp и udp.</div></div>
   <div class="uri" id="rPrev"></div>`,
   `<button class="btn pri" type="button" onclick="saveRule(${i})">${nw?'Добавить':'Сохранить'}</button><button class="btn" type="button" onclick="closeDlg()">Отмена</button>`);
@@ -1913,6 +2254,7 @@ function openRule(i){
 function readRule(){
  const g=i=>$('#'+i).value.trim(),r={action:g('r1'),proto:g('r2'),src:g('r4'),dst:g('r6'),dport:[],src_vlan:g('r3')?+g('r3'):null,dst_vlan:g('r5')?+g('r5'):null};
  if(r.dst_vlan!=null&&r.src_vlan==null)return{err:'В конфиге «куда VLAN» пишется только вместе с «откуда VLAN»: vlan S D.'};
+ for(const k of ['src','dst'])if(/^tag \S+$/.test(r[k])){r[k+'_tag']=r[k].slice(4);r[k]=''}
  for(const a of [r.src,r.dst])if(a&&!(isCIDR(a)||isIP(a)))return{err:'Неверный адрес: '+a};
  for(const p of g('r7').split(/[,\s]+/).filter(Boolean)){const m=p.match(/^(\d+)-(\d+)$/);if(m){if(+m[2]-+m[1]>64||+m[2]<+m[1])return{err:'Диапазон портов шире 64 или перевёрнут'};for(let x=+m[1];x<=+m[2];x++)r.dport.push(x)}else if(+p>0&&+p<65536)r.dport.push(+p);else return{err:'Неверный порт: '+p}}
  if(r.dport.length&&!['tcp','udp'].includes(r.proto))return{err:'Порты — только для tcp или udp'};
@@ -1944,8 +2286,7 @@ function openMember(id){
  const nw=id==='new';let [n,m]=nw?[curNet(),null]:findMember(id);
  const x=EXTRA[id]||['loft','0 / 1','',0];
  const pl=protoList(nw?{proto:['loft']}:m);
- const opts=NETS.flatMap(N=>[[N.id,0,`${N.id} · без VLAN`]].concat(N.vlans.map(v=>[N.id,v.id,`${N.id} · ${v.id} ${v.name}`])));
- const curv=nw?(n.vlans[0]||{id:0}).id:m.vlan;
+ const curv=nw?(n.vlans[0]||{id:0}).id:primaryOf(m);
  const idx=m?portsOf(n).findIndex(x=>x.id===m.id)+1:portsOf(n).length+1;
  const conns=nw?[]:connsOf(m.id);
  const protoMore=[];
@@ -1959,8 +2300,10 @@ function openMember(id){
   <div class="fld"><label for="m1">Имя</label><input id="m1" value="${m?esc(m.name):''}"></div>
   <div class="fld"><label for="m2">Идентификатор</label><input id="m2" class="mono" value="${m?esc(m.id):''}" ${nw?'':'readonly'}></div>
   <label class="chk"><input id="m0" type="checkbox" ${!m||m.authorized?'checked':''}>Порт включён — участник может подключаться</label>
-  <div class="fld"><label for="m5">Сеть и VLAN</label><select id="m5">${opts.map(o=>`<option value="${o[0]}|${o[1]}" ${o[0]===n.id&&o[1]===curv?'selected':''}>${esc(o[2])}</option>`).join('')}</select></div>
-  <div><div class="fld"><label for="m3">IP в сети</label><input id="m3" class="mono" value="${m?m.ip:''}" placeholder="${nextIP(n,curv)||'из пула'}"></div><div class="hint">Пусто — выдаётся из диапазона VLAN и закрепляется за участником.</div></div>
+  <input id="m5" type="hidden" value="${esc(n.id)}|${curv??0}">
+  ${NETS.length>1?`<div class="fld"><label for="port-net">Сеть</label><select id="port-net" onchange="changePortNetwork(this.value)">${NETS.map(N=>`<option value="${esc(N.id)}" ${N===n?'selected':''}>${esc(N.id)}</option>`).join('')}</select></div>`:''}
+  ${memberSegments(n,m||{vlan:curv})}
+  <div><div class="fld"><label for="m3">IP в сети</label><input id="m3" class="mono" ${curv===null?'disabled':''} value="${curv===null?'':esc(m?.ip||'')}" placeholder="${nextIP(n,curv)||'из пула'}"></div><div class="hint">Пусто — выдаётся из диапазона VLAN и закрепляется за участником.</div></div>
   <div><label class="chk"><input id="m6" type="checkbox" ${m&&m.multi?'checked':''}>Несколько устройств с одним ключом</label>
   <div class="fld" style="margin-top:14px"><label for="m4">Не больше устройств</label><input id="m4" class="num" value="${m&&m.multi_limit||8}"></div></div>
   <div class="fld"><label for="m7">Теги</label><input id="m7" value="${m?m.tags.join(' '):''}" placeholder="через пробел"></div>
@@ -1992,16 +2335,33 @@ function showStoredKey(id){dialog('Ключ участника '+id,'Ключ х
 function reissueKey(id){dialog('Ключ участника '+id,'После «Применить» нода начнёт пускать новый ключ, старый перестанет действовать.',`<div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr))"><div class="qr" style="align-self:start"><svg width="168" height="168" viewBox="0 0 21 21" role="img" aria-label="QR-код профиля (образец)" shape-rendering="crispEdges"><rect width="21" height="21" fill="#fff"/><g fill="#1A1714"><rect width="7" height="7"/><rect x="14" width="7" height="7"/><rect y="14" width="7" height="7"/></g></svg></div>
  <div style="display:flex;flex-direction:column;gap:12px;min-width:0"><div class="dlg-sec" style="margin:0">Ссылка для приложения loft</div>${uriBox('loft://lt_8f3a…c21e@vpn.example.net/static/js?type=get&amp;fp=chrome#'+id)}<p class="hint" style="margin:0">Откройте приложение loft на устройстве и отсканируйте код или вставьте ссылку.</p></div></div>
  <div class="acts" style="margin:0"><button class="btn sm pri" type="button">Копировать ссылку</button><button class="btn sm" type="button">${ic('i-down',16)}Скачать .loft</button><button class="btn sm" type="button">Копировать ключ</button></div>`,`<button class="btn pri" type="button" onclick="closeDlg()">Готово</button>`)}
+function changePortNetwork(id){
+ const n=netById(id);
+ $('#member-segments').outerHTML=memberSegments(n,{vlan:0});
+ $('#m5').value=id+'|0';
+ $('#m3').value='';$('#m3').disabled=false;$('#m3').placeholder=nextIP(n,0);
+ window.I18N?.apply($('#member-segments'));
+}
+function validMemberIP(){
+ const field=$('#m3'),ip=field.value.trim(),[nid,v]=$('#m5').value.split('|');
+ const {cidr}=segL3(netById(nid),+v);
+ if(!ip||inRange(ip,cidr)){field.removeAttribute('aria-invalid');return true}
+ field.setAttribute('aria-invalid','true');
+ field.focus();
+ toast('Введите IP из подсети '+cidr);
+ return false;
+}
 function saveMember(id){
- const g=i=>$('#'+i).value.trim(),[nid,vs]=g('m5').split('|'),v=+vs,N=netById(nid);
+ if(!validMemberIP())return;
+ const g=i=>$('#'+i).value.trim(),[nid]=g('m5').split('|'),N=netById(nid);
  let [n,m]=id?findMember(id):[N,null];
  if(!m){const nid2=g('m2');if(!/^[A-Za-z0-9._-]+$/.test(nid2)){toast('Идентификатор: латиница, цифры, . _ -');return}if(findMember(nid2)[1]){toast('Такой участник уже есть');return}
   m={id:nid2,name:g('m1')||nid2,ip:'',vlan:0,key_sha256:hex(64),pubkey:'',tags:[],authorized:true,multi:false,multi_limit:0};N.members.push(m);EXTRA[nid2]=['loft','0 / 1','никогда',0]}
  else if(n!==N){n.members.splice(n.members.indexOf(m),1);N.members.push(m)}
- m.name=g('m1')||m.id;m.authorized=$('#m0').checked;m.vlan=v;m.ip=g('m3');if(!m.ip||!inRange(m.ip,v?(N.vlans.find(x=>x.id===v)||{}).cidr:N.cidr))m.ip=nextIP(N,v);
+ m.name=g('m1')||m.id;m.authorized=$('#m0').checked;Object.assign(m,portDraft);m.ip=g('m3');
  m.multi=$('#m6').checked;m.multi_limit=m.multi?(+g('m4')||0):0;m.tags=g('m7').split(/\s+/).filter(Boolean);
  if(document.querySelector('[data-mp]')) m.proto=readProto(m);
- closeDlg();toast(id?'Сохранено':'Порт '+m.id+' добавлен');render();
+ closeDlg();if(!window.LIVE)toast(id?'Сохранено':'Порт '+m.id+' добавлен');render();
 }
 function delMember(id){const [n,m]=findMember(id);n.members.splice(n.members.indexOf(m),1);S.sel.delete(id);closeDlg();render()}
 
@@ -2211,15 +2571,104 @@ function openChan(id){
 }
 /* ── меню и маршрутизация ── */
 function renderMenu(){
-  $('#menu').innerHTML=MENU.map(g=>({...g,items:g.items.filter(i=>!i[2]||pkgOn(i[2]))})).map(g=>{
-    const on=g.items.some(i=>i[0]===S.route);
-    return `<div class="grp ${on?'on':''}"><div class="grp-h" ${S.rail?`role="link" tabindex="0" title="${g.t}" onclick="go('${g.items[0][0]}')"`:''}>${ic(g.ic,24)}<span>${g.t}</span></div>
-     ${g.items.map(([k,t])=>`<a class="lnk ${k===S.route?'on':''}" href="#${k}" ${k===S.route?'aria-current="page"':''}>${t}</a>`).join('')}</div>`;
+  drawMenu(MENU.map(g=>({...g,items:g.items.filter(i=>!i[2]||pkgOn(i[2]))})));
+}
+// Each caller filters the available sections before building the full or compact menu.
+function drawMenu(groups){
+  closeRailMenu();
+  $('#menu').innerHTML=groups.filter(g=>g.items.length).map(g=>{
+    const active=g.items.some(i=>i[0]===S.route);
+    const links=g.items.map(([k,t])=>`<a class="lnk ${k===S.route?'on':''}" href="#${k}" ${k===S.route?'aria-current="page"':''}>${t}</a>`).join('');
+    const content=S.rail
+      ? `<button type="button" class="grp-h" aria-label="${g.t}" aria-controls="rail-${g.id}" aria-expanded="false">${ic(g.ic,24)}</button>
+         <div class="rail-links" id="rail-${g.id}" role="group" aria-label="${g.t}" hidden><div class="rail-title">${g.t}</div>${links}</div>`
+      : `<div class="grp-h">${ic(g.ic,24)}<span>${g.t}</span></div>${links}`;
+    return `<div class="grp ${active?'on':''}">${content}</div>`;
   }).join('');
   $('#app').classList.toggle('rail',S.rail);
-  $('#foldTx').textContent=S.rail?'Развернуть меню':'Свернуть меню';
+  const title=S.rail?'Развернуть меню':'Свернуть меню';
+  $('#foldTx').textContent=title;
   $('#foldIc').innerHTML=`<use href="#${S.rail?'i-menu':'i-back'}"/>`;
+  const fold=$('#foldBtn');
+  fold.setAttribute('aria-label',title);
+  fold.setAttribute('aria-expanded',String(!S.rail));
+  fold.title=title;
+  if(S.rail)$('#menu').querySelectorAll('.grp').forEach(bindRailGroup);
 }
+
+let railMenu=null,railTimer;
+function closeRailMenu(restoreFocus=false){
+  clearTimeout(railTimer);
+  if(!railMenu)return;
+  const {head,links}=railMenu;
+  railMenu=null;
+  head.setAttribute('aria-expanded','false');
+  links.hidden=true;
+  if(restoreFocus)head.focus({preventScroll:true});
+}
+function bindRailGroup(group){
+  const head=group.querySelector('.grp-h'),links=group.querySelector('.rail-links');
+  function open(pin=false){
+    clearTimeout(railTimer);
+    if(railMenu?.group!==group){
+      closeRailMenu();
+      railMenu={group,head,links,pinned:false};
+      head.setAttribute('aria-expanded','true');
+      links.hidden=false;
+      const top=head.getBoundingClientRect().top+4;
+      links.style.top=Math.max($('#side').getBoundingClientRect().top+6,
+        Math.min(top,innerHeight-links.offsetHeight-10))+'px';
+    }
+    if(pin)railMenu.pinned=true;
+  }
+  head.onpointerenter=e=>{if(e.pointerType==='mouse')open()};
+  group.onpointerleave=e=>{
+    if(e.pointerType!=='mouse'||railMenu?.group!==group||railMenu.pinned)return;
+    // Allow time to cross the gap between the icon and the floating list.
+    clearTimeout(railTimer);
+    railTimer=setTimeout(()=>{if(railMenu?.group===group&&!railMenu.pinned)closeRailMenu()},210);
+  };
+  links.onpointerenter=()=>clearTimeout(railTimer);
+  head.onclick=()=>{
+    if(railMenu?.group===group&&railMenu.pinned)closeRailMenu();
+    else open(true);
+  };
+  group.onkeydown=e=>{
+    if(e.key==='ArrowLeft'&&railMenu){
+      e.preventDefault();closeRailMenu(true);return;
+    }
+    if(!['ArrowRight','ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+    e.preventDefault();open(true);
+    const items=Array.from(links.querySelectorAll('a'));
+    const i=items.indexOf(e.target),last=items.length-1;
+    const next=e.key==='Home'?0:e.key==='End'?last:e.key==='ArrowUp'?(i<=0?last:i-1):(i+1)%items.length;
+    items[next].focus();
+  };
+  group.onfocusout=e=>{
+    if(railMenu?.group===group&&e.relatedTarget&&!group.contains(e.relatedTarget))closeRailMenu();
+  };
+  links.onclick=e=>{if(e.target.closest('a'))closeRailMenu()};
+}
+function redrawSidebar(){
+  if($('#app').hidden)return;
+  renderMenu();
+  window.I18N?.apply($('#side'));
+}
+document.addEventListener('pointerdown',e=>{
+  if(railMenu&&!railMenu.group.contains(e.target))closeRailMenu();
+},true);
+$('#menu').addEventListener('scroll',()=>closeRailMenu(),{passive:true});
+window.addEventListener('blur',()=>closeRailMenu());
+window.addEventListener('resize',()=>{
+  closeRailMenu();
+  const next=sidebarMode();
+  if(next===sidebarLayout)return;
+  sidebarLayout=next;
+  if(S.open)setOpen(false);
+  S.rail=next==='tablet'||(next==='wide'&&desktopRail);
+  closeJoin();
+  redrawSidebar();
+});
 const FULL={login:1,setup:1,invite:1};
 V.invite=()=>`<div class="fs"><div class="fs-card" style="max-width:420px">${fullHead('panel.example.net')}<h1>Приглашение в панель</h1><p class="fs-d">Задайте пароль для входа как <b class="mono">carol</b>.</p>
  <form class="fs-form" onsubmit="event.preventDefault();go('main')">
@@ -2320,10 +2769,14 @@ V.about=()=>pageHead('О loft panel','')+`<div class="card"><div class="about">
 </div></div>`;
 function render(){
   closeJoin();
+  portObserver?.disconnect();
+  portObserver=null;
+  const previous=$('.sg-wrap');
   const f=!!FULL[S.route];$('#app').hidden=f;$('#full').hidden=!f;
   if(f){renderFull();document.title=(S.route==='login'?'Вход':'Мастер установки')+' · loft-panel';return}
   renderMenu();
   $('#page').innerHTML=(V[S.route]||V.main)();
+  setupPorts(previous);
   renderFoot();
   const pd=$('#pd'),mb=$('.more');if(pd&&mb)mb.classList.toggle('need',pd.scrollHeight>pd.clientHeight+1);
   const title=MENU.flatMap(g=>g.items).find(i=>i[0]===S.route);
@@ -2342,8 +2795,17 @@ function setRoute(){
 }
 window.addEventListener('hashchange',()=>{setRoute();setOpen(false);closeDlg();closeHelp();render();const f=S.after;S.after=null;if(f)f();$('#main').scrollTop=0});
 $('#menuBtn').onclick=()=>setOpen(!S.open);
-$('#foldBtn').onclick=()=>{S.rail=!S.rail;try{localStorage.setItem('lp-rail',S.rail?'1':'0')}catch(e){}renderMenu()};
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeJoin();userMenu(false);if($('#helpD')){closeHelp();return}if($('#dlgRoot').innerHTML)closeDlg();else if(S.open)setOpen(false)}});
+$('#foldBtn').onclick=()=>{
+ if(sidebarLayout==='phone')return;
+ S.rail=!S.rail;
+ if(sidebarLayout==='wide'){
+  desktopRail=S.rail;
+  try{localStorage.setItem('lp-rail',S.rail?'1':'0')}catch(e){}
+ }
+ closeJoin();
+ redrawSidebar();
+};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(railMenu){closeRailMenu(true);return}closeJoin();userMenu(false);if($('#helpD')){closeHelp();return}if($('#dlgRoot').innerHTML)closeDlg();else if(S.open)setOpen(false)}});
 setRoute();
 render();
 </script>

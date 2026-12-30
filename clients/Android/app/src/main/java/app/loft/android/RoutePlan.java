@@ -76,7 +76,7 @@ final class RoutePlan {
                 split,
                 split ? SplitStore.load(ctx) : null,
                 Build.VERSION.SDK_INT >= 33,
-                ip, prefix, ip6, prefix6, routes, fronts);
+                ip, prefix, ip6, prefix6, routes, fronts, snap == null ? "" : snap.getVLANs());
     }
 
     /**
@@ -88,6 +88,12 @@ final class RoutePlan {
     static RoutePlan build(boolean def, boolean lan, boolean split, SplitStore store,
             boolean canExclude, String ip, int prefix, String ip6, int prefix6,
             String routes, String frontIPs) {
+        return build(def, lan, split, store, canExclude, ip, prefix, ip6, prefix6, routes, frontIPs, "");
+    }
+
+    static RoutePlan build(boolean def, boolean lan, boolean split, SplitStore store,
+            boolean canExclude, String ip, int prefix, String ip6, int prefix6,
+            String routes, String frontIPs, String vlans) {
         RoutePlan p = new RoutePlan();
         // 1. Overlay subnets from the session address, and front IPs as host excludes.
         if (ip != null && !ip.isEmpty()) {
@@ -172,6 +178,22 @@ final class RoutePlan {
         // bypass hole does not swallow the member prefix.
         if (p.overlay4 != null) {
             v4.add(p.overlay4);
+        }
+        // Tagged VLANs have the same precedence as the native overlay.
+        // Re-add only prefixes lost when an older API subtracted LANs.
+        for (String lease : nz(vlans).split(",")) {
+            int at = lease.indexOf('@');
+            if (at <= 0) continue;
+            Cidr c = Cidr.parse(lease.substring(at + 1));
+            if (c == null || c.v6 || c.bits < 16) continue;
+            boolean present = false;
+            for (Cidr r : v4) {
+                if (r.bits == c.bits && r.contains(c)) {
+                    present = true;
+                    break;
+                }
+            }
+            if (!present) v4.add(c.canonical());
         }
         if (p.overlay6 != null) {
             v6.add(p.overlay6);

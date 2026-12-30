@@ -353,6 +353,12 @@ func finishClientHello(u *utls.UConn, token []byte, sni string, alpn []string, m
 			u.HandshakeState.Hello.SessionId = sid
 		}
 	}
+	// HelloGolang is encoded by the native handshake from its own
+	// fields. The preset serializer uses u.Extensions, which is empty
+	// for this profile and would discard supported_versions and ALPN.
+	if u.ClientHelloID == utls.HelloGolang {
+		return nil
+	}
 	return u.MarshalClientHello()
 }
 

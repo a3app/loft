@@ -81,12 +81,40 @@ func (t *tunStack) handleUDP(raw []byte) bool {
 		}()
 		return true
 	}
+	if transport.OverlayPort().SwitchUDP(dst4) && !overlayDNS(dst4) {
+		if sess != nil {
+			t.rememberUDP(transport.OverlayUDP+"/"+dest, udpFlow{src: s4, sport: sport, seen: time.Now()})
+			_ = sess.WriteDgram(transport.OverlayUDP, encodeUDP(src, sport, dst4, dport, payload))
+		}
+		return true
+	}
 	t.rememberUDP(dest, udpFlow{src: s4, sport: sport, seen: time.Now()})
 	if sess == nil {
 		return true
 	}
 	_ = sess.WriteDgram(dest, payload)
 	return true
+}
+
+// A switched reply carries both ports. Restore only the matching local
+// endpoint (for example Darwin's utun address), never fan out to other
+// sockets that happened to contact the same peer.
+func (t *tunStack) switchedUDP(port transport.PortView, packet []byte) []byte {
+	src := net.IP(packet[12:16])
+	sport, dport := binary.BigEndian.Uint16(packet[20:]), binary.BigEndian.Uint16(packet[22:])
+	dest := transport.OverlayUDP + "/" + net.JoinHostPort(src.String(), strconv.Itoa(int(sport)))
+	t.udpMu.Lock()
+	var match udpFlow
+	for _, f := range t.udpNat[dest] {
+		if f.sport == dport && f.seen.After(match.seen) {
+			match = f
+		}
+	}
+	t.udpMu.Unlock()
+	if !match.seen.IsZero() && time.Since(match.seen) <= udpIdle {
+		return encodeUDP(src, sport, net.IP(match.src[:]), dport, packet[28:])
+	}
+	return port.LocalPacket(packet)
 }
 
 // rememberUDP stores src/sport for dest, dropping idle and capping map size.

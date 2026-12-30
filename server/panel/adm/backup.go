@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -100,11 +99,11 @@ func listCopies(dir string) []admproto.BackupFile {
 		if !backupNameRe.MatchString(e.Name()) {
 			continue
 		}
-		if fi, err := e.Info(); err == nil {
+		if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() {
 			out = append(out, admproto.BackupFile{Name: e.Name(), Size: fi.Size(), At: fi.ModTime().UTC()})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name > out[j].Name })
+	admproto.SortBackupFiles(out)
 	return out
 }
 
@@ -209,7 +208,7 @@ func (o *Ops) BackupDir(ctx context.Context, d admproto.BackupDir) ([]admproto.B
 		sec, _ := strconv.ParseFloat(f[2], 64)
 		list = append(list, admproto.BackupFile{Name: f[0], Size: size, At: time.Unix(int64(sec), 0).UTC()})
 	}
-	sort.Slice(list, func(i, j int) bool { return list[i].Name > list[j].Name })
+	admproto.SortBackupFiles(list)
 	return list, nil
 }
 
@@ -307,7 +306,10 @@ func (r *runner) makeCopy(parts []string, k backup.Key, suffix string) (string, 
 		return "", 0, err
 	}
 	r.chownPanel(final)
-	fi, _ := os.Stat(final)
+	fi, err := os.Stat(final)
+	if err != nil {
+		return "", 0, err
+	}
 	return name, fi.Size(), nil
 }
 
@@ -320,18 +322,21 @@ func (r *runner) chownPanel(p string) {
 	}
 }
 
-// prune keeps the newest keep copies of this server in dir.
-func prune(dir string, keep int, before bool) {
-	var mine []string
+// Always retain the file just created, including when the system clock
+// moved backwards or a second restore followed a hostname change.
+func prune(dir string, keep int, current string) {
+	const suffix = "-before-restore.lpbak"
+	before := strings.HasSuffix(current, suffix)
+	left := keep - 1
 	for _, c := range listCopies(dir) {
-		if strings.HasSuffix(c.Name, "-before-restore.lpbak") == before {
-			mine = append(mine, c.Name)
+		if c.Name == current || strings.HasSuffix(c.Name, suffix) != before {
+			continue
 		}
-	}
-	for i, n := range mine { // newest first
-		if i >= keep {
-			os.Remove(filepath.Join(dir, n))
+		if left > 0 {
+			left--
+			continue
 		}
+		os.Remove(filepath.Join(dir, c.Name))
 	}
 }
 
@@ -360,11 +365,11 @@ func (r *runner) backup(ctx context.Context, b *admproto.BackupJob) error {
 		if err := streamFile(filepath.Join(r.path(backupLocal), name), filepath.Join(dst, name)); err != nil {
 			return fmt.Errorf("copy to %s: %v", b.Dir, err)
 		}
-		prune(dst, b.Keep, false)
+		prune(dst, b.Keep, name)
 	}
 	// The local directory keeps the two newest: one to carry away, one
 	// to restore from without a download.
-	prune(r.path(backupLocal), 2, false)
+	prune(r.path(backupLocal), 2, name)
 	r.o.saveJob(*r.j)
 	return nil
 }
@@ -392,6 +397,78 @@ func restoreOwner(path string, h *tar.Header) error {
 // units stopped while a part is swapped in.
 var partUnits = map[string][]string{"node": {"loft-node"}, "panel": {"loft-panel"}, "mail": {"postfix", "dovecot", "opendkim"}}
 
+// stageHistory runs after archive verification, before any live service is
+// stopped. An archive can contain its own still-running backup, or an upload
+// from another machine. Neither belongs to the restored panel's work queue.
+func stageHistory(stage string, current backup.Run) error {
+	root, err := os.OpenRoot(stage)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	const dir = "panel/var/lib/loft-panel"
+	parent, err := root.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil // No panel data directory to swap.
+	}
+	if err != nil {
+		return err
+	}
+	if !parent.IsDir() {
+		return errors.New("invalid panel data directory")
+	}
+	const path = dir + "/backup.json"
+	conf := make(map[string]json.RawMessage)
+	info, err := root.Lstat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		// Older installations may still be using the panel defaults.
+	case err != nil:
+		return err
+	case !info.Mode().IsRegular():
+		return errors.New("invalid backup.json file")
+	default:
+		data, err := root.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(data, &conf); err != nil || conf == nil {
+			return errors.New("invalid backup.json")
+		}
+	}
+	var archived []backup.Run
+	if data, ok := conf["runs"]; ok {
+		if err := json.Unmarshal(data, &archived); err != nil {
+			return errors.New("invalid backup history")
+		}
+	}
+	runs := []backup.Run{current}
+	for _, run := range archived {
+		if !run.Pending() && run.ID != current.ID {
+			runs = append(runs, run)
+			if len(runs) == backup.HistoryLimit {
+				break
+			}
+		}
+	}
+	conf["runs"], err = json.Marshal(runs)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(conf)
+	if err != nil {
+		return err
+	}
+	if err := root.WriteFile(path, append(data, '\n'), 0o600); err != nil {
+		return err
+	}
+	if os.Geteuid() == 0 {
+		owner := parent.Sys().(*syscall.Stat_t)
+		return root.Chown(path, int(owner.Uid), int(owner.Gid))
+	}
+	return nil
+}
+
 // restore is the job body of a restore. The steps are numbered below:
 //  1. decrypt the copy with the recovery phrase and check it holds every
 //     part asked for;
@@ -405,7 +482,7 @@ var partUnits = map[string][]string{"node": {"loft-node"}, "panel": {"loft-panel
 //
 // If a swap fails half-way, the directories already swapped are put back,
 // so the server is never left with a mix of old and restored files.
-func (r *runner) restore(ctx context.Context, b *admproto.BackupJob, phrase string) error {
+func (r *runner) restore(ctx context.Context, b *admproto.BackupJob, phrase string) (result error) {
 	src, err := r.o.copyPath(b.File)
 	if err != nil {
 		return err
@@ -436,6 +513,12 @@ func (r *runner) restore(ctx context.Context, b *admproto.BackupJob, phrase stri
 	if _, err := backup.Extract(plain, stage, b.Parts, restoreOwner); err != nil {
 		return err
 	}
+	if slices.Contains(b.Parts, "panel") {
+		run := backup.RestoreRun(r.j.ID, r.j.By, r.j.Started, b.File, b.Parts)
+		if err := stageHistory(stage, run); err != nil {
+			return fmt.Errorf("restore panel history: %w", err)
+		}
+	}
 	r.say("unpacked and checked")
 
 	// 3. A copy of what is here now, before anything changes.
@@ -450,7 +533,7 @@ func (r *runner) restore(ctx context.Context, b *admproto.BackupJob, phrase stri
 	}
 	b.Pre = pre
 	r.o.saveJob(*r.j)
-	prune(r.path(backupLocal), 1, true)
+	prune(r.path(backupLocal), 1, pre)
 	r.say("current state saved as %s", pre)
 
 	// 4. Stop the services that use these parts and swap directories:
@@ -461,69 +544,162 @@ func (r *runner) restore(ctx context.Context, b *admproto.BackupJob, phrase stri
 	for _, p := range b.Parts {
 		units = append(units, partUnits[p]...)
 	}
-	for _, u := range units {
-		r.o.Systemctl(ctx, "stop", u)
-	}
-	type moved struct{ live, aside string }
-	var done []moved
-	undo := func() {
-		for i := len(done) - 1; i >= 0; i-- {
-			os.RemoveAll(done[i].live)
-			r.move(ctx, done[i].aside, done[i].live)
+	// A partial stop or failed swap must not leave the original services down.
+	var stopped []string
+	defer func() {
+		if len(stopped) == 0 {
+			return
 		}
+		recoverCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		for _, u := range stopped {
+			if _, err := r.o.Systemctl(recoverCtx, "start", u); err != nil {
+				result = errors.Join(result, fmt.Errorf("resume %s: %w", u, err))
+			}
+		}
+	}()
+	for _, u := range units {
+		if _, err := r.o.Systemctl(ctx, "stop", u); err != nil {
+			return fmt.Errorf("stop %s: %w", u, err)
+		}
+		stopped = append(stopped, u)
+	}
+	type moved struct {
+		live, aside string
+		hadOriginal bool
+	}
+	var done []moved
+	type keep struct {
+		live, aside string
+		moved       bool
+	}
+	var retained []keep
+	undo := func(cause error) error {
+		recoverCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		for _, k := range retained {
+			if k.moved {
+				if err := r.move(recoverCtx, k.live, k.aside); err != nil {
+					// Keep both trees rather than risk erasing a retained directory.
+					return errors.Join(cause, err)
+				}
+			}
+		}
+		for i := len(done) - 1; i >= 0; i-- {
+			d := done[i]
+			if err := os.RemoveAll(d.live); err != nil {
+				cause = errors.Join(cause, err)
+				continue
+			}
+			if d.hadOriginal {
+				cause = errors.Join(cause, r.move(recoverCtx, d.aside, d.live))
+			}
+		}
+		return cause
 	}
 	for _, name := range b.Parts {
 		p, _ := backup.PartByName(name)
 		for _, root := range p.Roots {
 			staged := filepath.Join(stage, name, root)
-			if _, err := os.Lstat(staged); err != nil {
+			if _, err := os.Lstat(staged); errors.Is(err, os.ErrNotExist) {
 				continue // not in the copy: left as it is
+			} else if err != nil {
+				return undo(err)
 			}
 			live := r.path(root)
 			aside := live + ".before-restore"
-			os.RemoveAll(aside)
-			if _, err := os.Lstat(live); err == nil {
+			if err := os.RemoveAll(aside); err != nil {
+				return undo(err)
+			}
+			_, err := os.Lstat(live)
+			hadOriginal := err == nil
+			if hadOriginal {
 				if err := r.move(ctx, live, aside); err != nil {
-					undo()
-					return fmt.Errorf("move %s aside: %v", root, err)
+					return undo(fmt.Errorf("move %s aside: %w", root, err))
 				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return undo(err)
 			}
+			done = append(done, moved{live, aside, hadOriginal})
 			if err := r.move(ctx, staged, live); err != nil {
-				r.move(ctx, aside, live)
-				undo()
-				return fmt.Errorf("put %s in place: %v", root, err)
+				return undo(fmt.Errorf("put %s in place: %w", root, err))
 			}
-			done = append(done, moved{live, aside})
-			// What a copy leaves out stays: the backup directory itself.
 			for _, s := range p.Skip {
 				if strings.HasPrefix(s, root+"/") {
 					rel := strings.TrimPrefix(s, root)
-					if _, err := os.Lstat(aside + rel); err == nil {
-						os.RemoveAll(live + rel)
-						r.move(ctx, aside+rel, live+rel)
-					}
+					retained = append(retained, keep{live: live + rel, aside: aside + rel})
 				}
 			}
 		}
 	}
-	for _, d := range done {
-		os.RemoveAll(d.aside)
+	// The panel's backup directory is excluded from its archive. Leave it
+	// with the original tree until all swaps succeed, so undo cannot erase it.
+	for i, k := range retained {
+		if _, err := os.Lstat(k.aside); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return undo(err)
+		}
+		if err := os.RemoveAll(k.live); err != nil {
+			return undo(err)
+		}
+		if err := r.move(ctx, k.aside, k.live); err != nil {
+			return undo(fmt.Errorf("keep %s: %w", k.live, err))
+		}
+		retained[i].moved = true
 	}
+	stopped = nil // The restored services are started and verified below.
 	r.step("start")
+	var failed []error
+	service := func(action, unit string) {
+		if _, err := r.o.Systemctl(ctx, action, unit); err != nil {
+			failed = append(failed, fmt.Errorf("%s %s: %w", action, unit, err))
+		}
+	}
 	for _, u := range units {
-		r.o.Systemctl(ctx, "start", u)
+		// The panel must read the restored history with the refreshed helper.
+		// Restart below also starts a stopped unit.
+		if u != "loft-panel" {
+			service("start", u)
+		}
 	}
 	if slices.Contains(b.Parts, "panel") || slices.Contains(b.Parts, "node") {
-		if changed, err := r.o.WriteSite(); err == nil && changed {
-			r.o.reloadNginx(ctx)
+		if changed, err := r.o.WriteSite(); err != nil {
+			failed = append(failed, fmt.Errorf("nginx site: %w", err))
+		} else if changed {
+			if err := r.o.reloadNginx(ctx); err != nil {
+				failed = append(failed, err)
+			}
 		}
-		r.o.Systemctl(ctx, "restart", "loft-panel-adm")
-		r.o.Systemctl(ctx, "restart", "loft-panel")
+		service("restart", "loft-panel-adm")
+		service("restart", "loft-panel")
+		units = append(units, "loft-panel-adm")
+		if !slices.Contains(units, "loft-panel") {
+			units = append(units, "loft-panel")
+		}
 	}
 	if (slices.Contains(b.Parts, "panel") || slices.Contains(b.Parts, "mail")) && r.o.mailInstalled() {
 		if _, err := r.o.MailApply(ctx); err != nil {
-			r.say("mail configuration: %v", err)
+			failed = append(failed, fmt.Errorf("mail configuration: %w", err))
 		}
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(r.o.Settle):
+	}
+	for _, u := range units {
+		if state, err := r.o.Systemctl(ctx, "is-active", u); err != nil {
+			failed = append(failed, fmt.Errorf("check %s: %w", u, err))
+		} else if strings.TrimSpace(state) != "active" {
+			failed = append(failed, fmt.Errorf("%s is %s", u, firstNonEmpty(state, "not active")))
+		}
+	}
+	if err := errors.Join(failed...); err != nil {
+		return fmt.Errorf("files restored, service checks failed (previous copy %s): %w", pre, err)
+	}
+	for _, d := range done {
+		os.RemoveAll(d.aside)
 	}
 	r.say("restored %s", strings.Join(b.Parts, ", "))
 	return nil

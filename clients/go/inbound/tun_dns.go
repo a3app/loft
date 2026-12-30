@@ -135,7 +135,13 @@ func dnsTCP(sess *mux.Session, addr string, q []byte, deadline time.Time) ([]byt
 }
 
 func overlayDNS(ip net.IP) bool {
-	return ip != nil && ip.Equal(net.ParseIP(transport.OverlayGateway()))
+	if ip == nil {
+		return false
+	}
+	if ip.Equal(net.ParseIP(transport.OverlayGateway())) {
+		return true
+	}
+	return transport.OverlayPort().TaggedGateway(ip)
 }
 
 // Only the virtual gateway has built-in upstreams. Explicit public or

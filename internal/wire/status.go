@@ -125,6 +125,8 @@ type Status struct {
 
 	// Optional trailing field. Old nodes omit the IPv4 segment prefix.
 	OverlayPrefix uint8
+	NoNative      bool          // primary address is itself tagged
+	ExtraVLANs    []VLANAddress // additional leases, excluding IP/VLAN above
 }
 
 // GET body cap (Status get_down, node.conf get_down). Floor is one mux
@@ -448,7 +450,7 @@ func (s Status) Encode() []byte {
 	needRoutes := len(s.Routes) > 0
 	needPolicy := s.Policy.Present || len(s.Policy.OwnTags) > 0 || s.Policy.ACLDefault > 0 || len(s.Policy.Rules) > 0 || len(s.Policy.Peers) > 0
 	needTTL := s.SessionTTLMS > 0
-	needPrefix := s.OverlayPrefix > 0 && s.OverlayPrefix <= 32
+	needPrefix := (s.OverlayPrefix > 0 && s.OverlayPrefix <= 32) || len(s.ExtraVLANs) > 0 || s.NoNative
 	needPadMax := s.PadMax > 0 || needPrefix
 	needGetDown := s.GetDown > 0 || needPadMax
 	needCC := s.CC != CCDefault || needGetDown
@@ -537,6 +539,7 @@ func (s Status) Encode() []byte {
 	}
 	if needPrefix {
 		tail = append(tail, s.OverlayPrefix)
+		tail = s.appendVLANs(tail)
 	}
 	return append(b[:off], tail...)
 }
@@ -804,6 +807,9 @@ func DecodeStatus(b []byte) (Status, error) {
 																		off++
 																		if off < len(b) && b[off] <= 32 {
 																			s.OverlayPrefix = b[off]
+																			if err := s.decodeVLANs(b[off+1:]); err != nil {
+																				return Status{}, err
+																			}
 																		}
 																	}
 																}

@@ -819,16 +819,8 @@ func setStatusFront(t string) {
 	statusFrontMu.Unlock()
 }
 
-// ipCIDR appends /24 when overlay IP has no prefix.
-func ipCIDR(ip string) string {
-	if ip == "" {
-		return "10.7.0.2/24"
-	}
-	if strings.Contains(ip, "/") {
-		return ip
-	}
-	return ip + "/24"
-}
+// ipCIDR uses the negotiated prefix, with /24 for legacy servers.
+func ipCIDR(ip string) string { return inbound.OverlayCIDR(ip, "") }
 
 // hostsOf is every dial hostname TUN split routes must not capture.
 func hostsOf(cfg *config.ClientConfig, raw string) []string {
@@ -1220,6 +1212,9 @@ func statusMTU(state, msg, ip string, tun bool, dns string, mtu int, up, down ui
 	routeKV := ""
 	if rts != "" {
 		routeKV = " routes=" + rts
+	}
+	if tags := transport.OverlayPort().TaggedStatus(); tags != "" {
+		routeKV += " vlans=" + tags
 	}
 	statusFrontMu.Lock()
 	front := statusFront

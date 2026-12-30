@@ -3,6 +3,8 @@ package web
 import (
 	"testing"
 	"time"
+
+	"github.com/a3app/loft/internal/wire"
 )
 
 // TestTrackConns checks that track turns the node's per-device report into one
@@ -12,18 +14,8 @@ func TestTrackConns(t *testing.T) {
 	now := time.Now()
 	var st nodeStatus
 	st.At = now
-	st.Members = []struct {
-		Member string    `json:"member"`
-		IP     string    `json:"ip"`
-		Inst   string    `json:"inst"`
-		From   string    `json:"from"`
-		Front  string    `json:"front,omitempty"`
-		Since  time.Time `json:"since"`
-		Rx     uint64    `json:"rx,omitempty"`
-		Tx     uint64    `json:"tx,omitempty"`
-		Key    string    `json:"key,omitempty"`
-	}{
-		{Member: "alice", Inst: "7f3ac21e", IP: "10.10.0.14", From: "203.0.113.24", Front: "get", Since: now.Add(-2 * time.Hour), Rx: 1200, Tx: 300, Key: "current"},
+	st.Members = []nodeMember{
+		{Member: "alice", Inst: "7f3ac21e", IP: "10.10.0.14", Tagged: []wire.VLANAddress{{VLAN: 20, IP: "10.20.0.14", Prefix: 24}}, From: "203.0.113.24", Front: "get", Since: now.Add(-2 * time.Hour), Rx: 1200, Tx: 300, Key: "current"},
 		{Member: "alice", Inst: "5e209ad1", IP: "10.10.0.15", From: "198.51.100.9", Front: "h2", Since: now.Add(-10 * time.Minute), Rx: 40, Tx: 20, Key: "current"},
 		{Member: "bob", Inst: "b7c41f08", IP: "10.20.0.21", From: "198.51.100.31", Front: "ws", Since: now.Add(-1 * time.Minute), Rx: 5, Tx: 5, Key: "old"},
 	}
@@ -39,6 +31,9 @@ func TestTrackConns(t *testing.T) {
 	c0 := out["alice"].Conns[0]
 	if c0.Inst != "7f3ac21e" || c0.IP != "10.10.0.14" || c0.From != "203.0.113.24" || c0.Front != "get" {
 		t.Fatalf("alice conn[0] fields wrong: %+v", c0)
+	}
+	if len(c0.Tagged) != 1 || c0.Tagged[0].IP != "10.20.0.14" {
+		t.Fatalf("missing tag: %+v", c0)
 	}
 	if c0.Rx != 1200 || c0.Tx != 300 || c0.Since.IsZero() {
 		t.Fatalf("alice conn[0] traffic/since wrong: %+v", c0)
@@ -57,17 +52,7 @@ func TestTrackStaleNoConns(t *testing.T) {
 	s := &Server{}
 	var st nodeStatus
 	st.At = time.Now().Add(-2 * time.Minute)
-	st.Members = []struct {
-		Member string    `json:"member"`
-		IP     string    `json:"ip"`
-		Inst   string    `json:"inst"`
-		From   string    `json:"from"`
-		Front  string    `json:"front,omitempty"`
-		Since  time.Time `json:"since"`
-		Rx     uint64    `json:"rx,omitempty"`
-		Tx     uint64    `json:"tx,omitempty"`
-		Key    string    `json:"key,omitempty"`
-	}{
+	st.Members = []nodeMember{
 		{Member: "alice", Inst: "7f3ac21e", IP: "10.10.0.14", Front: "get"},
 	}
 	out := s.track(st)

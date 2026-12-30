@@ -40,6 +40,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, LoftPacketSink {
     private var pumping = false
     /// The once-a-second engine poll is active.
     private var watching = false
+    private var installedLease = ""
+    private var changingLease = false
 
     /// iOS asks for the tunnel. Packet reading, path watching and engine
     /// polling start only after the first settings are applied.
@@ -235,7 +237,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, LoftPacketSink {
             guard let self, self.watching else { return }
             defer { self.pollEngine() }
             if self.parked { return }
-            let st = self.engine?.snapshot()?.state ?? ""
+            guard let snap = self.engine?.snapshot() else { return }
+            let st = snap.state
+            // A network.conf edit can move the native segment or add a
+            // VLAN without a change to the physical Wi-Fi/cellular path.
+            if st == "on", !self.changingLease, Self.leaseKey(snap) != self.installedLease {
+                self.apply(snap) { _ in }
+            }
             if st == "error" || st == "stopped" {
                 if Group.hold {
                     self.park { _ in }
@@ -262,8 +270,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, LoftPacketSink {
         Group.holding = false
         let gw = snap.gateway.isEmpty ? ip : snap.gateway
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: gw)
-        let v4 = NEIPv4Settings(addresses: [ip], subnetMasks: ["255.255.255.0"])
-        v4.includedRoutes = [NEIPv4Route.default()]
+        let prefix = Int(snap.prefix)
+        let mask = Self.mask((1...32).contains(prefix) ? prefix : 24)
+        let v4 = NEIPv4Settings(addresses: [ip], subnetMasks: [mask])
+        // Explicit routes keep additional segments reachable on local Wi-Fi.
+        v4.includedRoutes = [NEIPv4Route.default()] + snap.routes.split(separator: ",").compactMap { item in
+            let fields = item.split(separator: "/")
+            guard fields.count == 2, let bits = Int(fields[1]), (1...32).contains(bits),
+                  IPv4Address(String(fields[0])) != nil else { return nil }
+            return NEIPv4Route(destinationAddress: String(fields[0]), subnetMask: Self.mask(bits))
+        }
         v4.excludedRoutes = Self.exclude(snap.frontIPs)
         settings.ipv4Settings = v4
         if snap.mtu > 0 {
@@ -273,7 +289,24 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, LoftPacketSink {
         if !dns.isEmpty {
             settings.dnsSettings = NEDNSSettings(servers: dns)
         }
-        setTunnelNetworkSettings(settings, completionHandler: completion)
+        let key = Self.leaseKey(snap)
+        changingLease = true
+        setTunnelNetworkSettings(settings) { [weak self] error in
+            self?.goQueue.async { [weak self] in
+                self?.changingLease = false
+                if error == nil { self?.installedLease = key }
+            }
+            completion(error)
+        }
+    }
+
+    private static func leaseKey(_ snap: MobileSnapshot) -> String {
+        [snap.ip, String(snap.prefix), snap.gateway, snap.routes, snap.dns, snap.frontIPs].joined(separator: "|")
+    }
+
+    private static func mask(_ prefix: Int) -> String {
+        let m = UInt32.max << (32 - prefix)
+        return [24, 16, 8, 0].map { String((m >> $0) & 255) }.joined(separator: ".")
     }
 
     /// Tunnel settings with no engine behind them: placeholder addresses,

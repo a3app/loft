@@ -103,6 +103,19 @@ func main() {
 	mailPkgs := map[string]bool{"postfix": true, "dovecot-imapd": true, "dovecot-pop3d": true, "dovecot-lmtpd": true, "dovecot-sieve": true, "dovecot-managesieved": true, "opendkim": true, "opendkim-tools": true, "fail2ban": true, "python3-systemd": true}
 	ops.Exec = func(_ context.Context, name string, args ...string) (string, error) {
 		switch name {
+		case "timedatectl":
+			if args[0] == "list-timezones" {
+				return "UTC\nEurope/Berlin\nAsia/Shanghai\n", nil
+			}
+			return "UTC", nil
+		case "ip":
+			if len(args) > 1 && args[1] == "addr" {
+				return `[{"ifname":"eth0","addr_info":[{"family":"inet","local":"192.0.2.10","prefixlen":24,"scope":"global"}]}]`, nil
+			}
+			if len(args) > 1 && args[1] == "-4" {
+				return `[{"dst":"default","dev":"eth0","gateway":"192.0.2.1"}]`, nil
+			}
+			return "[]", nil
 		case "dpkg-query":
 			var b strings.Builder
 			for _, a := range args {
@@ -153,14 +166,18 @@ func main() {
 	if err != nil {
 		lg.Fatal(err)
 	}
-	lg.Printf("node files in %s; setup code 000000-000000; http://%s/", node, *listen)
-	lg.Fatal(http.ListenAndServe(*listen, h))
+	httpLn, err := net.Listen("tcp", *listen)
+	if err != nil {
+		lg.Fatal(err)
+	}
+	lg.Printf("node files in %s; setup code 000000-000000; http://%s/", node, httpLn.Addr())
+	lg.Fatal(http.Serve(httpLn, h))
 }
 
 // seed writes a small network like the mock's, with real keys.
 func seed(dir string) {
 	var b strings.Builder
-	b.WriteString("network main\nname Основная\nenable\nipif overlay 10.77.0.0/16\n  gateway 10.77.0.1\n  mtu 1280\n  peers vlan\n  dns enable\n  dns upstream https://1.1.1.1/dns-query\n")
+	b.WriteString("network main\nname Основная\nenable\nipif overlay 10.77.0.0/24\n  gateway 10.77.0.1\n  mtu 1280\n  peers vlan\n  dns enable\n  dns upstream https://1.1.1.1/dns-query\n")
 	b.WriteString("create vlan 10 name family\nconfig vlan 10 cidr 10.77.10.0/24\ncreate vlan 20 name office\nconfig vlan 20 cidr 10.77.20.0/24\ncreate vlan 30 name guest\nconfig vlan 30 cidr 10.77.30.0/24\nconfig vlan 30 peers hub\n")
 	keys := ""
 	for _, m := range []struct {

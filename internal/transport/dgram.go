@@ -31,6 +31,10 @@ func hookServerDgrams(ms *mux.Session) {
 		return
 	}
 	ms.FilterDgram(func(addr string, data []byte) bool {
+		if addr == OverlayUDP {
+			NetSwitch().deliverUDP(ms, data)
+			return true
+		}
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil {
 			return false
@@ -96,6 +100,10 @@ func serveDgrams(ms *mux.Session) {
 			return
 		}
 		host, port, err := net.SplitHostPort(addr)
+		if addr == OverlayUDP {
+			NetSwitch().deliverUDP(ms, data)
+			continue
+		}
 		if err == nil && port == overlayICMPPort {
 			if o := NetSwitch(); o != nil && (o.Contains(host) || o.Routed(host) != "") {
 				o.DeliverICMP(ms, data)
@@ -106,6 +114,10 @@ func serveDgrams(ms *mux.Session) {
 		}
 		if o := NetSwitch(); err == nil && port == dnsPort && o != nil && o.IsDNS(host) {
 			o.DeliverDNS(ms, addr, data)
+			continue
+		}
+		// Never leak overlay datagrams into the node's LAN or internet egress.
+		if err == nil && NetSwitch().Contains(host) {
 			continue
 		}
 		// Same drop as CONNECT: loopback, link-local, metadata names. No

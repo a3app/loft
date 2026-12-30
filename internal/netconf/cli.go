@@ -231,7 +231,27 @@ func applyConfig(n *Network, mem map[string]*Member, order *[]string, tok []stri
 			if len(tok) < 5 {
 				return fmt.Errorf("member vlan wants an id")
 			}
-			m.VLAN, _ = strconv.Atoi(tok[4])
+			id, err := strconv.Atoi(tok[4])
+			if err != nil || id < 0 || id > 4094 || len(tok) != 5 {
+				return fmt.Errorf("bad member vlan")
+			}
+			m.VLAN = id
+		case "native":
+			if len(tok) != 5 || startup.Word(tok[4]) != "none" {
+				return fmt.Errorf("member native wants none")
+			}
+			m.NoNative = true
+		case "tagged":
+			if len(tok) < 5 {
+				return fmt.Errorf("member tagged wants vlan ids")
+			}
+			for _, raw := range tok[4:] {
+				id, err := strconv.Atoi(raw)
+				if err != nil || id < 1 || id > 4094 {
+					return fmt.Errorf("bad tagged vlan %q", raw)
+				}
+				m.Tagged = append(m.Tagged, id)
+			}
 		case "key_sha256":
 			if len(tok) < 5 {
 				return fmt.Errorf("member key_sha256 wants a hash")
@@ -586,8 +606,17 @@ func RenderCommands(n Network) string {
 		if m.IP != "" {
 			fmt.Fprintf(&b, "config member %s ipaddress %s\n", m.ID, m.IP)
 		}
-		if m.VLAN != 0 {
+		if m.NoNative {
+			fmt.Fprintf(&b, "config member %s native none\n", m.ID)
+		} else if m.VLAN != 0 {
 			fmt.Fprintf(&b, "config member %s vlan %d\n", m.ID, m.VLAN)
+		}
+		if len(m.Tagged) > 0 {
+			fmt.Fprintf(&b, "config member %s tagged", m.ID)
+			for _, id := range m.Tagged {
+				fmt.Fprintf(&b, " %d", id)
+			}
+			b.WriteByte('\n')
 		}
 		if m.KeySHA256 != "" {
 			fmt.Fprintf(&b, "config member %s key_sha256 %s\n", m.ID, m.KeySHA256)

@@ -242,6 +242,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("POST /api/system/backup/phrase", s.need(area("system", store.Change), s.backupPhrase))
 	mux.HandleFunc("POST /api/system/backup/store", s.need(area("system", store.Change), s.backupStoreSave))
 	mux.HandleFunc("POST /api/system/backup/run", s.need(area("system", store.Change), s.backupRunNow))
+	mux.HandleFunc("POST /api/system/backup/retry", s.need(area("system", store.Change), s.backupRetry))
 	mux.HandleFunc("POST /api/system/backup/fetch", s.need(area("system", store.Change), s.backupFetch))
 	mux.HandleFunc("POST /api/system/backup/upload", s.need(area("system", store.Change), s.backupUpload))
 	mux.HandleFunc("POST /api/system/backup/restore", s.need(area("system", store.Change), s.backupRestore))
@@ -551,6 +552,7 @@ func userOf(r *http.Request) store.User {
 // meJSON describes the signed-in user to the UI: who they are, what each
 // area allows them, and the CSRF token to send with changes.
 type meJSON struct {
+	Version  string         `json:"version"`
 	Login    string         `json:"login"`
 	Name     string         `json:"name,omitempty"`
 	Role     string         `json:"role"`
@@ -566,7 +568,7 @@ func (s *Server) me(u store.User, csrf string) *meJSON {
 	for _, a := range store.Areas {
 		perms[a] = r.Perms[a]
 	}
-	return &meJSON{Login: u.Login, Name: u.Name, Role: u.Role, RoleName: r.Name, Perms: perms, CSRF: csrf}
+	return &meJSON{Version: version.Version, Login: u.Login, Name: u.Name, Role: u.Role, RoleName: r.Name, Perms: perms, CSRF: csrf}
 }
 
 // state is the first call the UI makes on load. Unauthenticated: setup and
@@ -585,7 +587,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		if ss := s.Sessions.Get(c.Value); ss != nil {
 			if u, err := s.Store.Get(ss.User); err == nil && !u.Disabled {
 				out.Me = s.me(u, ss.CSRF)
-				out.Version = version.Version
+				out.Version = out.Me.Version
 				authed = true
 			}
 		}
@@ -760,13 +762,21 @@ func (s *Server) networkGet(w http.ResponseWriter, r *http.Request) {
 		admFail(w, err)
 		return
 	}
+	if r.URL.Query().Get("model") == "1" && n.Text != "" {
+		ok(w, struct {
+			admproto.Network
+			Check checkJSON `json:"check"`
+		}{n, checkNetwork(n.Text, true)})
+		return
+	}
 	ok(w, n)
 }
 
 // checkJSON is the result of a syntax check: OK, or the parser's error.
 type checkJSON struct {
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
+	Model *netconf.Network `json:"model,omitempty"`
+	OK    bool             `json:"ok"`
+	Error string           `json:"error,omitempty"`
 }
 
 // networkCheck runs the node's parser here, without the daemon, so the
@@ -779,11 +789,18 @@ func (s *Server) networkCheck(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, 1<<20, &in) {
 		return
 	}
-	if _, err := netconf.ParseCommands(in.Text); err != nil {
-		ok(w, checkJSON{Error: err.Error()})
-		return
+	ok(w, checkNetwork(in.Text, r.URL.Query().Get("model") == "1"))
+}
+
+func checkNetwork(text string, model bool) checkJSON {
+	n, err := netconf.ParseCommands(text)
+	if err != nil {
+		return checkJSON{Error: err.Error()}
 	}
-	ok(w, checkJSON{OK: true})
+	if !model {
+		n = nil
+	}
+	return checkJSON{OK: true, Model: n}
 }
 
 // networkApply saves a new network.conf through panel-adm. It runs as a

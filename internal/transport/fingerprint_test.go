@@ -86,6 +86,12 @@ func plainHandshake(t *testing.T, fp string) {
 	// would go straight to the mask dial.
 	addr := ln.Addr().String()
 	RememberDecoy(addr, nil)
+	// Explicitly exercise the requested Go TLS profile even on the first
+	// dial. An unknown endpoint otherwise starts with the default profile.
+	if fp == "go" {
+		RememberCanary(addr, 0, 0)
+		t.Cleanup(func() { canaryPol.Delete(addr) })
+	}
 	t.Cleanup(func() { views.Delete(addr) })
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

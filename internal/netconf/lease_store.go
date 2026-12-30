@@ -18,17 +18,18 @@ package netconf
 
 import (
 	"encoding/json"
-	"net"
 	"os"
+	"slices"
 )
 
 // storedLease is one line of the lease file. Online and Seen are not stored:
 // after a restart nobody is online, and the hold window starts at load time.
 type storedLease struct {
-	Member   string `json:"member"`
-	Instance string `json:"instance"`
-	IP       string `json:"ip"`
-	Sticky   bool   `json:"sticky,omitempty"`
+	Extra    []Address `json:"extra,omitempty"`
+	Member   string    `json:"member"`
+	Instance string    `json:"instance"`
+	IP       string    `json:"ip"`
+	Sticky   bool      `json:"sticky,omitempty"`
 }
 
 // Persist makes the registry keep its leases in the file at path.
@@ -68,23 +69,14 @@ func (r *Registry) Persist(path string) {
 func (r *Registry) restore(list []storedLease) {
 	now := r.now()
 	for _, s := range list {
-		ip := net.ParseIP(s.IP)
-		if ip == nil || s.Instance == "" {
-			continue
-		}
 		m := r.net.MemberByID(s.Member)
-		if m == nil && s.Member != "" {
+		if s.Instance == "" || m == nil || !m.Authorized || r.byIP[s.IP] != nil || r.leases[keyOf(s.Member, s.Instance)] != nil {
 			continue
 		}
-		vlan := 0
-		if m != nil {
-			vlan = m.VLAN
-		}
-		_, cidr, err := net.ParseCIDR(r.net.Seg(vlan).CIDR)
-		if err != nil || !cidr.Contains(ip) {
-			continue
-		}
-		if r.byIP[s.IP] != nil {
+		// Spare devices of a multi-session member can have dynamic
+		// addresses even if the first device has a static reservation.
+		requireStatic := s.Sticky || (!m.Multi && m.IP != "")
+		if (requireStatic && m.IP != s.IP) || !r.validAddress(m.PrimaryVLAN(), s.IP, m.ID, true) {
 			continue
 		}
 		l := &Lease{
@@ -93,6 +85,15 @@ func (r *Registry) restore(list []storedLease) {
 		}
 		r.leases[keyOf(s.Member, s.Instance)] = l
 		r.byIP[s.IP] = l
+		seen := map[int]bool{}
+		for _, a := range s.Extra {
+			if seen[a.VLAN] || r.byIP[a.IP] != nil || !slices.Contains(m.ExtraVLANs(), a.VLAN) || !r.validAddress(a.VLAN, a.IP, m.ID, false) {
+				continue
+			}
+			l.Extra = append(l.Extra, a)
+			seen[a.VLAN] = true
+			r.byIP[a.IP] = l
+		}
 	}
 }
 
@@ -113,7 +114,7 @@ func (r *Registry) save() {
 	list := make([]storedLease, 0, len(r.leases))
 	for _, l := range r.leases {
 		list = append(list, storedLease{
-			Member: l.MemberID, Instance: l.InstanceID, IP: l.IP, Sticky: l.Sticky,
+			Member: l.MemberID, Instance: l.InstanceID, IP: l.IP, Sticky: l.Sticky, Extra: l.Extra,
 		})
 	}
 	b, err := json.Marshal(list)

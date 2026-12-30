@@ -55,7 +55,7 @@ func TestRelayKeyIssueKeepPrune(t *testing.T) {
 		t.Fatalf("view: %+v %v", v.Relays, err)
 	}
 	v.Relays[0].Weight = 20
-	if _, err := o.NodeSave(ctx, v); err != nil {
+	if v, err = o.NodeSave(ctx, v); err != nil {
 		t.Fatal(err)
 	}
 	if c := conf(); c.Relays[0].KeySHA256 != k.KeySHA256 || c.Relays[0].Weight != 20 {

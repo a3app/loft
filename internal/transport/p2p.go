@@ -28,6 +28,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,6 +54,7 @@ var (
 	visGW      string
 	visIP6     string
 	visVLAN    uint16
+	visPort    PortView
 	visDNS     []string
 	visRoutes  []string
 	visPolicy  wire.Policy
@@ -147,6 +149,7 @@ func RememberVis(st wire.Status) {
 	visGW = st.Gateway
 	visIP6 = st.IP6
 	visVLAN = st.VLAN
+	visPort = portView(st)
 	visDNS = append([]string(nil), st.DNS...)
 	visRoutes = visRoutes[:0]
 	for _, r := range st.Routes {
@@ -262,7 +265,13 @@ func DesktopLease(ip string, routes []string) (string, []string) {
 func OverlayRoutes() []string {
 	visMu.Lock()
 	defer visMu.Unlock()
-	return append([]string(nil), visRoutes...)
+	routes := slices.Clone(visRoutes)
+	for _, prefix := range visPort.subnets {
+		if !prefix.Contains(visPort.primary) && !slices.Contains(routes, prefix.String()) {
+			routes = append(routes, prefix.String())
+		}
+	}
+	return routes
 }
 
 // RememberGateway stores the overlay/PPP gateway (SSTP peer, or a Status gw).
@@ -276,6 +285,8 @@ func RememberGateway(gw string) {
 func RememberOverlay(ip, gw string) {
 	visMu.Lock()
 	visPrefix = 0
+	visPort = PortView{}
+	visRoutes = nil
 	visHint = nil
 	if ip != "" {
 		visIP = ip

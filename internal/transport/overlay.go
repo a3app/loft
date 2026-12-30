@@ -44,6 +44,7 @@ type Overlay struct {
 	cur  atomic.Pointer[netconf.Network] // swapped by Reload; read with N()
 	Reg  *netconf.Registry
 	dns  atomic.Pointer[dnsResolver]
+	gate sync.Mutex // serialize admission, detach and reload across registry and session indexes
 	mu   sync.Mutex
 	tab  map[string]*ovPeer // overlay IP
 	byS  map[*mux.Session]*ovPeer
@@ -60,18 +61,22 @@ type l3Sink interface {
 // seen is the client's public address as the node saw it; together with
 // listen and p2pPub it lets other members try a direct P2P connection.
 type ovPeer struct {
-	pin    []byte // PinOf the controller key the member's client trusts (Hello)
-	ip     string
-	member string
-	inst   string
-	vlan   int
-	sess   *mux.Session
-	l3     l3Sink
-	seen   string
-	listen uint16
-	p2pPub []byte
-	ttl    *time.Timer
-	at     time.Time
+	rawUDP  bool
+	tagged  []wire.VLANAddress
+	root    *ovPeer         // non-nil on additional addresses
+	aliases map[int]*ovPeer // immutable after attach
+	pin     []byte          // PinOf the controller key the member's client trusts (Hello)
+	ip      string
+	member  string
+	inst    string
+	vlan    int
+	sess    *mux.Session
+	l3      l3Sink
+	seen    string
+	listen  uint16
+	p2pPub  []byte
+	ttl     *time.Timer
+	at      time.Time
 }
 
 // NewOverlay builds a switch for n (nil network yields nil).
@@ -141,142 +146,82 @@ func (o *Overlay) stampL3(st *wire.Status, vlan int) {
 	}
 }
 
-// Bind admits the session, stamps overlay IP/VLAN/DNS on Status, and attaches the peer.
-// The registry leases the IP for member+instance, so the same install gets
-// the same address back after a reconnect (OKResumed). When the registry
-// refuses and the node runs on a shared token (no member keys), any free
-// pool address is handed out instead; with member keys the refusal stands.
-// Status also gets the peer hints, routes, ACL policy, session TTL and rate
-// cap for this member, and the TTL and rate are armed on the session.
+// Bind admits one mux session. All VLANs share the device limit and timers.
 func (o *Overlay) Bind(st *wire.Status, hello wire.Hello, sess *mux.Session, remote net.Addr) {
-	if o == nil {
-		return
-	}
-	st.Peers = o.N().PeersMode()
-	if o.N().P2PEnabled() {
-		st.P2P = 1
-	}
-	member := hello.MemberID
-	inst := hello.InstanceID
-	ip, inst2, code := o.Reg.Admit(member, inst)
-	if code != wire.OK && code != wire.OKResumed {
-		if (member == "" || o.N().MemberByID(member) == nil) && (AuthKeys == nil || AuthKeys.Len() == 0) {
-			used := map[string]bool{}
-			o.mu.Lock()
-			for x := range o.tab {
-				used[x] = true
-			}
-			o.mu.Unlock()
-			ip, err := o.N().AllocateIP(used)
-			if err != nil {
-				st.Code = wire.IPPool
-				return
-			}
-			inst2 = inst
-			if inst2 == "" {
-				inst2 = "x"
-			}
-			st.Code = wire.OK
-			st.IP = ip
-			st.InstanceID = inst2
-			noteAdmit(wire.OK)
-			o.stampL3(st, 0)
-			o.attachTo(ip, 0, sess, nil, remote, "", inst2)
-			st.PeerHints = o.hints(ip)
-			o.stampRoutes(st)
-			o.stampPolicy(st, "")
-			o.stampTTL(st, "")
-			o.armTTL(sess, "")
-			o.stampRate(st, "")
-			o.armRate(sess, "")
-			return
-		}
-		st.Code = code
-		return
-	}
-	vlan := 0
-	if m := o.N().MemberByID(member); m != nil {
-		vlan = m.VLAN
-		st.VLAN = wire.U16(vlan)
-	}
-	st.Code = code
-	st.IP = ip
-	st.InstanceID = inst2
-	noteAdmit(code)
-	o.stampL3(st, vlan)
-	o.attachTo(ip, vlan, sess, nil, remote, member, inst2)
-	st.PeerHints = o.hints(ip)
-	o.stampRoutes(st)
-	o.stampPolicy(st, member)
-	o.stampTTL(st, member)
-	o.armTTL(sess, member)
-	o.stampRate(st, member)
-	o.armRate(sess, member)
+	o.bind(st, hello, sess, nil, remote)
 }
 
-// BindL3 is Bind for an L3 IP pump instead of a mux session.
-// Unlike Bind it only stamps the TTL and rate onto Status; it does not arm
-// them, since armTTL and armRate work on a mux session.
+// BindL3 admits an IP pump with the same address set as a mux session.
 func (o *Overlay) BindL3(st *wire.Status, hello wire.Hello, sink l3Sink, remote net.Addr) {
+	o.bind(st, hello, nil, sink, remote)
+}
+
+func (o *Overlay) bind(st *wire.Status, h wire.Hello, sess *mux.Session, sink l3Sink, remote net.Addr) {
 	if o == nil {
 		return
 	}
-	st.Peers = o.N().PeersMode()
-	if o.N().P2PEnabled() {
-		st.P2P = 1
-	}
-	member := hello.MemberID
-	inst := hello.InstanceID
-	ip, inst2, code := o.Reg.Admit(member, inst)
-	if code != wire.OK && code != wire.OKResumed {
-		if (member == "" || o.N().MemberByID(member) == nil) && (AuthKeys == nil || AuthKeys.Len() == 0) {
-			used := map[string]bool{}
-			o.mu.Lock()
-			for x := range o.tab {
-				used[x] = true
-			}
-			o.mu.Unlock()
-			ip, err := o.N().AllocateIP(used)
-			if err != nil {
-				st.Code = wire.IPPool
-				return
-			}
-			inst2 = inst
-			if inst2 == "" {
-				inst2 = "x"
-			}
-			st.Code = wire.OK
-			st.IP = ip
-			st.InstanceID = inst2
-			noteAdmit(wire.OK)
-			o.stampL3(st, 0)
-			o.attachTo(ip, 0, nil, sink, remote, "", inst2)
-			st.PeerHints = o.hints(ip)
-			o.stampRoutes(st)
-			o.stampPolicy(st, "")
-			o.stampTTL(st, "")
-			o.stampRate(st, "")
+	o.gate.Lock()
+	defer o.gate.Unlock()
+	n := o.N()
+	member := h.MemberID
+	m := n.MemberByID(member)
+	multiVLAN := h.Caps.Has(wire.CapMultiVLAN) && st.Caps.Has(wire.CapMultiVLAN)
+	lease, code := o.Reg.AdmitPort(member, h.InstanceID, multiVLAN)
+	if !code.OK() {
+		// Unknown identities on a shared-token network can only enter VLAN 0.
+		if m != nil || AuthKeys != nil && AuthKeys.Len() != 0 || !n.Enabled {
+			st.Code = code
 			return
 		}
-		st.Code = code
-		return
+		ip, err := o.Reg.AllocateAnonymous()
+		if err != nil {
+			st.Code = wire.IPPool
+			return
+		}
+		member = ""
+		lease.IP = ip
+		if lease.InstanceID == "" {
+			lease.InstanceID = "x"
+		}
+		code = wire.OK
 	}
+	st.Code, st.IP, st.InstanceID = code, lease.IP, lease.InstanceID
+	st.Peers = n.PeersMode()
 	vlan := 0
-	if m := o.N().MemberByID(member); m != nil {
-		vlan = m.VLAN
-		st.VLAN = wire.U16(vlan)
+	st.NoNative = false
+	st.ExtraVLANs = nil
+	if m != nil {
+		vlan = m.PrimaryVLAN()
+		st.NoNative = m.NoNative
 	}
-	st.Code = code
-	st.IP = ip
-	st.InstanceID = inst2
+	st.VLAN = wire.U16(vlan)
 	noteAdmit(code)
 	o.stampL3(st, vlan)
-	o.attachTo(ip, vlan, nil, sink, remote, member, inst2)
-	st.PeerHints = o.hints(ip)
+	for _, a := range lease.Extra {
+		seg := n.Seg(a.VLAN)
+		_, subnet, _ := net.ParseCIDR(seg.CIDR)
+		bits, _ := subnet.Mask.Size()
+		st.ExtraVLANs = append(st.ExtraVLANs, wire.VLANAddress{VLAN: wire.U16(a.VLAN), IP: a.IP, Prefix: uint8(bits), Gateway: seg.Gateway})
+	}
+	o.attachTo(st.IP, vlan, sess, sink, remote, member, lease.InstanceID, multiVLAN, portView(*st).Tagged(), st.ExtraVLANs)
+	// The direct path only knows one source VLAN. Route multi-VLAN traffic
+	// through the switch so the ACL always sees the selected binding.
+	st.P2P = 0
+	st.PeerHints = nil
+	if m == nil || len(m.Tagged) == 0 {
+		if n.P2PEnabled() {
+			st.P2P = 1
+		}
+		st.PeerHints = o.hints(st.IP)
+	}
 	o.stampRoutes(st)
 	o.stampPolicy(st, member)
 	o.stampTTL(st, member)
 	o.stampRate(st, member)
+	if sess != nil {
+		o.armTTL(sess, member)
+		o.armRate(sess, member)
+	}
 }
 
 // stampRoutes copies managed CIDRs onto Status, skipping routes this member owns.
@@ -290,7 +235,7 @@ func (o *Overlay) stampRoutes(st *wire.Status) {
 			continue
 		}
 		via := o.resolveVia(r)
-		if via != "" && via == st.IP {
+		if via != "" && st.OwnsAddress(via) {
 			continue
 		}
 		if via == "" && (r.Member != "" || r.Tag != "") {
@@ -327,7 +272,7 @@ func (o *Overlay) stampPolicy(st *wire.Status, member string) {
 	}
 	o.mu.Lock()
 	for ip, peer := range o.tab {
-		if ip == st.IP {
+		if st.OwnsAddress(ip) {
 			continue
 		}
 		tags := o.tagsOfLocked(peer.member)
@@ -476,7 +421,7 @@ func (o *Overlay) liveMember(id string) string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	for ip, p := range o.tab {
-		if p != nil && p.member == id {
+		if p != nil && p.root == nil && p.member == id {
 			return ip
 		}
 	}
@@ -491,7 +436,7 @@ func (o *Overlay) liveTag(tag string) string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	for ip, p := range o.tab {
-		if p == nil || p.member == "" {
+		if p == nil || p.root != nil || p.member == "" {
 			continue
 		}
 		if m := o.N().MemberByID(p.member); m != nil && m.HasTag(tag) {
@@ -533,58 +478,67 @@ func (o *Overlay) Routed(host string) string {
 
 // attach records sess under overlay ip (replacing any previous row for this session).
 func (o *Overlay) attach(ip string, vlan int, sess *mux.Session, remote net.Addr, member, inst string) {
-	o.attachTo(ip, vlan, sess, nil, remote, member, inst)
+	o.attachTo(ip, vlan, sess, nil, remote, member, inst, false, nil, nil)
 }
 
-// attachTo records a mux session and/or L3 sink under overlay ip.
-// The new row replaces any previous row of this session and any other
-// session that held the same IP (for example the old session of a client
-// that just reconnected).
-func (o *Overlay) attachTo(ip string, vlan int, sess *mux.Session, sink l3Sink, remote net.Addr, member, inst string) {
-	if ip == "" || (sess == nil && sink == nil) {
+// removeLocked removes the whole port, including aliases, once. A stale
+// disconnect must not release a replacement session's reservations.
+func (o *Overlay) removeLocked(p *ovPeer) bool {
+	if p == nil {
+		return false
+	}
+	if p.root != nil {
+		p = p.root
+	}
+	if o.tab[p.ip] != p {
+		return false
+	}
+	if p.ttl != nil {
+		p.ttl.Stop()
+		p.ttl = nil
+	}
+	delete(o.tab, p.ip)
+	for _, a := range p.aliases {
+		if o.tab[a.ip] == a {
+			delete(o.tab, a.ip)
+		}
+	}
+	if p.sess != nil {
+		delete(o.byS, p.sess)
+	}
+	if p.l3 != nil {
+		delete(o.byL3, p.l3)
+	}
+	return true
+}
+
+func (o *Overlay) attachTo(ip string, vlan int, sess *mux.Session, sink l3Sink, remote net.Addr, member, inst string, rawUDP bool, tagged, extra []wire.VLANAddress) {
+	if ip == "" || sess == nil && sink == nil {
 		return
 	}
 	host := ""
 	if remote != nil {
-		host, _, _ = net.SplitHostPort(remote.String())
-		if host == "" {
+		var err error
+		host, _, err = net.SplitHostPort(remote.String())
+		if err != nil {
 			host = remote.String()
 		}
 	}
+	p := &ovPeer{rawUDP: rawUDP, tagged: tagged, ip: ip, member: member, inst: inst, vlan: vlan, sess: sess, l3: sink, seen: host, at: time.Now()}
+	if len(extra) > 0 {
+		p.aliases = make(map[int]*ovPeer, len(extra))
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if sess != nil {
-		if old := o.byS[sess]; old != nil {
-			if old.ttl != nil {
-				old.ttl.Stop()
-			}
-			if o.tab[old.ip] == old {
-				delete(o.tab, old.ip)
-			}
-		}
+	o.removeLocked(o.byS[sess])
+	o.removeLocked(o.byL3[sink])
+	o.removeLocked(o.tab[ip])
+	for _, a := range extra {
+		o.removeLocked(o.tab[a.IP])
+		alias := &ovPeer{rawUDP: rawUDP, root: p, ip: a.IP, member: member, inst: inst, vlan: int(a.VLAN), sess: sess, l3: sink, seen: host, at: p.at}
+		p.aliases[alias.vlan] = alias
+		o.tab[a.IP] = alias
 	}
-	if sink != nil {
-		if old := o.byL3[sink]; old != nil {
-			if old.ttl != nil {
-				old.ttl.Stop()
-			}
-			if o.tab[old.ip] == old {
-				delete(o.tab, old.ip)
-			}
-		}
-	}
-	if cur := o.tab[ip]; cur != nil && cur.sess != sess && cur.l3 != sink {
-		if cur.ttl != nil {
-			cur.ttl.Stop()
-		}
-		if cur.sess != nil {
-			delete(o.byS, cur.sess)
-		}
-		if cur.l3 != nil {
-			delete(o.byL3, cur.l3)
-		}
-	}
-	p := &ovPeer{ip: ip, member: member, inst: inst, vlan: vlan, sess: sess, l3: sink, seen: host, at: time.Now()}
 	o.tab[ip] = p
 	if sess != nil {
 		o.byS[sess] = p
@@ -594,13 +548,34 @@ func (o *Overlay) attachTo(ip string, vlan int, sess *mux.Session, sink l3Sink, 
 	}
 }
 
+// sourceFor selects only an address assigned to this authenticated session.
+// Off-segment traffic uses its primary policy. A packet's source field
+// never grants membership.
+func (o *Overlay) sourceFor(p, dst *ovPeer, host string) *ovPeer {
+	if p == nil || len(p.aliases) == 0 {
+		return p
+	}
+	if dst != nil {
+		if a := p.aliases[dst.vlan]; a != nil {
+			return a
+		}
+	} else if host != "" && host != o.N().Seg(p.vlan).Gateway {
+		for id, a := range p.aliases {
+			if o.N().Seg(id).Gateway == host {
+				return a
+			}
+		}
+	}
+	return p
+}
+
 // Len is the number of attached overlay peers.
 func (o *Overlay) Len() int {
 	if o == nil {
 		return 0
 	}
 	o.mu.Lock()
-	n := len(o.tab)
+	n := len(o.byS) + len(o.byL3)
 	o.mu.Unlock()
 	return n
 }
@@ -627,53 +602,42 @@ func (o *Overlay) SessionIP(sess *mux.Session) string {
 	return ""
 }
 
-// Detach drops sess from the table and Releases the lease (lease_hold may keep the IP).
-// A later session that already took this IP (same instance resume) is left in place.
+// Detach drops a session and all of its addresses.
 func (o *Overlay) Detach(sess *mux.Session) {
 	if o == nil || sess == nil {
 		return
 	}
-	o.mu.Lock()
-	p := o.byS[sess]
-	release := false
-	if p != nil {
-		if p.ttl != nil {
-			p.ttl.Stop()
-			p.ttl = nil
-		}
-		delete(o.byS, sess)
-		if o.tab[p.ip] == p {
-			delete(o.tab, p.ip)
-			release = true
-		}
-	}
-	o.mu.Unlock()
-	if release && o.Reg != nil {
-		o.Reg.Release(p.member, p.inst)
-	}
+	o.gate.Lock()
+	defer o.gate.Unlock()
+	o.detach(sess, nil)
 }
 
-// DetachL3 drops an L3 sink from the table and Releases the lease.
 func (o *Overlay) DetachL3(sink l3Sink) {
 	if o == nil || sink == nil {
 		return
 	}
+	o.gate.Lock()
+	defer o.gate.Unlock()
+	o.detach(nil, sink)
+}
+
+func (o *Overlay) detach(sess *mux.Session, sink l3Sink) {
 	o.mu.Lock()
-	p := o.byL3[sink]
-	release := false
-	if p != nil {
-		if p.ttl != nil {
-			p.ttl.Stop()
-			p.ttl = nil
-		}
-		delete(o.byL3, sink)
-		if o.tab[p.ip] == p {
-			delete(o.tab, p.ip)
-			release = true
-		}
+	p := o.byS[sess]
+	if sink != nil {
+		p = o.byL3[sink]
 	}
+	release := o.removeLocked(p)
 	o.mu.Unlock()
 	if release && o.Reg != nil {
+		o.releasePeer(p)
+	}
+}
+
+func (o *Overlay) releasePeer(p *ovPeer) {
+	if p.member == "" {
+		o.Reg.ReleaseAnonymous(p.ip)
+	} else {
 		o.Reg.Release(p.member, p.inst)
 	}
 }
@@ -701,6 +665,9 @@ func (o *Overlay) SetListen(sess *mux.Session, port uint16, pub []byte) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if p := o.byS[sess]; p != nil {
+		if m := o.N().MemberByID(p.member); m != nil && len(m.Tagged) > 0 {
+			return
+		}
 		p.listen = port
 		if len(pub) == 32 {
 			p.p2pPub = append([]byte(nil), pub...)
@@ -744,10 +711,11 @@ func (o *Overlay) forwardMember(st *mux.Stream, host, port string) {
 	src := o.byS[st.Sess()]
 	dst := o.tab[host]
 	o.mu.Unlock()
-	if dst == nil || dst.sess == nil {
+	if src == nil || dst == nil || dst.sess == nil {
 		st.Reset(wire.StreamRefused)
 		return
 	}
+	src = o.sourceFor(src, dst, "")
 	p := o.packet(src, net.ParseIP(host), dst, "tcp", port, false)
 	if !o.N().Allow(p) {
 		if o.N().Peers == netconf.PeersVLAN && src != nil && src.vlan != dst.vlan {
@@ -770,10 +738,11 @@ func (o *Overlay) forwardRouted(st *mux.Stream, via, host, port string) {
 	src := o.byS[st.Sess()]
 	dst := o.tab[via]
 	o.mu.Unlock()
-	if dst == nil || dst.sess == nil {
+	if src == nil || dst == nil || dst.sess == nil {
 		st.Reset(wire.StreamRefused)
 		return
 	}
+	src = o.sourceFor(src, dst, "")
 	p := o.packet(src, net.ParseIP(host), dst, "tcp", port, true)
 	if !o.N().Allow(p) {
 		st.Reset(wire.PolicyDrop)
@@ -850,8 +819,8 @@ func (o *Overlay) DeliverICMP(from *mux.Session, pkt []byte) {
 	src := net.IP(pkt[12:16]).String()
 	dst := net.IP(pkt[16:20]).String()
 	o.mu.Lock()
-	srcP := o.byS[from]
 	dstP := o.tab[dst]
+	srcP := o.sourceFor(o.byS[from], dstP, dst)
 	o.mu.Unlock()
 	if srcP == nil {
 		return
@@ -891,10 +860,7 @@ func (o *Overlay) DeliverICMP(from *mux.Session, pkt []byte) {
 		_ = from.WriteDgram(net.JoinHostPort(srcP.ip, overlayICMPPort), reply)
 		return
 	}
-	if dstP == nil || dstP.sess == nil {
-		return
-	}
-	_ = dstP.sess.WriteDgram(net.JoinHostPort(dst, overlayICMPPort), pkt)
+	l3Emit(dstP, pkt)
 }
 
 // isGateway reports whether dst is a gateway address the node itself

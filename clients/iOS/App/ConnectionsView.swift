@@ -245,13 +245,14 @@ struct ConnRow: View {
 }
 
 #Preview("Connections") {
-    LoftShell(initial: .on, tab: .connections, store: .sample)
+    ConnectionsView(store: .constant(.sample), home: .constant(.on))
 }
 
 #Preview("Connections · off") {
-    LoftShell(initial: .off, tab: .connections, store: .sample)
+    ConnectionsView(store: .constant(.sample), home: .constant(.off))
 }
 
 #Preview("Connections · ru") {
-    LoftShell(initial: .on, tab: .connections, prefs: LoftPrefs(lang: "ru"), store: .sample)
+    ConnectionsView(store: .constant(.sample), home: .constant(.on))
+        .environment(\.locale, LoftPrefs(lang: "ru").locale)
 }

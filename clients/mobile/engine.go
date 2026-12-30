@@ -56,6 +56,7 @@ type Snapshot struct {
 	Fronts      string
 	MaskPub     string
 	Routes      string
+	VLANs       string // comma-separated VLAN@address/prefix
 	BytesUp     int64
 	BytesDown   int64
 	State       string
@@ -343,6 +344,11 @@ func (e *Engine) Snapshot() *Snapshot {
 	s.Gateway = transport.OverlayGateway()
 	s.IP6, s.Prefix6 = splitPrefix(transport.OverlayIPv6(), 64)
 	s.Routes = joinComma(transport.OverlayRoutes())
+	port := transport.OverlayPort()
+	s.VLANs = port.TaggedStatus()
+	if prefix := port.PrimaryPrefix(s.IP); prefix > 0 {
+		s.Prefix = prefix
+	}
 	s.Fronts = transport.FormatFronts(transport.LearnedFronts())
 	s.MaskPub = transport.LearnedMaskPub()
 	if dns := transport.OverlayDNS(); len(dns) > 0 {

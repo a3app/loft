@@ -164,19 +164,9 @@ func (o *Ops) NetworkGet() (admproto.Network, error) {
 	return admproto.Network{Text: string(b), SHA256: sum(b)}, nil
 }
 
-// current is the hash an apply must quote: network.conf, else network.yaml, else "".
-func (o *Ops) current() (string, error) {
-	cur, err := o.NetworkGet()
-	return cur.SHA256, err
-}
-
-// NetworkApply validates text with the node's own parser, replaces
-// network.conf (keeping network.conf.prev), drops keys of removed members,
-// restarts the node, and puts the old file back if the node does not stay up.
-// In order: parse the text, refuse if network.conf changed since the panel
-// loaded it (req.Expect is the hash it saw), keep the old file as .prev and
-// in memory, write the new one, prune keys, make the node load it, and on
-// failure restore both files and load them again.
+// NetworkApply validates the submitted text and its base version. A single
+// reload activates the network and any VLAN-dependent exit rules. On failure
+// restore the previous network, member keys, channel store and egress config.
 func (o *Ops) NetworkApply(ctx context.Context, req admproto.NetworkApply) (admproto.Network, error) {
 	if len(req.Text) > MaxNetworkConf {
 		return admproto.Network{}, fmt.Errorf("network.conf: larger than %d KiB", MaxNetworkConf>>10)
@@ -187,12 +177,20 @@ func (o *Ops) NetworkApply(ctx context.Context, req admproto.NetworkApply) (admp
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	have, err := o.current()
+	have, err := o.NetworkGet()
 	if err != nil {
 		return admproto.Network{}, err
 	}
-	if have != req.Expect {
+	if have.SHA256 != req.Expect {
 		return admproto.Network{}, errors.New("network.conf changed since it was opened: reload and apply again")
+	}
+	// Keep the channel store locked through reload and rollback. Both files
+	// are read on the same node reload, regardless of the browser's cache.
+	o.chanMu.Lock()
+	defer o.chanMu.Unlock()
+	rules, err := o.planVLANRules(have.Text, n, req.VLANMoves)
+	if err != nil {
+		return admproto.Network{}, err
 	}
 	prev, prevErr := os.ReadFile(o.conf())
 	hadPrev := prevErr == nil
@@ -213,9 +211,17 @@ func (o *Ops) NetworkApply(ctx context.Context, req admproto.NetworkApply) (admp
 		o.restore(hadPrev, prev, keysErr == nil, keysPrev)
 		return admproto.Network{}, err
 	}
+	if rules != nil {
+		if err := rules.write(o); err != nil {
+			return admproto.Network{}, errors.Join(err, rules.rollback(o), o.restore(hadPrev, prev, keysErr == nil, keysPrev))
+		}
+	}
 	if err := o.applySettled(ctx); err != nil {
 		// Roll back: the node must keep running the config and keys it had.
 		rb := o.restore(hadPrev, prev, keysErr == nil, keysPrev)
+		if rules != nil {
+			rb = errors.Join(rb, rules.rollback(o))
+		}
 		if rb == nil {
 			rb = o.applySettled(ctx)
 		}

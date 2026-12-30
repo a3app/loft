@@ -37,8 +37,8 @@ func (o *Overlay) DeliverL3(from l3Sink, pkt []byte) {
 	}
 	dst := dstIP.String()
 	o.mu.Lock()
-	srcP := o.byL3[from]
 	dstP := o.tab[dst]
+	srcP := o.sourceFor(o.byL3[from], dstP, dst)
 	o.mu.Unlock()
 	if srcP == nil {
 		return
@@ -53,9 +53,12 @@ func (o *Overlay) DeliverL3(from l3Sink, pkt []byte) {
 	}
 	proto, dport := l3ProtoPort(pkt, ihl)
 	p := o.packet(srcP, dstIP, dstP, proto, dport, false)
+	if (proto == "tcp" || proto == "udp") && len(pkt) >= ihl+4 {
+		p.Sport = int(binary.BigEndian.Uint16(pkt[ihl : ihl+2]))
+	}
 	if o.Contains(dst) {
 		if o.isGateway(srcP, dst) {
-			if pkt[9] == ipProtoICMP {
+			if pkt[9] == ipProtoICMP && o.N().Allow(p) {
 				reply, ok := icmpEchoSwap(pkt)
 				if ok {
 					_ = from.WriteIP(reply)
@@ -121,7 +124,7 @@ func l3ProtoPort(pkt []byte, ihl int) (proto, dport string) {
 }
 
 // l3Emit hands pkt to a member session. An L3 peer gets the packet as is.
-// A mux peer can take only ICMP (as a Dgram to port 1); other packets to a
+// A mux peer can take ICMP and negotiated overlay UDP. Other packets to a
 // mux peer are dropped here.
 func l3Emit(p *ovPeer, pkt []byte) {
 	if p == nil {
@@ -129,6 +132,10 @@ func l3Emit(p *ovPeer, pkt []byte) {
 	}
 	if p.l3 != nil {
 		_ = p.l3.WriteIP(pkt)
+		return
+	}
+	if p.sess != nil && p.rawUDP && ValidOverlayUDP(pkt) {
+		_ = p.sess.WriteDgram(OverlayUDP, pkt)
 		return
 	}
 	if p.sess != nil && len(pkt) >= 20 && pkt[9] == ipProtoICMP {

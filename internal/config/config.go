@@ -334,6 +334,11 @@ func LoadServer(path string) (*ServerConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ParseServer(b)
+}
+
+// ParseServer decodes one snapshot, so callers can also version the exact bytes read.
+func ParseServer(b []byte) (*ServerConfig, error) {
 	if startup.LooksYAML(string(b)) {
 		var c ServerConfig
 		if err := yaml.Unmarshal(b, &c); err != nil {

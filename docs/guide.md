@@ -119,6 +119,27 @@ The client YAML carries `member_id` and that member’s `token`. Hello `member_i
 | `mesh` | Direct TCP if `p2p` allows, otherwise splice through the node. |
 | `vlan` | As mesh, same VLAN only. |
 
+**Multiple VLANs on one port**
+
+The existing port `alice` has one untagged segment (✓) and two tagged VLANs (T). In Segments, show the other segments and edit the cells or open the port to edit all memberships together. A dash removes a membership.
+
+```
+create vlan 10 name home
+config vlan 10 cidr 10.8.10.0/24
+create vlan 20 name office
+config vlan 20 cidr 10.8.20.0/24
+create vlan 30 name devices
+config vlan 30 cidr 10.8.30.0/24
+config member alice vlan 10
+config member alice tagged 20 30
+```
+
+With `peers vlan` the node selects the source lease for the destination segment and applies the ACL. A device uses one session. Only its primary address can be static. Additional addresses come from their VLAN pools. If a pool is full, the entire admission fails. ACL groups (`tags`) are independent of `tagged`.
+
+For a tagged-only port replace `config member alice vlan 10` with `config member alice native none`. The lowest tagged VLAN supplies the primary IP, DNS and egress policy. A port with no memberships cannot connect.
+
+Loft routes IPv4 through one TUN. The node supplies addresses and routes, switches traffic centrally with P2P disabled and does not transport Ethernet 802.1Q frames. Upgrade the node and client first. Older clients can use only the untagged segment. Changing memberships reconnects the port.
+
 Optional commands: `create vlan`, `ip route DST VIA|member ID|tag NAME` (next hop is an overlay IP, a member id, or the first live/sticky member with that tag), `ip access-list` (Cisco extended ACL, first match, `permit`/`deny`, `tag NAME` / `group NAME`, `default deny`), `config member ID tags …`, `session` timers (`handshake_ms`, `idle_ms`, `keepalive_ms`, `lease_hold_ms`, `gap_hold_ms`, `ttl_ms`) and `session rate_bps`. `ttl_ms` is the live-session max (0 = off). `lease_hold_ms` is IP hold after disconnect. `rate_bps` is the bulk Data/Dgram cap for a member session, both directions (0 = off). Override with `config member ID rate_bps N`.
 
 ```

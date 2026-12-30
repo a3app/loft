@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/a3app/loft/server/panel/catalog"
@@ -132,8 +134,9 @@ type Network struct {
 // NetworkApply replaces network.conf and restarts the node.
 // Expect is Network.SHA256 seen by the editor; empty means "file must not exist".
 type NetworkApply struct {
-	Text   string `json:"text"`
-	Expect string `json:"expect"`
+	Text      string      `json:"text"`
+	Expect    string      `json:"expect"`
+	VLANMoves map[int]int `json:"vlan_moves,omitempty"` // removed VLAN ID -> replacement ID
 }
 
 // MemberKey issues a fresh lt_ key for member ID into members.keys.
@@ -632,6 +635,7 @@ type RelayKeyReq struct {
 
 // NodeConfig is node.conf as the panel edits it, plus what it shows.
 type NodeConfig struct {
+	SHA256     string   `json:"sha256"` // version of the node.conf being edited
 	Role       string   `json:"role"`
 	Listen     string   `json:"listen"`
 	Advertise  string   `json:"advertise"`
@@ -876,6 +880,23 @@ type BackupFile struct {
 	Name string    `json:"name"`
 	Size int64     `json:"size"`
 	At   time.Time `json:"at"`
+}
+
+// SortBackupFiles orders validated copy names by their YYYYMMDD-HHMMSS
+// suffix. The hostname can change after a restore and the download time
+// of an old archive is not its creation time.
+func SortBackupFiles(files []BackupFile) {
+	stamp := func(name string) string {
+		base := strings.TrimSuffix(strings.TrimSuffix(name, ".lpbak"), "-before-restore")
+		return base[max(0, len(base)-len("20060102-150405")):]
+	}
+	sort.SliceStable(files, func(i, j int) bool {
+		a, b := stamp(files[i].Name), stamp(files[j].Name)
+		if a == b {
+			return files[i].At.After(files[j].At)
+		}
+		return a > b
+	})
 }
 
 // BackupState is the key and the copies kept on the server.

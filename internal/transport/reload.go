@@ -5,7 +5,6 @@ package transport
 import (
 	"reflect"
 
-	"github.com/a3app/loft/internal/mux"
 	"github.com/a3app/loft/internal/netconf"
 )
 
@@ -21,26 +20,60 @@ func (o *Overlay) Reload(n *netconf.Network) int {
 	if o == nil || n == nil {
 		return 0
 	}
+	o.gate.Lock()
 	old := o.N()
+	all := old == nil || networkWide(old, n)
+	// A newly reserved static IP can also belong to a previously
+	// unrelated port's dynamic lease (including a secondary VLAN).
+	reserved := make(map[string]string)
+	for _, m := range n.Members {
+		if m.IP != "" {
+			reserved[m.IP] = m.ID
+		}
+	}
+	var drop []*ovPeer
+	o.mu.Lock()
+	for ip, p := range o.tab {
+		if owner, ok := reserved[ip]; ok && (owner != p.member || p.root != nil) {
+			if p.root != nil {
+				p = p.root
+			}
+			if o.removeLocked(p) {
+				drop = append(drop, p)
+			}
+		}
+	}
+	for _, p := range o.tab {
+		if p.root == nil && (all || memberChanged(old, n, p.member)) {
+			if o.removeLocked(p) {
+				drop = append(drop, p)
+			}
+		}
+	}
 	o.cur.Store(n)
+	o.mu.Unlock()
 	if o.Reg != nil {
+		for _, p := range drop {
+			o.releasePeer(p)
+		}
 		o.Reg.SetNetwork(n)
 	}
 	if old != nil && !reflect.DeepEqual(old.DNSUpstream(), n.DNSUpstream()) {
 		o.dns.Store(newDNSResolver(n.DNSUpstream()))
 	}
-	all := old == nil || networkWide(old, n)
-	var drop []*mux.Session
-	o.mu.Lock()
-	for s, p := range o.byS {
-		if all || memberChanged(old, n, p.member) {
-			drop = append(drop, s)
+	o.gate.Unlock()
+	for _, p := range drop {
+		if p.sess != nil {
+			p.sess.Close()
 		}
-	}
-	o.mu.Unlock()
-	for _, s := range drop {
-		s.Close()
-		o.Detach(s)
+		if link, ok := p.l3.(*l3Sess); ok {
+			link.mu.Lock()
+			c := link.conn
+			link.mu.Unlock()
+			if c != nil {
+				c.Close()
+			}
+		}
 	}
 	return len(drop)
 }

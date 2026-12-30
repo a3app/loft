@@ -23,21 +23,23 @@ import (
 
 // Snap is the child's status file. The panel reads it.
 type Snap struct {
-	State   string   `json:"state"` // connecting, up, error or off
-	Err     string   `json:"err,omitempty"`
-	Overlay string   `json:"overlay,omitempty"`
-	Gateway string   `json:"gateway,omitempty"` // loft only; proxy tuns have no overlay gateway
-	MTU     int      `json:"mtu,omitempty"`
-	Front   string   `json:"front,omitempty"` // live outbound type
-	Node    string   `json:"node,omitempty"`  // hostname of the live front
-	Reserve int      `json:"reserve,omitempty"`
-	QUIC    string   `json:"quic,omitempty"` // agreed congestion control; loft only
-	RX      uint64   `json:"rx"`
-	TX      uint64   `json:"tx"`
-	Hosts   []string `json:"hosts,omitempty"` // IPv4 pins currently installed
-	ISP     string   `json:"isp,omitempty"`
-	Via     string   `json:"via,omitempty"`  // ISP next hop of those pins; empty on PPP
-	Opkg    string   `json:"opkg,omitempty"` // NDM name, OpkgTunN
+	Segments []string           `json:"segments,omitempty"`
+	Tagged   []wire.VLANAddress `json:"tagged,omitempty"`
+	State    string             `json:"state"` // connecting, up, error or off
+	Err      string             `json:"err,omitempty"`
+	Overlay  string             `json:"overlay,omitempty"`
+	Gateway  string             `json:"gateway,omitempty"` // loft only; proxy tuns have no overlay gateway
+	MTU      int                `json:"mtu,omitempty"`
+	Front    string             `json:"front,omitempty"` // live outbound type
+	Node     string             `json:"node,omitempty"`  // hostname of the live front
+	Reserve  int                `json:"reserve,omitempty"`
+	QUIC     string             `json:"quic,omitempty"` // agreed congestion control; loft only
+	RX       uint64             `json:"rx"`
+	TX       uint64             `json:"tx"`
+	Hosts    []string           `json:"hosts,omitempty"` // IPv4 pins currently installed
+	ISP      string             `json:"isp,omitempty"`
+	Via      string             `json:"via,omitempty"`  // ISP next hop of those pins; empty on PPP
+	Opkg     string             `json:"opkg,omitempty"` // NDM name, OpkgTunN
 }
 
 // DefaultStateDir is where status JSON is written. LOFT_STATE overrides it.
@@ -100,6 +102,11 @@ func RunSession(ctx context.Context, cfgPath, id, stateDir string) error {
 		rci: f.Keenetic.RCI, path: snapPath(stateDir, id),
 		state: "connecting",
 	}
+	// Reconcile routes left behind by an unclean exit of this same
+	// OpkgTun. Do this before the first snapshot overwrites them.
+	if prev := readSnap(lv.path); prev.Opkg == lv.ndm {
+		lv.segments = prev.Segments
+	}
 	if rt.Loft != nil {
 		lv.tunAddr = rt.Loft.Listen.TunAddr
 		// Reserve is the configured roster minus the live front, not the
@@ -140,27 +147,28 @@ func RunSession(ctx context.Context, cfgPath, id, stateDir string) error {
 // its callers already hold it, except the first write in RunSession,
 // which happens before any other goroutine exists.
 type live struct {
-	mu      sync.Mutex
-	id      string
-	name    string
-	kind    string
-	tun     string
-	ndm     string
-	tunAddr string
-	mtu     int
-	hosts   []string
-	pins    []string
-	isp     string
-	via     string
-	rci     string
-	path    string
-	state   string
-	err     string
-	front   string
-	node    string
-	overlay string
-	reserve int
-	dev     *inbound.Device
+	segments []string
+	mu       sync.Mutex
+	id       string
+	name     string
+	kind     string
+	tun      string
+	ndm      string
+	tunAddr  string
+	mtu      int
+	hosts    []string
+	pins     []string
+	isp      string
+	via      string
+	rci      string
+	path     string
+	state    string
+	err      string
+	front    string
+	node     string
+	overlay  string
+	reserve  int
+	dev      *inbound.Device
 }
 
 // runLoft supervises the loft session. The front pin is installed before
@@ -318,8 +326,8 @@ func (lv *live) bring(h *transport.Holder) {
 			return
 		}
 		lv.dev = dev
-	} else {
-		lv.publish()
+	} else if !lv.publish() {
+		return
 	}
 	lv.dev.Attach(h)
 }
@@ -336,7 +344,15 @@ func (lv *live) publish() bool {
 	if lv.isp == "" && len(pins) > 0 {
 		log.Printf("no ISP interface; front addresses are not pinned")
 	}
+	var segments []string
+	if lv.kind == "loft" {
+		segments = transport.OverlayPort().Routes()
+		if ip := transport.OverlayIP(); ip != "" {
+			lv.overlay = ip
+		}
+	}
 	lines, err := UpLines(Up{
+		Previous: lv.segments, Segments: segments,
 		Index: indexOf(lv.tun), Desc: lv.name, IP: lv.overlay,
 		MTU: lv.mtu, ISP: lv.isp, Via: lv.via, Hosts: pins,
 	})
@@ -351,6 +367,7 @@ func (lv *live) publish() bool {
 		lv.write()
 		return false
 	}
+	lv.segments = segments
 	lv.state, lv.err = "up", ""
 	log.Printf("ndmc %s up", lv.ndm)
 	lv.write()
@@ -411,10 +428,12 @@ func (lv *live) down() {
 		_ = lv.dev.Close()
 		lv.dev = nil
 	}
-	lines, err := DownLines(Up{Index: indexOf(lv.tun), ISP: lv.isp, Via: lv.via, Hosts: lv.pins})
+	lines, err := DownLines(Up{Segments: lv.segments, Index: indexOf(lv.tun), ISP: lv.isp, Via: lv.via, Hosts: lv.pins})
 	if err == nil {
-		_ = Apply(context.Background(), Bin{}, lines)
-		log.Printf("ndmc %s down", lv.ndm)
+		if err = Apply(context.Background(), Bin{}, lines); err == nil {
+			lv.segments = nil
+			log.Printf("ndmc %s down", lv.ndm)
+		}
 	}
 	lv.state = "off"
 	lv.write()
@@ -448,11 +467,13 @@ func (lv *live) write() {
 		q = wire.CCName(transport.CCInUse())
 	}
 	gw := ""
+	var tagged []wire.VLANAddress
 	if lv.kind == "loft" {
+		tagged = transport.OverlayPort().Tagged()
 		gw = transport.OverlayGateway()
 	}
 	_ = writeSnap(lv.path, Snap{
-		State: lv.state, Err: lv.err, Overlay: lv.overlay, Gateway: gw,
+		State: lv.state, Err: lv.err, Overlay: lv.overlay, Gateway: gw, Segments: lv.segments, Tagged: tagged,
 		MTU: lv.mtu, Front: lv.front, Node: lv.node, Reserve: lv.reserve,
 		QUIC: q, RX: rx, TX: tx, Hosts: append([]string(nil), lv.pins...),
 		ISP: lv.isp, Via: lv.via, Opkg: lv.ndm,

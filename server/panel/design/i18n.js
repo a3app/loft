@@ -103,10 +103,27 @@
     if (pack()) document.title = t(document.title);
   }
   function redraw() {
+    // Keep form state only for this synchronous redraw. This also covers
+    // the installation code and passwords before the first wizard submit.
+    const active = document.activeElement;
+    const fields = [...document.querySelectorAll('input[id],select[id],textarea[id]')]
+      .filter(el => !['hLang', 'mLang', 'lg3', 'w1d'].includes(el.id) && el.type !== 'file')
+      .map(el => ({ id: el.id, value: el.value, checked: el.checked, start: el.selectionStart,
+        end: el.selectionEnd, top: el.scrollTop, left: el.scrollLeft }));
     const full = !document.getElementById('full').hidden;
     if (full) window.renderFull(); else window.render();
     const d = document.getElementById('dlgRoot');
     if (d && d.firstChild) apply(d);
+    for (const f of fields) {
+      const el = document.getElementById(f.id);
+      if (!el) continue;
+      el.value = f.value;
+      if (f.checked != null) el.checked = f.checked;
+      if (f.start != null && el.selectionStart != null) el.setSelectionRange(f.start, f.end);
+      el.scrollTop = f.top;
+      el.scrollLeft = f.left;
+    }
+    if (active && active.id) document.getElementById(active.id)?.focus({ preventScroll: true });
   }
   function set(l) {
     I.lang = ORDER.includes(l) ? l : 'ru';

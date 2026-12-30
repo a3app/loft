@@ -142,6 +142,10 @@ func (t *tunStack) session() *mux.Session {
 
 // inOverlay is true if ip is in the TUN prefix, else same /24 as our overlay IP.
 func (t *tunStack) inOverlay(ip net.IP) bool {
+	// A reconnect can change the prefix without rebuilding the stack.
+	if port := transport.OverlayPort(); port.HasSubnets() {
+		return port.Contains(ip)
+	}
 	if t.net != nil && ip != nil {
 		return t.net.Contains(ip)
 	}
@@ -240,7 +244,7 @@ func (t *tunStack) forUs(ip net.IP) bool {
 	if our := t.localIP(); our != nil && ip.Equal(our) {
 		return true
 	}
-	return ip.Equal(net.ParseIP(tunLocal))
+	return ip.Equal(net.ParseIP(tunLocal)) || transport.OverlayPort().Alias(ip)
 }
 
 // handleICMP answers pings to our overlay IP locally and forwards other echoes as datagrams.
@@ -250,6 +254,9 @@ func (t *tunStack) handleICMP(raw []byte) bool {
 	}
 	dst := net.IP(raw[16:20])
 	our := t.localIP()
+	if transport.OverlayPort().Alias(dst) {
+		our = dst
+	}
 	if reply, ok := icmpEchoReply(raw, our); ok {
 		logICMP(reply)
 		t.emit(reply)
@@ -304,7 +311,7 @@ func (t *tunStack) onOverlayICMP(_ string, data []byte) bool {
 		return false
 	}
 	if pkt[ihl] == icmpEcho {
-		if our := t.localIP(); our != nil && !dst.Equal(our) {
+		if our := t.localIP(); our != nil && !dst.Equal(our) && !transport.OverlayPort().Alias(dst) {
 			pkt = rewriteIPv4(pkt, nil, our)
 		}
 		reply, ok := icmpSwap(pkt)
@@ -319,7 +326,7 @@ func (t *tunStack) onOverlayICMP(_ string, data []byte) bool {
 		_ = sess.WriteDgram(net.JoinHostPort(src, icmpDgramPort), reply)
 		return true
 	}
-	pkt = t.natIn(pkt)
+	pkt = t.natIn(transport.OverlayPort().LocalPacket(pkt))
 	if t.ifc == nil {
 		return true
 	}
@@ -333,6 +340,13 @@ func hookICMP(sess *mux.Session, t *tunStack) {
 		return
 	}
 	sess.FilterDgram(func(addr string, data []byte) bool {
+		if addr == transport.OverlayUDP {
+			port := transport.OverlayPort()
+			if transport.ValidOverlayUDP(data) && port.Owns(data[16:20]) && t.ifc != nil {
+				t.emit(t.switchedUDP(port, data))
+			}
+			return true
+		}
 		addr = canonHostPort(addr)
 		_, port, err := net.SplitHostPort(addr)
 		if err == nil && port == "53" && t.dns.deliver(sess, addr, data) {

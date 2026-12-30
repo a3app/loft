@@ -35,13 +35,15 @@ func Names(index int) (ndm, tun string, err error) {
 // stored as gateway 0.0.0.0 and the kernel ARPs the host on the WAN. PPP
 // leaves Via empty.
 type Up struct {
-	Index int
-	Desc  string
-	IP    string
-	MTU   int
-	ISP   string
-	Via   string   // IPv4 next hop; empty or 0.0.0.0 means on-link
-	Hosts []string // IPv4, no mask
+	Index    int
+	Desc     string
+	IP       string
+	MTU      int
+	ISP      string
+	Via      string   // IPv4 next hop; empty or 0.0.0.0 means on-link
+	Hosts    []string // IPv4, no mask
+	Segments []string // overlay prefixes owned by this OpkgTun
+	Previous []string
 }
 
 // UpLines is the ndmc command list for Up. Description is quoted.
@@ -79,6 +81,11 @@ func UpLines(u Up) ([]string, error) {
 		return nil, err
 	}
 	lines = append(lines, pins...)
+	routes, err := segmentLines(ndm, u.Previous, u.Segments)
+	if err != nil {
+		return nil, err
+	}
+	lines = append(lines, routes...)
 	lines = append(lines, "interface "+ndm+" up", "system configuration save")
 	return lines, nil
 }
@@ -95,6 +102,11 @@ func DownLines(u Up) ([]string, error) {
 		return nil, err
 	}
 	lines := []string{"interface " + ndm + " down"}
+	routes, err := segmentLines(ndm, u.Segments, nil)
+	if err != nil {
+		return nil, err
+	}
+	lines = append(lines, routes...)
 	lines = append(lines, pins...)
 	lines = append(lines, "system configuration save")
 	return lines, nil
@@ -245,4 +257,38 @@ func Apply(ctx context.Context, r Runner, lines []string) error {
 		}
 	}
 	return nil
+}
+
+// segmentLines only manages validated overlay prefixes through this tunnel.
+// Never accept a default route, commands or arbitrary interface text here.
+func segmentLines(ndm string, old, next []string) ([]string, error) {
+	var lines []string
+	want := make(map[string]bool)
+	for _, list := range [][]string{next, old} {
+		for _, cidr := range list {
+			ip, n, err := net.ParseCIDR(cidr)
+			if err != nil || ip.To4() == nil || n.String() != cidr {
+				return nil, fmt.Errorf("invalid segment %q", cidr)
+			}
+			ones, bits := n.Mask.Size()
+			if bits != 32 || ones < 16 {
+				return nil, fmt.Errorf("invalid segment %q", cidr)
+			}
+		}
+	}
+	for _, prefix := range next {
+		want[prefix] = true
+	}
+	for _, prefix := range old {
+		if !want[prefix] {
+			lines = append(lines, "no ip route "+prefix+" "+ndm)
+		}
+	}
+	for _, prefix := range next {
+		if want[prefix] {
+			lines = append(lines, "ip route "+prefix+" "+ndm)
+			delete(want, prefix)
+		}
+	}
+	return lines, nil
 }

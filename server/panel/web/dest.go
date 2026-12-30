@@ -25,7 +25,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -390,8 +389,7 @@ func (d *s3dest) Delete(ctx context.Context, name string) error {
 	return resp.Body.Close()
 }
 
-// List returns the copies under the store's prefix, newest first (the name
-// ends in the date, so sorting by name sorts by time). It follows S3's
+// List returns the copies under the store's prefix, newest first. It follows S3's
 // continuation tokens because one listing returns at most 1000 objects.
 func (d *s3dest) List(ctx context.Context) ([]admproto.BackupFile, error) {
 	out := []admproto.BackupFile{}
@@ -432,7 +430,7 @@ func (d *s3dest) List(ctx context.Context) ([]admproto.BackupFile, error) {
 		}
 		token = res.Next
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name > out[j].Name })
+	admproto.SortBackupFiles(out)
 	return out, nil
 }
 
@@ -627,7 +625,7 @@ func (d *sftpDest) List(ctx context.Context) ([]admproto.BackupFile, error) {
 			out = append(out, admproto.BackupFile{Name: e.Name(), Size: e.Size(), At: e.ModTime().UTC()})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name > out[j].Name })
+	admproto.SortBackupFiles(out)
 	return out, nil
 }
 

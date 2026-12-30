@@ -117,6 +117,9 @@ func main() {
 		tunMu.Lock()
 		defer tunMu.Unlock()
 		if tunDev != nil {
+			if err := tunDev.Readdress(ip); err != nil {
+				log.Printf("tun readdress: %v", err)
+			}
 			tunDev.Attach(h)
 			return
 		}

@@ -119,6 +119,8 @@
     [/^the copy has no (\S+) part$/, m => `В копии нет части «${({ node: 'нода', panel: 'панель', mail: 'почта' })[m[1]] || m[1]}»`],
     [/^the copy('s archive| is cut off| is damaged)(.*)$/, m => 'Копия повреждена или обрезана' + (m[2] ? ': ' + m[2].replace(/^[:\s]+/, '') : '')],
     [/^the copy of the current state failed, nothing was restored: (.*)$/, m => `Не удалась копия текущего состояния, ничего не восстановлено: ${m[1]}`],
+    [/^cannot determine mail backup contents: (.*)$/, m => `Не удалось проверить почту. Копия не создана. ${m[1]}`],
+    [/^files restored, service checks failed \(previous copy (.*?)\): ([\s\S]*)$/, m => `Файлы восстановлены с ошибками служб. Предыдущая копия — ${m[1]}\n${m[2]}`],
     [/^the copy was made but not carried to the store: (.*)$/, m => `Копия сделана, но не перенесена в хранилище: ${ru(m[1])}`],
     [/^the copy failed: (.*)$/, m => `Копия не сделана: ${m[1]}`],
     [/^the job was replaced by another one$/, () => 'Задание вытеснено другим'],
@@ -337,6 +339,7 @@
     V.channels = channelsPage;
     V.adapters = addrsPage;
     V.addrs = addrsPage;
+    S.prio = 'default';
     V.prio = prioPage;
     V['iface-priorities'] = prioPage;
     V.users = usersView;
@@ -387,7 +390,8 @@
       const kv = (k, v, c = '') => `<div><dt>${k}</dt><dd${c ? ` class="${c}"` : ''}>${v}</dd></div>`;
       const gb = b => (b / 1073741824).toFixed(b < 10737418240 ? 1 : 0);
       const ev = L.ev || [];
-      return pageHead('Обзор', 'Состояние сервера и ноды loft. Карточки ведут в разделы.') + `<div class="cards">
+      return pageHead('Обзор', 'Состояние сервера и ноды loft. Карточки ведут в разделы.') +
+        `<p class="hint" role="status">${L.ovStale ? 'Не удалось обновить данные. ' : ''}${L.ovAt ? 'Обновлено: ' + esc(L.ovAt.toLocaleString()) : ''}</p><div class="cards">` + `
         <section class="card"><div class="card-h"><h2>Нода loft</h2>${!st ? pill('нет данных') : st === 'active' ? pill('работает', 'ok') : pill(st, 'warn')}${L.can('node', 1) ? '<a href="#node" style="margin-left:auto">Подробно</a>' : ''}</div>
           <dl class="kv">${kv('Роль', esc(nd.role || '—'))}${kv('Адрес', esc(host || '—'), 'mono')}${kv('Слушает', esc(nd.listen || '—'), 'mono')}${kv('Фронты', esc((nd.fronts || []).join(', ') || 'get'))}
           ${kv('Прочий трафик', esc((nd.decoy || []).join(', ') || 'не пересылается'), 'mono')}${kv('Сертификат', cert)}${kv('Версия', esc(L.node && L.node.version || '—'))}${kv('Работает с', esc(since(L.node && L.node.since)))}</dl></section>
@@ -404,24 +408,40 @@
           ${ev.slice(0, 5).map(x => `<div class="ev"><time>${when2(x.at || x.time)}</time><span><b>${esc(whoText(x.user))}</b> ${esc(opText(x))}</span></div>`).join('') || '<p class="mute" style="margin:0">Событий пока нет.</p>'}</section>` : ''}
       </div>`;
     };
-    // the config text is checked by the node's own parser too: its word is final
-    // (600 ms after the last key, POST /api/network/check; a "line N: ..." error
-    // marks that line in the editor, the same way the mock's own check does)
-    const cfgInput0 = window.cfgInput;
+    // Every edit has its own check. A late reply cannot validate a newer value.
     window.cfgInput = el => {
-      cfgInput0(el);
       clearTimeout(L._cc);
-      const text = el.value, id = curNet().id;
+      const draft = L.draft = { text: el.value, pending: true };
+      $('#cfgLn').innerHTML = draft.text.split('\n').map((_, i) => `<span>${i+1}</span>`).join('\n');
+      $('#cfgSt').textContent = 'Проверяю…';
+      window.I18N?.apply($('#cfgSt'));
+      $('.cfg').classList.remove('bad');
+      refreshPend();
       L._cc = setTimeout(async () => {
         let r;
-        try { r = await api('POST', '/api/network/check', { text }); } catch (e) { return; }
-        if (!$('#cfgTx') || $('#cfgTx').value !== text || r.ok) return;
-        const m = /^line (\d+): (.*)$/.exec(r.error || ''), line = m ? +m[1] : 0, msg = ru(m ? m[2] : r.error);
-        CFG[id] = { text, err: { line, msg } };
-        $('#cfgSt').innerHTML = `<span class="pill warn">ошибка</span> Нода: ${line ? 'строка ' + line + ': ' : ''}${esc(msg)}`;
-        $('.cfg').classList.add('bad');
-        const ln = line && $('#cfgLn').children[line - 1]; if (ln) ln.classList.add('e');
-      }, 600);
+        try { r = await api('POST', '/api/network/check?model=1', { text: draft.text }); }
+        catch (e) { r = { error: e.message }; }
+        if (L.draft !== draft) return;
+        draft.pending = false;
+        if (r.ok && r.model) {
+          const old = curNet();
+          const n = networkModel(r.model);
+          APPLIED[n.id] = APPLIED[old.id];
+          NETS[0] = n; S.net = n.id;
+          if (draft.text === L.source) L.draft = null;
+        } else {
+          draft.err = networkError(r.error);
+        }
+        if ($('#cfgTx')) {
+          const e = draft.err;
+          $('#cfgSt').textContent = e ? (e.line ? `строка ${e.line}: ` : '') + e.msg : 'Схема обновлена.';
+          $('.cfg').classList.toggle('bad', !!e);
+          if (e?.line) $('#cfgLn').children[e.line-1]?.classList.add('e');
+          refreshPend();
+          window.I18N?.apply($('#cfgSt'));
+        } else if (['members','segments'].includes(S.route)) render();
+        document.querySelectorAll('button[onclick="applyAll()"]').forEach(b => b.disabled = !!applyDisabled());
+      }, 350);
     };
     // search: what this role may see, from live data (loaded on first open)
     window.searchItems = () => {
@@ -445,7 +465,7 @@
       if (want.length) Promise.allSettled(want.map(x => x[1]())).then(() => { if ($('#sq')) searchDraw(); });
     };
     const segments = V.segments;
-    V.segments = () => segments()
+    V.segments = () => L.repair ? pageHead('Сегменты сети', '') + pendNet() + segConf(curNet()) : segments()
       .replace(/<button type="button" class="btn" onclick="openNet\('new'\)">[^]*?<\/button>/, ''); // the node holds one network
     V.setup = wizardView;
     const login = V.login; // the mock's sample name → this server's
@@ -457,7 +477,7 @@
     const btn = f.querySelector('button[type=submit]');
     btn.disabled = true;
     try {
-      signedIn(await api('POST', '/api/login', { login: f.querySelector('#lg1').value.trim(), password: f.querySelector('#lg2').value, remember: !!(f.querySelector('#lgRemember') && f.querySelector('#lgRemember').checked) }));
+      await signedIn(await api('POST', '/api/login', { login: f.querySelector('#lg1').value.trim(), password: f.querySelector('#lg2').value, remember: !!(f.querySelector('#lgRemember') && f.querySelector('#lgRemember').checked) }));
     } catch (e) {
       toast(e.message);
     } finally { btn.disabled = false; }
@@ -472,9 +492,10 @@
   // is sent back into it; everyone else lands on the page from the address.
   async function signedIn(me, st) {
     L.me = me; L.csrf = me.csrf; L.pk = null;
-    loadPackages().then(() => { if (S.route !== 'packages') render(); }); // the menu shows Mail only with the mail server
+    S.ver = me.version || st?.version || '';
+    const packages = loadPackages(); // the menu shows Mail only with the mail server
     $('#userBtn').textContent = me.login + ' · ' + ({ owner: 'владелец', operator: 'оператор', viewer: 'наблюдатель' }[me.role] || me.role_name || me.role);
-    await loadData();
+    await Promise.all([loadData(), packages]);
     if (me.role === 'owner' && !(L.wz && L.wz.done)) {
       // Resume at the first step not done yet (names, certificate, member).
       const w = L.wz || {};
@@ -486,6 +507,7 @@
     const w0 = (L.want || '').split('/')[0], want = w0 && V[w0] && !FULL[w0] ? L.want : 'main';
     L.want = '';
     go(want);
+    if (L.can("system", 1)) resumeRestore();
     if (location.hash.slice(1) === want) render();
   }
   window.goLogout = async () => {
@@ -499,38 +521,65 @@
   // The overview's numbers (/api/overview) and the recent change log
   // (/api/audit, only for roles that may see Users).
   async function loadOverview() {
-    const [ov, ev] = await Promise.allSettled([api('GET', '/api/overview'), L.can('users', 1) ? api('GET', '/api/audit') : Promise.resolve([])]);
+    const [ov, ev, node] = await Promise.allSettled([
+      api('GET', '/api/overview'),
+      L.can('users', 1) ? api('GET', '/api/audit') : Promise.resolve([]),
+      api('GET', '/api/node')
+    ]);
+    L.ovStale = [ov, ev, node].some(r => r.status === 'rejected');
     if (ov.status === 'fulfilled') L.ov = ov.value;
     if (ev.status === 'fulfilled') L.ev = ev.value || [];
-  }
-  // loadData reads the base state after sign-in: the node's network.conf
-  // (/api/network), the node service (/api/node) and, for the owner, the
-  // wizard progress (/api/wizard). network.conf is parsed with the mock's
-  // parseConf into NETS, so the mock's Members and Segments screens work on
-  // real data. APPLIED keeps the text the node runs now; a draft that differs
-  // from it is what "Apply" sends.
-  async function loadData() {
-    const calls = [api('GET', '/api/network'), api('GET', '/api/node')];
-    if (L.me && L.me.role === 'owner') calls.push(api('GET', '/api/wizard'));
-    const [net, node, wz] = await Promise.allSettled(calls);
     if (node.status === 'fulfilled') L.node = node.value;
+    if (!L.ovStale) L.ovAt = new Date();
+  }
+  // Hydrate omitted Go fields once. Keep the original text separately for
+  // review and submission, including comments and whitespace.
+  function networkModel(n) {
+    for (const k of ['members','vlans','rules','listen','routes']) n[k] ||= [];
+    for (const s of [n, ...n.vlans]) {
+      s.dns ||= {}; s.dns.servers ||= []; s.dns.upstream ||= [];
+    }
+    for (const m of n.members) {
+      m.ip ||= ''; m.vlan ||= 0; m.tagged ||= []; m.tags ||= []; m.name ||= m.id;
+      m.proto = L.mp?.[m.id] || ['loft'];
+    }
+    for (const r of n.rules) {
+      r.dport ||= []; r.src ||= ''; r.dst ||= ''; r.proto ||= '';
+    }
+    n.session ||= {};
+    return n;
+  }
+  function networkError(error) {
+    const m = /^line (\d+): (.*)$/.exec(error || '');
+    return { line: m ? +m[1] : 0, msg: ru(m ? m[2] : error || 'Сеть не прочитана') };
+  }
+  function installNetwork(file) {
+    clearTimeout(L._cc);
+    L.draft = null; L.moves = {}; L.repair = false;
+    L.source = file.text; L.sha = file.sha256;
+    NETS.length = 0;
+    for (const key of Object.keys(APPLIED)) delete APPLIED[key];
+    if (!file.text) return;
+    let n = file.check?.model;
+    if (!n) {
+      L.repair = true;
+      L.draft = { text: file.text, err: networkError(file.check?.error) };
+      n = { id: 'network', cidr: '' };
+    }
+    NETS.push(networkModel(n)); S.net = n.id;
+    APPLIED[n.id] = renderConf(n);
+  }
+
+  // The server parses network.conf. L.source retains its exact text, while
+  // APPLIED tracks the baseline of the editable graphical representation.
+  async function loadData() {
+    const calls = [api('GET', '/api/network?model=1')];
+    if (L.me && L.me.role === 'owner') calls.push(api('GET', '/api/wizard'));
+    const [net, wz] = await Promise.allSettled(calls);
     if (wz && wz.status === 'fulfilled') { L.wz = wz.value; L.info = wz.value.node || null; }
     showHost();
-    NETS.length = 0;
-    Object.keys(APPLIED).forEach(k => delete APPLIED[k]);
-    Object.keys(CFG).forEach(k => delete CFG[k]);
-    if (net.status === 'fulfilled') {
-      const n = net.value;
-      L.sha = n.sha256 || '';
-      if (n.text) {
-        try {
-          const p = parseConf(n.text);
-          NETS.push(p);
-          APPLIED[p.id] = renderConf(p); // the panel writes the node's canonical form
-          S.net = p.id;
-        } catch (e) { toast('network.conf на сервере не разобран панелью: ' + (e.msg || e)); }
-      }
-    } else toast('Сеть ноды не прочитана: ' + net.reason.message);
+    if (net.status === 'fulfilled') installNetwork(net.value);
+    else toast('Сеть ноды не прочитана: ' + net.reason.message);
     try {
       const mp = await api('GET', '/api/members/proto');
       L.mp = mp.members || {};
@@ -540,107 +589,109 @@
     render();
   }
 
-  // Writes the draft network.conf and reloads the node. True when the node
-  // took it. Switches and dialogs have no Save: they look stored, so they
-  // must hit the node (draft-only vanished on the next sign-in).
-  // One apply at a time; a mutation during the job is applied after it.
-  // The request quotes L.sha, the hash of the file the draft started from: the
-  // server refuses it if someone else changed network.conf in between.
+  // The text editor owns its draft until explicit Apply or Revert. A
+  // switch or dialog may only start from a clean, idle network.
+  function canEditNetwork() {
+    if (!L.saving && !L.issuing && !L.draft && !changed().length) return true;
+    toast(L.saving || L.issuing ? 'Применяю…' : 'Сначала примените или отмените черновик сети');
+    return false;
+  }
   async function applyNow() {
-    if (!NETS[0]) return false;
-    let ok = false, sent = '';
-    const run = async () => {
-      const n = NETS[0];
-      if (!n || !changed().length) { ok = true; return; }
-      sent = renderConf(n);
-      try {
-        const r = await job('/api/network/apply', { text: sent, expect: L.sha });
-        L.sha = r.sha256; APPLIED[n.id] = r.text;
-        Object.keys(CFG).forEach(k => delete CFG[k]);
-        api('GET', '/api/node').then(s => { L.node = s; }).catch(() => {});
-        ok = true;
-      } catch (e) { toast(e.message); ok = false; }
-    };
-    const p = (L._netQ || Promise.resolve()).then(run, run);
-    L._netQ = p.then(() => {}, () => {});
-    await p;
-    if (ok && sent && NETS[0] && renderConf(NETS[0]) !== sent) return applyNow();
-    return ok;
+    const n = curNet();
+    if (!n || applyDisabled() || L.issuing) return false;
+    if (!changed().length) return true;
+    const draft = L.draft, text = netAfter(n);
+    L.saving = true;
+    if ($('#cfgTx')) $('#cfgTx').readOnly = true;
+    try {
+      const r = await job('/api/network/apply', { text, expect: L.sha, vlan_moves: L.moves });
+      L.sha = r.sha256; L.source = r.text;
+      APPLIED[n.id] = renderConf(n);
+      if (L.draft === draft) L.draft = null;
+      L.repair = false; L.moves = {};
+      // The helper also updated any exit rules belonging to changed VLANs.
+      L.ch = null; chAt = 0;
+      api('GET', '/api/node').then(s => { L.node = s; }).catch(() => {});
+      return true;
+    } catch (e) { toast(e.message); return false; }
+    finally { L.saving = false; }
   }
   async function commitNet(okMsg) {
-    if (!NETS[0] || !changed().length) return true;
     const ok = await applyNow();
     if (ok && okMsg) toast(okMsg);
     render();
     return ok;
   }
-  // Mock mutators only touch NETS. After each one, push the draft to the node.
-  function afterNet(name, msg) {
+  function afterNet(name) {
     const fn = window[name];
-    if (typeof fn !== 'function') return;
-    window[name] = function (...a) {
-      const n = NETS[0];
-      const before = n ? renderConf(n) : '';
-      const ret = fn.apply(this, a);
-      const n2 = NETS[0];
-      if (n2 && renderConf(n2) !== before && renderConf(n2) !== APPLIED[n2.id]) commitNet(msg);
-      return ret;
+    if (!fn) return;
+    window[name] = function (...args) {
+      if (!canEditNetwork()) {
+        if (name === 'setMemberAuth') render();
+        return;
+      }
+      const before = renderConf(curNet());
+      const id = args[0];
+      const target = name === 'saveSeg' && id ? Number($('#sgVid').value) : 0;
+      fn.apply(this, args);
+      const n = curNet();
+      if (renderConf(n) === before) return;
+      if (target && target !== id && n.vlans.some(v => v.id === target) && !n.vlans.some(v => v.id === id)) {
+        L.moves = { [id]: target };
+      }
+      return commitNet('Сохранено');
     };
   }
-  afterNet('delMember', 'Участник удалён');
-  const delMember0 = window.delMember;
-  window.delMember = function (id) {
-    const ret = delMember0.apply(this, arguments);
+  for (const name of ['saveNet','saveVlan','addSeg','saveSeg','saveRule','mvRule','dropRule',
+    'bulkAuth','bulkVlan','cellVlan','joinSeg','setJoin','renameSeg','setMemberAuth']) afterNet(name);
+
+  const deleteSegment = window.delVlan;
+  window.delVlan = id => {
+    if (!canEditNetwork()) return;
+    const n = curNet(), members = n.members.filter(m => portNetworks(m).includes(id));
+    const rules = n.rules.filter(r => r.src_vlan === id || r.dst_vlan === id);
+    // Preview the same allocations as delVlan, without touching live state.
+    const preview = { ...n, vlans: n.vlans.filter(v => v.id !== id), members: n.members.map(m => ({ ...m })) };
+    const changes = [];
+    for (const m of preview.members) {
+      if (!portNetworks(m).includes(id)) continue;
+      const before = m.ip;
+      removeSegment(preview, m, id);
+      if (before !== m.ip) changes.push(`<li>${esc(m.id)} · ${esc(before || '—')} → ${esc(m.ip || '—')}</li>`);
+    }
+    dialog(`Удалить сегмент VLAN ${id}?`, 'Порты без тега перейдут в основной сегмент. На остальных портах удалится только этот VLAN. Связанные правила выхода будут удалены.',
+      `<p>Участников: ${members.length} · Правил доступа: ${rules.length}</p><ul>${changes.join('')}</ul>`,
+      `<button type="button" class="btn danger" onclick="LIVE.deleteSegment(${id})">Удалить сегмент</button><button type="button" class="btn" onclick="closeDlg()">Отмена</button>`);
+  };
+  L.deleteSegment = id => {
+    if (!canEditNetwork()) return;
+    deleteSegment(id);
+    return commitNet('Сохранено');
+  };
+  const deleteMember = window.delMember;
+  window.delMember = async id => {
+    if (!canEditNetwork()) return;
+    deleteMember(id);
+    if (!await commitNet('Участник удалён')) return;
     if (L.mp) delete L.mp[id];
     api('POST', '/api/members/proto', { id, delete: true }).catch(e => toast(e.message));
-    return ret;
-  };
-  afterNet('saveNet');
-  afterNet('saveVlan');
-  afterNet('addSeg');
-  afterNet('saveSeg');
-  afterNet('delVlan');
-  // Changing a segment's VLAN number also moves the exit rules that pointed at
-  // the old number (exit rules live on the server, not in network.conf).
-  const saveSeg0 = window.saveSeg;
-  window.saveSeg = function (id) {
-    const el = document.getElementById('sgVid');
-    const want = id && el ? +String(el.value || '').trim() : 0;
-    saveSeg0(id);
-    if (!id || !want || want === id || !L.ch || !L.ch.rules) return;
-    const n = NETS[0];
-    if (!n || !n.vlans.some(v => v.id === want) || n.vlans.some(v => v.id === id)) return;
-    const R = L.ch.rules.rules.map(r => (r.match === 'vlan' && String(r.value) === String(id))
-      ? Object.assign({}, r, { value: String(want) }) : r);
-    if (!R.some((r, i) => r.value !== L.ch.rules.rules[i].value)) return;
-    api('POST', '/api/channels/rules', { rules: R, default: L.ch.rules.default || 'direct' })
-      .then(ch => { L.ch = ch; })
-      .catch(e => toast(e.message));
-  };
-  afterNet('saveRule');
-  afterNet('mvRule');
-  afterNet('dropRule');
-  afterNet('bulkAuth');
-  afterNet('bulkVlan');
-  afterNet('cellVlan');
-  afterNet('joinSeg');
-  afterNet('renameSeg');
-  afterNet('setMemberAuth');
-  // Deleting a segment also drops the exit rules that matched it.
-  const delVlan0 = window.delVlan;
-  window.delVlan = function (id) {
-    delVlan0(id);
-    if (!L.ch || !L.ch.rules) return;
-    const R = L.ch.rules.rules.filter(r => !(r.match === 'vlan' && String(r.value) === String(id)));
-    if (R.length !== L.ch.rules.rules.length) saveRules(R);
   };
   window.applyAll = async () => {
+    if (applyDisabled() || L.issuing) return;
     closeDlg();
     toast('Применяю…');
-    if (await applyNow()) toast('Применено: нода перечитала сеть, переподключились только затронутые участники');
-    render();
+    await commitNet('Применено: нода перечитала сеть, переподключились только затронутые участники');
   };
-  window.revertAll = () => loadData().then(() => toast('Черновик сброшен к тому, что работает'));
+  window.revertAll = async () => {
+    if (L.saving || L.issuing) return;
+    const draft = L.draft;
+    try {
+      const current = await api('GET', '/api/network?model=1');
+      if (L.draft !== draft || L.saving) return;
+      installNetwork(current); render();
+      toast('Черновик сброшен к тому, что работает');
+    } catch (e) { toast(e.message); }
+  };
 
   /* a new member from the Members screen: real key, then apply so the node
      and the next page load both keep the row (draft-only vanished on sign-in). */
@@ -654,12 +705,13 @@
     } catch (e) { toast(e.message); }
   }
   window.saveMember = async (id) => {
+    if (!canEditNetwork() || !validMemberIP()) return;
     if (id) {
       const before = (L.mp && L.mp[id]) || [];
       const proto = typeof readProto === 'function' ? readProto(findMember(id)[1] || { id }) : [];
       saveMember0(id);
+      if (!await commitNet('Сохранено')) return;
       await saveMemberProto(id);
-      await commitNet();
       if (proto.includes('vless') && !before.includes('vless')) {
         await L.viewKey(id);
       }
@@ -669,14 +721,17 @@
     if (findMember(nid)[1]) { toast('Такой участник уже есть'); return; }
     const proto = typeof readProto === 'function' ? readProto({ id: nid }) : [];
     let k;
+    L.issuing = true;
     try { k = await api('POST', '/api/members/key', { id: nid, proto }); } catch (e) { toast(e.message); return; }
+    finally { L.issuing = false; }
+    if (!$('#m2') || $('#m2').value.trim() !== nid || !canEditNetwork() || !validMemberIP()) return;
     saveMember0(null);
     const [, m] = findMember(nid);
     if (!m) return;
     m.key_sha256 = k.key_sha256;
-    await saveMemberProto(nid);
     toast('Применяю…');
     const ok = await applyNow();
+    if (ok) await saveMemberProto(nid);
     render();
     showKey(nid, k, ok ? 'Нода уже пускает этот ключ.' : 'После «Применить» нода начнёт пускать этот ключ.');
   };
@@ -712,9 +767,12 @@
   L.reissue = id => dialog('Перевыпустить ключ?', 'Новый ключ заменит сохранённый и сразу применится на ноде. Старый перестанет действовать.', '',
     `<button class="btn danger" type="button" onclick="LIVE.reissueGo('${esc(id)}')">Перевыпустить</button><button class="btn" type="button" onclick="closeDlg()">Отмена</button>`);
   L.reissueGo = async id => {
-    closeDlg();
+    if (!canEditNetwork()) return;
+    closeDlg(); L.issuing = true;
     let k;
     try { k = await api('POST', '/api/members/key', { id }); } catch (e) { toast(e.message); return; }
+    finally { L.issuing = false; }
+    if (!canEditNetwork()) return;
     const [, m] = findMember(id);
     if (m) m.key_sha256 = k.key_sha256;
     toast('Применяю…');
@@ -754,9 +812,34 @@
 
   // The package list with the current job (/api/packages) and the release
   // update state (/api/update). A running job found here is followed.
-  async function loadPackages() {
+  // A render and a hash change may request the same page in the same tick.
+  // Never start another request just because a failed read redrew the page.
+  const reads = new Map(), readErrors = new Map();
+  function readPage(key, request) {
+    if (reads.has(key)) return reads.get(key);
+    readErrors.delete(key);
+    const task = request().catch(e => readErrors.set(key, e.message || String(e)))
+      .finally(() => reads.delete(key));
+    reads.set(key, task);
+    return task;
+  }
+  function loadMessage(key) {
+    if (!readErrors.has(key)) return '<p class="mute">Загружаю…</p>';
+    return `<p role="alert">` + esc(readErrors.get(key)) +
+      `</p><button class="btn" type="button" onclick="LIVE.retryPage('${key}')">Повторить</button>`;
+  }
+  L.retryPage = key => { readErrors.delete(key); render(); };
+  function pendingPage(key, title, load) {
+    if (!readErrors.has(key)) {
+      load().then(() => { if (S.route === key) render(); });
+    }
+    return pageHead(title, '') + loadMessage(key);
+  }
+
+  function loadPackages() { return readPage('packages', readPackages); }
+  async function readPackages() {
     const [pk, up] = await Promise.allSettled([api('GET', '/api/packages'), api('GET', '/api/update')]);
-    if (pk.status === 'fulfilled') L.pk = pk.value; else toast('Пакеты не прочитаны: ' + pk.reason.message);
+    if (pk.status === 'fulfilled') L.pk = pk.value; else throw new Error('Пакеты не прочитаны: ' + pk.reason.message);
     if (up.status === 'fulfilled') L.upd = up.value;
     if (jobRunning()) watchJob();
   }
@@ -771,11 +854,10 @@
     if (S.route === 'iface-priorities' && L.me) loadChannels().then(() => { if (S.route === 'iface-priorities') render(); });
     if (S.route === 'domains' && L.me) loadDomains().then(() => { if (S.route === 'domains') render(); });
     if (location.hash === '#node' && L.me) loadNode().then(() => { if (S.route === 'node') render(); });
-    if (['#members', '#segments', '#main', ''].includes(location.hash) && L.me) loadPresence().then(() => render());
+    if (L.me) refreshStatus();
     if (location.hash === '#system' && L.me && L.sy) loadSystem().then(() => { if (S.route === 'system') render(); });
     if (location.hash === '#mail' && L.me && L.ml) loadMail().then(() => Promise.all([loadMailDNS(), loadMailStats()])).then(() => { if (S.route === 'mail') render(); });
     if (S.route === 'me' && L.me) { L.my = null; render(); }
-    if (S.route === 'main' && L.me) loadOverview().then(() => { if (S.route === 'main') render(); });
     if (location.hash === '#users' && L.me) { L.sess = L.log = null; loadUsers().then(() => { if (S.route === 'users') render(); }); }
     if (location.hash === '#settings' && L.me && L.can('settings', 1)) loadSettings().then(() => { if (S.route === 'settings') render(); });
   });
@@ -987,7 +1069,7 @@
   };
 
   function packagesView() {
-    if (!L.pk) { loadPackages().then(() => { if (S.route === 'packages') render(); }); return pageHead('Пакеты', '') + '<p class="mute">Загружаю…</p>'; }
+    if (!L.pk || readErrors.has('packages')) return pendingPage('packages', 'Пакеты', loadPackages);
     const l = Array.isArray(L.pk.packages) ? L.pk.packages : [], n = l.filter(p => !p.base);
     let grp = '', rows = '';
     for (const p of l) {
@@ -1052,14 +1134,15 @@
   const LANGS = [['en', 'English'], ['ru', 'Русский'], ['zh', '中文']];
   const SEC = [['starttls', 'STARTTLS'], ['tls', 'SSL/TLS'], ['none', 'Без шифрования']];
   const EV = [['cert', 'Сертификат истекает через 14 дней'], ['update', 'Установлено обновление или откат'], ['node', 'Нода loft не запустилась'], ['backup', 'Резервная копия по расписанию не удалась']];
-  async function loadSettings() {
+  function loadSettings() { return readPage('settings', readSettings); }
+  async function readSettings() {
     const [st, tz] = await Promise.allSettled([api('GET', '/api/settings'), api('GET', '/api/settings/timezone')]);
-    if (st.status === 'fulfilled') { L.st = st.value; L.portActivity = !!L.st.port_activity; } else toast('Настройки не прочитаны: ' + st.reason.message);
-    if (tz.status === 'fulfilled') L.tz = tz.value;
+    if (st.status === 'fulfilled') { L.st = st.value; L.portActivity = !!L.st.port_activity; } else throw new Error('Настройки не прочитаны: ' + st.reason.message);
+    L.tz = tz.status === 'fulfilled' && Array.isArray(tz.value?.zones) && tz.value.zones.length ? tz.value : null;
   }
   function settingsView() {
     if (!L.can('settings', 1)) return pageHead('Настройки', '') + `<div class="empty"><div class="empty-ic">${ic('i-gear', 28)}</div><b>Нет доступа</b><p>Вашей роли этот раздел не виден.</p></div>`;
-    if (!L.st) { loadSettings().then(() => { if (S.route === 'settings') render(); }); return pageHead('Настройки', '') + '<p class="mute">Загружаю…</p>'; }
+    if (!L.st || readErrors.has('settings')) return pendingPage('settings', 'Настройки', loadSettings);
     const st = L.st, n = st.notify, tz = L.tz;
     const zones = tz ? tz.zones.map(z => `<option ${z === tz.zone ? 'selected' : ''}>${esc(z)}</option>`).join('') : '<option>—</option>';
     return pageHead('Настройки', 'Настройки самой панели: адрес, язык, часовой пояс, вход, уведомления.') +
@@ -1598,25 +1681,21 @@
   // mode ("multi") new connections are spread over all working ones. "last"
   // says what happens when none works: go direct or block. Per-connection
   // speed limits are shared by everyone using the policy.
-  // The policy with id "default" is drawn as "direct" in the side list (S.prio)
-  // and is used by everyone without a rule; "block" (no internet) exists only
-  // as a target on the "use" tab. Two tabs: "lists" edits a policy's
-  // connections, "use" assigns members, tags and segments to policies by
-  // drag and drop (which writes exit rules).
+  // Keep the same IDs in both tabs and in the exit rules. "direct" is
+  // an explicit route, separate from the "default" policy.
   const modeT = p => p.multi ? 'Многопутевой режим' : 'Режим резервирования';
   const limT = (p, n) => { const l = (p.limits || {})[n]; return l && (l.in || l.out) ? [l.in ? `↓ ${l.in} Мбит/с` : '', l.out ? `↑ ${l.out} Мбит/с` : ''].filter(Boolean).join(' · ') : '—'; };
   const DRAG = `<span class="drag" aria-hidden="true">${'<i></i>'.repeat(6)}</span>`;
   let dragCh = null, dragChip = null;
-  const prioSys = id => id === 'direct' || id === 'block';
+  const prioSys = id => ['default', 'direct', 'block'].includes(id);
   const ownPrios = () => (L.ch.prios || []).filter(p => p.id !== 'default');
   function prioPage() {
     if (!L.ch) { loadChannels().then(() => { if (S.route === 'iface-priorities') render(); }); return pageHead('Приоритеты подключений', '') + '<p class="mute">Загружаю…</p>'; }
     if (!L.net) loadNet().then(() => { if (S.route === 'iface-priorities') render(); });
     const t = S.tab.prio || 'lists';
     const P = ownPrios();
-    if (S.prio === 'default') S.prio = 'direct';
-    if (t !== 'use' && S.prio === 'block') S.prio = 'direct';
-    if (!prioSys(S.prio) && !P.some(p => p.id === S.prio)) S.prio = 'direct';
+    if (t !== 'use' && prioSys(S.prio)) S.prio = 'default';
+    if (!prioSys(S.prio) && !P.some(p => p.id === S.prio)) S.prio = 'default';
     return pageHead('Приоритеты подключений', 'Политика — набор подключений для выхода в интернет и кто ею пользуется. Политика по умолчанию включает адаптер сервера и все каналы с выходом; участники без назначения идут по ней. Дополнительные политики — резервирование или многопутевая передача по выбранным каналам.') +
       `<div class="tabs" role="tablist">${[['lists', 'Политики доступа в интернет', 'iface-priorities'], ['use', 'Применение политик', 'iface-priorities/use']].map(([k, x, h]) => `<button class="tab ${t === k ? 'on' : ''}" role="tab" aria-selected="${t === k}" type="button" onclick="location.hash='${h}'">${x}</button>`).join('')}</div>` +
       (t === 'use' ? prioUse() : prioLists());
@@ -1626,7 +1705,7 @@
   function prioSide(own, count, dropId) {
     const P = ownPrios();
     const n = id => count ? ` <span class="mute">(${count(id)})</span>` : '';
-    const drop = id => dropId && own ? `ondragover="event.preventDefault()" ondrop="event.preventDefault();LIVE.chipDrop('${esc(id)}')"` : '';
+    const drop = id => !dropId ? '' : `role="button" tabindex="0" onkeydown="if(event.target===this && (event.key==='Enter'||event.key===' ')){event.preventDefault();this.click()}" ` + (dropId && own ? `ondragover="event.preventDefault()" ondrop="event.preventDefault();LIVE.chipDrop('${esc(id)}')"` : '');
     const sys = (id, title, sub) => `<div class="pl-item ${S.prio === id ? 'on' : ''}" onclick="LIVE.prioPick('${id}')" ${drop(id)}><div><b>${title}${n(id)}</b><span class="sub">${sub}</span></div></div>`;
     const item = (p, i) => S.prioEdit === p.id && !dropId ? `<div class="pl-item on edit"><div class="fld"><label for="pe1">Название политики</label><input id="pe1" value="${esc(p.title)}" maxlength="40"></div>
         <label class="chk"><input id="pe2" type="checkbox" ${p.multi ? 'checked' : ''}><span>Многопутевая передача<span class="hint" style="display:block;margin:0">Соединения расходятся по всем работающим каналам политики, а не идут в первый.</span></span></label>
@@ -1635,7 +1714,7 @@
         ${p.id === S.prio && own && !dropId ? `<span class="cell-acts"><button class="icb" type="button" aria-label="Изменить" onclick="event.stopPropagation();S.prioEdit='${esc(p.id)}';render()">${ic('i-edit')}</button><button class="icb del" type="button" aria-label="Удалить политику" ${prUsed(p.id) ? 'disabled title="Выбрана в правилах выхода"' : ''} onclick="event.stopPropagation();LIVE.prioAskDel()">${ic('i-trash')}</button></span>` : ''}</div>`;
     const defP = prOf('default');
     const block = (S.tab.prio || 'lists') === 'use' ? sys('block', 'Без доступа в интернет', 'интернет закрыт') : '';
-    return `<div class="pl-side">${sys('direct', 'Политика по умолчанию', defP ? modeT(defP) : 'выход напрямую')}${P.map(item).join('')}${block}${own ? `<div class="pl-add"><button class="btn" type="button" onclick="LIVE.prioNew()">${ic('i-plus')}Добавить политику</button></div>` : ''}</div>`;
+    return `<div class="pl-side">${sys('default', 'Политика по умолчанию', defP ? modeT(defP) : 'выход напрямую')}${P.map(item).join('')}${dropId ? sys('direct', 'Напрямую', 'Без политики') : ''}${block}${own ? `<div class="pl-add"><button class="btn" type="button" onclick="LIVE.prioNew()">${ic('i-plus')}Добавить политику</button></div>` : ''}</div>`;
   }
   // A policy picked by an exit rule (or as the default) cannot be deleted.
   const prUsed = id => L.ch.rules.rules.some(r => r.via === id) || (L.ch.rules.default || 'default') === id;
@@ -1658,7 +1737,7 @@
         <div class="pl-lim">${on && !isNative(n) ? limT(p, n) : ''}</div><div>${on && own && !isNative(n) ? `<button class="icb" type="button" aria-label="Ограничение скорости" onclick="LIVE.prioLim('${esc(n)}')">${ic('i-edit')}</button>` : ''}</div></div>`;
     }).join('') || '<p class="mute" style="padding:16px">Нет подключений с «Использовать для выхода в интернет».</p>';
     const now = p.multi ? 'Многопутевая передача: новые соединения раскладываются по работающим каналам по очереди.' : live ? `Сейчас трафик идёт через <b>${esc(connTitle(live))}</b>.` : `Ни один канал не работает — трафик ${p.last === 'block' ? 'блокируется' : 'идёт напрямую'}.`;
-    const hostHint = S.prio === 'direct' ? '<p class="hint" style="margin:0">Сам сервер — панель, обновления, почта — всегда выходит напрямую.</p>' : '';
+    const hostHint = S.prio === 'default' ? '<p class="hint" style="margin:0">Сам сервер — панель, обновления, почта — всегда выходит напрямую.</p>' : '';
     const saveBar = own && prioDirty(p) ? `<div class="pl-save"><button class="btn pri" type="button" onclick="LIVE.prioSave()">Сохранить</button><button class="btn" type="button" onclick="LIVE.prioCancel()">Отменить</button></div>` : '';
     return wrap(rows, `<div class="pl-foot"><label class="chk"><input type="checkbox" ${p.auto ? 'checked' : ''} ${own ? '' : 'disabled'} onchange="LIVE.prioSet({auto:this.checked})">Добавлять новые подключения автоматически</label>
         <div class="fld" style="max-width:360px"><label for="pr2">Если ни один не работает</label><select id="pr2" ${own ? '' : 'disabled'} onchange="LIVE.prioSet({last:this.value})"><option value="direct" ${p.last === 'direct' ? 'selected' : ''}>Выходить напрямую</option><option value="block" ${p.last === 'block' ? 'selected' : ''}>Блокировать</option></select></div>
@@ -1671,7 +1750,7 @@
   const prioPost = async (body, msg) => {
     try { L.ch = await api('POST', '/api/channels/prio', body); closeDlg(); toast(msg); return true; } catch (e) { toast(e.message); return false; } finally { render(); }
   };
-  const prCur = () => (L.ch.prios || []).find(p => p.id === (S.prio === 'direct' ? 'default' : S.prio));
+  const prCur = () => (L.ch.prios || []).find(p => p.id === S.prio);
   const sameUse = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
   const prUse = p => (S.prioDraft && p && S.prioDraft.id === p.id) ? S.prioDraft.use : (p.use || []);
   const prioDirty = p => !!(p && S.prioDraft && S.prioDraft.id === p.id && !sameUse(S.prioDraft.use, p.use || []));
@@ -1682,7 +1761,7 @@
     render();
   };
   L.prioSet = x => { const p = Object.assign({}, prCur(), x); return prioPost(p, 'Политика сохранена — нода перечитала её'); };
-  L.toPrio = id => { S.prio = id === 'default' ? 'direct' : id; S.tab.prio = 'lists'; S.prioEdit = null; };
+  L.toPrio = id => { S.prio = id; S.tab.prio = 'lists'; S.prioEdit = null; };
   L.prioPick = id => { S.prio = id; S.prioEdit = null; render(); };
   L.pdUse = (n, on) => { const use = prUse(prCur()).filter(x => x !== n); if (on) use.push(n); prioTouch(use); };
   L.pdDrag = n => { dragCh = n; };
@@ -1731,7 +1810,7 @@
   L.prioDel = async () => {
     const p = prCur();
     closeDlg();
-    try { L.ch = await api('POST', '/api/channels/prio/delete', { name: p.id }); S.prio = 'direct'; if (S.prioDraft && S.prioDraft.id === p.id) S.prioDraft = null; toast('Политика удалена'); } catch (e) { toast(e.message); }
+    try { L.ch = await api('POST', '/api/channels/prio/delete', { name: p.id }); S.prio = 'default'; if (S.prioDraft && S.prioDraft.id === p.id) S.prioDraft = null; toast('Политика удалена'); } catch (e) { toast(e.message); }
     render();
   };
 
@@ -1743,13 +1822,17 @@
     const mems = [...new Set(NETS.flatMap(n => n.members.map(m => m.id)))], tags = [...new Set(NETS.flatMap(n => n.members.flatMap(m => m.tags || [])))], segs = segsOf();
     const ruleOf = (m, v) => (R.find(r => r.match === m && r.value === v) || {}).via;
     const tagsOf = id => NETS.flatMap(n => n.members.filter(m => m.id === id).flatMap(m => m.tags || []));
-    const vlanOf = id => (NETS.flatMap(n => n.members).find(m => m.id === id) || {}).vlan || 0;
+    const vlanOf = id => primaryOf(NETS.flatMap(n => n.members).find(m => m.id === id) || {});
     const leftover = m => !ruleOf('member', m) && !tagsOf(m).some(t => ruleOf('tag', t)) && !ruleOf('vlan', String(vlanOf(m)));
-    const memIn = id => mems.filter(m => id === 'direct' ? leftover(m) || ruleOf('member', m) === 'default' : ruleOf('member', m) === id);
-    const tagIn = id => tags.filter(t => id === 'direct' ? !ruleOf('tag', t) || ruleOf('tag', t) === 'default' : ruleOf('tag', t) === id);
-    const segIn = id => segs.filter(s => { const v = ruleOf('vlan', String(s.id)); return id === 'direct' ? !v || v === 'default' : v === id; });
+    const memIn = id => mems.filter(m => id === 'default' ? leftover(m) || ruleOf('member', m) === 'default' : ruleOf('member', m) === id);
+    const tagIn = id => tags.filter(t => id === 'default' ? !ruleOf('tag', t) || ruleOf('tag', t) === 'default' : ruleOf('tag', t) === id);
+    const segIn = id => segs.filter(s => { const v = ruleOf('vlan', String(s.id)); return id === 'default' ? !v || v === 'default' : v === id; });
     const count = id => memIn(id).length + tagIn(id).length + segIn(id).length;
-    const chip = (kind, v, label) => `<span class="m-chip ${kind === 'tag' ? 'tag' : kind === 'vlan' ? 'seg' : ''}" ${own ? `draggable="true" ondragstart="LIVE.chipDrag('${kind}','${esc(v)}')"` : ''}>${own ? DRAG : ''}${kind === 'tag' ? '# ' : ''}${esc(label || v)}</span>`;
+    const chip = (kind, v, label) => {
+      const tag = own ? 'button' : 'span';
+      const attrs = own ? `type="button" draggable="true" data-value="${esc(v)}" ondragstart="LIVE.chipDrag('${kind}',this.dataset.value)" onclick="LIVE.choosePolicy('${kind}',this.dataset.value)"` : '';
+      return `<${tag} class="m-chip ${kind === 'tag' ? 'tag' : kind === 'vlan' ? 'seg' : ''}" ${attrs}>${own ? DRAG : ''}${kind === 'tag' ? '# ' : ''}${esc(label || v)}</${tag}>`;
+    };
     const m = memIn(S.prio), t = tagIn(S.prio), g = segIn(S.prio);
     return `<div class="pl-wrap use"><div class="pl-head"><span>Политика</span><span>Кто выходит по ней</span></div>
       ${prioSide(own, count, true)}
@@ -1757,9 +1840,24 @@
        <div class="pl-sec">Участники сети</div><div class="m-chips">${m.length ? m.map(x => chip('member', x)).join('') : '<span class="mute">—</span>'}</div>
        <div class="pl-sec">Теги</div><div class="m-chips">${t.length ? t.map(x => chip('tag', x)).join('') : '<span class="mute">—</span>'}</div>
        <div class="pl-sec">Сегменты</div><div class="m-chips">${g.length ? g.map(s => chip('vlan', String(s.id), s.name)).join('') : '<span class="mute">—</span>'}</div>
-       <p class="hint">Перетащите плашку на политику слева. Правило участника важнее правила тега, тег важнее сегмента. Списки адресов (по сайтам) — во «Внешних каналах» → «Правила выхода».</p>
+       <p class="hint">Нажмите на плашку или перетащите её на политику слева. Правило участника важнее правила тега, тег важнее сегмента. Списки адресов (по сайтам) — во «Внешних каналах» → «Правила выхода».</p>
       </div></div>`;
   }
+  L.choosePolicy = (kind, v) => {
+    const options = [['default', 'Политика по умолчанию'], ['direct', 'Напрямую'], ['block', 'Без доступа в интернет'],
+      ...ownPrios().map(p => [p.id, p.title])];
+    dialog('Назначить политику', esc(v),
+      `<div class="fld"><label for="policyChoice">Политика</label><select id="policyChoice">${options.map(([id, title]) =>
+        `<option value="${esc(id)}" ${id === S.prio ? 'selected' : ''}>${esc(title)}</option>`).join('')}</select></div>`,
+      `<button type="button" class="btn pri" id="policySave">Сохранить</button><button type="button" class="btn" onclick="closeDlg()">Отмена</button>`);
+    $('#policyChoice').focus();
+    $('#policySave').onclick = () => {
+      const target = $('#policyChoice').value;
+      closeDlg();
+      if (target === S.prio) return;
+      L.chipDrag(kind, v); L.chipDrop(target);
+    };
+  };
   L.chipDrag = (kind, v) => { dragChip = [kind, v]; };
   // Drop on default clears the rule; drop on a policy or «no access» writes via.
   // The new rule is put where it keeps precedence right: member rules go
@@ -1770,7 +1868,7 @@
     const [kind, v] = dragChip;
     dragChip = null;
     const R = L.ch.rules.rules.filter(r => !(r.match === kind && r.value === v));
-    if (id && id !== 'direct' && id !== 'default') {
+    if (id && id !== 'default') {
       const r = { match: kind, value: v, via: id };
       if (kind === 'member') R.unshift(r);
       else {
@@ -1831,19 +1929,17 @@
   const device = ua => { ua = ua || ''; const b = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : /curl\//.test(ua) ? 'curl' : ua.split(/[ /]/)[0] || '—'; const o = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : ''; return o ? `${b} · ${o}` : b; };
   // Users and roles (/api/users), plus what the open tab needs: sessions and
   // API tokens (/api/sessions) or the change log (/api/audit).
-  async function loadUsers() {
+  function loadUsers() { return readPage('users', async () => {
     const t = S.tab.users;
-    try {
-      L.us = await api('GET', '/api/users');
-      if (t === 'sess') L.sess = await api('GET', '/api/sessions');
-      if (t === 'log') L.log = await api('GET', '/api/audit');
-    } catch (e) { toast(e.message); L.us = L.us || { users: [], roles: [], areas: [] }; }
-  }
+    L.us = await api('GET', '/api/users');
+    if (t === 'sess') L.sess = await api('GET', '/api/sessions') || [];
+    if (t === 'log') L.log = await api('GET', '/api/audit') || [];
+  }); }
   L.usersTab = t => { S.tab.users = t; L.sess = L.log = null; render(); };
   function usersView() {
     if (!L.can('users', 1)) return pageHead('Пользователи панели', '') + `<div class="empty"><div class="empty-ic">${ic('i-gear', 28)}</div><b>Нет доступа</b><p>Вашей роли этот раздел не виден.</p></div>`;
     const t = S.tab.users;
-    if (!L.us || (t === 'sess' && !L.sess) || (t === 'log' && !L.log)) { loadUsers().then(() => { if (S.route === 'users') render(); }); return pageHead('Пользователи панели', '') + '<p class="mute">Загружаю…</p>'; }
+    if (readErrors.has('users') || !L.us || (t === 'sess' && !L.sess) || (t === 'log' && !L.log)) return pendingPage('users', 'Пользователи панели', loadUsers);
     const own = L.can('users');
     let body;
     if (t === 'roles') {
@@ -2029,14 +2125,7 @@
   function renderMenuLive() {
     mobSt();
     const vis = MENU.map(g => ({ ...g, items: g.items.filter(i => (!i[2] || pkgOn(i[2])) && L.can(netRight(i[0]), 1)) })).filter(g => g.items.length);
-    $('#menu').innerHTML = vis.map(g => {
-      const on = g.items.some(i => i[0] === S.route);
-      return `<div class="grp ${on ? 'on' : ''}"><div class="grp-h" ${S.rail ? `role="link" tabindex="0" title="${g.t}" onclick="go('${g.items[0][0]}')"` : ''}>${ic(g.ic, 24)}<span>${g.t}</span></div>
-        ${g.items.map(([k, t]) => `<a class="lnk ${k === S.route ? 'on' : ''}" href="#${k}" ${k === S.route ? 'aria-current="page"' : ''}>${t}</a>`).join('')}</div>`;
-    }).join('');
-    $('#app').classList.toggle('rail', S.rail);
-    $('#foldTx').textContent = S.rail ? 'Развернуть меню' : 'Свернуть меню';
-    $('#foldIc').innerHTML = `<use href="#${S.rail ? 'i-menu' : 'i-back'}"/>`;
+    drawMenu(vis);
   }
 
   /* ── the loft node: node.conf, lists, relays, access ── */
@@ -2053,19 +2142,28 @@
   // TLS; its public key (mask_pub, "pbk" in member links) comes from the node
   // token, so a new token means new links.
   L.nd = null; L.ndDraft = null; L.pres = null;
-  const FR = [['get', 'HTTP GET', 'Публичный путь по умолчанию. Обычный HTTPS GET, в том числе через CDN.'], ['ws', 'WebSocket', 'Опция. Один WebSocket на путь API. Прямой origin, не CDN.'], ['h2', 'HTTP/2 CONNECT', 'Опция. HTTP/2 CONNECT на прямом origin. Больше объёма, чем GET.'], ['quic', 'QUIC', 'Опция. Своё QUIC по UDP/443.'], ['h3', 'HTTP/3', 'Опция. HTTP/3 CONNECT поверх QUIC.'], ['l3', 'L3', 'Опция. HTTP/2 CONNECT на прямом origin, внутри — IP-пакеты без mux.']];
+  const FR = [['get', 'HTTP GET', 'Публичный путь по умолчанию. Обычный HTTPS GET, в том числе через CDN.'], ['ws', 'WebSocket', 'Опция. Один WebSocket на путь API. Прямой origin, не CDN.'], ['h2', 'HTTP/2 CONNECT', 'Опция. HTTP/2 CONNECT на прямом origin. Больше объёма, чем GET.'], ['quic', 'QUIC', 'Опция. Своё QUIC по UDP.'], ['h3', 'HTTP/3', 'Опция. HTTP/3 CONNECT поверх QUIC.'], ['l3', 'L3', 'Опция. HTTP/2 CONNECT на прямом origin, внутри — IP-пакеты без mux.']];
   const IN = [['chacha', 'ChaCha20-Poly1305', 'Всегда. Выключить нельзя.', 1], ['aes', 'AES-256-GCM', 'Прямые фронты. GET не подтверждает.', 0], ['aegis', 'AEGIS-128L', 'Прямые фронты. GET не подтверждает. RFC 10032.', 0], ['hiae', 'HiAE', 'Прямые фронты. GET не подтверждает. Клиентам iOS, Android и macOS нужна сборка с -tags hiae.', 0], ['clear', 'Без внутреннего AEAD', 'Только TLS фронта. GET не подтверждает. К такой сессии нельзя присоединять GET.', 0]];
-  async function loadNode() {
+  function loadNode() { return readPage('node', readNode); }
+  async function readNode() {
     const [c, p] = await Promise.allSettled([api('GET', '/api/nodecfg'), api('GET', '/api/presence')]);
     if (c.status === 'fulfilled') {
-      const keep = L.nd && L.ndDraft && ndChanged().length ? L.ndDraft : null;
-      L.nd = c.value;
-      L.ndDraft = keep || JSON.parse(JSON.stringify(c.value));
-    } else toast('Настройки ноды не прочитаны: ' + c.reason.message);
+      // Keep the draft and its base version together until Apply or Revert.
+      syncNode(c.value);
+    } else throw new Error('Настройки ноды не прочитаны: ' + c.reason.message);
     if (p.status === 'fulfilled') L.pres = p.value;
   }
   const ndKeys = ['listen', 'fronts', 'inner', 'get_h2', 'get_down', 'pad_max', 'decoy', 'mask', 'cover_dir', 'get_path', 'ws_path', 'h2_path', 'roster_path', 'lists_path', 'auth_shared', 'trace', 'relays', 'cdn_peers'];
   const ndChanged = () => L.nd && ndKeys.filter(k => JSON.stringify(L.nd[k]) !== JSON.stringify(L.ndDraft[k]));
+  function syncNode(current) {
+    if (ndChanged()?.length) {
+      // A separate list update must not advance the draft's version.
+      L.nd.lists = L.ndDraft.lists = current.lists;
+      return;
+    }
+    L.nd = current;
+    L.ndDraft = JSON.parse(JSON.stringify(current));
+  }
   L.ndSet = (k, v) => { L.ndDraft[k] = v; render(); };
   L.ndFront = (f, on) => { const s = new Set(L.ndDraft.fronts); on ? s.add(f) : s.delete(f); L.ndDraft.fronts = FR.map(x => x[0]).filter(x => s.has(x)); render(); };
   L.ndInner = (k, on) => { const s = new Set(L.ndDraft.inner || []); on ? s.add(k) : s.delete(k); L.ndDraft.inner = IN.filter(x => !x[3] && s.has(x[0])).map(x => x[0]); render(); };
@@ -2083,9 +2181,30 @@
       L.nd = v;
       L.ndDraft = Object.assign(JSON.parse(JSON.stringify(v)), keep);
       toast(onlyFleet ? 'Применено: нода перечитала ретрансляторы' : 'Применено: нода перезапущена');
-    } catch (e) { toast(e.message); }
+    } catch (e) {
+      if (!e.message.includes('node.conf changed since it was opened')) toast(e.message);
+      else {
+        try { showNodeConflict(await api('GET', '/api/nodecfg')); }
+        catch (readError) { toast(readError.message); }
+      }
+    }
     render();
   });
+  function showNodeConflict(current) {
+    const local = ndChanged();
+    const external = ndKeys.filter(k => JSON.stringify(L.nd[k]) !== JSON.stringify(current[k]));
+    const conflicts = external.filter(k => local.includes(k));
+    L.ndMerge = () => {
+      const edits = Object.fromEntries(local.map(k => [k, L.ndDraft[k]]));
+      L.nd = current;
+      L.ndDraft = Object.assign(JSON.parse(JSON.stringify(current)), edits);
+      closeDlg(); render();
+    };
+    dialog('Настройки ноды изменились', 'Проверьте черновик после объединения и примените его ещё раз.',
+      `<p>На сервере: ${esc(external.join(', ') || 'node.conf')}</p><p>В черновике: ${esc(local.join(', '))}</p>` +
+      (conflicts.length ? `<p>Останутся ваши значения: ${esc(conflicts.join(', '))}</p>` : ''),
+      `<button type="button" class="btn pri" onclick="LIVE.ndMerge()">Объединить</button><button type="button" class="btn" onclick="closeDlg()">Отмена</button>`);
+  }
   // The "not applied yet" bar, shown while the draft differs from the node.
   function ndBar() {
     const ch = ndChanged();
@@ -2095,7 +2214,7 @@
   }
   function nodeView() {
     if (!L.can('node', 1)) return pageHead('Нода loft', '') + `<div class="empty"><div class="empty-ic">${ic('i-gear', 28)}</div><b>Нет доступа</b><p>Вашей роли этот раздел не виден.</p></div>`;
-    if (!L.nd) { loadNode().then(() => { if (S.route === 'node') render(); }); return pageHead('Нода loft', '') + '<p class="mute">Загружаю…</p>'; }
+    if (!L.nd || readErrors.has('node')) return pendingPage('node', 'Нода loft', loadNode);
     const t = S.tab.node, tabs = [['main', 'Основное'], ['mask', 'Маскировка'], ['relay', 'Ретрансляторы и CDN'], ['lists', 'Списки'], ['access', 'Доступ']];
     return pageHead('Нода loft', 'Сервер оверлея loft: на каком адресе он принимает участников, как прячется за веб-сервером и какие списки раздаёт клиентам.') + ndBar() +
       `<div class="tabs" role="tablist">${tabs.map(([k, x]) => `<button class="tab ${t === k ? 'on' : ''}" role="tab" aria-selected="${t === k}" type="button" onclick="S.tab.node='${k}';render()">${x}</button>`).join('')}</div>` +
@@ -2109,7 +2228,7 @@
   function ndMain() {
     const c = L.nd, d = L.ndDraft, n = c.node || {}, udpDecoy = (c.decoy || []).length > 0;
     return blk('Состояние', '', `<div class="card"><dl class="kv" style="margin-bottom:16px"><div><dt>Роль</dt><dd>${c.role === 'relay' ? 'ретранслятор' : 'контроллер'}</dd></div><div><dt>Версия</dt><dd class="mono">${esc((n.version || '').replace(/^loft-node /, '').replace(/ \(.*/, '') || '—')}</dd></div><div><dt>Работает с</dt><dd>${esc(L.since(n.since))}</dd></div>
-        <div><dt>TCP 443</dt><dd>нода loft</dd></div><div><dt>UDP 443</dt><dd>${udpDecoy ? 'нода loft; чужие пакеты → веб-сервер' : 'нода loft'}</dd></div><div><dt>Ключей участников</dt><dd class="num">${c.member_keys}</dd></div></dl>
+        <div><dt>Адрес из node.conf</dt><dd class="mono">${esc(c.listen || '—')}</dd></div><div><dt>Ключей участников</dt><dd class="num">${c.member_keys}</dd></div></dl>
         <div class="acts" style="margin:0">${L.can('node') ? `<button class="btn" type="button" onclick="LIVE.ndRestart()">Перезапустить</button>` : ''}<button class="btn" type="button" onclick="LIVE.ndLog()">Журнал службы</button></div></div>`) +
       blk('Подключение', 'Адрес для клиентов попадает в ссылки и профили участников.', grid(`
         <div><div class="fld"><label for="nd1">Роль</label><input id="nd1" value="${c.role === 'relay' ? 'Ретранслятор' : 'Контроллер'}" readonly></div><div class="hint">Контроллер держит участников и ключи. Роль задаётся при установке ноды.</div></div>
@@ -2257,7 +2376,7 @@
   }
   const saveLists = async (lists, msg) => {
     toast('Сохраняю списки…');
-    try { const v = await job('/api/nodecfg/lists', { lists }); L.nd = v; L.ndDraft.lists = v.lists; closeDlg(); toast(msg); } catch (e) { toast(e.message); }
+    try { const v = await job('/api/nodecfg/lists', { lists }); syncNode(v); closeDlg(); toast(msg); } catch (e) { toast(e.message); }
     render();
   };
   L.saveProfile = () => {
@@ -2326,12 +2445,12 @@
   L.ctlRoll = async () => {
     const days = parseInt($('#cr1').value, 10) || 30;
     closeDlg(); toast('Меняю ключ: нода перезапускается…');
-    try { const v = await job('/api/nodecfg/ctlroll', { days }); L.nd = v; L.ndDraft = JSON.parse(JSON.stringify(v)); toast('Ключ контроллера сменён'); } catch (e) { toast(e.message); }
+    try { const v = await job('/api/nodecfg/ctlroll', { days }); syncNode(v); toast('Ключ контроллера сменён'); } catch (e) { toast(e.message); }
     render();
   };
   L.ndTokenAsk = () => dialog('Сменить токен ноды?', 'Нода перезапустится. При маскировке участники получат новый ключ pbk только с новыми ссылками.', '',
     `<button class="btn danger" type="button" onclick="LIVE.ndToken()">Сменить токен</button><button class="btn" type="button" onclick="closeDlg()">Отмена</button>`);
-  L.ndToken = async () => { closeDlg(); toast('Меняю токен: нода перезапускается…'); try { const v = await job('/api/nodecfg/token', {}); L.nd = v; L.ndDraft = JSON.parse(JSON.stringify(v)); toast('Токен ноды сменён'); } catch (e) { toast(e.message); } render(); };
+  L.ndToken = async () => { closeDlg(); toast('Меняю токен: нода перезапускается…'); try { const v = await job('/api/nodecfg/token', {}); syncNode(v); toast('Токен ноды сменён'); } catch (e) { toast(e.message); } render(); };
   L.ndRestart = async () => { toast('Перезапускаю ноду…'); try { await job('/api/node/restart', {}); toast('Нода перезапущена'); await loadNode(); } catch (e) { toast(e.message); } render(); };
   L.ndLog = async () => {
     try { const l = await api('GET', '/api/nodecfg/log'); dialog('Журнал службы loft-node', 'Последние 300 строк.', `<div class="joblog" style="max-height:60vh;overflow:auto">${esc(l.text || '—')}</div>`, `<button class="btn" type="button" onclick="closeDlg()">Закрыть</button>`); } catch (e) { toast(e.message); }
@@ -2352,7 +2471,12 @@
       try { return new URL(r.url).hostname === host; } catch (e) { return false; }
     });
   }
-  async function loadPresence(ledsOnly) {
+  let presenceRead;
+  function loadPresence(ledsOnly) {
+    if (!presenceRead) presenceRead = readPresence().finally(() => { presenceRead = null; });
+    return presenceRead.then(() => { if (ledsOnly) paintPortLeds(); });
+  }
+  async function readPresence() {
     try { L.pres = await api('GET', '/api/presence'); } catch (e) { return; }
     const actOn = !!L.portActivity;
     L.portBytes = L.portBytes || {}; L.portAct = L.portAct || {}; L.portUp = L.portUp || {};
@@ -2374,7 +2498,6 @@
       const why = oldKey ? 'старый ключ' : stuck ? 'нет трафика' : via ? 'через релей' : '';
       EXTRA[id] = [x.front ? 'loft · ' + x.front : 'loft', `${x.online} / ${Math.max(x.devices, x.online)}`, x.online ? 'сейчас' : agoT(x.last), extra, !!why, why];
     }
-    if (ledsOnly) paintPortLeds();
   }
   function paintPortLeds() {
     document.querySelectorAll('.face .port[data-mid]').forEach(port => {
@@ -2414,7 +2537,7 @@
     const relays = (L.pres.relays || []);
     return m.conns.map(c => ({
       prog: '', ver: '',
-      inst: shortInst(c.inst), ov: c.ip || '—',
+      inst: shortInst(c.inst), ov: c.ip || '—', tagged: c.tagged || [],
       front: c.front || '', relay: relayIdFor(c.from, relays),
       addr: c.from || '—', since: connSince(c.since), seen: 'сейчас',
       rx: connBytes(c.rx), tx: connBytes(c.tx),
@@ -2638,6 +2761,9 @@
   L.sy = null;
   async function loadSystem() {
     const [u, g, b] = await Promise.allSettled([api('GET', '/api/system/users'), api('GET', '/api/system/guard'), api('GET', '/api/system/backup')]);
+    if (b.value) {
+      for (const k of ['local', 'stores', 'runs']) b.value[k] ||= [];
+    }
     L.sy = { users: u.value || null, uerr: u.reason && u.reason.message, guard: g.value || null, gerr: g.reason && g.reason.message, bk: b.value || null, berr: b.reason && b.reason.message };
   }
   const syRe = () => { if (S.route === 'system') render(); };
@@ -2661,7 +2787,9 @@
   const SKIND = { s3: 'S3', sftp: 'SFTP', dir: 'Каталог' };
   const PNAME = { node: 'нода', panel: 'панель', mail: 'почта' };
   const RIGHTS = { '': 'без sudo', password: 'sudo — с паролем', nopasswd: 'sudo — без пароля' };
-  const stLabel = (B, id) => { const s = B.stores.find(x => x.id === id); return s ? s.label.split(' · ')[0] + ' · ' + SKIND[s.kind] : 'этот сервер'; };
+  const restorable = (B, r) => r.kind === 'backup' && r.ok && !r.job && !r.upload && !!r.name &&
+    (B.local.some(f => f.name === r.name) || B.stores.some(s => s.id === r.store));
+  const stLabel = (B, id) => { const s = B.stores.find(x => x.id === id); return s ? s.label.split(' · ')[0] + ' · ' + SKIND[s.kind] : id ? 'Хранилище удалено' : 'этот сервер'; };
   const whenT = t => { const d = new Date(t), now = new Date(), y = new Date(now - 864e5); const hm = d.toLocaleTimeString(LOC(), { hour: '2-digit', minute: '2-digit' }); return d.toDateString() === now.toDateString() ? 'сегодня ' + hm : d.toDateString() === y.toDateString() ? 'вчера ' + hm : d.toLocaleDateString(LOC(), { day: '2-digit', month: '2-digit' }) + ' ' + hm; };
   // How a Linux account can log in by ssh, given its keys, its password and
   // the server's sshd settings (password_auth, root_login).
@@ -2701,12 +2829,21 @@
     const parts = 'нода и участники, панель' + (B.mail && pkgOn('Почтовый сервер') ? ', почта' : '');
     const J = B.job && B.job.state === 'running' ? B.job : null;
     let h = '';
+    const paused = !B.key && B.schedule !== 'off';
     if (!B.key) h += `<div class="note" role="status"><span><b>Фраза восстановления не задана.</b> <span class="mute">Без неё копии не делаются: ею шифруется каждая копия.</span></span>${own ? `<span class="note-acts"><button class="btn sm" type="button" onclick="LIVE.newPhrase()">Задать фразу</button></span>` : ''}</div>`;
     if (J) h += `<div class="note" role="status"><span><b>${J.kind === 'restore' ? 'Идёт восстановление' : 'Делается копия'}…</b> <span class="mute">${esc({ archive: 'архив и шифрование', store: 'копирование в каталог', open: 'проверка фразы', unpack: 'распаковка и проверка', before: 'копия текущего состояния', swap: 'замена данных', start: 'запуск служб' }[J.now] || '')}</span></span></div>`;
-    h += `<div class="card" style="margin-bottom:16px"><dl class="kv" style="margin-bottom:16px"><div><dt>Расписание</dt><dd>${SCHED[B.schedule]}</dd></div><div><dt>Хранить</dt><dd>${B.keep} ${plural(B.keep, 'копию', 'копии', 'копий')}</dd></div><div><dt>Куда</dt><dd>${esc(B.store ? stLabel(B, B.store) : 'только на этом сервере')}</dd></div><div><dt>Что входит</dt><dd>${parts}</dd></div><div><dt>Фраза восстановления</dt><dd>${B.key ? 'задана ' + new Date(B.key.set).toLocaleDateString(LOC()) : pill('не задана', 'warn')}</dd></div></dl>
+    h += `<div class="card" style="margin-bottom:16px"><dl class="kv" style="margin-bottom:16px"><div><dt>Расписание</dt><dd>${paused ? pill('Приостановлено до создания фразы', 'warn') + '<span class="sub">' + SCHED[B.schedule] + '</span>' : SCHED[B.schedule]}</dd></div><div><dt>На сервере</dt><dd>2 последние копии</dd></div>${B.store ? `<div><dt>В хранилище</dt><dd>${B.keep} ${plural(B.keep, 'копию', 'копии', 'копий')}</dd></div>` : ''}<div><dt>Куда</dt><dd>${esc(B.store ? stLabel(B, B.store) : 'только на этом сервере')}</dd></div><div><dt>Что входит</dt><dd>${parts}</dd></div><div><dt>Фраза восстановления</dt><dd>${B.key ? 'задана ' + new Date(B.key.set).toLocaleDateString(LOC()) : pill('не задана', 'warn')}</dd></div></dl>
       ${own ? `<div class="acts" style="margin:0"><button class="btn pri" type="button" ${B.key && !J ? '' : 'disabled'} onclick="LIVE.backupNow()">Сделать сейчас</button><button class="btn" type="button" ${J ? 'disabled' : ''} onclick="LIVE.openRestore('')">Восстановить…</button><button class="btn" type="button" onclick="LIVE.openBackupCfg()">Настроить</button><button class="btn" type="button" onclick="LIVE.openStores()">Хранилища</button></div>` : ''}</div>`;
-    const res = r => r.job ? pill('идёт…', 'busy') : r.upload ? pill('переносится в хранилище…', 'busy') : r.ok ? pill(r.kind === 'restore' ? 'восстановлено' : 'успешно', 'ok') : pill('ошибка: ' + ru(r.error || ''), 'warn');
-    h += table(['Когда', 'Размер', 'Куда', 'Итог', { t: '', r: 1 }], B.runs.map(r => `<tr><td>${whenT(r.at)}</td><td class="num">${r.size ? bytes(r.size) : '—'}</td><td>${r.kind === 'restore' ? 'восстановление · ' + r.parts.map(p => PNAME[p] || esc(p)).join(', ') : esc(stLabel(B, r.store))}</td><td style="white-space:normal">${res(r)}</td><td class="r">${own && r.kind === 'backup' && r.ok && !J ? `<button class="btn sm" type="button" onclick="LIVE.openRestore('${r.id}')">Восстановить</button>` : ''}</td></tr>`).join('') || `<tr><td colspan="5" class="mute">Копий ещё не было.</td></tr>`);
+    const res = r => r.job ? pill('идёт…', 'busy') : r.upload ? pill('переносится в хранилище…', 'busy') : r.ok ? pill(r.kind === 'restore' ? 'восстановлено' : 'успешно', 'ok') : pill('ошибка: ' + esc(ru(r.error || '')), 'warn');
+    const action = r => {
+      if (!own || J || r.job || r.upload || r.kind !== 'backup') return '';
+      if (restorable(B, r)) return `<button class="btn sm" type="button" onclick="LIVE.openRestore('${r.id}')">Восстановить</button>`;
+      if (!r.ok && r.name && B.local.some(f => f.name === r.name) && B.stores.some(s => s.id === r.store && s.kind !== 'dir')) {
+        return `<button class="btn sm" type="button" onclick="LIVE.retryBackup('${r.id}')">Повторить</button>`;
+      }
+      return '';
+    };
+    h += table(['Когда', 'Размер', 'Куда', 'Итог', { t: '', r: 1 }], B.runs.map(r => `<tr><td>${whenT(r.at)}</td><td class="num">${r.size ? bytes(r.size) : '—'}</td><td>${r.kind === 'restore' ? 'восстановление · ' + (r.parts || []).map(p => PNAME[p] || esc(p)).join(', ') : esc(stLabel(B, r.store)) + '<span class="sub">' + (r.parts || []).map(p => PNAME[p] || esc(p)).join(', ') + '</span>'}</td><td style="white-space:normal">${res(r)}${r.kind === 'backup' && r.ok && !r.upload && !restorable(B,r) ? '<span class="sub">Файл недоступен</span>' : ''}</td><td class="r">${action(r)}</td></tr>`).join('') || `<tr><td colspan="5" class="mute">Копий ещё не было.</td></tr>`);
     if (J && !L.syPoll) { L.syPoll = 1; setTimeout(async () => { L.syPoll = 0; await loadSystem(); syRe(); }, 3000); }
     else if (!J && B.runs.some(r => r.job || r.upload) && !L.syPoll) { L.syPoll = 1; setTimeout(async () => { L.syPoll = 0; await loadSystem(); syRe(); }, 4000); }
     return blk('Резервные копии', 'Нода и участники сети, панель, почта. Копия шифруется ключом фразы восстановления: без фразы её не открыть даже на этом сервере.', h);
@@ -2766,28 +2903,35 @@
   };
 
   /* backups */
-  L.backupNow = async () => {
+  L.backupNow = once(async () => {
     try { await api('POST', '/api/system/backup/run', {}); toast('Копия делается: займёт пару минут'); } catch (e) { toast(e.message); }
     await loadSystem(); render();
-  };
+  });
+  L.retryBackup = once(async id => {
+    try { await api('POST', '/api/system/backup/retry', { id }); }
+    catch (e) { toast(e.message); }
+    await loadSystem(); syRe();
+  });
   L.newPhrase = () => dialog('Новая фраза восстановления', L.sy.bk.key ? 'Новая фраза действует для следующих копий. Старые копии открываются только старой фразой — её не выбрасывайте.' : 'Ею шифруется каждая копия. Панель её не хранит: без неё копии не открыть даже на этом сервере.', '',
     `<button class="btn pri" type="button" onclick="LIVE.phraseGo()">Создать фразу</button><button class="btn" type="button" onclick="closeDlg()">Отмена</button>`);
   // The server makes the phrase and returns it once; it is shown here and
   // cannot be read again.
-  L.phraseGo = async () => {
+  L.phraseGo = once(async () => {
+    const first = !L.sy.bk.key;
     let r;
     try { r = await api('POST', '/api/system/backup/phrase', {}); } catch (e) { toast(e.message); return; }
     L.reSys();
     dialog('Фраза восстановления', 'Запишите её не на этом сервере. Панель её не хранит и больше не покажет: без неё копии не открыть.', `<div class="uri" id="bkph" style="font-size:18px;letter-spacing:.04em">${esc(r.phrase)}</div><div class="acts" style="margin:0"><button class="btn sm" type="button" onclick="navigator.clipboard.writeText($('#bkph').textContent).then(()=>toast('Фраза скопирована'))">Скопировать</button></div>`,
-      `<button class="btn pri" type="button" onclick="closeDlg()">Записал</button>`);
-  };
+      `${first ? '<button class="btn pri" type="button" onclick="closeDlg();LIVE.backupNow()">Я сохранил фразу. Создать первую копию</button>' : ''}<button class="btn" type="button" onclick="closeDlg()">Записал</button>`);
+  });
   L.reSys = async () => { await loadSystem(); render(); };
   L.openBackupCfg = () => {
     const B = L.sy.bk, mailOn = pkgOn('Почтовый сервер');
     dialog('Резервные копии', '', `
+      ${!B.key ? '<p class="hint" style="margin:0">Расписание начнёт действовать после создания фразы восстановления.</p>' : ''}
       <div class="fld"><label for="k1">Расписание</label><select id="k1">${Object.entries(SCHED).map(([k, v]) => `<option value="${k}" ${k === B.schedule ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
-      <div class="fld"><label for="k2">Хранить копий</label><input id="k2" class="num" value="${B.keep}"></div>
-      <div><div class="fld"><label for="k3">Куда</label><select id="k3">${B.stores.map(s => `<option value="${s.id}" ${s.id === B.store ? 'selected' : ''}>${esc(stLabel(B, s.id))}</option>`).join('')}<option value="" ${B.store ? '' : 'selected'}>только на этом сервере</option></select></div><div class="hint">На сервере всегда лежат две последние копии — для быстрого восстановления.</div></div>
+      <div class="fld"><label for="k2">Копий в хранилище</label><input id="k2" class="num" value="${B.keep}" ${B.store ? '' : 'disabled'}></div>
+      <div><div class="fld"><label for="k3">Куда</label><select id="k3" onchange="document.getElementById('k2').disabled=!this.value">${B.stores.map(s => `<option value="${s.id}" ${s.id === B.store ? 'selected' : ''}>${esc(stLabel(B, s.id))}</option>`).join('')}<option value="" ${B.store ? '' : 'selected'}>только на этом сервере</option></select></div><div class="hint">На сервере всегда лежат две последние копии — для быстрого восстановления.</div></div>
       <div class="dlg-sec">Что входит</div>
       <label class="chk"><input type="checkbox" checked disabled>${PARTS.node}</label>
       <label class="chk"><input type="checkbox" checked disabled>${PARTS.panel}</label>
@@ -2799,7 +2943,7 @@
   };
   L.backupCfgSave = async () => {
     const body = { schedule: $('#k1').value, keep: parseInt($('#k2').value, 10) || 0, store: $('#k3').value, mail: $('#k4') ? $('#k4').checked : L.sy.bk.mail };
-    try { await api('POST', '/api/system/backup/settings', body); closeDlg(); toast('Настройки копий сохранены'); } catch (e) { toast(e.message); return; }
+    try { await api('POST', '/api/system/backup/settings', body); closeDlg(); toast(!L.sy.bk.key && body.schedule !== 'off' ? 'Расписание начнёт действовать после создания фразы восстановления.' : 'Настройки копий сохранены'); } catch (e) { toast(e.message); return; }
     await loadSystem(); render();
   };
   // Backup stores: S3-compatible, SFTP (the server logs in with its own ssh
@@ -2835,7 +2979,7 @@
   // panel made on this server, or a file uploaded from this computer.
   L.openRestore = runId => {
     const B = L.sy.bk;
-    const runs = B.runs.filter(r => r.kind === 'backup' && r.ok && r.name);
+    const runs = B.runs.filter(r => restorable(B, r));
     const pre = B.local.filter(f => f.name.endsWith('-before-restore.lpbak'));
     const opt = runs.map(r => `<option value="run:${r.id}" ${r.id === runId ? 'selected' : ''}>${whenT(r.at)} · ${bytes(r.size)} · ${esc(stLabel(B, r.store))}</option>`).join('') +
       pre.map(f => `<option value="local:${esc(f.name)}">${whenT(f.at)} · ${bytes(f.size)} · перед восстановлением</option>`).join('') + '<option value="file">Из файла…</option>';
@@ -2853,7 +2997,7 @@
     const v = $('#rs1').value, run = L.sy.bk.runs.find(r => 'run:' + r.id === v);
     $('#rsf').hidden = v !== 'file';
     document.querySelectorAll('[data-rp]').forEach(i => {
-      const has = !run || run.parts.includes(i.dataset.rp);
+      const has = !run || (run.parts || []).includes(i.dataset.rp);
       i.closest('label').hidden = !has;
       if (!has) i.checked = false;
     });
@@ -2868,9 +3012,29 @@
       await sleep(2000);
       let j;
       try { const r = await fetch('/api/system/backup/job', { credentials: 'same-origin' }); if (r.status === 401) return { relogin: true }; if (!r.ok) continue; j = await r.json(); } catch (e) { continue; }
-      if (j.id === id && j.state !== 'running') return j;
+      if (j.id !== id) return { state: 'error', error: 'Итог восстановления неизвестен. Проверьте историю копий.' };
+      if (j.state !== 'running') return j;
     }
     return { state: 'error', error: 'Сервер долго не отвечает — обновите страницу' };
+  }
+  // A panel restart invalidates the login. Only the matching job can confirm success.
+  async function restoreResult(id) {
+    const end = await waitJob(id);
+    if (end.relogin) {
+      toast('Войдите снова для проверки восстановления');
+      await sleep(1200); location.reload(); return false;
+    }
+    try { sessionStorage.removeItem('restoreJob'); } catch {}
+    if (end.state === 'done') { toast('Восстановлено'); return true; }
+    dialog('Восстановление не удалось', '',
+      `<div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(ru(end.error || 'Итог восстановления неизвестен. Проверьте историю копий.'))}</div>`,
+      '<button class="btn" type="button" onclick="closeDlg()">Закрыть</button>');
+    return false;
+  }
+  async function resumeRestore() {
+    let id;
+    try { id = sessionStorage.getItem('restoreJob'); } catch {}
+    if (id) { await restoreResult(id); await loadSystem(); syRe(); }
   }
   // restoreGo first gets the copy onto this server: an uploaded file goes to
   // /api/system/backup/upload as raw bytes, a copy kept only in a remote store
@@ -2901,13 +3065,11 @@
         }
       }
       closeDlg();
-      toast('Восстановление запущено');
       const j = await api('POST', '/api/system/backup/restore', { file, parts, phrase });
+      try { sessionStorage.setItem('restoreJob', j.id); } catch {}
+      toast('Восстановление запущено');
       await loadSystem(); render();
-      const end = await waitJob(j.id);
-      if (end.relogin) { toast('Восстановлено — войдите снова'); await sleep(1500); location.reload(); return; }
-      if (end.state === 'done') { toast('Восстановлено'); if (parts.includes('panel')) { await sleep(1200); location.reload(); return; } }
-      else toast(ru(end.error || 'Восстановление не удалось'));
+      if (await restoreResult(j.id) && parts.includes('panel')) { await sleep(1200); location.reload(); return; }
     } catch (e) { toast(e.message); }
     await loadSystem(); render();
   };
@@ -3240,9 +3402,9 @@
       const n = groups.flatMap(g => g[1]).filter(x => W.pk[x[0]]);
       const mb = n.reduce((s, x) => s + ((L.pk.packages.find(p => p.key === WK[x[0]]) || {}).disk_mb || 0), 0);
       body = `<h1>Что ещё поставить</h1><p class="fs-d">Нода loft, веб-сервер и панель уже стоят; SSTP-клиент встроен. Остальное — по выбору. Можно ничего не отмечать и поставить позже в «Пакетах».</p>
-        ${!L.pk ? '<p class="mute">Загружаю список пакетов…</p>' : groups.map(([g, items]) => `<fieldset class="pk-g"><legend>${g}</legend>${items.map(x => `<label class="pk ${x[3] ? 'sub' : ''}"><input type="checkbox" ${W.pk[x[0]] ? 'checked' : ''} onchange="LIVE.W.pk['${x[0]}']=this.checked;LIVE.redrawKeep()"><span><b>${x[1]}</b><span class="hint" style="display:block;margin:2px 0 0">${x[2]}</span></span></label>`).join('')}</fieldset>`).join('')}
+        ${!L.pk ? loadMessage('packages') : groups.map(([g, items]) => `<fieldset class="pk-g"><legend>${g}</legend>${items.map(x => `<label class="pk ${x[3] ? 'sub' : ''}"><input type="checkbox" ${W.pk[x[0]] ? 'checked' : ''} onchange="LIVE.W.pk['${x[0]}']=this.checked;LIVE.redrawKeep()"><span><b>${x[1]}</b><span class="hint" style="display:block;margin:2px 0 0">${x[2]}</span></span></label>`).join('')}</fieldset>`).join('')}
         <p class="hint">${n.length ? `Выбрано ${n.length} · будет скачано около ${mb} МБ. Установка идёт в фоне: панель откроется сразу, на «Пакетах» виден её ход.` : 'Ничего не выбрано.'}</p>`;
-      if (!L.pk) loadPackages().then(() => { if (step() === 5) redraw(); });
+      if (!L.pk && !readErrors.has('packages')) loadPackages().then(() => { if (step() === 5) redraw(); });
       next = n.length ? 'Установить выбранное и открыть панель' : 'Открыть панель';
     }
     const nav = `<div class="wz-foot">${s > 2 ? `<button class="btn" type="button" ${W.busy ? 'disabled' : ''} onclick="LIVE.back()">Назад</button>` : ''}
@@ -3338,9 +3500,8 @@
       const owner = { login: $('#w1a').value.trim(), password: $('#w1b').value, code: $('#w1code').value.trim() };
       const lang = ($('#w1d') && $('#w1d').value) || 'ru';
       return work('Создаю владельца…', async () => {
-        const me = await api('POST', '/api/setup', owner)
-          ;
-        L.me = me; L.csrf = me.csrf;
+        const me = await api('POST', '/api/setup', owner);
+        L.me = me; L.csrf = me.csrf; S.ver = me.version || '';
         $('#userBtn').textContent = me.login + ' · владелец';
         try { await api('POST', '/api/settings/panel', { session_idle: '30m', session_max: '7d', lang }); } catch (e) { /* language stays in this browser */ }
         await loadData();
@@ -3407,13 +3568,18 @@
   };
 
   // Who is online changes on its own: refresh it on the pages that show it.
-  // Segments keep the IP form: 5s only paints port LEDs; 30s still re-renders.
+  // Update port lights in place. Never replace a segment editor on a timer.
+  const refreshStatus = once(async () => {
+    const route = S.route;
+    if (!L.me || !['main', 'members', 'segments'].includes(route)) return;
+    if (route === 'segments') return loadPresence(true);
+    await Promise.all([loadPresence(), route === 'main' && loadOverview()]);
+    if (S.route === route && !$('#dlgRoot').firstChild && !document.activeElement?.matches('input,textarea,select')) render();
+  });
   setInterval(() => {
-    if (L.me && L.portActivity && S.route === 'segments' && !$('#dlgRoot').firstChild) loadPresence(true);
+    if (L.me && L.portActivity && S.route === 'segments') loadPresence(true);
   }, 5000);
-  setInterval(() => {
-    if (L.me && ['main', 'members', 'segments'].includes(S.route) && !$('#dlgRoot').firstChild) loadPresence().then(() => render());
-  }, 30000);
+  setInterval(refreshStatus, 30000);
 
   // A page restored from the back/forward cache is stale (it may still show
   // the wizard): load it fresh.

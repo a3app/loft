@@ -356,3 +356,65 @@ func TestNetworkApplyReloads(t *testing.T) {
 		t.Fatalf("want reload, not restart: %v", fn.calls)
 	}
 }
+
+func TestVLANRuleTransaction(t *testing.T) {
+	o, fn, _, _ := setup(t)
+	o.PanelEtc = t.TempDir()
+	ctx := context.Background()
+	initial, _ := o.NetworkGet()
+	before, err := o.NetworkApply(ctx, admproto.NetworkApply{Expect: initial.SHA256, Text: initial.Text + "create vlan 10 name office\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := o.readChans()
+	s.Rules.Rules = []admproto.ExitRule{{Match: "vlan", Value: "10", Via: "direct"}}
+	if err := o.writeChans(s); err != nil {
+		t.Fatal(err)
+	}
+	change := admproto.NetworkApply{Expect: before.SHA256, Text: initial.Text + "create vlan 11 name work\n", VLANMoves: map[int]int{10: 11}}
+	t.Run("egress write fails", func(t *testing.T) {
+		write := storeWrite
+		defer func() { storeWrite = write }()
+		rejected := errors.New("egress write failed")
+		storeWrite = func(path string, b []byte, mode os.FileMode) error {
+			if path == o.egressFile() {
+				return rejected
+			}
+			return write(path, b, mode)
+		}
+		if _, err := o.NetworkApply(ctx, change); !errors.Is(err, rejected) {
+			t.Fatalf("expected write error, got %v", err)
+		}
+		restored, _ := o.NetworkGet()
+		got, _ := o.readChans()
+		if restored.Text != before.Text || got.Rules.Rules[0].Value != "10" || exists(o.egressFile()) {
+			t.Fatal("inconsistent files after failed write")
+		}
+	})
+	fn.active = func() string { return "failed" }
+	if _, err := o.NetworkApply(ctx, change); err == nil {
+		t.Fatal("failed reload accepted")
+	}
+	restored, _ := o.NetworkGet()
+	s, _ = o.readChans()
+	if restored.Text != before.Text || s.Rules.Rules[0].Value != "10" || exists(o.egressFile()) {
+		t.Fatal("partial rollback")
+	}
+	fn.active = func() string { return "active" }
+	after, err := o.NetworkApply(ctx, change)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ = o.readChans()
+	b, _ := os.ReadFile(o.egressFile())
+	if s.Rules.Rules[0].Value != "11" || !strings.Contains(string(b), "vlan 11") {
+		t.Fatalf("rename: %s", b)
+	}
+	if _, err := o.NetworkApply(ctx, admproto.NetworkApply{Expect: after.SHA256, Text: initial.Text}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ = o.readChans()
+	if len(s.Rules.Rules) != 0 {
+		t.Fatal("deleted segment still has a rule")
+	}
+}

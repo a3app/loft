@@ -21,6 +21,22 @@ import static org.junit.Assert.assertTrue;
  * IPs (node addresses that must bypass the tunnel so it does not loop into itself).
  */
 public final class RoutePlanTest {
+    @Test
+    public void taggedOverlaySurvivesLocalBypassAndIsRemovedOnReconnect() {
+        for (boolean modern : new boolean[]{false, true}) {
+            SplitStore st = new SplitStore();
+            st.seed();
+            RoutePlan p = RoutePlan.build(false, true, true, st, modern, "10.8.0.2", 24, "", 0,
+                    "10.8.20.0/24,10.8.30.0/24", "", "20@10.8.20.2/24,30@10.8.30.3/24");
+            assertTrue(covers(p.include, "10.8.0.12"));
+            assertTrue(covers(p.include, "10.8.20.12"));
+            assertTrue(covers(p.include, "10.8.30.12"));
+            RoutePlan changed = RoutePlan.build(false, true, true, st, modern, "10.8.0.2", 24, "", 0,
+                    "10.8.30.0/24", "", "30@10.8.30.3/24");
+            assertFalse(covers(changed.include, "10.8.20.12"));
+        }
+    }
+
     /** Below API 33 the LAN is cut out of the default route; the overlay address stays routed. */
     @Test
     public void subtractLanOnOldApi() {

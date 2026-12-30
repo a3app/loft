@@ -119,6 +119,27 @@ default via main
 | `mesh` | `p2p` 允许就直连 TCP，否则经节点拼接。 |
 | `vlan` | 跟 mesh 一样，只限同一 VLAN。 |
 
+**一个端口加入多个 VLAN**
+
+现有端口 `alice` 加入一个无标签网段 (✓) 和两个带标签的 VLAN (T)。在网段页面显示其他网段，然后点击单元格，或打开端口一次编辑所有网段。“—”表示不加入该网段。
+
+```
+create vlan 10 name home
+config vlan 10 cidr 10.8.10.0/24
+create vlan 20 name office
+config vlan 20 cidr 10.8.20.0/24
+create vlan 30 name devices
+config vlan 30 cidr 10.8.30.0/24
+config member alice vlan 10
+config member alice tagged 20 30
+```
+
+在 `peers vlan` 模式下，节点根据目的网段选择源地址并应用 ACL。每台设备仅占一个会话。只能为主网段设置固定 IP，其他地址连接时从各 VLAN 的地址池分配。任一地址池不足时，整个连接都会被拒绝。ACL 分组 `tags` 与 `tagged` 相互独立。
+
+如仅需带标签的 VLAN，将 `config member alice vlan 10` 替换为 `config member alice native none`。编号最小的带标签 VLAN 提供主地址、DNS 和出口策略。未加入任何网段的端口无法连接。
+
+Loft 通过一个 TUN 路由 IPv4。节点下发地址和路由，集中转发流量，禁用直接 P2P，不传输 802.1Q 以太网帧。请先升级节点和客户端。旧客户端只能使用无标签网段。更改网段后端口将重新连接。
+
 可选命令：`create vlan`、`ip route DST VIA|member ID|tag NAME`（下一跳是覆盖网 IP、成员 id，或带该 tag 的第一个在线/固定成员）、`ip access-list`（Cisco 扩展 ACL，先匹配先用，`permit`/`deny`，`tag NAME` / `group NAME`，`default deny`）、`config member ID tags …`、`session` 定时器（`handshake_ms`、`idle_ms`、`keepalive_ms`、`lease_hold_ms`、`gap_hold_ms`、`ttl_ms`）以及 `session rate_bps`。`ttl_ms` 是活会话上限（0 = 关）。`lease_hold_ms` 是断开后占 IP。`rate_bps` 是成员会话 bulk Data/Dgram 上限，双向（0 = 关）。覆盖：`config member ID rate_bps N`。
 
 ```

@@ -57,6 +57,7 @@ const (
 	CapH3Mark                      // h3 front on a decoy node: the Initial must carry the loft mark
 	CapL3                          // HTTP/2 CONNECT carrying AEAD IP datagrams (no mux)
 	CapListsInline                 // Lists command inside the session (§6, §10.3)
+	CapMultiVLAN                   // additional IPv4 leases on a single overlay port
 	capSentinel
 )
 
@@ -77,7 +78,7 @@ const NodeCaps = CapMulti | CapResume | CapStickyIP | CapVLAN | CapRules |
 	CapGET | CapWS | CapStatus | CapTimers | CapHelloCaps | CapReset |
 	CapQUIC | CapDgram | CapClockless | CapTicket | CapDecoy |
 	CapH2 | CapH3 | CapMask | CapRelay | CapRoster | CapLists | CapP2P | CapDNS |
-	CapConnect | CapResin | CapHold | CapL3 | CapListsInline
+	CapConnect | CapResin | CapHold | CapL3 | CapListsInline | CapMultiVLAN
 
 // MemberCaps is the default Hello offer for loft-front / Supervise.
 // CapRelay is omitted: a member must not self-assert a trunk (hub:* / ctl:1).
@@ -93,7 +94,7 @@ var capName = [...]string{
 	"quic", "dgram", "clockless", "ticket", "decoy",
 	"h2", "h3", "mask", "relay", "roster", "lists", "p2p", "dns",
 	"connect", "resin", "hold", "quic_mark", "h3_mark", "l3",
-	"lists_inline",
+	"lists_inline", "multi_vlan",
 }
 
 // Has reports whether all bits in x are set.

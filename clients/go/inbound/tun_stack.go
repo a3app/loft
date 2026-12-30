@@ -132,6 +132,9 @@ func newStack(ifc tunIO, d transport.Dialer, our net.IP, ipnet *net.IPNet) (*tun
 			}
 			var remote net.Conn
 			var derr error
+			if action == transport.ActDirect && transport.OverlayPort().Contains(ip) {
+				action = transport.ActVia
+			}
 			switch action {
 			case transport.ActDirect:
 				remote, derr = net.DialTimeout("tcp", dest, 15*time.Second)
