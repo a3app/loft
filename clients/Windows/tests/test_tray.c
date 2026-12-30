@@ -445,11 +445,18 @@ static void check_journal(int dpi) {
     assert(bottom > LOFT_JOURNAL / 2);
     assert(journal_thumb(w, &thumb) == !g.prefs.native_ui);
     render_journal(w);
-    const int actions[] = {ID_JOURNAL_COPY, ID_DELETE, ID_EXPORT, ID_JOURNAL_CLOSE};
+    const int actions[] = {ID_JOURNAL_COPY, ID_EXPORT, ID_DELETE, ID_JOURNAL_CLOSE};
+    int first_action = 0, cols = w->bw - 2 * sc(12) < sc(500) ? 2 : 4;
     for (unsigned j = 0; j < ARRAYSIZE(actions); j++) {
         int i = 0;
         while (i < w->nitems && w->items[i].id != actions[j]) i++;
         assert(i < w->nitems && w->items[i].y + w->items[i].h <= w->bh);
+        if (!j) first_action = i;
+        int bw = w->items[first_action].w, bh = w->items[first_action].h;
+        assert(w->items[i].w == bw && w->items[i].h == bh);
+        assert(w->items[i].x == w->items[first_action].x + ((int)j % cols) * (bw + sc(8)));
+        assert(w->items[i].y == w->items[first_action].y + ((int)j / cols) * (bh + sc(8)));
+        assert(w->items[i].x >= 0 && w->items[i].x + bw <= w->bw);
         int x = w->items[i].x + w->items[i].w / 2, y = w->items[i].y + w->items[i].h / 2;
         assert(ui_click(w->hwnd, w, x, y, w->bw, w->bh) == actions[j]);
     }

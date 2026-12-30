@@ -317,17 +317,15 @@
     .win.journal .log::-webkit-scrollbar { width: 7px; }
     .win.journal .log::-webkit-scrollbar-thumb { background: var(--stone); border-radius: 6px; }
     .win.journal .log::-webkit-scrollbar-thumb:active { background: var(--lamp); }
-    .win.journal .jfoot { display: grid; grid-template-columns: 118px 118px 1fr 118px 118px; gap: 8px; margin-top: 12px; }
+    .win.journal .jfoot { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
     .win.journal .jfoot button {
       background: #211c19; border: 1px solid var(--slate); border-radius: 9px; color: var(--snow);
       font: 500 13px var(--ui); cursor: pointer; height: 32px;
     }
     .win.journal .jfoot button:hover { border-color: var(--stone); }
-    .win.journal .jfoot button:nth-child(3) { grid-column: 4; }
     .win.journal .jfoot button:last-child { background: var(--lamp); color: var(--ink); }
     @container (width < 524px) {
       .win.journal .jfoot { grid-template-columns: 1fr 1fr; }
-      .win.journal .jfoot button:nth-child(3) { grid-column: auto; }
     }
     .port-field {
       width: 80px; text-align: center; margin: 0; padding: 7px 8px;
@@ -1802,8 +1800,8 @@ outbounds:
 21:14:04\tfront\tmux up · mask</div>
             <div class="jfoot">
               <button type="button">${t("copy")}</button>
-              <button type="button">${t("clear_log")}</button>
               <button type="button">${t("export")}</button>
+              <button type="button">${t("clear_log")}</button>
               <button type="button" data-go="main">${t("win.close")}</button>
             </div>
           </div>

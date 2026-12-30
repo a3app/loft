@@ -729,13 +729,15 @@ void ui_update_progress(int percent) {
     repaint_update();
 }
 
-/* Keep related actions together on two rows on narrow work areas. */
+/* Equal widths and gaps, with any spare pixels in the outer margins. */
 static void layout_journal(Win *w, int ww, int hh) {
     int y = ui_bar(ww, 1) + sc(8), x = sc(12), inset = sc(10);
     int gap = sc(8), bh = sc(32), bottom = hh - x - bh;
-    int width = ww - 2 * x, stacked = width < sc(500);
-    int row = stacked ? bottom - bh - gap : bottom;
-    int bw = stacked ? (width - gap) / 2 : sc(118);
+    int width = ww - 2 * x;
+    int cols = width < sc(500) ? 2 : 4;
+    int row = cols == 2 ? bottom - bh - gap : bottom;
+    int bw = (width - (cols - 1) * gap) / cols;
+    int left = (ww - cols * bw - (cols - 1) * gap) / 2;
     int eh = max(sc(40), row - y - sc(12));
     int gutter = g.prefs.native_ui ? inset : sc(20);
     ui_field(w->ed[0], x, y, width, eh);
@@ -745,10 +747,15 @@ static void layout_journal(Win *w, int ww, int hh) {
         else SetRect(&w->journal_track, ww - x - gutter, y + inset, ww - x - sc(2), y + eh - inset);
         ui_journal_scroll(w);
     }
-    ui_button(ID_JOURNAL_COPY, x, row, bw, bh, loft_t("copy"), 0);
-    ui_button(ID_DELETE, x + bw + gap, row, bw, bh, loft_t("clear_log"), 0);
-    ui_button(ID_EXPORT, ww - x - 2 * bw - gap, bottom, bw, bh, loft_t("export"), 0);
-    ui_button(ID_JOURNAL_CLOSE, ww - x - bw, bottom, bw, bh, loft_t("win.close"), 1);
+    static const struct { int id; const char *label; } actions[] = {
+        {ID_JOURNAL_COPY, "copy"}, {ID_EXPORT, "export"},
+        {ID_DELETE, "clear_log"}, {ID_JOURNAL_CLOSE, "win.close"}
+    };
+    for (int i = 0; i < (int)ARRAYSIZE(actions); i++) {
+        int bx = left + (i % cols) * (bw + gap);
+        int by = row + (i / cols) * (bh + gap);
+        ui_button(actions[i].id, bx, by, bw, bh, loft_t(actions[i].label), actions[i].id == ID_JOURNAL_CLOSE);
+    }
 }
 
 /* layout_routes draws the split-routing editor. A zone is a named group of
