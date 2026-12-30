@@ -182,6 +182,32 @@ func TestWintunDNSFallback(t *testing.T) {
 	}
 }
 
+func TestGatewayDNSJournal(t *testing.T) {
+	var d tunDNS
+	for range 10 {
+		d.record(dnsPrimary, true, true)
+	}
+	check := func(server string, ok, live bool, want string) {
+		t.Helper()
+		event, log := d.record(server, ok, live)
+		if event != want || log != (want != "") {
+			t.Fatalf("%s ok=%v: event=%q log=%v, want %q", server, ok, event, log, want)
+		}
+	}
+	check(dnsPrimary, false, false, "") // disconnected or congested
+	check(dnsPrimary, false, true, " event=primary-failed")
+	check(dnsBackup, false, true, "") // no false success when both fail
+	check(dnsBackup, true, false, "")
+	check(dnsBackup, true, true, " event=backup-active")
+	check(dnsBackup, true, true, "")
+	check(dnsPrimary, false, true, "")
+	check(dnsBackup, true, true, "")
+	check(dnsPrimary, true, true, " event=primary-restored")
+	check(dnsPrimary, true, true, "")
+	check(dnsPrimary, false, true, " event=primary-failed")
+	check(dnsBackup, true, true, " event=backup-active")
+}
+
 func TestGatewayDNSFailClosed(t *testing.T) {
 	st, s := dnsStack(t)
 	q := dnsQuestion("example.com", 1)

@@ -6,6 +6,15 @@
 
 #define LOFT_UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Loft"
 
+/* The GUI creates a session-local, pagefile-backed section only while
+   updating. The desktop updater pins it across file replacement and arms
+   its first word for each launch, including a rollback. */
+#ifdef LOFT_UI_TEST
+#define LOFT_RESUME_MAP L"Local\\LoftTestUpdateResume-v1"
+#else
+#define LOFT_RESUME_MAP L"Local\\LoftUpdateResume-v1"
+#endif
+
 typedef enum {
     INSTALL_OK, INSTALL_BUSY, INSTALL_LOCATION, INSTALL_STAGE, INSTALL_CLIENT,
     INSTALL_SERVICE, INSTALL_FILES, INSTALL_REGISTRATION, INSTALL_LAUNCH,

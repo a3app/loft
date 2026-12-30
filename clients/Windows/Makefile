@@ -43,7 +43,7 @@ CFLAGS := -std=c11 -Wall -Wextra -O2 -DUNICODE -D_UNICODE \
 
 UPDATE_KEY ?= res/update-key.pub
 UPDATE_COMMON := src/win/portable.c src/win/update_pipe.c src/win/update_zip.c src/win/puff.c
-UPDATE_GUI := service/verify.c src/win/update_manifest.c src/win/upd.c src/win/update_client.c $(UPDATE_COMMON)
+UPDATE_GUI := service/verify.c src/win/update_manifest.c src/win/upd.c src/win/update_client.c src/win/resume.c $(UPDATE_COMMON)
 SERVICE_SRC := service/loft-service.c service/network.c service/hold.c src/tunnel.c service/update.c service/verify.c src/win/update_manifest.c \
 	src/win/layout.c src/win/service_control.c $(UPDATE_COMMON)
 INSTALL_SRC := src/win/layout.c src/win/service_control.c src/win/registration.c src/win/install.c src/win/transaction.c

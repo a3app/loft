@@ -141,12 +141,24 @@ static HANDLE client_process(const wchar_t *dir, DWORD expected, HWND *window) {
     return h;
 }
 
+/* One maintenance transaction per process. Keep a handle to the named
+   section until the replacement (or the restored copy) has started. */
+static HANDLE resume_map;
+
 int install_close_client(const wchar_t *dir, DWORD pid, int *closed) {
     HWND window;
     HANDLE h = client_process(dir, pid, &window);
     if (!h) return 1;
     if (h == INVALID_HANDLE_VALUE) return 0;
-    if (window) PostMessageW(window, WM_CLOSE, 0, 0);
+    if (window && pid && !resume_map) {
+        resume_map = OpenFileMappingW(FILE_MAP_WRITE, FALSE, LOFT_RESUME_MAP);
+        /* Clients predating the handoff have no mapping. */
+        if (!resume_map && GetLastError() != ERROR_FILE_NOT_FOUND) {
+            CloseHandle(h);
+            return 0;
+        }
+    }
+    if (window) PostMessageW(window, WM_CLOSE, resume_map ? pid : 0, 0);
     int ok = WaitForSingleObject(h, 30000) == WAIT_OBJECT_0;
     CloseHandle(h);
     if (ok) *closed = 1;
@@ -156,11 +168,12 @@ int install_close_client(const wchar_t *dir, DWORD pid, int *closed) {
 void install_reopen(const wchar_t *dir) {
     HWND window;
     HANDLE h = client_process(dir, 0, &window);
-    if (!h) start_app(dir);
+    if (!h && resume_map) install_launch_ready(dir);
+    else if (!h) start_app(dir);
     else if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
 }
 
-int install_launch_ready(const wchar_t *dir) {
+static int launch_ready(const wchar_t *dir) {
     if (!start_app(dir)) return 0;
     DWORD begin = GetTickCount();
     do {
@@ -177,6 +190,23 @@ int install_launch_ready(const wchar_t *dir) {
         Sleep(100);
     } while (GetTickCount() - begin < 15000);
     return 0;
+}
+
+int install_launch_ready(const wchar_t *dir) {
+    if (!resume_map) return launch_ready(dir);
+    LONG *gate = MapViewOfFile(resume_map, FILE_MAP_WRITE, 0, 0, sizeof *gate);
+    if (!gate) return 0;
+    InterlockedExchange(gate, 1);
+    int ready = launch_ready(dir);
+    /* Disarm even on a failed launch. Only an explicit rollback may
+       make these connections available to another process again. */
+    InterlockedExchange(gate, 0);
+    UnmapViewOfFile(gate);
+    if (ready) {
+        CloseHandle(resume_map);
+        resume_map = NULL;
+    }
+    return ready;
 }
 
 void install_error(InstallResult result, wchar_t *text, int capacity) {

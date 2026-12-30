@@ -14,7 +14,7 @@ static struct {
     LoftProfile prof[LOFT_PROFILES];
     LoftRoutes routes;
     LoftPrefs prefs;
-    int routes_invalid, nprof, active, quit, held, service_state, service_busy, service_failed, service_in_use;
+    int prefs_invalid, store_failed, routes_invalid, nprof, active, quit, held, service_state, service_busy, service_failed, service_in_use;
     uint32_t need_svc;
     HWND msg;
 } g;
@@ -72,6 +72,7 @@ static void init(void) {
     loft_prefs_default(&g.prefs);
     for (int i = 0; i < g.nprof; i++) {
         loft_profile_clear(&g.prof[i]);
+        snprintf(g.prof[i].id, LOFT_ID, "profile-%d", i);
         strcpy(g.prof[i].socks, "auto");
         g.prof[i].has_key = 1;
     }
@@ -304,7 +305,89 @@ static void routing_edits(void) {
     assert(!session_edit_pending() && saves == before + 2);
 }
 
+static void test_update_resume(void) {
+    SessionSnapshot saved;
+    init();
+    g.prefs.multi = g.prefs.socks_share = 1;
+    g.sess[1] = (Sess){.used=1, .profile=2, .phase=PH_ON};
+    g.sess[4] = (Sess){.used=1, .profile=3, .phase=PH_ON, .owns_tun=1, .shared=1};
+    g.sess[5] = (Sess){.used=1, .profile=4, .phase=PH_CONNECTING, .retry_n=1};
+    g.sess[6] = (Sess){.used=1, .profile=5, .phase=PH_ON, .user_stop=1};
+    g.sess[7] = (Sess){.used=1, .profile=6, .phase=PH_ERR};
+    session_snapshot(&saved);
+    assert(saved.tun == 5 && saved.shared == 5 && !saved.id[6][0] && !saved.id[7][0]);
+
+    init();
+    g.prefs.first_done = g.prefs.multi = g.prefs.socks_share = 1;
+    g.prefs.auto_connect = 0;
+    g.active = 7; /* selection is independent of the TUN owner */
+    strcpy(g.prof[3].id, "different");
+    strcpy(g.prof[8].id, "profile-3");
+    session_startup(&saved);
+    assert(session_count() == 3 && jobs == 1 && starts == 2);
+    assert(last.op == TC_OPEN && g.sess[4].profile == 8 && g.sess[4].owns_tun);
+    assert(!g.sess[1].owns_tun && !strcmp(g.sess[1].socks, "off"));
+    reply_to(TC_OPEN, last.id, 0, 0, 0);
+    assert(starts == 3 && g.sess[4].shared && !g.sess[5].shared);
+    assert(g.active == 7 && !g.prefs.auto_connect && !saves);
+
+    init();
+    g.prefs.first_done = g.prefs.multi = 1;
+    g.prefs.socks_share = 0;
+    g.prefs.socks_port = 1080;
+    g.prof[2].has_key = 0;
+    strcpy(g.prof[3].id, "removed");
+    session_startup(&saved);
+    assert(!jobs && starts == 1 && !strcmp(g.sess[5].socks, "127.0.0.1:1085"));
+
+    /* The shared SOCKS owner may be a later slot with no tunnel. */
+    init();
+    g.sess[0] = (Sess){.used=1, .profile=2, .phase=PH_ON};
+    g.sess[6] = (Sess){.used=1, .profile=5, .phase=PH_ON, .shared=1};
+    session_snapshot(&saved);
+    assert(!saved.tun && saved.shared == 7);
+    init();
+    g.prefs.first_done = g.prefs.multi = g.prefs.socks_share = 1;
+    g.prefs.socks_port = 1080;
+    g.prof[2].tun = g.prof[5].tun = 0;
+    g.store_failed = 1;
+    session_startup(&saved);
+    assert(!starts && !jobs);
+    g.store_failed = 0;
+    session_startup(&saved);
+    assert(starts == 2 && !jobs && g.sess[6].shared && !g.sess[0].shared);
+    assert(!strcmp(g.sess[6].socks, "127.0.0.1:1080") && !strcmp(g.sess[0].socks, "off"));
+
+    /* Normal single-profile, manual-connect case, including a pending TUN retry. */
+    init();
+    g.sess[0] = (Sess){.used=1, .profile=2, .phase=PH_CONNECTING, .want_tun=1};
+    session_snapshot(&saved);
+    init();
+    g.prefs.first_done = 1;
+    g.prefs.auto_connect = g.prefs.multi = 0;
+    g.prof[2].tun = 0;
+    session_startup(&saved);
+    assert(!starts && !jobs && !session_count());
+    g.prof[2].tun = 1;
+    session_startup(&saved);
+    assert(jobs == 1 && last.op == TC_OPEN && g.sess[0].owns_tun && g.sess[0].profile == 2);
+
+    init();
+    g.prefs.first_done = g.prefs.auto_connect = 1;
+    session_snapshot(&saved); /* an intentionally disconnected restart */
+    session_startup(&saved);
+    assert(!session_count() && !jobs && !starts);
+    g.routes_invalid = 1;
+    session_startup(NULL);
+    assert(!jobs);
+    g.routes_invalid = 0;
+    session_startup(NULL); /* a later normal launch still auto-connects */
+    assert(jobs == 1 && last.op == TC_OPEN);
+    puts("update: snapshot, TUN and shared SOCKS ownership, listener slots and manual startup OK");
+}
+
 int main(void) {
+    test_update_resume();
     routing_edits();
     test_service_settings();
     test_reconnect();

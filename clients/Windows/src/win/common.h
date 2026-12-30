@@ -402,6 +402,11 @@ void quit_app(void);
 void ui_update_event(UpdatePhase phase, const char *detail);
 void ui_update_progress(int percent);
 void net_update_check(int automatic);
+#ifndef LOFT_STORE
+HANDLE resume_begin(void);
+int resume_publish(void);
+int resume_take(SessionSnapshot *out);
+#endif
 void net_download(void);
 int upd_sha256_hex(const wchar_t *path, char *dst, int n);
 int upd_sums_match(const char *text, const char *name, const char *hex);

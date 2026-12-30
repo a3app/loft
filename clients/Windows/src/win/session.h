@@ -71,6 +71,15 @@ void session_remove_service(void);
 void session_hold_changed(void);
 void session_boot(void);
 
+/* Stable profile IDs, indexed by listener slot. Never copy a Sess (handles,
+   transient network state) or LoftProfile into the restart handoff. */
+typedef struct {
+    char id[LOFT_SESS][LOFT_ID];
+    uint8_t tun, shared; /* one-based owner slots, zero for none */
+} SessionSnapshot;
+void session_snapshot(SessionSnapshot *out);
+void session_startup(const SessionSnapshot *saved);
+
 void session_connect(int profile);
 void session_disconnect_slot(int slot);
 void session_disconnect_active(void);

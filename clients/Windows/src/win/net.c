@@ -374,6 +374,7 @@ static DWORD WINAPI download_worker(LPVOID arg) {
         post_upd(UV_APPLY_FAILED, "update: temporary path too long");
         return 0;
     }
+    HANDLE resume = NULL;
     UpdatePhase failure = UV_DOWNLOAD_FAILED;
     if (own && !http_save(offered_sig, sig_path, 0)) error = "update: signature download failed";
     else if (!http_save(offered_sums, sums_path, 0) || !(sums = file_read(sums_path)))
@@ -384,7 +385,9 @@ static DWORD WINAPI download_worker(LPVOID arg) {
         error = "update: package checksum mismatch";
     } else {
         failure = UV_APPLY_FAILED;
-        PostMessageW(g.msg, WM_LOFT_PROGRESS, 0, 100);
+        resume = resume_begin();
+        if (!resume) error = "update: cannot prepare session handoff";
+        else PostMessageW(g.msg, WM_LOFT_PROGRESS, 0, 100);
     }
     free(sums);
     if (!error && own) {
@@ -395,6 +398,7 @@ static DWORD WINAPI download_worker(LPVOID arg) {
     DeleteFileW(sums_path);
     DeleteFileW(sig_path);
     if (!own && !error && !upd_stage(path)) error = "update: cancelled or could not apply the package";
+    if (resume) CloseHandle(resume);
     DeleteFileW(path);
     layout_clear_stage(work);
     post_upd(error ? failure : UV_RELAUNCH, error);

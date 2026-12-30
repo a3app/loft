@@ -347,6 +347,57 @@ void session_connect(int profile) {
     refresh();
 }
 
+void session_snapshot(SessionSnapshot *out) {
+    memset(out, 0, sizeof *out);
+    for (int i = 0; i < LOFT_SESS; i++) {
+        const Sess *s = &g.sess[i];
+        if (!s->used || s->user_stop || s->failed || s->profile < 0 || s->profile >= g.nprof ||
+            (s->phase != PH_ON && s->phase != PH_CONNECTING)) continue;
+        loft_strlcpy(out->id[i], LOFT_ID, g.prof[s->profile].id);
+        if (s->owns_tun || s->want_tun) out->tun = i + 1;
+        if (s->shared) out->shared = i + 1;
+    }
+}
+
+/* Startup only. Connecting each profile as if clicked would change the
+   selection, move the tunnel and renumber local SOCKS ports. Start the
+   owners first so the other slots see the right shared listener. */
+void session_startup(const SessionSnapshot *saved) {
+    if (g.prefs_invalid || g.store_failed || g.routes_invalid || !g.prefs.first_done) return;
+    if (!saved) {
+        if (g.prefs.auto_connect && g.active >= 0) session_connect(g.active);
+        return;
+    }
+    int started = 0, skipped = 0;
+    int order[LOFT_SESS], count = 0;
+    if (saved->tun && saved->tun <= LOFT_SESS) order[count++] = saved->tun - 1;
+    if (saved->shared && saved->shared <= LOFT_SESS && saved->shared != saved->tun)
+        order[count++] = saved->shared - 1;
+    for (int i = 0; i < LOFT_SESS; i++)
+        if (i + 1 != saved->tun && i + 1 != saved->shared) order[count++] = i;
+    for (int n = 0; n < count; n++) {
+        int i = order[n];
+        if (!saved->id[i][0]) continue;
+        int p = 0;
+        while (p < g.nprof && strncmp(g.prof[p].id, saved->id[i], LOFT_ID)) p++;
+        int tun = i + 1 == saved->tun;
+        if (p == g.nprof || !g.prof[p].has_key || (tun && !g.prof[p].tun) ||
+            session_for(p) || g.sess[i].used || (started && !g.prefs.multi)) {
+            skipped++;
+            continue;
+        }
+        Sess *s = &g.sess[i];
+        s->profile = p;
+        s->want_tun = tun;
+        start_attempt(s);
+        started++;
+    }
+    char line[96];
+    snprintf(line, sizeof line, "update: resuming sessions started=%d skipped=%d", started, skipped);
+    journal_add(line);
+    refresh();
+}
+
 void session_disconnect_slot(int slot) {
     if (slot < 0 || slot >= LOFT_SESS || !g.sess[slot].used) return;
     Sess *s = &g.sess[slot];

@@ -1,5 +1,6 @@
 /* Exercise real Win32 popups without loading user settings or starting Loft. */
 #include "common.h"
+#include "install.h"
 #include <gdiplus.h>
 #include <assert.h>
 #include "store_tx.h"
@@ -941,8 +942,55 @@ static int test_reconnect(int port, const wchar_t *root) {
     return 1;
 }
 
+static void test_update_handoff(void) {
+    SessionSnapshot saved;
+    HANDLE gui = resume_begin();
+    assert(gui && !resume_begin());
+    HANDLE observer = OpenFileMappingW(FILE_MAP_WRITE, FALSE, LOFT_RESUME_MAP);
+    assert(observer);
+    g.nprof = 1;
+    strcpy(g.prof[0].id, "test-resume");
+    g.sess[3] = (Sess){.used=1, .profile=0, .phase=PH_ON, .owns_tun=1};
+    assert(resume_publish());
+    CloseHandle(gui);
+    g.nprof = 0;
+    memset(&g.prof[0], 0, sizeof g.prof[0]);
+    memset(&g.sess[3], 0, sizeof g.sess[3]);
+    assert(!resume_take(&saved));
+
+    wchar_t exe[MAX_PATH];
+    DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
+    assert(n && n < MAX_PATH);
+    /* A failed launch can be followed by a rollback to the old client.
+       Only one copy may consume the snapshot per launch. */
+    for (int attempt = 0; attempt < 2; attempt++) {
+        LONG *gate = MapViewOfFile(observer, FILE_MAP_WRITE, 0, 0, sizeof *gate);
+        assert(gate && InterlockedExchange(gate, 1) == 0);
+        UnmapViewOfFile(gate);
+        wchar_t command[] = L"test-tray.exe --test-resume";
+        STARTUPINFOW si = {.cb=sizeof si};
+        PROCESS_INFORMATION pi;
+        assert(CreateProcessW(exe, command, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi));
+        CloseHandle(pi.hThread);
+        assert(WaitForSingleObject(pi.hProcess, 15000) == WAIT_OBJECT_0);
+        DWORD status;
+        assert(GetExitCodeProcess(pi.hProcess, &status) && !status);
+        CloseHandle(pi.hProcess);
+        assert(!resume_take(&saved));
+    }
+    CloseHandle(observer);
+    assert(!resume_take(&saved));
+    puts("update: one-shot DPAPI handoff across processes and rollback OK");
+}
+
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && !wcscmp(argv[1], L"--test-resume")) {
+        SessionSnapshot saved;
+        return !(resume_take(&saved) && saved.tun == 4 && !strcmp(saved.id[3], "test-resume") &&
+                 !resume_take(&saved));
+    }
     setvbuf(stdout, NULL, _IONBF, 0);
+    if (argc == 1) test_update_handoff();
     test_endpoints();
     Win unrelated = {.kind = WK_MENU};
     g.inst = GetModuleHandleW(NULL);

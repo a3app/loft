@@ -164,7 +164,15 @@ static LRESULT CALLBACK msg_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CLOSE:
         /* The prepared updater owns the restart. Do not quit just because
            the download reached 100 percent. */
-        if (g.update.phase == UV_INSTALLING) ui_update_event(UV_RELAUNCH, NULL);
+        if (g.update.phase == UV_INSTALLING) {
+#ifndef LOFT_STORE
+            if (wp == GetCurrentProcessId() && !resume_publish()) {
+                journal_add("update: cannot save active connections");
+                return 0;
+            }
+#endif
+            ui_update_event(UV_RELAUNCH, NULL);
+        }
         quit_app();
         return 0;
     case WM_LOFT_PROGRESS:
@@ -253,6 +261,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show) {
         CloseHandle(mx);
         return 0;
     }
+    /* Claim before creating the message window: the updater can release
+       the mapping as soon as the new window responds. */
+    const SessionSnapshot *resume = NULL;
+#ifndef LOFT_STORE
+    SessionSnapshot saved;
+    if (argc == 1 && resume_take(&saved)) resume = &saved;
+#endif
     /* 3. First copy: create the hidden message window and boot. */
     g.inst = inst;
     dpi_init();
@@ -278,7 +293,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show) {
         if (!store_save_prefs()) journal_add(loft_t("save.error"));
     }
     int importing = handle_cmd(GetCommandLineW(), 0);
-    if (!importing && !g.prefs_invalid && !g.store_failed && !g.routes_invalid && g.prefs.auto_connect && g.prefs.first_done && g.active >= 0) session_connect(g.active);
+    if (!importing) session_startup(resume);
 #ifndef LOFT_STORE
     if (g.prefs.update_check) net_update_check(1);
 #endif

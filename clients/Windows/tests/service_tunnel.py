@@ -213,8 +213,10 @@ def check_dns_fallback(pipe, sock, frame, query):
     # this process since the service checks its owner against the lease.
     output = subprocess.check_output(
         ["packages/test-inbound.exe", "-test.run=^TestWintunDNSFallback$", "-test.timeout=10s"],
-        env={**os.environ, "LOFT_TEST_DNS_FRAME": frame.hex()}, text=True, timeout=15,
+        env={**os.environ, "LOFT_TEST_DNS_FRAME": frame.hex()}, stderr=subprocess.STDOUT, text=True, timeout=15,
     )
+    assert re.search(r"upstream=1\.1\.1\.1:53 .*event=primary-failed", output), output
+    assert re.search(r"upstream=8\.8\.8\.8:53 .*result=ok event=backup-active", output), output
     match = re.search(r"^DNS_FRAME=([0-9a-f]+)$", output, re.MULTILINE)
     assert match, output
     reply = bytes.fromhex(match[1])

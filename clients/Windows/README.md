@@ -61,6 +61,8 @@ In About, select **Check for updates** to check manually. The same button shows 
 
 When this copy owns the Loft service, updates use it without UAC. The service verifies the signed Windows SHA-256 list and the ZIP in memory. It accepts only a newer version for its own architecture, in a protected installation folder. A separate worker replaces the files and restarts the service. An observer in the original session restarts the desktop app. A failed check or an unavailable service stops the update. Without a service, the original ZIP updater requests elevation only when needed.
 
+When you update from About, Loft reconnects the profiles that were connected or connecting before the restart. It keeps the same TUN owner and SOCKS port assignments. If you disconnected all profiles, they stay disconnected. The auto-connect setting still applies to ordinary launches and stays unchanged. Both versions must support passing the list in memory.
+
 For a writable portable copy, enabling TUN installs only the service and Wintun in `%ProgramFiles%\Loft Tunnel\bin` with one UAC prompt. An `owner.dat` file records the original folder. Before moving or deleting that folder, disconnect, disable Hold and choose **Remove tunnel service** in the routing settings.
 
 If the previous installation still runs Program Files\Loft\loft-svc.exe, disconnect its tunnel and release Hold. Open **Settings → Route → Update service** in the portable client and approve UAC. Loft checks the old installation, stages the service and Wintun under Program Files, restarts the service and checks its reply. If startup or verification fails, Loft attempts to restore the previous service path and state. The old application files stay in place. A modern service managed by another copy cannot be taken over. A new client that detects a legacy service in its own writable folder offers a one-time elevated migration. Subsequent updates verify the release on both sides. SYSTEM replaces the protected pair and the user process updates the portable files. If launch fails, both processes roll back.
@@ -94,6 +96,8 @@ English is the default. The shared English pack, Windows-specific strings and tr
 For each TUN attempt Windows resolves IPv4 once for the service and core. DNS has an eight-second deadline and the Loft transport round has a 24-second deadline. A change of interface, IPv4 or gateway refreshes DNS and routes. Automatic reconnection retries up to eight times after 2, 4, 6 and then 30 seconds. An explicit authorization rejection stops retries.
 
 The journal shows attempt IDs, uplink, gateway, DNS timing, IPv4, TCP, TLS and QUIC results. Diagnostics also saves `%APPDATA%\loft\journal.log`. Review network addresses and interface names before sharing it.
+
+For built-in DNS, `event=primary-failed` means a query to Cloudflare (`1.1.1.1`) failed. Loft tries Google (`8.8.8.8`) first for the next 30 seconds. The journal records `event=backup-active` on the first successful backup reply and `event=primary-restored` when Cloudflare responds successfully again. These events omit queried names. Manually configured resolvers are never substituted.
 
 The service waits up to 5 seconds for the Wintun IPv4 address to become a usable source on a connected interface. It then allows up to 1.5 seconds for Windows to select Wintun for every tunnel DNS server combined. A duplicate address fails immediately. If either check fails, the service tries to restore the previous configuration.
 

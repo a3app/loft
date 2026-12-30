@@ -1,10 +1,16 @@
 /* Run the previous desktop from the actual portable directory. The observer
    must close this process before it can replace the mapped executable. */
 #include "common.h"
+#include "install.h"
 #include "update.h"
 
 static int launched, reopened;
 static int test_launch(const wchar_t *dir) {
+    /* The original process has exited. Only the observer can still be
+       keeping the restart section alive across the portable swap. */
+    HANDLE map = OpenFileMappingW(FILE_MAP_READ, FALSE, LOFT_RESUME_MAP);
+    if (!map) return 0;
+    CloseHandle(map);
     WIN32_FILE_ATTRIBUTE_DATA attr;
     wchar_t file[MAX_PATH];
     if (!layout_join(file, dir, L"lang\\ru.lang") ||
@@ -41,7 +47,7 @@ static DWORD WINAPI submit(void *args) {
 }
 
 static LRESULT CALLBACK window(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_CLOSE) ExitProcess(0);
+    if (msg == WM_CLOSE) ExitProcess(wp == GetCurrentProcessId() ? 0 : 1);
     return DefWindowProcW(h, msg, wp, lp);
 }
 
@@ -55,6 +61,8 @@ int wmain(int argc, wchar_t **argv) {
         return !update_write_file(L"observer.result", (const BYTE *)result, (DWORD)strlen(result));
     }
     if (argc != 4 || wcscmp(argv[1], L"--submit")) return 2;
+    HANDLE map = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(LONG), LOFT_RESUME_MAP);
+    if (!map || GetLastError() == ERROR_ALREADY_EXISTS) return 2;
     WNDCLASSW cls = {.lpfnWndProc = window, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"LoftMsg"};
     if (!RegisterClassW(&cls) || !CreateWindowW(cls.lpszClassName, L"Loft", 0, 0, 0, 0, 0,
                                                 NULL, NULL, cls.hInstance, NULL)) return 2;

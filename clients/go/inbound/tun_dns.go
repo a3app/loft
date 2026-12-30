@@ -11,7 +11,6 @@ import (
 	"net"
 	"os"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/a3app/loft/internal/dnswire"
@@ -44,7 +43,8 @@ type tunDNS struct {
 	mu           sync.Mutex
 	pending      map[dnsKey]dnsWaiter
 	backoffUntil time.Time
-	logs         atomic.Uint32
+	usingBackup  bool
+	logs         uint32
 }
 
 func (d *tunDNS) deliver(sess *mux.Session, addr string, b []byte) bool {
@@ -184,27 +184,16 @@ func (d *tunDNS) resolve(sess *mux.Session, q []byte, tcp bool, budget time.Dura
 			ans, err = d.udp(sess, addr, q, deadline)
 		}
 		ok := err == nil && !dnswire.Retry(ans)
-		changed := false
-		if addr == dnsPrimary && !sess.Closed() && err != mux.ErrCongested {
-			d.mu.Lock()
-			wasPrimary := d.backoffUntil.IsZero()
-			if ok {
-				d.backoffUntil = time.Time{}
-			} else {
-				d.backoffUntil = time.Now().Add(30 * time.Second)
-			}
-			changed = wasPrimary != ok
-			d.mu.Unlock()
-		}
-		if n := d.logs.Add(1); changed || n <= 8 || (!ok && n%64 == 0) {
+		event, log := d.record(addr, ok, !sess.Closed() && err != mux.ErrCongested)
+		if log {
 			result := "ok"
 			if err != nil {
 				result = err.Error()
 			} else if !ok {
 				result = fmt.Sprintf("rcode=%d", ans[3]&15)
 			}
-			fmt.Fprintf(os.Stderr, "tun dns path=mux upstream=%s attempt=%d tcp=%t elapsed=%dms result=%s\n",
-				addr, i+1, tcp, time.Since(start).Milliseconds(), result)
+			fmt.Fprintf(os.Stderr, "tun dns path=mux upstream=%s attempt=%d tcp=%t elapsed=%dms result=%s%s\n",
+				addr, i+1, tcp, time.Since(start).Milliseconds(), result, event)
 		}
 		if ok {
 			return ans
@@ -214,6 +203,34 @@ func (d *tunDNS) resolve(sess *mux.Session, q []byte, tcp bool, budget time.Dura
 		}
 	}
 	return dnsFail(q)
+}
+
+// Backoff controls the next attempt. It doesn't mean the backup answered:
+// both servers can fail, and the first usable reply may come on a later query.
+// Always journal a change of resolver, even after the initial sample.
+func (d *tunDNS) record(addr string, ok, live bool) (string, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	event := ""
+	if live && addr == dnsPrimary {
+		if ok {
+			if d.usingBackup || !d.backoffUntil.IsZero() {
+				event = " event=primary-restored"
+			}
+			d.usingBackup = false
+			d.backoffUntil = time.Time{}
+		} else {
+			if d.backoffUntil.IsZero() {
+				event = " event=primary-failed"
+			}
+			d.backoffUntil = time.Now().Add(30 * time.Second)
+		}
+	} else if live && addr == dnsBackup && ok && !d.usingBackup {
+		d.usingBackup = true
+		event = " event=backup-active"
+	}
+	d.logs++
+	return event, event != "" || d.logs <= 8 || (!ok && d.logs%64 == 0)
 }
 
 // serveLocalDNSTCP answers length-prefixed DNS on a gVisor TCP Open to gateway:53.
