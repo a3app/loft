@@ -284,7 +284,7 @@ final class PopoverView: FlippedView {
         let badgeWidth = mode == nil ? 0 : ProfileStore.Startup.iconSpace
         let nameWidth = min(Palette.textWidth(name, font: Palette.body(12)) + 4, max(20, textW - 11 - badgeWidth))
         subLab.frame = NSRect(x: textX + 11, y: subY, width: nameWidth, height: subH)
-        startupBadge.place(mode, after: subLab.frame)
+        startupBadge.place(mode, after: subLab)
         connHit.contextProfileID = p?.id
         rateUp.frame = NSRect(x: w - pad - rateW, y: y + 1, width: rateW, height: 18)
         rateDown.frame = NSRect(x: w - pad - rateW, y: subY, width: rateW, height: subH)
@@ -674,9 +674,13 @@ private final class ConnPickRow: NSView {
         let sz = (title as NSString).size(withAttributes: attrs)
         let y = ((bounds.height - sz.height) / 2).rounded()
         (title as NSString).draw(at: NSPoint(x: Self.checkW, y: y), withAttributes: attrs)
-        mode.icon(color: ink).draw(in: NSRect(x: Self.checkW + ceil(sz.width) + 4,
-                                               y: (bounds.height - 14) / 2, width: 14, height: 14),
-                                    from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        let icon = mode.icon(color: ink)
+        // This custom menu row is unflipped. Align to the title's capital letters.
+        let baseline = y + sz.height - ceil(Self.menuFont.ascender)
+        let center = baseline + Self.menuFont.capHeight / 2
+        let origin = NSPoint(x: Self.checkW + ceil(sz.width) + 4, y: round(center - icon.size.height / 2))
+        icon.draw(in: NSRect(origin: origin, size: icon.size), from: .zero,
+                  operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         let chev = "›"
         let csz = (chev as NSString).size(withAttributes: attrs)
         let cx = bounds.maxX - Self.chevronW + (Self.chevronW - csz.width) / 2

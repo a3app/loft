@@ -1182,6 +1182,9 @@ final class LoftSelect: FlippedView {
         let h = max(8, bounds.height - inset * 2)
         let start: CGFloat = 12 + (leadingIcon.map { $0.size.width + 5 } ?? 0)
         lab.frame = NSRect(x: start, y: inset, width: max(8, bounds.width - start - 8 - chevW), height: h)
+        if leadingIcon != nil {
+            lab.frame.origin.y += round(bounds.midY - lab.loftCapCenterY)
+        }
         chev.frame = NSRect(x: bounds.width - 12 - chevW, y: inset, width: chevW, height: h)
     }
 

@@ -11,41 +11,53 @@ extension ProfileStore.Startup {
 
     var title: String { L10n.t(key) }
     var hint: String { L10n.t(key + ".hint") }
-    static let iconSpace: CGFloat = 19
+    static let iconSize: CGFloat = 16
+    static let iconSpace = iconSize + 5
 
-    // Draw in a 14 pt coordinate system, including on pre-SF Symbols macOS.
+    // Shared 24-unit artwork, with the origin at the upper left.
     func icon(color: NSColor? = nil) -> NSImage {
-        let image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { _ in
+        let side = Self.iconSize
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
+            func point(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
+                NSPoint(x: x * side / 24, y: (24 - y) * side / 24)
+            }
             (color ?? .black).setStroke()
             let path = NSBezierPath()
-            path.lineWidth = 1.25
+            path.lineWidth = 1.75 * side / 24
             path.lineJoinStyle = .round
             path.lineCapStyle = .round
             switch self {
             case .off:
-                path.appendOval(in: NSRect(x: 1.5, y: 1.5, width: 11, height: 11))
-                path.move(to: NSPoint(x: 4.5, y: 7))
-                path.line(to: NSPoint(x: 9.5, y: 7))
-            case .always:
-                path.move(to: NSPoint(x: 8.5, y: 13))
-                path.line(to: NSPoint(x: 2.5, y: 6))
-                path.line(to: NSPoint(x: 6.5, y: 6))
-                path.line(to: NSPoint(x: 5.5, y: 1))
-                path.line(to: NSPoint(x: 11.5, y: 8))
-                path.line(to: NSPoint(x: 7.5, y: 8))
+                path.move(to: point(4, 2.5))
+                path.line(to: point(20.7, 13))
+                path.line(to: point(13.7, 13.8))
+                path.line(to: point(17.3, 20.2))
+                path.line(to: point(13.7, 21.9))
+                path.line(to: point(10.3, 15.4))
+                path.line(to: point(5.7, 20.4))
                 path.close()
-            case .remember:
-                path.appendArc(withCenter: NSPoint(x: 7.3, y: 7), radius: 5.5, startAngle: 205, endAngle: 166)
-                path.line(to: NSPoint(x: 1.4, y: 11))
-                path.move(to: NSPoint(x: 2, y: 8.3))
-                path.line(to: NSPoint(x: 4.6, y: 9))
-                path.move(to: NSPoint(x: 7.3, y: 10))
-                path.line(to: NSPoint(x: 7.3, y: 7))
-                path.line(to: NSPoint(x: 9.4, y: 5.5))
+            case .always, .remember:
+                let offset: CGFloat = self == .remember ? -2.9 : 0
+                path.move(to: point(14.4 + offset, 2))
+                path.line(to: point(4.7 + offset, 13))
+                path.line(to: point(11.1 + offset, 13))
+                path.line(to: point(9.5 + offset, 22))
+                path.line(to: point(19.3 + offset, 11))
+                path.line(to: point(12.8 + offset, 11))
+                path.close()
+                if self == .remember {
+                    // Draw the A without relying on the system font or locale.
+                    path.move(to: point(14.2, 21.3))
+                    path.line(to: point(18, 12.5))
+                    path.line(to: point(21.8, 21.3))
+                    path.move(to: point(15.5, 18.5))
+                    path.line(to: point(20.5, 18.5))
+                }
             }
             path.stroke()
             return true
         }
+        image.cacheMode = .never
         image.isTemplate = color == nil
         return image
     }
@@ -56,19 +68,37 @@ extension ProfileStore.Startup {
     }
 }
 
-final class StartupBadge: NSImageView {
+extension NSTextField {
+    /// In a flipped parent the top inset stays fixed even for taller fields.
+    var loftCapCenterY: CGFloat {
+        guard let font = font else { return frame.midY }
+        return frame.minY + firstBaselineOffsetFromTop - font.capHeight / 2
+    }
+}
+
+final class StartupBadge: NSView {
+    private var icon: NSImage?
+
+    override func draw(_ dirtyRect: NSRect) {
+        icon?.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+
     private var mode: ProfileStore.Startup?
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func place(_ next: ProfileStore.Startup?, after name: NSRect) {
+    func place(_ next: ProfileStore.Startup?, after name: NSTextField) {
         isHidden = next == nil
         toolTip = next?.hint
         guard let next = next else { return }
         if next != mode {
             mode = next
-            image = next.icon(color: Palette.mute)
+            icon = next.icon(color: Palette.mute)
+            needsDisplay = true
         }
-        frame = NSRect(x: name.maxX + 4, y: name.midY - 7, width: 14, height: 14)
+        let side = ProfileStore.Startup.iconSize
+        let scale = name.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
+        let center = (name.loftCapCenterY * scale).rounded() / scale
+        frame = NSRect(x: name.frame.maxX + 4, y: center - side / 2, width: side, height: side)
     }
 }
 

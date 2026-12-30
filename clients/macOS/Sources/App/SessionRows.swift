@@ -93,7 +93,7 @@ final class SessionRow: FlippedView {
         let timeX = act.frame.minX - 8 - timeW
         time.frame = NSRect(x: timeX, y: round((h - 18) / 2), width: timeW, height: 18)
         name.frame = NSRect(x: nameX, y: round((h - 18) / 2), width: min(nameNeed, max(20, timeX - 8 - nameX - ProfileStore.Startup.iconSpace)), height: 18)
-        badge.place(mode, after: name.frame)
+        badge.place(mode, after: name)
     }
 
     /// Row click: makes this session the preferred one.

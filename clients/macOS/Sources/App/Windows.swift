@@ -561,7 +561,7 @@ final class ConnectionsWindowController: NSWindowController {
             let nameW = min(Palette.textWidth(p.name, font: nameFont), nameMax)
             row.name.stringValue = p.name
             row.name.frame = NSRect(x: textX, y: simple ? 12 : 8, width: nameW, height: 22)
-            row.badge.place(mode, after: row.name.frame)
+            row.badge.place(mode, after: row.name)
             row.tagLab.isHidden = !showTag
             if showTag {
                 row.tagLab.stringValue = tagStr

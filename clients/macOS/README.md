@@ -55,7 +55,7 @@ First Open asks for an administrator password (`ifconfig` / `route`). Hold close
 
 Use **Open Loft…** to import, export or edit profiles. Under `~/Library/Application Support/loft/`, Loft stores each profile as `profiles/<UUID>.yaml` and its session as `sessions/<UUID>.instance`. On startup Loft migrates legacy names and updates the selection in `active`. Changing a display name keeps the same UUID. An exported `.loft` file contains the access key.
 
-Choose **When Loft starts** in the profile editor or by right-clicking a connection. New and imported profiles start manually. A circled minus means “Don’t connect”. A lightning bolt means “Always connect”. A clock with an arrow means “Remember state”. Disconnect manually to stop restoration. A network drop preserves it. This preference stays on this Mac.
+Choose **When Loft starts** in the profile editor or by right-clicking a connection. New and imported profiles start manually. A cursor means “Don’t connect”. A lightning bolt means “Always connect”. A lightning bolt with an A means “Remember state”. Disconnect manually to stop restoration. A network drop preserves it. This preference stays on this Mac.
 
 Multi-profile mode starts all eligible connections. Single-profile mode tries the most recently remembered connection first, then the selected “Always connect” profile, then the first “Always connect” profile in the list.
 
