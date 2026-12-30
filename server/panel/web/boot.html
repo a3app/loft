@@ -1,0 +1,45 @@
+<!-- Kept inline so an interrupted download never leaves a hidden, inert page. -->
+<div id="lp-start" style="position:fixed;inset:0;display:grid;place-items:center;z-index:1000;background:var(--bg);color:var(--ink)">
+  <div style="text-align:center;padding:24px">
+    <strong style="font-size:24px">loft</strong>
+    <p id="lp-progress" role="status" style="margin:12px 0 18px">Загружаем панель…</p>
+    <button class="btn pri" type="button" id="lp-retry" hidden>Повторить</button>
+    <noscript>Для работы панели включите JavaScript.</noscript>
+  </div>
+</div>
+<script>
+(() => {
+  const box = document.getElementById('lp-start'), status = document.getElementById('lp-progress');
+  const retry = document.getElementById('lp-retry');
+  let lang;
+  try { lang = localStorage.getItem('loft-lang'); } catch {}
+  const text = lang === 'en' ? ['Loading panel…', 'Retry', 'Loading is taking longer than usual.', 'Could not load the panel.']
+    : lang === 'zh' ? ['正在加载面板…', '重试', '加载时间比平时长。', '无法加载面板。']
+    : ['Загружаем панель…', 'Повторить', 'Загрузка занимает больше времени, чем обычно.', 'Не удалось загрузить панель.'];
+  status.textContent = text[0];
+  retry.textContent = text[1];
+  retry.onclick = () => location.reload();
+  const slow = setTimeout(() => { status.textContent = text[2]; retry.hidden = false; }, 10000);
+  const fail = () => { clearTimeout(slow); status.textContent = text[3]; retry.hidden = false; };
+  function onError(event) {
+    if (event.target?.getAttribute?.('src') !== 'live.js') return;
+    // Retry a failed script fetch only. Never replay a running script or a form.
+    window.removeEventListener('error', onError, true);
+    const script = document.createElement('script');
+    script.src = 'live.js?retry=1';
+    script.onerror = fail;
+    document.head.appendChild(script);
+  }
+  window.addEventListener('error', onError, true);
+  window.loftBoot = {
+    fail,
+    ready() {
+      clearTimeout(slow);
+      window.removeEventListener('error', onError, true);
+      box.remove();
+      document.getElementById('lp-boot').remove();
+      delete window.loftBoot;
+    }
+  };
+})();
+</script>

@@ -40,7 +40,10 @@ panel: panel-ui
 
 # The embedded page is the design mock plus the live layer (live.js).
 panel-ui:
-	sed -e 's#</body>#<script src="live.js"></script>\n</body>#' \
+	sed -e '/^<body>/r server/panel/web/boot.html' \
+		-e '/^<script src="en\.js"><\/script>$$/d' -e '/^<script src="zh\.js"><\/script>$$/d' \
+		-e 's#</title>#</title><link rel="preload" href="live.js" as="script">#' \
+		-e 's#</body>#<script src="live.js"></script>\n</body>#' \
 		-e 's#</head>#<style id="lp-boot">\#app,\#full{visibility:hidden!important}</style>\n</head>#' \
 		server/panel/design/index.html > $(PANEL_UI)
 	cp server/panel/design/en.js server/panel/design/zh.js server/panel/design/i18n.js server/panel/web/ui/

@@ -82,7 +82,8 @@ async function checkSidebar(p) {
   await p.click('#menuBtn');
   await p.waitForSelector('#menu a[href="#segments"]', { visible: true });
   await resize(960, 264);
-  assert.equal(await p.$eval('#menuBtn', el => el.getAttribute('aria-expanded')), 'false');
+  // CSS can switch widths one animation frame before the resize event.
+  await p.waitForSelector('#menuBtn[aria-expanded="false"]');
   await p.click('#foldBtn');
   await resize(768, 72);
   await resize(1200, 72);
@@ -91,6 +92,13 @@ async function checkSidebar(p) {
 }
 
 async function checkVLANs(p) {
+  const checkTag = async selector => {
+    const style = await p.$eval(selector, el => {
+      const { fontWeight, color } = getComputedStyle(el);
+      return [el.textContent.trim(), fontWeight, color];
+    });
+    assert.deepEqual(style, ['T', '400', 'rgb(255, 218, 121)'], selector);
+  };
   const settled = () => p.waitForFunction(() => !LIVE.saving);
   const choose = async (id, mode) => {
     await click(p, '#sg-cell-' + id + '-0');
@@ -108,7 +116,12 @@ async function checkVLANs(p) {
   await click(p, '#sg-cell-0-0');
   assert(await p.$('.pj-menu [data-mode=tag]:disabled'));
   await p.keyboard.press('Escape');
+  await checkTag('.face .legend .tag');
   await choose(20, 'tag');
+  await checkTag('#sg-cell-20-0 .pj-ico');
+  await click(p, '#sg-cell-20-0');
+  await checkTag('.pj-menu [data-mode=tag] .pj-ico');
+  await p.keyboard.press('Escape');
   await choose(30, 'tag');
   const config = (await get(p, 'network')).text;
   assert(config.includes('config member alice-phone tagged 20 30'));
@@ -127,6 +140,7 @@ async function checkVLANs(p) {
   await click(p, '#sg-port-0');
   const option = (id, mode) => '.chooser [data-netid="' + id + '"][data-mode=' + mode + ']';
   for (const id of [20, 30]) assert(await p.$(option(id, 'tag') + '[aria-pressed=true]'));
+  await checkTag(option(20, 'tag'));
   await click(p, option(10, 'tag'));
   await click(p, '#dlgRoot button[onclick*=saveMember]');
   await settled();
@@ -184,6 +198,20 @@ test('live panel against the real helper with simulated services', { timeout: 12
   await p.waitForSelector('#page .cards', { visible: true });
   assert.match(await p.$eval('#foot .foot-about', el => el.textContent), /1\.0\.52-test/);
 
+  // A slow overview must not keep an authenticated switch hidden.
+  const slow = await browser.newPage();
+  let held;
+  await slow.setRequestInterception(true);
+  slow.on('request', r => {
+    if (new URL(r.url()).pathname === '/api/overview') { held = r; return; }
+    return r.continue();
+  });
+  await slow.goto(url + '#segments/10');
+  await slow.waitForSelector('#sg-port-0', { visible: true, timeout: 8000 });
+  assert(held && !held.isInterceptResolutionHandled());
+  await held.continue();
+  await slow.close();
+  await p.bringToFront();
   await route(p, 'segments/10', '#sgName');
   await checkSidebar(p);
   await checkVLANs(p);
@@ -440,4 +468,63 @@ test('live panel against the real helper with simulated services', { timeout: 12
   assert.doesNotMatch(await fresh.$eval('#page', el => el.innerText), /Приостановлено до создания фразы/);
   await profile.close();
   assert.deepEqual(errors, []);
+});
+
+test('startup retries reads, never exposes demo data, and loads only the selected locale', { timeout: 90000 }, async t => {
+  const url = await start(t);
+  const browser = await puppeteer.launch({ executablePath: process.env.PUPPETEER_EXECUTABLE_PATH, headless: true });
+  t.after(() => browser.close());
+  const p = await browser.newPage();
+  p.setDefaultTimeout(14000);
+  await p.setCacheEnabled(false);
+  await p.setRequestInterception(true);
+  let live = 0, states = 0, blockScript = true, blockState = false;
+  const packs = [], writes = [];
+  p.on('request', r => {
+    const path = new URL(r.url()).pathname;
+    if (r.method() !== 'GET') writes.push(path);
+    if (path === '/en.js' || path === '/zh.js') packs.push(path);
+    if (path === '/live.js' && (++live === 1 || blockScript)) return r.abort();
+    if (path === '/api/state' && ++states === 5) return;
+    if (path === '/api/state' && (states === 1 || blockState)) {
+      return r.respond({ status: 200, contentType: 'application/json', body: '{"setup":' });
+    }
+    return r.continue();
+  });
+  const fallback = async () => {
+    await p.waitForSelector('#lp-retry:not([hidden])', { visible: true });
+    assert.equal(await p.$eval('#app', el => getComputedStyle(el).visibility), 'hidden');
+    assert.equal(await p.$eval('#full', el => getComputedStyle(el).visibility), 'hidden');
+  };
+  await p.goto(url);
+  await fallback();
+  assert.equal(live, 2);
+  assert.equal(states, 0);
+  blockScript = false;
+  live = 0;
+  await click(p, '#lp-retry');
+  await p.waitForSelector('#w1a', { visible: true });
+  assert.equal(live, 2);
+  assert.equal(states, 2);
+  assert.deepEqual(packs, []);
+  for (const lang of ['en', 'zh', 'ru']) {
+    await p.select('#w1d', lang);
+    await p.waitForFunction(l => document.documentElement.lang === l, {}, lang === 'zh' ? 'zh-CN' : lang);
+  }
+  assert.deepEqual(packs, ['/en.js', '/zh.js']);
+  blockState = true;
+  await p.reload();
+  await fallback();
+  assert.equal(states, 4);
+  // Drop a state request without returning any headers. The timeout must
+  // abort it, and the next read must recover without a navigation loop.
+  blockState = false;
+  await p.evaluateOnNewDocument(() => {
+    const schedule = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => schedule(fn, ms === 12000 ? 700 : ms, ...args);
+  });
+  await click(p, '#lp-retry');
+  await p.waitForSelector('#w1a', { visible: true });
+  assert.equal(states, 6);
+  assert.deepEqual(writes, []);
 });

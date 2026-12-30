@@ -6,7 +6,7 @@
    (no /api), the page stays a plain mock. */
 //
 // How it plugs in. `make panel-ui` copies design/index.html to web/ui/index.html,
-// adds <script src="live.js"> before </body> and a small "lp-boot" style that
+// adds a startup notice, the live script and a small "lp-boot" style that
 // hides the page until this file has decided what to show (so the mock's sample
 // data never flashes). The mock is plain global code: a state object S, a route
 // table V (V[route]() returns the HTML of a page), FULL (routes drawn full screen
@@ -61,12 +61,21 @@
     const opt = { method, headers: { Accept: 'application/json' }, credentials: 'same-origin' };
     if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
     if (method !== 'GET' && L.csrf) opt.headers['X-CSRF-Token'] = L.csrf;
-    let r;
-    try { r = await fetch(path, opt); } catch (e) {
+    // Limit only reads that hold the initial page behind the loading screen.
+    // Keep the timeout active through response.json(), including slow bodies.
+    const controller = method === 'GET' && window.loftBoot ? new AbortController() : null;
+    if (controller) opt.signal = controller.signal;
+    const timer = controller && setTimeout(() => controller.abort(), 12000);
+    let r, j;
+    try {
+      r = await fetch(path, opt);
+      try { j = await r.json(); } catch (e) {
+        if (controller && r.ok) throw e;
+        j = {};
+      }
+    } catch (e) {
       throw Object.assign(new Error('Нет связи с панелью — проверьте подключение и повторите'), { status: 0, offline: true });
-    }
-    let j = {};
-    try { j = await r.json(); } catch (e) { /* empty body */ }
+    } finally { clearTimeout(timer); }
     if (r.status === 401 && path !== '/api/login') { L.me = null; go('login'); }
     if (!r.ok) throw Object.assign(new Error(ru(j.error || ('HTTP ' + r.status))), { status: r.status, raw: j.error });
     return j;
@@ -496,7 +505,9 @@
     const packages = loadPackages(); // the menu shows Mail only with the mail server
     $('#userBtn').textContent = me.login + ' · ' + ({ owner: 'владелец', operator: 'оператор', viewer: 'наблюдатель' }[me.role] || me.role_name || me.role);
     await Promise.all([loadData(), packages]);
-    if (me.role === 'owner' && !(L.wz && L.wz.done)) {
+    if (!L.me) return; // the session expired during startup
+    const needsSetup = L.wz ? !L.wz.done : st?.wizard !== false;
+    if (me.role === 'owner' && needsSetup) {
       // Resume at the first step not done yet (names, certificate, member).
       const w = L.wz || {};
       const certs = w.cert_until && (!w.panel_domain || w.panel_cert_until);
@@ -541,7 +552,7 @@
     }
     for (const m of n.members) {
       m.ip ||= ''; m.vlan ||= 0; m.tagged ||= []; m.tags ||= []; m.name ||= m.id;
-      m.proto = L.mp?.[m.id] || ['loft'];
+      m.proto = Array.isArray(L.mp?.[m.id]) ? L.mp[m.id] : ['loft'];
     }
     for (const r of n.rules) {
       r.dport ||= []; r.src ||= ''; r.dst ||= ''; r.proto ||= '';
@@ -573,19 +584,26 @@
   // The server parses network.conf. L.source retains its exact text, while
   // APPLIED tracks the baseline of the editable graphical representation.
   async function loadData() {
-    const calls = [api('GET', '/api/network?model=1')];
-    if (L.me && L.me.role === 'owner') calls.push(api('GET', '/api/wizard'));
-    const [net, wz] = await Promise.allSettled(calls);
-    if (wz && wz.status === 'fulfilled') { L.wz = wz.value; L.info = wz.value.node || null; }
+    // Issue independent reads together; the overview is not needed to draw
+    // the switch. Refresh it in the background on a direct link to Segments.
+    const initial = Promise.allSettled([
+      api('GET', '/api/network?model=1'),
+      L.me && L.me.role === 'owner' ? api('GET', '/api/wizard') : null,
+      api('GET', '/api/members/proto'), loadPresence()
+    ]);
+    const secondary = Promise.all([loadOverview(), L.can('domains', 1) ? loadDomains() : Promise.resolve()]);
+    const [net, wz, proto] = await initial;
+    if (wz.status === 'fulfilled' && wz.value) { L.wz = wz.value; L.info = wz.value.node || null; }
     showHost();
+    if (proto.status === 'fulfilled') L.mp = proto.value?.members || {};
+    else L.mp ||= {};
     if (net.status === 'fulfilled') installNetwork(net.value);
     else toast('Сеть ноды не прочитана: ' + net.reason.message);
-    try {
-      const mp = await api('GET', '/api/members/proto');
-      L.mp = mp.members || {};
-      if (NETS[0]) NETS[0].members.forEach(m => { m.proto = Array.isArray(L.mp[m.id]) ? L.mp[m.id] : ['loft']; });
-    } catch (e) { L.mp = L.mp || {}; }
-    await Promise.all([loadPresence(), loadOverview(), L.can('domains', 1) ? loadDomains() : Promise.resolve()]);
+    if (window.loftBoot && L.want?.split('/')[0] === 'segments') {
+      secondary.then(() => {
+        if (L.me && S.route === 'main' && !$('#dlgRoot').firstChild) render();
+      });
+    } else await secondary;
     render();
   }
 
@@ -3588,33 +3606,41 @@
   const settle = r => { if (location.hash.slice(1) !== r) history.replaceState(null, '', '#' + r); S.route = r; S.arg = ''; };
 
   /* boot: only when served by loft-panel */
-  // The built page starts hidden (style#lp-boot): nothing of the mock's
-  // sample data shows before the panel knows who is looking.
-  const reveal = () => { const b = document.getElementById('lp-boot'); if (b) b.remove(); };
+  // The inline loader remains usable even if live.js or the first API read
+  // fails. Only reveal the application after the sample data was replaced.
   async function boot() {
-    try { await boot0(); } finally { reveal(); }
+    try {
+      await boot0();
+      window.loftBoot?.ready();
+    } catch (e) {
+      window.loftBoot?.fail();
+      console.error(e);
+    }
   }
-  // boot0 asks /api/state who is looking. No answer from a file:// page means
-  // the mock was opened from disk: leave it alone. Otherwise the order is:
-  // fresh server -> wizard step 1; #invite/TOKEN -> invitation page; no
-  // session -> sign-in; a session -> signedIn.
   async function boot0() {
-    let st;
     L.want = location.hash.slice(1);
-    try { st = await api('GET', '/api/state'); } catch (e) {
-      if (location.protocol === 'file:') return; // the mock opened from disk
-      wrapViews(); settle('login'); render(); toast(e.message); return;
+    if (location.protocol === 'file:') return;
+    let st;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        st = await api('GET', '/api/state');
+        if (typeof st?.setup !== 'boolean') throw new Error('Invalid panel state');
+        break;
+      } catch (e) {
+        if (attempt || (e.status && e.status < 500)) throw e;
+        await sleep(500);
+      }
     }
     wrapViews();
     S.ver = st.version || '';
     L.portActivity = !!st.port_activity;
-    if (window.I18N) I18N.def(st.lang); // the panel's language until this browser picks one
+    if (window.I18N) await I18N.def(st.lang); // the panel's language until this browser picks one
     showHost();
     if (st.setup) { S.wz.step = 1; settle('setup'); render(); return; }
     if (location.hash.startsWith('#invite/')) { startInvite(location.hash.slice(8)); return; }
     if (!st.me) { settle('login'); render(); return; }
     if (location.hash === '#setup' || location.hash === '#login') settle('main');
-    await signedIn(st.me, st).catch(e => console.error(e));
+    await signedIn(st.me, st);
   }
   boot();
 })();

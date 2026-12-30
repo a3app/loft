@@ -27,7 +27,32 @@
     }
     return { D, keys: Object.keys(D).sort((a, b) => b.length - a.length) };
   }
-  const PACKS = { en: fill(window.LOFT_EN), zh: fill(window.LOFT_ZH) };
+  // The standalone design preloads both dictionaries. The live panel only
+  // needs the chosen language. A slow translation must not block sign-in.
+  const PACKS = {}, loading = {};
+  if (window.LOFT_EN) PACKS.en = fill(window.LOFT_EN);
+  if (window.LOFT_ZH) PACKS.zh = fill(window.LOFT_ZH);
+  function loadPack(lang) {
+    if (lang === 'ru' || PACKS[lang]) return Promise.resolve(true);
+    if (loading[lang]) return loading[lang];
+    loading[lang] = new Promise(resolve => {
+      const s = document.createElement('script');
+      const finish = () => {
+        clearTimeout(timer);
+        s.onload = s.onerror = null;
+        delete loading[lang];
+        s.remove();
+        const dict = lang === 'en' ? window.LOFT_EN : window.LOFT_ZH;
+        if (dict) PACKS[lang] = fill(dict);
+        resolve(!!dict);
+      };
+      const timer = setTimeout(finish, 8000);
+      s.onload = s.onerror = finish;
+      s.src = lang === 'en' ? 'en.js' : 'zh.js';
+      document.head.appendChild(s);
+    });
+    return loading[lang];
+  }
   const LETTER = /[А-Яа-яЁёA-Za-z]/;
   let saved = '';
   try { saved = localStorage.getItem('loft-lang') || ''; } catch (e) { /* private window */ }
@@ -125,15 +150,30 @@
     }
     if (active && active.id) document.getElementById(active.id)?.focus({ preventScroll: true });
   }
-  function set(l) {
-    I.lang = ORDER.includes(l) ? l : 'ru';
-    I.saved = true;
-    try { localStorage.setItem('loft-lang', I.lang); } catch (e) { /* not kept */ }
+  let choice = 0;
+  async function selectLanguage(lang, save) {
+    const current = ++choice;
+    const ok = await loadPack(lang);
+    if (current !== choice) return;
+    if (!ok) {
+      if (!pack()) I.lang = 'ru';
+      controls();
+      window.toast?.('Не удалось загрузить перевод. Повторите выбор языка.');
+      return;
+    }
+    I.lang = lang;
+    if (save) {
+      I.saved = true;
+      try { localStorage.setItem('loft-lang', lang); } catch {}
+    }
     redraw();
   }
+  function set(l) { return selectLanguage(ORDER.includes(l) ? l : 'ru', true); }
   I.set = set;
-  // def is the panel's default, used while this browser has not chosen.
-  I.def = l => { if (!I.saved && ORDER.includes(l) && l !== I.lang) { I.lang = l; redraw(); } };
+  I.def = l => {
+    const lang = !I.saved && ORDER.includes(l) ? l : I.lang;
+    if (lang !== I.lang || (lang !== 'ru' && !pack())) return selectLanguage(lang, false);
+  };
 
   const after = (name, fn) => {
     const f = window[name];

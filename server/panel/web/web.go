@@ -26,10 +26,12 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"net"
@@ -263,7 +265,8 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("POST /api/", noAPI)
 
 	// 3. The UI: from disk in development, otherwise the embedded copy.
-	// no-store makes browsers fetch fresh files after an update.
+	// Revalidate the public embedded shell on every visit. Never cache API
+	// responses, or reuse a validator for a file edited on disk.
 	var ui fs.FS
 	if s.UIDir != "" {
 		if _, err := os.Stat(filepath.Join(s.UIDir, "index.html")); err != nil {
@@ -277,9 +280,26 @@ func (s *Server) Handler() (http.Handler, error) {
 		}
 		ui = sub
 	}
+	etags := make(map[string]string)
+	if s.UIDir == "" {
+		for _, name := range []string{"index.html", "live.js", "i18n.js", "en.js", "zh.js"} {
+			data, err := fs.ReadFile(ui, name)
+			if err != nil {
+				return nil, err
+			}
+			// A proxy can serve the same resource compressed or uncompressed.
+			etags["/"+name] = fmt.Sprintf(`W/"%x"`, sha256.Sum256(data))
+		}
+		etags["/"] = etags["/index.html"]
+	}
 	files := http.FileServerFS(ui)
 	mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
+		if tag := etags[r.URL.Path]; tag != "" {
+			w.Header().Set("Cache-Control", "private, no-cache")
+			w.Header().Set("ETag", tag)
+		} else {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		files.ServeHTTP(w, r)
 	}))
 	return s.guard(mux), nil

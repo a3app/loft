@@ -543,3 +543,33 @@ func TestACMEChallenge(t *testing.T) {
 }
 
 func (r resp) raw() string { return r.text }
+
+func TestPanelRevalidation(t *testing.T) {
+	e := newEnv(t)
+	get := func(path, tag string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", path, nil)
+		r.Host = "panel.example.net"
+		if tag != "" {
+			r.Header.Set("If-None-Match", tag)
+		}
+		w := httptest.NewRecorder()
+		e.h.ServeHTTP(w, r)
+		return w
+	}
+	var prev string
+	for _, path := range []string{"/", "/live.js", "/i18n.js", "/en.js", "/zh.js"} {
+		w := get(path, prev)
+		tag := w.Header().Get("ETag")
+		if w.Code != 200 || tag == "" || tag == prev || w.Header().Get("Cache-Control") != "private, no-cache" {
+			t.Fatalf("new content %s: %d, %q", path, w.Code, tag)
+		}
+		if w := get(path, tag); w.Code != 304 || w.Body.Len() != 0 {
+			t.Fatalf("revalidated %s: %d, %d bytes", path, w.Code, w.Body.Len())
+		}
+		prev = tag
+	}
+	w := get("/api/state", prev)
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("ETag") != "" {
+		t.Fatal("state must always be fresh")
+	}
+}

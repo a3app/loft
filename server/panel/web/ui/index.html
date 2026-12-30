@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>loft — panel</title>
+<title>loft — panel</title><link rel="preload" href="live.js" as="script">
 <style>
 /* Каркас: тёмная планка 64px во всю ширину; под ней меню 264px (свёрнуто 72px) и прокручиваемая страница.
    Точки перелома: ≤599 телефон (меню на весь экран по ☰), 600–959 планшет, ≥960 десктоп. Один светлый вид loft. */
@@ -482,13 +482,12 @@ button.m-chip{color:inherit;font-family:inherit;max-width:100%;overflow-wrap:any
 .pj.out{color:#d1c6b8;border-color:#ffffff30}
 .pj.in{background:#ffffff24;border-color:#ffffff69;color:white}
 .pj.tag{color:#ffda79;border-color:#e4b450b5;background:#d998181d}
-.pj.tag .pj-ico{font-weight:750}
 .pj:hover{border-color:var(--snow);background:#ffffff24}
 .pj.on{border-color:var(--lamp)}
 .pj:active{transform:scale(.94)}
 .face .legend{display:flex;align-items:center;justify-content:center;gap:8px 26px;color:#efe7dc;margin-top:12px;padding-top:12px}
 .legend b{width:18px;height:18px;display:inline-grid;place-items:center;line-height:1;color:#f8f2e8;font-size:13px;font-weight:650}
-.legend .tag,.pj-menu .tag .pj-ico{color:#ffda79}
+.pj.tag .pj-ico,.legend .tag,.pj-menu .tag .pj-ico{color:#ffda79;font-weight:400}
 .pj-menu{width:302px;min-width:0;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow-y:auto;scrollbar-width:thin;padding:5px;border:1px solid #554b41;border-radius:10px;background:#241f1a;box-shadow:0 10px 24px #1e130c47,0 2px 6px #1e130c1a}
 .picker-head{display:flex;justify-content:space-between;align-items:baseline;color:#ffda79;gap:12px;font-size:13px;line-height:18px;margin:0 6px 4px;padding:8px 3px 10px;border-bottom:1px solid #ffffff20}
 .picker-head strong,.picker-head span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -509,6 +508,7 @@ button.m-chip{color:inherit;font-family:inherit;max-width:100%;overflow-wrap:any
 .chooser button:hover:enabled{background:#fffcf6}
 .chooser button:disabled{opacity:.26;cursor:not-allowed}
 .chooser button[aria-pressed=true]:enabled{background:var(--menu);color:var(--snow)}
+.chooser button[data-mode=tag]{font-weight:400}
 .chooser button[aria-pressed=true][data-mode=tag]:enabled{color:#ffda79}
 .chooser-key{gap:4px 18px;flex-wrap:wrap;font-size:13px;color:var(--mute)}
 .chooser-key{margin-top:10px}
@@ -612,6 +612,51 @@ pre.diff .dr{background:var(--diff-r);text-decoration:line-through;text-decorati
 <style id="lp-boot">#app,#full{visibility:hidden!important}</style>
 </head>
 <body>
+<!-- Kept inline so an interrupted download never leaves a hidden, inert page. -->
+<div id="lp-start" style="position:fixed;inset:0;display:grid;place-items:center;z-index:1000;background:var(--bg);color:var(--ink)">
+  <div style="text-align:center;padding:24px">
+    <strong style="font-size:24px">loft</strong>
+    <p id="lp-progress" role="status" style="margin:12px 0 18px">Загружаем панель…</p>
+    <button class="btn pri" type="button" id="lp-retry" hidden>Повторить</button>
+    <noscript>Для работы панели включите JavaScript.</noscript>
+  </div>
+</div>
+<script>
+(() => {
+  const box = document.getElementById('lp-start'), status = document.getElementById('lp-progress');
+  const retry = document.getElementById('lp-retry');
+  let lang;
+  try { lang = localStorage.getItem('loft-lang'); } catch {}
+  const text = lang === 'en' ? ['Loading panel…', 'Retry', 'Loading is taking longer than usual.', 'Could not load the panel.']
+    : lang === 'zh' ? ['正在加载面板…', '重试', '加载时间比平时长。', '无法加载面板。']
+    : ['Загружаем панель…', 'Повторить', 'Загрузка занимает больше времени, чем обычно.', 'Не удалось загрузить панель.'];
+  status.textContent = text[0];
+  retry.textContent = text[1];
+  retry.onclick = () => location.reload();
+  const slow = setTimeout(() => { status.textContent = text[2]; retry.hidden = false; }, 10000);
+  const fail = () => { clearTimeout(slow); status.textContent = text[3]; retry.hidden = false; };
+  function onError(event) {
+    if (event.target?.getAttribute?.('src') !== 'live.js') return;
+    // Retry a failed script fetch only. Never replay a running script or a form.
+    window.removeEventListener('error', onError, true);
+    const script = document.createElement('script');
+    script.src = 'live.js?retry=1';
+    script.onerror = fail;
+    document.head.appendChild(script);
+  }
+  window.addEventListener('error', onError, true);
+  window.loftBoot = {
+    fail,
+    ready() {
+      clearTimeout(slow);
+      window.removeEventListener('error', onError, true);
+      box.remove();
+      document.getElementById('lp-boot').remove();
+      delete window.loftBoot;
+    }
+  };
+})();
+</script>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-status" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="4.5" rx="1"/><rect x="13.5" y="10.5" width="7" height="10" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/></symbol>
   <symbol id="i-loft" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M5 9 9.5 3.5 14 9v7h6v5H5Z"/><path d="M7.5 10h3v4h-3z"/></symbol>
@@ -2809,8 +2854,6 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(railMenu){closeR
 setRoute();
 render();
 </script>
-<script src="en.js"></script>
-<script src="zh.js"></script>
 <script src="i18n.js"></script>
 <script src="live.js"></script>
 </body>
