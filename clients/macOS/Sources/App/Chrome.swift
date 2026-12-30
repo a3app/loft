@@ -614,6 +614,8 @@ final class PillButton: NSButton {
 final class GhostButton: NSButton {
     /// Text color when idle; hover and press mix it toward white.
     var tone: NSColor = Palette.mute { didSet { needsDisplay = true } }
+    var leadingGlyph: NSBezierPath? { didSet { needsDisplay = true } }
+    var hoverTone: NSColor?
     private var hover = false
     private var track: NSTrackingArea?
 
@@ -687,11 +689,11 @@ final class GhostButton: NSButton {
         if !isEnabled {
             color = Palette.mute
         } else {
-            let lit = tone.blended(withFraction: 0.55, of: Palette.snow) ?? Palette.snow
+            let lit = hoverTone ?? tone.blended(withFraction: 0.55, of: Palette.snow) ?? Palette.snow
             color = pressed ? loftPress(lit) : (hover ? lit : tone)
         }
         let p = NSMutableParagraphStyle()
-        p.alignment = alignment
+        p.alignment = leadingGlyph == nil ? alignment : .left
         p.lineBreakMode = .byTruncatingTail
         let attrs: [NSAttributedString.Key: Any] = [
             .font: face,
@@ -702,7 +704,31 @@ final class GhostButton: NSButton {
         let sz = t.size(withAttributes: attrs)
         var y = loftTextY(bounds.height, sz.height, flipped: isFlipped)
         if pressed { y += isFlipped ? 1 : -1 }
-        t.draw(in: NSRect(x: 0, y: y, width: bounds.width, height: sz.height + 2), withAttributes: attrs)
+        guard let glyph = leadingGlyph else {
+            t.draw(in: NSRect(x: 0, y: y, width: bounds.width, height: sz.height + 2), withAttributes: attrs)
+            return
+        }
+
+        // Align the whole pair at the requested edge. In either orientation
+        // the icon follows the visible capitals, including the pressed offset.
+        let side: CGFloat = 16
+        let gap: CGFloat = 6
+        let width = min(ceil(sz.width), max(0, bounds.width - side - gap))
+        let x = alignment == .right ? bounds.maxX - width - gap - side : bounds.minX
+        let top = isFlipped ? y : y + sz.height
+        let center = top + (isFlipped ? 1 : -1) * (ceil(face.ascender) - face.capHeight / 2)
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
+        let mid = (center * scale).rounded() / scale
+        NSGraphicsContext.saveGraphicsState()
+        let transform = NSAffineTransform()
+        transform.translateX(by: x, yBy: mid)
+        transform.scaleX(by: side / 24, yBy: (isFlipped ? side : -side) / 24)
+        transform.translateX(by: 0, yBy: -12)
+        transform.concat()
+        color.setStroke()
+        glyph.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+        t.draw(in: NSRect(x: x + side + gap, y: y, width: width, height: sz.height), withAttributes: attrs)
     }
 }
 

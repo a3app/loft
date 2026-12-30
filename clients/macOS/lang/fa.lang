@@ -195,6 +195,7 @@ L10N_PACKS["fa"] = {
   "import.drop": "فایل client.yaml، ‎.loft یا ‎.vpn را اینجا رها کنید",
   "import.pick": "انتخاب فایل…",
   "import.title": "وارد کردن",
+  "journal_copied": "کپی شد",
   "journal": "گزارش‌ها",
   "journal_d": "خط‌های فرانت و نشست. کلید کوتاه‌شده نمایش داده می‌شود.",
   "journal_diag": "فایل چرخشی، ۱٫۵ مگابایت × ۳",

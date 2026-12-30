@@ -195,6 +195,7 @@ L10N_PACKS["ru"] = {
   "import.drop": "Перетащите сюда client.yaml, .loft или .vpn",
   "import.pick": "Выбрать файл…",
   "import.title": "Импорт",
+  "journal_copied": "Скопировано",
   "journal": "Журнал",
   "journal_d": "Строки фронта и сессии. Ключ сокращается.",
   "journal_diag": "Файл с ротацией 1.5 МБ × 3",

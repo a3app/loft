@@ -189,6 +189,7 @@ L10N_PACKS["ja"] = {
   "import.drop": "client.yaml、.loft または .vpn をここにドロップ",
   "import.pick": "ファイルを選ぶ…",
   "import.title": "読み込む",
+  "journal_copied": "コピーしました",
   "journal": "ログ",
   "journal_d": "フロントとセッションの行。鍵は短縮される。",
   "journal_diag": "ローテーションファイル、1.5 MB × 3",

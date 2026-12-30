@@ -195,6 +195,7 @@ L10N_PACKS["ka"] = {
   "import.drop": "ჩააგდეთ client.yaml, .loft ან .vpn",
   "import.pick": "ფაილის არჩევა…",
   "import.title": "იმპორტი",
+  "journal_copied": "კოპირებულია",
   "journal": "ჟურნალი",
   "journal_d": "ფრონტისა და სესიის სტრიქონები. გასაღები მოკლდება.",
   "journal_diag": "ფაილი როტაციით, 1.5 მბ × 3",

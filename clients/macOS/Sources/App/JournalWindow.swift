@@ -4,6 +4,50 @@
 
 import AppKit
 
+/// Outlines in a 24 × 24 grid, with the origin at the upper left.
+private enum JournalGlyph {
+    case copy, export, clear, back, done
+
+    var path: NSBezierPath {
+        let p = NSBezierPath()
+        p.lineWidth = 1.75
+        p.lineJoinStyle = .round
+        p.lineCapStyle = .round
+        func line(_ points: (CGFloat, CGFloat)...) {
+            for (i, xy) in points.enumerated() {
+                let v = NSPoint(x: xy.0, y: xy.1)
+                if i == 0 { p.move(to: v) } else { p.line(to: v) }
+            }
+        }
+        switch self {
+        case .copy:
+            p.appendRoundedRect(NSRect(x: 8, y: 8, width: 13, height: 13), xRadius: 2.5, yRadius: 2.5)
+            p.move(to: NSPoint(x: 5, y: 16))
+            p.curve(to: NSPoint(x: 3, y: 13.5), controlPoint1: NSPoint(x: 4, y: 16), controlPoint2: NSPoint(x: 3, y: 15))
+            p.line(to: NSPoint(x: 3, y: 5.5))
+            p.curve(to: NSPoint(x: 5.5, y: 3), controlPoint1: NSPoint(x: 3, y: 4), controlPoint2: NSPoint(x: 4, y: 3))
+            p.line(to: NSPoint(x: 13.5, y: 3))
+            p.curve(to: NSPoint(x: 16, y: 5), controlPoint1: NSPoint(x: 15, y: 3), controlPoint2: NSPoint(x: 16, y: 4))
+        case .export:
+            line((8, 9.5), (4, 9.5), (4, 21.5), (20, 21.5), (20, 9.5), (16, 9.5))
+            line((12, 14), (12, 2.5))
+            line((7.5, 7), (12, 2.5), (16.5, 7))
+        case .clear:
+            line((3, 6), (21, 6))
+            line((9, 6), (9, 2.5), (15, 2.5), (15, 6))
+            line((5.5, 6), (6.5, 21.5), (17.5, 21.5), (18.5, 6))
+            line((10, 10), (10, 17.5))
+            line((14, 10), (14, 17.5))
+        case .back:
+            line((20.5, 12), (3.5, 12))
+            line((10.5, 5), (3.5, 12), (10.5, 19))
+        case .done:
+            line((3.5, 12.5), (9, 18), (20.5, 6))
+        }
+        return p
+    }
+}
+
 /// Copy selection, or the whole log when nothing is selected.
 final class JournalText: NSTextView {
     /// Copies the selection, or the whole log when the selection is empty.
@@ -56,6 +100,7 @@ final class JournalWindowController: NSWindowController, NSWindowDelegate, NSTex
     private let exportBtn = GhostButton(frame: .zero)
     private let clearBtn = GhostButton(frame: .zero)
     private let back = GhostButton(frame: .zero)
+    private var copyReset: DispatchWorkItem?
     private var painted = ""
     /// True while reload() mutates NSTextStorage. textViewDidChangeSelection
     /// would otherwise recurse into reload during the replace.
@@ -141,6 +186,7 @@ final class JournalWindowController: NSWindowController, NSWindowDelegate, NSTex
         scroll.documentView = text
 
         // Copy · Export above the log; Clear · Back below. Space-between in 520.
+        copyBtn.leadingGlyph = JournalGlyph.copy.path
         copyBtn.font = Palette.body(12.5)
         copyBtn.tone = Palette.mute
         copyBtn.alignment = .left
@@ -148,6 +194,7 @@ final class JournalWindowController: NSWindowController, NSWindowDelegate, NSTex
         copyBtn.target = self
         copyBtn.action = #selector(copyTap)
 
+        exportBtn.leadingGlyph = JournalGlyph.export.path
         exportBtn.font = Palette.body(12.5)
         exportBtn.tone = Palette.mute
         exportBtn.alignment = .right
@@ -155,13 +202,15 @@ final class JournalWindowController: NSWindowController, NSWindowDelegate, NSTex
         exportBtn.target = self
         exportBtn.action = #selector(exportTap)
 
+        clearBtn.leadingGlyph = JournalGlyph.clear.path
         clearBtn.font = Palette.body(12.5)
-        clearBtn.tone = Palette.mute
+        clearBtn.hoverTone = Palette.err.blended(withFraction: 0.3, of: Palette.snow)
         clearBtn.alignment = .left
         clearBtn.refusesFirstResponder = true
         clearBtn.target = self
         clearBtn.action = #selector(clearTap)
 
+        back.leadingGlyph = JournalGlyph.back.path
         back.font = Palette.body(12.5)
         back.tone = Palette.mute
         back.alignment = .right
@@ -220,7 +269,7 @@ final class JournalWindowController: NSWindowController, NSWindowDelegate, NSTex
         let inner = w - 40 - 20
         text.frame = NSRect(x: 0, y: 0, width: inner, height: scrollH)
         text.textContainer?.containerSize = NSSize(width: inner, height: CGFloat.greatestFiniteMagnitude)
-        let btnW: CGFloat = 110
+        let btnW: CGFloat = 144
         let span = (w - 40) - btnW
         copyBtn.frame = NSRect(x: 20, y: topY, width: btnW, height: btnH)
         exportBtn.frame = NSRect(x: 20 + span, y: topY, width: btnW, height: btnH)
@@ -239,7 +288,7 @@ final class JournalWindowController: NSWindowController, NSWindowDelegate, NSTex
         } else {
             sub.stringValue = L10n.t("journal_d")
         }
-        copyBtn.title = L10n.t("copy")
+        copyBtn.title = L10n.t(copyReset == nil ? "copy" : "journal_copied")
         exportBtn.title = L10n.t("export")
         clearBtn.title = L10n.t("clear_log")
         back.title = L10n.t("back")
@@ -325,7 +374,19 @@ final class JournalWindowController: NSWindowController, NSWindowDelegate, NSTex
         let s = LoftLog.shared.dump()
         let pb = NSPasteboard.general
         pb.clearContents()
-        pb.setString(s.isEmpty ? L10n.t("journal_empty") : s, forType: .string)
+        guard pb.setString(s.isEmpty ? L10n.t("journal_empty") : s, forType: .string) else { return }
+        copyReset?.cancel()
+        copyBtn.leadingGlyph = JournalGlyph.done.path
+        copyBtn.title = L10n.t("journal_copied")
+        copyBtn.tone = Palette.lamp
+        let reset = DispatchWorkItem { [weak self] in
+            self?.copyReset = nil
+            self?.copyBtn.leadingGlyph = JournalGlyph.copy.path
+            self?.copyBtn.title = L10n.t("copy")
+            self?.copyBtn.tone = Palette.mute
+        }
+        copyReset = reset
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: reset)
     }
 
     /// NSSavePanel of dump() as UTF-8 .txt. LoftLog.redact already ran on each line.

@@ -189,6 +189,7 @@ L10N_PACKS["de"] = {
   "import.drop": "client.yaml, .loft oder .vpn hier ablegen",
   "import.pick": "Datei wählen…",
   "import.title": "Import",
+  "journal_copied": "Kopiert",
   "journal": "Journal",
   "journal_d": "Zeilen von Front und Sitzung. Der Schlüssel wird gekürzt.",
   "journal_diag": "Rotierende Datei, 1,5 MB × 3",

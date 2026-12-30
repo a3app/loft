@@ -189,6 +189,7 @@ L10N_PACKS["ko"] = {
   "import.drop": "여기에 client.yaml, .loft 또는 .vpn을 놓으세요",
   "import.pick": "파일 선택…",
   "import.title": "가져오기",
+  "journal_copied": "복사됨",
   "journal": "로그",
   "journal_d": "프론트와 세션 줄. 키는 짧아진다.",
   "journal_diag": "로테이션 파일, 1.5 MB × 3",

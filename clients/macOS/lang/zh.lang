@@ -189,6 +189,7 @@ L10N_PACKS["zh"] = {
   "import.drop": "把 client.yaml、.loft 或 .vpn 拖到这里",
   "import.pick": "选择文件…",
   "import.title": "导入",
+  "journal_copied": "已复制",
   "journal": "日志",
   "journal_d": "前置与会话行。密钥会缩短。",
   "journal_diag": "轮转文件，1.5 MB × 3",

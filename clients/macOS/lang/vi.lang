@@ -189,6 +189,7 @@ L10N_PACKS["vi"] = {
   "import.drop": "Kéo client.yaml, .loft hoặc .vpn vào đây",
   "import.pick": "Chọn file…",
   "import.title": "Import",
+  "journal_copied": "Đã sao chép",
   "journal": "Nhật ký",
   "journal_d": "Dòng front và session. Key bị cắt ngắn.",
   "journal_diag": "File xoay vòng, 1.5 MB × 3",
