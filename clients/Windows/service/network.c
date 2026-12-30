@@ -32,6 +32,7 @@ static struct {
     DWORD checked, error, notify_error, flush_error;
     int modern;
     unsigned added, removed, borrowed, dns_writes;
+    int paths_dirty;
     const char *stage;
     char report[128];
     PathChecks checks;
@@ -135,6 +136,7 @@ static int route_change(const RouteKey *key, int add) {
     if (add && e == ERROR_OBJECT_ALREADY_EXISTS) { net.borrowed++; return 2; }
     if (!add && (e == ERROR_NOT_FOUND || e == ERROR_FILE_NOT_FOUND)) return 1;
     if (e) return fail(add ? "route-add" : "route-delete", e);
+    net.paths_dirty = 1;
     if (add) net.added++;
     else net.removed++;
     return 1;
@@ -142,6 +144,16 @@ static int route_change(const RouteKey *key, int add) {
 
 static int add(const RouteKey *key) { return route_change(key, 1); }
 static int remove_route(const RouteKey *key) { return route_change(key, 0); }
+
+/* Windows 7 can keep using a cached physical path despite a new Wintun
+   route. Flush once per changed batch, including rollback and teardown. */
+static int flush_paths(void) {
+    if (!net.paths_dirty) return 1;
+    DWORD e = FlushIpPathTable(AF_INET);
+    if (e) return fail("path-cache", e);
+    net.paths_dirty = 0;
+    return 1;
+}
 
 static void unicast(MIB_UNICASTIPADDRESS_ROW *row, uint32_t ip) {
     InitializeUnicastIpAddressEntry(row);
@@ -389,6 +401,7 @@ static int probe_paths(const void *arg) {
 }
 
 static int verify_paths(const TunnelConfig *cfg) {
+    if (!flush_paths()) return 0;
     if (!*cfg->dns) return 1;
     if (await_ready(&net.checks.routes, 1500, clock_ms, wait_ms, probe_paths, cfg)) return 1;
     return fail("dns-route", net.checks.error);
@@ -428,6 +441,7 @@ static int configure(const TunnelConfig *cfg, int refresh) {
     if (!e) e = GetIpInterfaceTable(AF_INET, &net.interfaces);
     RouteKey empty = {0};
     int result = e ? fail("route-snapshot", e) : tc_apply(&net.state, cfg, &empty, &ops);
+    if (result != 1 && !flush_paths()) result = -1;
     if (net.table) FreeMibTable(net.table);
     if (net.interfaces) FreeMibTable(net.interfaces);
     net.table = NULL;
@@ -496,6 +510,7 @@ int network_clear(void) {
         FreeMibTable(net.table);
         net.table = NULL;
     }
-    if (!tc_clear(&net.state, &ops)) return 0;
+    int cleared = tc_clear(&net.state, &ops);
+    if (!flush_paths() || !cleared) return 0;
     return !net.saved || dns("");
 }

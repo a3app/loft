@@ -101,15 +101,26 @@ def has_route():
     return bool(peer_interfaces())
 
 
+def peer_source():
+    # A UDP connect selects a source address without sending a datagram.
+    # route print alone can miss stale paths in the destination cache.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect((PEER, 443))
+        return probe.getsockname()[0]
+
+
 def check_split(attempt):
     # Only switch the test /32. Never send a packet over the direct route.
     tun = str(ipaddress.IPv4Address(LOCAL))
     assert peer_interfaces() == [tun]
+    assert peer_source() == tun
     assert request(APPLY, attempt, via=False) == (attempt, 1)
     direct = peer_interfaces()
     assert len(direct) == 1 and direct[0] != tun, direct
+    assert peer_source() != tun
     assert request(APPLY, attempt, via=True) == (attempt, 1)
     assert peer_interfaces() == [tun]
+    assert peer_source() == tun
     print("Split /32 switched from Wintun to direct and back without stale entries")
 
 
@@ -197,6 +208,30 @@ def check_network_repair(attempt, pipe, backend):
     print(f"Wintun route repair, invalid DNS, DNS repair and restoration passed ({backend})")
 
 
+def check_dns_fallback(pipe, sock, frame, query):
+    # Give the actual query to the TUN handler. Keep the service pipe in
+    # this process since the service checks its owner against the lease.
+    output = subprocess.check_output(
+        ["packages/test-inbound.exe", "-test.run=^TestWintunDNSFallback$", "-test.timeout=10s"],
+        env={**os.environ, "LOFT_TEST_DNS_FRAME": frame.hex()}, text=True, timeout=15,
+    )
+    match = re.search(r"^DNS_FRAME=([0-9a-f]+)$", output, re.MULTILINE)
+    assert match, output
+    reply = bytes.fromhex(match[1])
+    assert reply[12:20] == socket.inet_aton(PEER) + struct.pack("!I", LOCAL)
+    assert struct.unpack_from("!HH", reply, 20) == (53, sock.getsockname()[1])
+    expected = (query[:2] + struct.pack("!5H", 0x8100, 1, 1, 0, 0) + query[12:] +
+                struct.pack("!HHHIH4s", 0xc00c, 1, 1, 0, 4, socket.inet_aton("192.0.2.42")))
+    assert reply[28:] == expected
+    packet = struct.pack("<I", len(reply)) + reply
+    if pipe.write(packet) != len(packet):
+        raise RuntimeError("short Wintun DNS reply write")
+    sock.settimeout(5)
+    answer, peer = sock.recvfrom(4096)
+    assert peer == (PEER, 53) and answer == expected, (peer, answer)
+    print("Wintun DNS round trip passed: simulated 1.1.1.1 timeout, 8.8.8.8 answer delivered to Windows")
+
+
 def receive_probe(pipe, *, blocked=False, dns=False):
     # The only destination is a directly attached /32 on this Wintun.
     # Wait for the new address to become usable and for a complete frame.
@@ -250,6 +285,8 @@ def receive_probe(pipe, *, blocked=False, dns=False):
                         and frame.endswith(marker)):
                     if blocked:
                         raise RuntimeError("UDP probe reached Wintun while WFP block was active")
+                    if dns:
+                        check_dns_fallback(pipe, sock, frame, marker)
                     return
     if not blocked:
         raise RuntimeError("no local probe on Wintun packet pipe")

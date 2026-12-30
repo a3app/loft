@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/a3app/loft/internal/dnswire"
 	"github.com/a3app/loft/internal/transport"
 )
 
@@ -57,27 +58,30 @@ func (t *tunStack) handleUDP(raw []byte) bool {
 	dest := net.JoinHostPort(dst4.String(), strconv.Itoa(int(dport)))
 	var s4 [4]byte
 	copy(s4[:], src)
-	t.rememberUDP(dest, udpFlow{src: s4, sport: sport, seen: time.Now()})
+
 	n := udpSeen.Add(1)
 	if n <= 8 {
 		fmt.Fprintf(os.Stderr, "tun udp dest=%s src=%s:%d n=%d\n", dest, net.IP(s4[:]), sport, len(payload))
 	}
-	// Gateway :53 is answered in-process. With a session the stub's upstream
-	// dial is not pinned off the TUN, so this same packet path carries it.
-	// The node's gateway resolver answers SERVFAIL, so the query is not
-	// sent to gateway:53 on the mux.
+	sess := t.session()
+	// The read loop reuses raw immediately. Own the question and both IPs
+	// before starting the resolver. Never broadcast an answer via udpNat.
 	if dport == 53 && overlayDNS(dst4) {
-		if dnsStubSync {
-			t.answerDNS(dest, payload)
-		} else {
-			go t.answerDNS(dest, payload)
-		}
+		var gateway [4]byte
+		copy(gateway[:], dst4)
+		q := append([]byte(nil), payload...)
+		go func() {
+			ans := t.dns.resolve(sess, q, false, dnsBudget)
+			if len(ans) > tunMTU-28 {
+				ans = dnswire.Truncate(ans)
+			}
+			if len(ans) > 0 {
+				t.emit(encodeUDP(gateway[:], 53, s4[:], sport, ans))
+			}
+		}()
 		return true
 	}
-	if t.d == nil {
-		return true
-	}
-	sess := t.d.Session()
+	t.rememberUDP(dest, udpFlow{src: s4, sport: sport, seen: time.Now()})
 	if sess == nil {
 		return true
 	}
@@ -127,11 +131,6 @@ func (t *tunStack) rememberUDP(dest string, f udpFlow) {
 		}
 	}
 	t.udpNat[dest] = out
-}
-
-// sessionUp is true when the front session can carry a datagram.
-func (t *tunStack) sessionUp() bool {
-	return t != nil && t.d != nil && t.d.Session() != nil
 }
 
 // canonHostPort maps IPv4-mapped IPv6 hosts to IPv4 in host:port.

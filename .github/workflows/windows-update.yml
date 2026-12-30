@@ -9,6 +9,8 @@ on:
       - clients/Windows/**
       - clients/go/cmd/loft-core/**
       - clients/go/inbound/**
+      - internal/dnswire/**
+      - internal/netconf/**
       - internal/protect/**
       - internal/transport/**
       - internal/wire/status*.go
@@ -64,6 +66,7 @@ jobs:
           GOOS=windows GOARCH=386 go test -c -o packages/test-uplink-x86.exe ./internal/protect
           GOOS=windows GOARCH=amd64 go test -c -o packages/test-core.exe ./clients/go/cmd/loft-core
           GOOS=windows GOARCH=amd64 go test -c -o packages/test-transport.exe ./internal/transport
+          GOOS=windows GOARCH=amd64 go test -c -o packages/test-inbound.exe ./clients/go/inbound
           GOOS=windows GOARCH=amd64 go test -c -o packages/test-wire.exe ./internal/wire
           cp "$root/obj/x64/"test-{tray,hold,portable,routes,tunnel,session}.exe packages/
           cp "$root/obj/x86/test-tray.exe" packages/test-tray-x86.exe
@@ -106,6 +109,12 @@ jobs:
           & ..\..\packages\test-transport.exe '-test.v' '-test.run=^Test(DesktopLease|DesktopFreshStreams|OverlayPeersReportsBulkFront)$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & ..\..\packages\test-core.exe '-test.v' '-test.run=^Test(SocksIP|DesktopToken)$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Test gateway DNS, upstream fallback and explicit resolvers
+        run: |
+          & .\packages\test-inbound.exe '-test.v' '-test.timeout=30s' '-test.run=^Test(GatewayDNS|ExplicitPrivateDNS|StubDNS|HandleUDPPublicDNS)'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & .\packages\test-transport.exe '-test.v' '-test.timeout=30s' '-test.run=^Test(DNS|OverlayIsDNS|ParseDNSUp)'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Test server timeouts, GET recovery and cancelled handshakes
         run: |

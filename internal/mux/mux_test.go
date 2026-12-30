@@ -13,6 +13,28 @@ import (
 	"github.com/a3app/loft/internal/wire"
 )
 
+func TestTryOpenBackpressure(t *testing.T) {
+	s := NewClient()
+	defer s.Close()
+	st, err := s.TryOpen("192.0.2.1:53")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for len(s.pri) < cap(s.pri) {
+		s.pri <- wire.Frame{Cmd: wire.CmdPing}
+	}
+	if _, err := s.TryOpen("192.0.2.2:53"); err != ErrCongested {
+		t.Fatalf("open: %v", err)
+	}
+	if n, err := st.Write([]byte("query")); n != 0 || err != ErrCongested {
+		t.Fatalf("write: %d, %v", n, err)
+	}
+	_ = st.Close()
+	if len(s.streams) != 0 {
+		t.Fatal("congested streams left registered")
+	}
+}
+
 // TestRateShapesBulkNotPri delays bulk Data and leaves Ping instant.
 func TestRateShapesBulkNotPri(t *testing.T) {
 	s := NewServer()

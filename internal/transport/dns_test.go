@@ -120,14 +120,14 @@ func TestDNSOverUDP(t *testing.T) {
 		buf[2] |= 0x80
 		_, _ = pc.WriteTo(buf[:n], addr)
 	}()
-	q := make([]byte, 12)
+	q := dnsQuestion("example.com", 1)
 	binary.BigEndian.PutUint16(q[0:2], 7)
 	r := newDNSResolver([]string{pc.LocalAddr().String()})
 	ans := r.Resolve(q)
 	if len(ans) < 12 || binary.BigEndian.Uint16(ans[0:2]) != 7 {
 		t.Fatalf("%x", ans)
 	}
-	if ans[2]&0x80 == 0 {
+	if ans[2]&0x80 == 0 || ans[3]&15 != 0 {
 		t.Fatal("not a response")
 	}
 }
@@ -151,7 +151,7 @@ func TestDNSOverHTTPS(t *testing.T) {
 	binary.BigEndian.PutUint16(q[0:2], 9)
 	r := newDNSResolver(nil)
 	r.cli = srv.Client()
-	ans, err := r.doH(srv.URL, q)
+	ans, err := r.doH(t.Context(), srv.URL, q)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,5 +176,109 @@ func TestOverlayIsDNS(t *testing.T) {
 func TestDNSUDPIdleTimeout(t *testing.T) {
 	if dnsTimeout < time.Second {
 		t.Fatal(dnsTimeout)
+	}
+}
+
+func TestDNSUpstreamFallback(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		rcode byte
+		badID bool
+		retry bool
+	}{
+		{"SERVFAIL", 2, false, true}, {"REFUSED", 5, false, true}, {"wrong-id", 0, true, true},
+		{"NXDOMAIN", 3, false, false}, {"NODATA", 0, false, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			hit := make(chan bool, 1)
+			endpoint := func(backup bool) *httptest.Server {
+				s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					b, err := io.ReadAll(r.Body)
+					if err != nil || len(b) < 12 {
+						w.WriteHeader(400)
+						return
+					}
+					b[2] |= 128
+					if backup {
+						hit <- true
+					} else {
+						b[3] = test.rcode
+						if test.badID {
+							b[0] ^= 1
+						}
+					}
+					w.Header().Set("Content-Type", "application/dns-message")
+					_, _ = w.Write(b)
+				}))
+				t.Cleanup(s.Close)
+				return s
+			}
+			a, b := endpoint(false), endpoint(true)
+			r := newDNSResolver(nil)
+			r.ups = []dnsUp{{kind: "https", addr: a.URL}, {kind: "https", addr: b.URL}}
+			q := dnsQuestion("example.com", 1)
+			ans := r.Resolve(q)
+			want := test.rcode
+			if test.retry {
+				want = 0
+			}
+			if (len(hit) > 0) != test.retry || ans[3]&15 != want || ans[0] != q[0] {
+				t.Fatalf("fallback=%d answer=%x", len(hit), ans)
+			}
+		})
+	}
+}
+
+func TestDNSNoPublicOverride(t *testing.T) {
+	r := newDNSResolver([]string{"quic://192.0.2.1"})
+	if len(r.ups) != 0 || r.Resolve(dnsQuestion("example.com", 1))[3]&15 != 2 {
+		t.Fatal("unsupported policy fell back to public DNS")
+	}
+	if got := newDNSResolver(nil).ups; len(got) != 2 || got[0].addr == got[1].addr {
+		t.Fatalf("defaults: %v", got)
+	}
+}
+
+func TestDNSUDPTruncatedRetriesTCP(t *testing.T) {
+	tcp, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close()
+	addr := tcp.Addr().String()
+	udp, err := net.ListenPacket("udp4", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	go func() {
+		var b [512]byte
+		n, peer, err := udp.ReadFrom(b[:])
+		if err == nil && n >= 12 {
+			b[2] |= 0x82 // QR and TC
+			_, _ = udp.WriteTo(b[:n], peer)
+		}
+	}()
+	go func() {
+		c, err := tcp.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_ = c.SetDeadline(time.Now().Add(time.Second))
+		var hdr [2]byte
+		if _, err := io.ReadFull(c, hdr[:]); err != nil {
+			return
+		}
+		q := make([]byte, binary.BigEndian.Uint16(hdr[:]))
+		if _, err := io.ReadFull(c, q); err != nil || len(q) < 12 {
+			return
+		}
+		q[2] |= 0x80
+		_, _ = c.Write(append(hdr[:], q...))
+	}()
+	a := newDNSResolver([]string{addr}).Resolve(dnsQuestion("example.com", 1))
+	if len(a) < 12 || a[2]&0x82 != 0x80 || a[3]&15 != 0 {
+		t.Fatalf("TCP retry failed: %x", a)
 	}
 }

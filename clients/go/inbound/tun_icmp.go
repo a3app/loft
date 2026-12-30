@@ -110,6 +110,8 @@ func logICMP(pkt []byte) {
 
 // Attach stores the dialer, overlay IP, and hooks mux datagrams for ICMP/UDP.
 func (t *tunStack) Attach(d transport.Dialer) {
+	t.dialMu.Lock()
+	defer t.dialMu.Unlock()
 	t.d = d
 	if ip := net.ParseIP(transport.OverlayIP()); ip != nil {
 		t.our = ip.To4()
@@ -119,12 +121,31 @@ func (t *tunStack) Attach(d transport.Dialer) {
 	}
 }
 
+func (t *tunStack) dialer() transport.Dialer {
+	t.dialMu.RLock()
+	defer t.dialMu.RUnlock()
+	return t.d
+}
+
+func (t *tunStack) localIP() net.IP {
+	t.dialMu.RLock()
+	defer t.dialMu.RUnlock()
+	return t.our
+}
+
+func (t *tunStack) session() *mux.Session {
+	if d := t.dialer(); d != nil {
+		return d.Session()
+	}
+	return nil
+}
+
 // inOverlay is true if ip is in the TUN prefix, else same /24 as our overlay IP.
 func (t *tunStack) inOverlay(ip net.IP) bool {
 	if t.net != nil && ip != nil {
 		return t.net.Contains(ip)
 	}
-	return sameNet(t.our, ip)
+	return sameNet(t.localIP(), ip)
 }
 
 // rewriteIPv4 copies pkt, optionally replaces src/dst, and fixes the IP checksum.
@@ -164,11 +185,12 @@ func icmpKey(pkt []byte) (uint32, bool) {
 
 // natOut rewrites Darwin dummy (or other) sources to overlay IP and remembers ICMP id+seq.
 func (t *tunStack) natOut(pkt []byte) []byte {
-	if t.our == nil || len(pkt) < 20 {
+	our := t.localIP()
+	if our == nil || len(pkt) < 20 {
 		return pkt
 	}
 	src := net.IP(pkt[12:16])
-	if src.Equal(t.our) {
+	if src.Equal(our) {
 		return pkt
 	}
 	if k, ok := icmpKey(pkt); ok {
@@ -184,16 +206,17 @@ func (t *tunStack) natOut(pkt []byte) []byte {
 		t.nat[k] = a
 		t.natMu.Unlock()
 	}
-	return rewriteIPv4(pkt, t.our, nil)
+	return rewriteIPv4(pkt, our, nil)
 }
 
 // natIn restores the original IPv4 source on matching echo-replies.
 func (t *tunStack) natIn(pkt []byte) []byte {
-	if t.our == nil || len(pkt) < 20 {
+	our := t.localIP()
+	if our == nil || len(pkt) < 20 {
 		return pkt
 	}
 	dst := net.IP(pkt[16:20])
-	if !dst.Equal(t.our) {
+	if !dst.Equal(our) {
 		return pkt
 	}
 	k, ok := icmpKey(pkt)
@@ -214,7 +237,7 @@ func (t *tunStack) natIn(pkt []byte) []byte {
 
 // forUs is true if ip is our overlay address or the Darwin utun dummy.
 func (t *tunStack) forUs(ip net.IP) bool {
-	if t.our != nil && ip.Equal(t.our) {
+	if our := t.localIP(); our != nil && ip.Equal(our) {
 		return true
 	}
 	return ip.Equal(net.ParseIP(tunLocal))
@@ -226,12 +249,13 @@ func (t *tunStack) handleICMP(raw []byte) bool {
 		return false
 	}
 	dst := net.IP(raw[16:20])
-	if reply, ok := icmpEchoReply(raw, t.our); ok {
+	our := t.localIP()
+	if reply, ok := icmpEchoReply(raw, our); ok {
 		logICMP(reply)
 		t.emit(reply)
 		return true
 	}
-	if t.our != nil && t.inOverlay(dst) && !dst.Equal(t.our) {
+	if our != nil && t.inOverlay(dst) && !dst.Equal(our) {
 		t.sendOverlayICMP(raw)
 		return true
 	}
@@ -248,10 +272,7 @@ func (t *tunStack) handleICMP(raw []byte) bool {
 
 // sendOverlayICMP NATs pkt and writes it as CmdDgram dest:1.
 func (t *tunStack) sendOverlayICMP(pkt []byte) {
-	if t.d == nil {
-		return
-	}
-	sess := t.d.Session()
+	sess := t.session()
 	dst := net.IP(pkt[16:20]).String()
 	if sess == nil {
 		n := icmpReplies.Add(1)
@@ -283,14 +304,14 @@ func (t *tunStack) onOverlayICMP(_ string, data []byte) bool {
 		return false
 	}
 	if pkt[ihl] == icmpEcho {
-		if t.our != nil && !dst.Equal(t.our) {
-			pkt = rewriteIPv4(pkt, nil, t.our)
+		if our := t.localIP(); our != nil && !dst.Equal(our) {
+			pkt = rewriteIPv4(pkt, nil, our)
 		}
 		reply, ok := icmpSwap(pkt)
-		if !ok || t.d == nil {
+		if !ok {
 			return true
 		}
-		sess := t.d.Session()
+		sess := t.session()
 		if sess == nil {
 			return true
 		}
@@ -314,6 +335,9 @@ func hookICMP(sess *mux.Session, t *tunStack) {
 	sess.FilterDgram(func(addr string, data []byte) bool {
 		addr = canonHostPort(addr)
 		_, port, err := net.SplitHostPort(addr)
+		if err == nil && port == "53" && t.dns.deliver(sess, addr, data) {
+			return true
+		}
 		if err == nil && port == icmpDgramPort {
 			return t.onOverlayICMP(addr, data)
 		}

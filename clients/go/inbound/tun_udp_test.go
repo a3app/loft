@@ -429,117 +429,12 @@ func splitDNSName(name string) [][]byte {
 	return out
 }
 
-// TestHandleUDPGatewayDNSUsesSession answers gateway:53 locally and dials
-// the upstream without the off-TUN pin, so split routes carry that datagram.
-func TestHandleUDPGatewayDNSUsesSession(t *testing.T) {
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pc.Close()
-	go func() {
-		buf := make([]byte, 512)
-		n, addr, err := pc.ReadFrom(buf)
-		if err != nil {
-			return
-		}
-		buf[2] |= 0x80
-		_, _ = pc.WriteTo(buf[:n], addr)
-	}()
-	prevAddr, prevSync, prevDial := dnsStubAddr, dnsStubSync, dnsDial
-	dnsStubAddr = pc.LocalAddr().String()
-	dnsStubSync = true
-	via := false
-	dnsDial = func(viaTunnel bool, addr string, timeout time.Duration) (net.Conn, error) {
-		via = viaTunnel
-		return net.DialTimeout("udp", addr, timeout)
-	}
-	defer func() {
-		dnsStubAddr, dnsStubSync, dnsDial = prevAddr, prevSync, prevDial
-	}()
-	transport.RememberVis(wire.Status{IP: "10.8.0.2", Gateway: "10.8.0.1"})
-	defer transport.RememberVis(wire.Status{})
-	ifc := &memTun{}
-	sess := mux.NewClient()
-	st := &tunStack{our: net.IPv4(10, 8, 0, 2).To4(), ifc: ifc, d: sessDial{s: sess}, udpNat: map[string][]udpFlow{}}
-	q := dnsQuestion("example.com", 1)
-	pkt := encodeUDP(net.IPv4(10, 8, 0, 2), 12345, net.IPv4(10, 8, 0, 1), 53, q)
-	if !st.handleUDP(pkt) {
-		t.Fatal("udp not consumed")
-	}
-	if !via {
-		t.Fatal("upstream dial was pinned off the TUN")
-	}
-	if len(ifc.w) != 1 {
-		t.Fatalf("tun writes %d", len(ifc.w))
-	}
-	got := ifc.w[0]
-	if !net.IP(got[12:16]).Equal(net.IPv4(10, 8, 0, 1)) {
-		t.Fatalf("src %s", net.IP(got[12:16]))
-	}
-	fs := sess.Pull(64*1024, 40*time.Millisecond)
-	if len(fs) != 0 {
-		t.Fatalf("mux frames %d", len(fs))
-	}
-}
-
-// TestHandleUDPGatewayDNSStubs answers 10.8.0.1:53 off-TUN when no session is up.
-func TestHandleUDPGatewayDNSStubs(t *testing.T) {
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pc.Close()
-	go func() {
-		buf := make([]byte, 512)
-		n, addr, err := pc.ReadFrom(buf)
-		if err != nil {
-			return
-		}
-		buf[2] |= 0x80
-		_, _ = pc.WriteTo(buf[:n], addr)
-	}()
-	prevAddr, prevSync := dnsStubAddr, dnsStubSync
-	dnsStubAddr = pc.LocalAddr().String()
-	dnsStubSync = true
-	defer func() {
-		dnsStubAddr = prevAddr
-		dnsStubSync = prevSync
-	}()
-	transport.RememberVis(wire.Status{IP: "10.8.0.2", Gateway: "10.8.0.1"})
-	defer transport.RememberVis(wire.Status{})
-
-	ifc := &memTun{}
-	st := &tunStack{our: net.IPv4(10, 8, 0, 2).To4(), ifc: ifc, udpNat: map[string][]udpFlow{}}
-	q := dnsQuestion("example.com", 1)
-	pkt := encodeUDP(net.IPv4(10, 8, 0, 2), 12345, net.IPv4(10, 8, 0, 1), 53, q)
-	if !st.handleUDP(pkt) {
-		t.Fatal("udp not consumed")
-	}
-	if len(ifc.w) != 1 {
-		t.Fatalf("tun writes %d", len(ifc.w))
-	}
-	got := ifc.w[0]
-	if got[9] != ipProtoUDP {
-		t.Fatalf("proto %d", got[9])
-	}
-	if !net.IP(got[12:16]).Equal(net.IPv4(10, 8, 0, 1)) {
-		t.Fatalf("src %s", net.IP(got[12:16]))
-	}
-	if !net.IP(got[16:20]).Equal(net.IPv4(10, 8, 0, 2)) {
-		t.Fatalf("dst %s", net.IP(got[16:20]))
-	}
-	if got[28+2]&0x80 == 0 {
-		t.Fatal("not a dns response")
-	}
-}
-
 // TestStubDNSAAAANoData skips the upstream for AAAA on an IPv4-only overlay.
 func TestStubDNSAAAANoData(t *testing.T) {
 	transport.RememberVis(wire.Status{IP: "10.8.0.2"})
 	defer transport.RememberVis(wire.Status{})
 	q := dnsQuestion("example.com", dnsTypeAAAA)
-	ans := stubDNS(q, false)
+	ans := new(tunDNS).resolve(nil, q, false, dnsBudget)
 	if len(ans) < 12 {
 		t.Fatal("short")
 	}

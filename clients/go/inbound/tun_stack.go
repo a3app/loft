@@ -29,6 +29,7 @@ import (
 
 const (
 	nicID   = 1
+	tunMTU  = 1280
 	maxUDP  = 128
 	udpIdle = 60 * time.Second
 	// tunPktBuf is one IPv4 datagram at the NIC MTU (1280) plus headroom.
@@ -47,7 +48,9 @@ type tunStack struct {
 	ep        *channel.Endpoint
 	stk       *stack.Stack
 	ifc       tunIO
+	dialMu    sync.RWMutex
 	d         transport.Dialer
+	dns       tunDNS
 	our       net.IP
 	net       *net.IPNet
 	outCancel context.CancelFunc
@@ -61,7 +64,7 @@ type tunStack struct {
 
 // newStack builds an IPv4 gVisor NIC, TCP/UDP forwarders, and the TUN pump loops.
 func newStack(ifc tunIO, d transport.Dialer, our net.IP, ipnet *net.IPNet) (*tunStack, error) {
-	ep := channel.New(2048, 1280, tcpip.LinkAddress("\x02\x00\x00\x00\x00\x01"))
+	ep := channel.New(2048, tunMTU, tcpip.LinkAddress("\x02\x00\x00\x00\x00\x01"))
 	s := stack.New(stack.Options{
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
@@ -97,8 +100,7 @@ func newStack(ifc tunIO, d transport.Dialer, our net.IP, ipnet *net.IPNet) (*tun
 	}
 
 	// TCP: every new connection the stack accepts is spliced to a stream.
-	// DNS to the overlay gateway is answered here (the upstream dial rides
-	// the session when one is up). Other targets follow routing: drop,
+	// DNS to the overlay gateway stays on the session. Other targets follow routing: drop,
 	// direct dial, or a mux stream through d.
 	tcpFwd := tcp.NewForwarder(s, 0, 1024, func(r *tcp.ForwarderRequest) {
 		id := r.ID()
@@ -120,18 +122,21 @@ func newStack(ifc tunIO, d transport.Dialer, our net.IP, ipnet *net.IPNet) (*tun
 			local := gonet.NewTCPConn(wq, ep)
 			defer local.Close()
 			ip := net.ParseIP(id.LocalAddress.String())
+			action := transport.LookupAddr("", ip)
+			if action == transport.ActDrop {
+				return
+			}
 			if id.LocalPort == 53 && overlayDNS(ip) {
 				ts.serveLocalDNSTCP(local)
 				return
 			}
 			var remote net.Conn
 			var derr error
-			switch transport.LookupAddr("", ip) {
-			case transport.ActDrop:
-				return
+			switch action {
 			case transport.ActDirect:
 				remote, derr = net.DialTimeout("tcp", dest, 15*time.Second)
 			default:
+				d := ts.dialer()
 				if d == nil {
 					return
 				}
@@ -291,10 +296,8 @@ func (t *tunStack) emitLoop(ctx context.Context) {
 
 // Close unhooks datagrams, cancels the TUN pump, and closes the gVisor stack.
 func (t *tunStack) Close() error {
-	if t.d != nil {
-		if sess := t.d.Session(); sess != nil {
-			sess.FilterDgram(nil)
-		}
+	if sess := t.session(); sess != nil {
+		sess.FilterDgram(nil)
 	}
 	if t.outCancel != nil {
 		t.outCancel()
@@ -381,10 +384,11 @@ func (t *tunStack) injectUDP(addr string, data []byte) bool {
 // replies back into conn. A flow quiet for udpIdle is closed.
 func (t *tunStack) relayUDP(conn *gonet.UDPConn, dest string) {
 	defer conn.Close()
-	if t.d == nil {
+	d := t.dialer()
+	if d == nil {
 		return
 	}
-	if sess := t.d.Session(); sess != nil {
+	if sess := d.Session(); sess != nil {
 		t.addUDP(dest, conn)
 		defer t.delUDP(dest, conn)
 		buf := make([]byte, 65535)
@@ -399,7 +403,7 @@ func (t *tunStack) relayUDP(conn *gonet.UDPConn, dest string) {
 			}
 		}
 	}
-	ud, ok := t.d.(interface {
+	ud, ok := d.(interface {
 		ListenUDP() (net.PacketConn, error)
 	})
 	if !ok {
