@@ -354,6 +354,131 @@ static void check_window_dpi(int dpi) {
     dpi_select(prev);
 }
 
+static wchar_t journal_path[MAX_PATH];
+
+static BOOL WINAPI choose_journal(OPENFILENAMEW *ofn) {
+    wchar_t dir[MAX_PATH];
+    assert(ofn->hwndOwner == chrome_find(WK_JOURNAL) && (ofn->Flags & OFN_OVERWRITEPROMPT));
+    assert(wcsstr(ofn->lpstrFile, L".log") && GetTempPathW(MAX_PATH, dir));
+    assert(GetTempFileNameW(dir, L"lft", 0, journal_path));
+    wcscpy(ofn->lpstrFile, journal_path);
+    journal_add("Event received while choosing the file");
+    return TRUE;
+}
+
+/* Compose the back buffer and its native child without reading the desktop. */
+static void render_journal(Win *w) {
+    if (!shot_dir) return;
+    UpdateWindow(w->hwnd);
+    HDC dc = CreateCompatibleDC(w->buffer);
+    HBITMAP image = CreateCompatibleBitmap(w->buffer, w->bw, w->bh);
+    assert(dc && image);
+    HGDIOBJ old = SelectObject(dc, image);
+    BitBlt(dc, 0, 0, w->bw, w->bh, w->buffer, 0, 0, SRCCOPY);
+    RECT r;
+    GetWindowRect(w->ed[0], &r);
+    MapWindowPoints(NULL, w->hwnd, (POINT *)&r, 2);
+    int state = SaveDC(dc);
+    IntersectClipRect(dc, r.left, r.top, r.right, r.bottom);
+    SetViewportOrgEx(dc, r.left, r.top, NULL);
+    SendMessageW(w->ed[0], WM_PRINT, (WPARAM)dc, PRF_CLIENT | PRF_ERASEBKGND | PRF_NONCLIENT);
+    RestoreDC(dc, state);
+    SelectObject(dc, old);
+    save_render(image, L"journal");
+    DeleteObject(image);
+    DeleteDC(dc);
+}
+
+static void check_journal(int dpi) {
+    const char *details = "21:14:08  DNS  Ответ получен, адрес добавлен в таблицу маршрутизации. "
+                          "The active resolver has returned two IPv4 addresses for the selected profile.";
+    char url[210] = "https://example.test/";
+    memset(url + strlen(url), 'x', sizeof url - strlen(url) - 1);
+    assert(!g.prefs.diag && !g.nj);
+    journal_add(details);
+    for (int i = 1; i < LOFT_JOURNAL - 2; i++) {
+        char event[100];
+        snprintf(event, sizeof event, "21:14:%02d  TUN  Office  ·  route 10.8.%d.0/24 via 10.8.0.1", i % 60, i % 256);
+        journal_add(event);
+    }
+    journal_add(url);
+    journal_add(details);
+    open_journal();
+    Win *w = &g.wins[WK_JOURNAL];
+    HWND ed = w->ed[0];
+    assert(w->hwnd && w->width == 640 && ed && IsWindowVisible(ed));
+    RECT r, thumb;
+    GetWindowRect(w->hwnd, &r);
+    r.right = r.left + sc(640);
+    r.bottom = r.top + sc(512);
+    SendMessageW(w->hwnd, 0x02E0, MAKEWPARAM(dpi, dpi), (LPARAM)&r);
+    chrome_fit(w);
+    UpdateWindow(w->hwnd);
+    LONG style = GetWindowLongW(ed, GWL_STYLE);
+    assert((style & ES_READONLY) && !(style & (WS_HSCROLL | ES_AUTOHSCROLL)));
+    assert(!!(style & WS_VSCROLL) == !!g.prefs.native_ui);
+    assert(w->journal_page > 1 && SendMessageW(ed, EM_GETLINECOUNT, 0, 0) > LOFT_JOURNAL + 4);
+    int bottom = (int)SendMessageW(ed, EM_GETFIRSTVISIBLELINE, 0, 0);
+    assert(bottom > LOFT_JOURNAL / 2);
+    assert(journal_thumb(w, &thumb) == !g.prefs.native_ui);
+    render_journal(w);
+    const int actions[] = {ID_JOURNAL_COPY, ID_DELETE, ID_EXPORT, ID_JOURNAL_CLOSE};
+    for (unsigned j = 0; j < ARRAYSIZE(actions); j++) {
+        int i = 0;
+        while (i < w->nitems && w->items[i].id != actions[j]) i++;
+        assert(i < w->nitems && w->items[i].y + w->items[i].h <= w->bh);
+        int x = w->items[i].x + w->items[i].w / 2, y = w->items[i].y + w->items[i].h / 2;
+        assert(ui_click(w->hwnd, w, x, y, w->bw, w->bh) == actions[j]);
+    }
+    if (!g.prefs.native_ui) {
+        int x = (thumb.left + thumb.right) / 2;
+        SendMessageW(w->hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, thumb.top + 2));
+        assert(w->dragging);
+        LPARAM start = MAKELPARAM(x, w->journal_track.top);
+        SendMessageW(w->hwnd, WM_MOUSEMOVE, MK_LBUTTON, start);
+        SendMessageW(w->hwnd, WM_LBUTTONUP, 0, start);
+        assert(!w->dragging && !SendMessageW(ed, EM_GETFIRSTVISIBLELINE, 0, 0));
+        SendMessageW(ed, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
+        assert(SendMessageW(ed, EM_GETFIRSTVISIBLELINE, 0, 0) > 0);
+    }
+    /* The first entry spans multiple rows and contains multi-byte text.
+       Evict it without losing a selection or moving the reader to the end. */
+    wchar_t first[244], beginning[32];
+    int cut = widen(details, first, ARRAYSIZE(first)) + 2;
+    SendMessageW(ed, EM_SETSEL, cut, cut + 8);
+    SendMessageW(ed, EM_LINESCROLL, 0, -LOFT_JOURNAL * 2);
+    journal_add("connected");
+    DWORD a, b;
+    SendMessageW(ed, EM_GETSEL, (WPARAM)&a, (LPARAM)&b);
+    assert(a == 0 && b == 8 && !SendMessageW(ed, EM_GETFIRSTVISIBLELINE, 0, 0));
+    GetWindowTextW(ed, beginning, ARRAYSIZE(beginning));
+    assert(!wcsncmp(beginning, L"21:14:01", 8));
+    g.prefs.native_ui = !g.prefs.native_ui;
+    chrome_theme();
+    UpdateWindow(w->hwnd);
+    assert(w->ed[0] == ed && !!(GetWindowLongW(ed, GWL_STYLE) & WS_VSCROLL) == !!g.prefs.native_ui);
+    SendMessageW(ed, EM_GETSEL, (WPARAM)&a, (LPARAM)&b);
+    assert(!a && b == 8);
+    g.prefs.native_ui = !g.prefs.native_ui;
+    chrome_theme();
+    UpdateWindow(w->hwnd);
+    journal_export(w->hwnd, choose_journal);
+    char *text = file_read(journal_path);
+    assert(text && !strncmp(text, "21:14:01", 8) && strstr(text, url) && strstr(text, details));
+    assert(strstr(text, "connected\r\n") && !strstr(text, "Event received"));
+    int count = 0;
+    for (const char *p = text; *p; p++) if (*p == '\n') count++;
+    assert(count == LOFT_JOURNAL && DeleteFileW(journal_path));
+    free(text);
+    ui_command(w->hwnd, w, ID_DELETE);
+    assert(!g.nj && !GetWindowTextLengthW(ed) && !journal_thumb(w, &thumb));
+    ui_command(w->hwnd, w, ID_JOURNAL_CLOSE);
+    assert(!IsWindowVisible(w->hwnd));
+    DestroyWindow(w->hwnd);
+    printf("Win32 %u-bit %s %d DPI: journal wrapping, scrolling, rollover, selection, theme, export and close OK\n",
+           (unsigned)sizeof(void *) * 8, g.prefs.native_ui ? "System" : "Loft", dpi);
+}
+
 /* Exercise the real layout and renderer, even on single-DPI CI displays.
    No HWND means no animations, persistence or network actions. */
 static void test_preferences_dpi(int full) {
@@ -420,6 +545,7 @@ static void test_preferences_dpi(int full) {
         if (full) {
             check_views(screen, canvas);
             check_window_dpi(scales[k]);
+            check_journal(scales[k]);
             printf("Win32 %u-bit %s %d DPI (%d%%): settings, switches, tray/menu, keyboard, WM_DPICHANGED, views and hit tests OK\n",
                    (unsigned)sizeof(void *) * 8, g.prefs.native_ui ? "System" : "Loft", scales[k], MulDiv(scales[k], 100, 96));
         }

@@ -49,6 +49,7 @@ void chrome_theme(void) {
         Win *w = &g.wins[kind];
         if (!w->hwnd) continue;
         draw_stop_motion(w);
+        if (kind == WK_JOURNAL) journal_theme(w);
         if (!IsIconic(w->hwnd)) round_hwnd(w->hwnd);
         RedrawWindow(w->hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN);
     }
@@ -167,9 +168,12 @@ int chrome_key(MSG *msg) {
     if (!w) return 0;
     int key = (int)msg->wParam;
     if (popup_key(w, key)) return 1;
+    if (w->kind == WK_JOURNAL && key == VK_ESCAPE) { chrome_hide(w->hwnd); return 1; }
     if (child && key != VK_TAB) return 0;
     if (key == VK_PRIOR || key == VK_NEXT) {
-        chrome_scroll(w, (key == VK_NEXT ? 1 : -1) * (w->bottom - w->top));
+        if (w->kind == WK_JOURNAL)
+            SendMessageW(w->ed[0], EM_SCROLL, key == VK_NEXT ? SB_PAGEDOWN : SB_PAGEUP, 0);
+        else chrome_scroll(w, (key == VK_NEXT ? 1 : -1) * (w->bottom - w->top));
         return 1;
     }
     if (key != VK_TAB && key != VK_UP && key != VK_DOWN && key != VK_LEFT &&
@@ -454,6 +458,7 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         InvalidateRect(hwnd, NULL, FALSE);
         break;
     case WM_MOUSEWHEEL:
+        if (w && w->kind == WK_JOURNAL) { journal_wheel(w, wp); return 0; }
         if (w && w->limit) {
             w->wheel += GET_WHEEL_DELTA_WPARAM(wp);
             int steps = w->wheel / WHEEL_DELTA;
@@ -470,9 +475,15 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         TRACKMOUSEEVENT ev;
         GetClientRect(hwnd, &rc);
         ww = rc.right;
-        if (w && w->dragging) { scroll_to(w, y); return 0; }
+        if (w && w->dragging) {
+            if (w->kind == WK_JOURNAL) journal_scroll(w, y, 0);
+            else scroll_to(w, y);
+            return 0;
+        }
         if (w) {
             int hot = draw_hover(w, x, y);
+            if (w->kind == WK_JOURNAL && PtInRect(&w->journal_track, (POINT){x, y}))
+                hot = HIT_JOURNAL_SCROLL;
             if (!is_pop(w->kind) && y >= 0 && y < sc(32) && x >= ww - sc(92) && x < ww)
                 hot = x < ww - sc(46) ? HIT_MIN : HIT_CLOSE;
             if (hot != w->hot) { w->hot = hot; InvalidateRect(hwnd, NULL, FALSE); }
@@ -519,7 +530,9 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             SetFocus(hwnd);
             w->focus = 0;
             SetCapture(hwnd);
-            if (w->limit && x >= rc.right - sc(8) && y >= w->top && y < w->bottom) {
+            if (w->kind == WK_JOURNAL && PtInRect(&w->journal_track, (POINT){x, y})) {
+                journal_scroll(w, y, 1);
+            } else if (w->limit && x >= rc.right - sc(8) && y >= w->top && y < w->bottom) {
                 w->dragging = 1;
                 scroll_to(w, y);
             } else {

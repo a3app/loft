@@ -91,6 +91,8 @@ Closing a window does not quit Loft: the agent stays in the tray. Quit only from
 
 Window sizes are as in macOS §11, plus the 32 px title bar.
 
+The **Journal** window is 640 × 512 at 96 DPI, capped to the work area. Long messages wrap, including long URLs. Loft uses a slim draggable thumb and System uses the standard vertical scrollbar. **Copy** and **Export** use the last 400 entries without display wraps. Export saves UTF-8 text. **Clear** empties the in-memory journal. **Close** follows the taskbar preference.
+
 ---
 
 ## 6. Settings

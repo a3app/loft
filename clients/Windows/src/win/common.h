@@ -77,6 +77,7 @@
 
 #define HIT_MIN 1001
 #define HIT_CLOSE 1002
+#define HIT_JOURNAL_SCROLL 1003
 
 /* Timer ids on the message window: tray single-click delay, connecting
    blink, popup focus watch, and T_RETRY + attempt ID for per-session reconnect. */
@@ -162,6 +163,8 @@ enum {
     ID_CONN_ROW,
     ID_STOP_ALL,
     ID_SELECTED,
+    ID_JOURNAL_COPY,
+    ID_JOURNAL_CLOSE,
     ID_OPTION = 80,
     ID_SESSION = 100,
     ID_PROF = 200,
@@ -204,7 +207,8 @@ typedef struct Win {
     HDC buffer;
     HBITMAP bitmap, original;
     int bw, bh;
-    int journal_seen;
+    int journal_seen, journal_page;
+    RECT journal_track;
     HWND anchor;
 } Win;
 
@@ -288,6 +292,7 @@ int login_apply(int change);
 void draw_init(void);
 void draw_shutdown(void);
 void draw_stop_motion(Win *w);
+void ui_journal_scroll(Win *w);
 void ui_field(HWND ed, int x, int y, int w, int h);
 int ui_wrap_height(const char *text, int width, HFONT font);
 int ui_choice(int id, int x, int y, int w, const char *title, const char *sub, const char *value);
@@ -377,7 +382,16 @@ void draw_item(int id, int x, int y, int width, int h);
 int draw_hover(const Win *w, int x, int y);
 int draw_bottom(void);
 
+/* journal.c: wrapped read-only event log and its vertical scrollbar. */
+void journal_create(Win *w);
 void journal_sync(void);
+void journal_theme(Win *w);
+void journal_wheel(Win *w, WPARAM wp);
+int journal_thumb(Win *w, RECT *thumb);
+void journal_scroll(Win *w, int y, int down);
+char *journal_text(void);
+void journal_export(HWND owner, BOOL (WINAPI *choose)(OPENFILENAMEW *));
+
 void routes_pulled(int zone, char *body);
 void quit_app(void);
 
