@@ -22,7 +22,7 @@ Shared file (all loft apps): a `.loft` file holds **one or several connections**
 
 ## 2. Protocol join (1.0)
 
-Software `1.0.22`. Protocol `1.0` (`0x0100` in Hello). SOCKS and TUN stay local. Spec: roster, decoy, mask, **named address lists**, and overlay forwarding are required of a client on a filtered path.
+Software `1.0.61`. Protocol `1.0` (`0x0100` in Hello). SOCKS and TUN stay local. Spec: roster, decoy, mask, **named address lists**, and overlay forwarding are required of a client on a filtered path.
 
 | In the application | On the wire |
 |--------------------|-------------|
@@ -329,13 +329,16 @@ Main / Status        — always mark + pill + action + OVERLAY / FRONT / SOCKS5
                        cards; footer Journal / Reset / Lists / Settings
 Main / Connections   — list, action pill on the left, Several toggle, “+”;
                        footer Import / Export / Settings
+At Loft startup      — per connection on the Connection tab and in the context menu.
+                       Cursor for manual (default), bolt for always, bolt with A for remember state.
 Journal              — 520×480 log, Copy / Export above, Clear / Back below.
+                       Vertically centered 16×16 icons on the left. A check appears for 1.5 s after copying.
                        loft-front writes English; the window shows the UI language.
 Edit                 — name, QR, kind, Connection / Advanced; no session chrome
 Onboarding           — key → address, or import a file
 Settings             — General: login, Dock, simple, rate, language, updates, diag
                        Route: default route, failover, hold, split + Lists
-                       Client: auto, reconnect, several, shared SOCKS, port,
+                       Client: reconnect, several, shared SOCKS, port,
                        external IP, echo URL
                        footer Defaults / Journal / About
 Split                — catalog tabs Local / Global (+ extras), mute `Local · around Loft`,
@@ -429,7 +432,10 @@ Canonical locale is English. Copy lives in [`lang/`](../lang/) — one `{code}.l
 | front | Front |
 | socks | SOCKS5 |
 | launch | Open at login |
-| auto | Connect at launch |
+| startup | When Loft starts |
+| startup.off | Don’t connect |
+| startup.always | Always connect |
+| startup.remember | Remember state |
 | quit | Quit |
 | menu_quit | Quit Loft |
 | open | Open Loft |
@@ -464,7 +470,7 @@ Canonical locale is English. Copy lives in [`lang/`](../lang/) — one `{code}.l
 | route.reset | Reset routes (Settings footer) |
 | route.held | route closed |
 | pop_connect / disconnect | Connect / Disconnect |
-| about.ver | 1.0.22 |
+| about.ver | 1.0.61 |
 | about.proto | protocols (caption; spec rows sit tight under it) |
 | about.loft | loft/1.0 · get · ws · h2 · quic · h3 · l3 · mask |
 | about.sstp | SSTP · ppp · mschapv2 · pap |

@@ -314,8 +314,29 @@
     .win.journal .jhead button,
     .win.journal .jfoot button {
       background: none; border: 0; color: var(--mute);
-      font: 500 12.5px var(--ui); cursor: pointer; padding: 4px 8px;
+      font: 500 12.5px var(--ui); cursor: pointer; padding: 0; min-height: 22px;
+      display: inline-flex; align-items: center; gap: 6px; line-height: 16px;
     }
+    .win.journal button:is(:hover,:focus-visible) { color: var(--snow); }
+    .win.journal [data-log="clear"]:is(:hover,:focus-visible) { color: #e78380; }
+    .win.journal button.done { color: var(--lamp); }
+    .win.journal .log { tab-size: 10; overflow-wrap: anywhere; direction: ltr; text-align: left; }
+    .glyph { display: inline-block; flex: none; width: 16px; height: 16px; vertical-align: middle; }
+    .startup-mark { display: inline-flex; vertical-align: middle; color: var(--mute); margin-inline-start: 4px; }
+    .pop-head .s .startup-mark { margin: 0; }
+    .conn-menu button:hover .startup-mark { color: inherit; }
+    .onb.edit .body { overflow-y: auto; }
+    .onb.edit .body > * { flex-shrink: 0; }
+    .startup-field { margin: 8px 0 4px; }
+    .startup-field button { display: flex; align-items: center; gap: 6px; width: 100%; padding: 0 12px; height: 34px;
+      color: var(--snow); background: #211c19; border: 1px solid var(--line); border-radius: 10px; font: 500 12.5px var(--ui); cursor: pointer; }
+    .startup-field button .glyph { color: var(--mute); }
+    .startup-field button::after { content: "▾"; margin-inline-start: auto; color: var(--mute); }
+    .startup-field small { display:block; font-size:11.5px; line-height:16px; color:var(--mute); margin-top:4px; }
+    .startup-menu.mmenu { position:fixed; z-index:200; max-width:calc(100vw - 12px); }
+    .startup-menu.mmenu button { display:flex; align-items:center; gap:6px; text-align:start; min-height:28px; }
+    .startup-menu .tick { width:14px; }
+    .startup-menu .section { padding:4px 14px; color:var(--stone); font:500 11.5px var(--ui); }
     .port-field {
       width: 80px; text-align: center; margin: 0; padding: 7px 8px;
     }
@@ -909,6 +930,7 @@
     </div>
   </div>
 
+  <script src="../../design-journal.js"></script>
   <script>var L10N_PACKS = {};</script>
   <script src="../lang/en.lang"></script>
   <script src="../lang/ru.lang"></script>
@@ -931,14 +953,83 @@
     const t = (k) => (I18N[lang] && I18N[lang][k]) || I18N.en[k] || k;
     // Persian writes counters with its own digits; addresses, ports and versions stay 0–9.
     const num = (n) => lang === "fa" ? String(n).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]) : String(n);
+    // Match the native 24-unit AppKit paths at 16 pt.
+    const paths = {
+      copy: '<rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M5 16Q3 16 3 13.5v-8Q3 3 5.5 3h8Q16 3 16 5"/>',
+      export: '<path d="M8 9.5H4v12h16v-12h-4M12 14V2.5M7.5 7 12 2.5 16.5 7"/>',
+      clear: '<path d="M3 6h18M9 6V2.5h6V6M5.5 6l1 15.5h11l1-15.5M10 10v7.5M14 10v7.5"/>',
+      back: '<path d="M20.5 12h-17M10.5 5l-7 7 7 7"/>',
+      done: '<path d="M3.5 12.5 9 18 20.5 6"/>',
+      off: '<path d="M4 2.5 20.7 13l-7 .8 3.6 6.4-3.6 1.7-3.4-6.5-4.6 5Z"/>',
+      always: '<path d="M14.4 2 4.7 13h6.4L9.5 22l9.8-11h-6.5Z"/>',
+      remember: '<path d="M11.5 2 1.8 13h6.4L6.6 22l9.8-11H9.9ZM14.2 21.3 18 12.5l3.8 8.8M15.5 18.5h5"/>'
+    };
+    const icon = key => `<svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[key]}</svg>`;
     const PROFILES = [
-      { id: "office", ru: "Офис", en: "Office", de: "Büro", fr: "Bureau", pt: "Escritório", zh: "办公室", it: "Ufficio", ja: "オフィス", ko: "사무실", fa: "دفتر", vi: "Văn phòng", host: "cdn.example.com", path: "/static/v3/build", kind: "get", file: "office.loft", socks: "1080", ip: "10.8.17.4", gw: "10.8.17.1", up: true, err: false, tun: true },
-      { id: "lab", ru: "Lab", en: "Lab", de: "Labor", fr: "Labo", pt: "Lab", zh: "实验室", it: "Lab", ja: "ラボ", ko: "랩", fa: "آزمایشگاه", vi: "Lab", host: "app.example.com", path: "/api/v1/sync", kind: "ws", file: "lab.loft", socks: "1081", ip: "10.8.18.2", gw: "10.8.18.1", up: true, err: false, tun: true },
+      { id: "office", startup: "always", ru: "Офис", en: "Office", de: "Büro", fr: "Bureau", pt: "Escritório", zh: "办公室", it: "Ufficio", ja: "オフィス", ko: "사무실", fa: "دفتر", vi: "Văn phòng", host: "cdn.example.com", path: "/static/v3/build", kind: "get", file: "office.loft", socks: "1080", ip: "10.8.17.4", gw: "10.8.17.1", up: true, err: false, tun: true },
+      { id: "lab", startup: "remember", ru: "Lab", en: "Lab", de: "Labor", fr: "Labo", pt: "Lab", zh: "实验室", it: "Lab", ja: "ラボ", ko: "랩", fa: "آزمایشگاه", vi: "Lab", host: "app.example.com", path: "/api/v1/sync", kind: "ws", file: "lab.loft", socks: "1081", ip: "10.8.18.2", gw: "10.8.18.1", up: true, err: false, tun: true },
       { id: "home", ru: "Дом", en: "Home", de: "Zuhause", fr: "Maison", pt: "Casa", zh: "家", it: "Casa", ja: "ホーム", ko: "집", fa: "خانه", vi: "Nhà", host: "edge.home.lan", path: "", kind: "get", file: "home.loft", socks: "1082", ip: "10.8.19.3", gw: "10.8.19.1", up: false, err: false, tun: false },
     ];
+    let startupDraft, startupMenu;
+    const startupMark = p => {
+      const mode = p.startup || "off";
+      return `<span class="startup-mark" role="img" aria-label="${escAttr(t("startup." + mode))}" title="${escAttr(t("startup." + mode + ".hint"))}">${icon(mode)}</span>`;
+    };
+    function startupField() {
+      const mode = startupDraft || "off";
+      return `<div class="startup-field"><div class="label">${t("startup")}</div>
+        <button type="button" data-startup aria-haspopup="menu">${icon(mode)}${t("startup." + mode)}</button>
+        <small>${t("startup." + mode + ".hint")}</small></div>`;
+    }
+    function closeStartup() {
+      startupMenu?.remove();
+      startupMenu = null;
+    }
+    function openStartup(x, y, profile) {
+      closeStartup();
+      const mode = profile ? profile.startup || "off" : startupDraft;
+      const menu = document.createElement("div");
+      startupMenu = menu;
+      menu.className = "startup-menu mmenu";
+      menu.dir = lang === "fa" ? "rtl" : "ltr";
+      menu.setAttribute("role", "menu");
+      menu.setAttribute("aria-label", t("startup"));
+      menu.innerHTML = (profile ? `<button data-open-edit>${t("edit")}…</button><hr><div class="section">${t("startup")}</div>` : "") +
+        ["off", "always", "remember"].map(k => `<button role="menuitemradio" aria-checked="${mode === k}" data-mode="${k}"><span class="tick">${mode === k ? "✓" : ""}</span>${icon(k)}${t("startup." + k)}</button>`).join("");
+      document.body.append(menu);
+      menu.style.left = Math.max(6, Math.min(x, innerWidth - menu.offsetWidth - 6)) + "px";
+      menu.style.top = Math.max(6, Math.min(y, innerHeight - menu.offsetHeight - 6)) + "px";
+      menu.onclick = ev => {
+        const button = ev.target.closest("button");
+        if (!button) return;
+        closeStartup();
+        if (button.hasAttribute("data-open-edit")) {
+          editingId = profile.id;
+          show("edit");
+        } else if (profile) {
+          profile.startup = button.dataset.mode;
+          show(current, true);
+        } else {
+          startupDraft = button.dataset.mode;
+          sceneEl.querySelector(".startup-field").outerHTML = startupField();
+          sceneEl.querySelector("[data-startup]").focus({preventScroll:true});
+        }
+      };
+      menu.querySelector('[aria-checked="true"]')?.focus({preventScroll:true});
+    }
+    document.addEventListener("pointerdown", ev => {
+      if (startupMenu && !startupMenu.contains(ev.target)) closeStartup();
+    });
+    document.addEventListener("keydown", ev => {
+      if (ev.key === "Escape" && startupMenu) {
+        closeStartup();
+        sceneEl.querySelector("[data-startup]")?.focus({preventScroll:true});
+      }
+    });
     let activeId = "office";
     let multi = params.get("multi") === "1";
     let editingId = "office";
+    let newProfile = null;
     let vlessMode = params.get("vless") === "manual" ? "manual" : "link";
     let editTab = params.get("edittab") === "adv" ? "adv" : "main";
     let holdOn = params.get("hold") === "1";
@@ -1231,7 +1322,7 @@
       const rows = PROFILES.filter((p) => p.id !== activeId && (p.up || p.err)).map((p) => `
         <div class="other" data-prefer="${p.id}">
           <span class="lamp-dot ${p.err ? "err" : "on"}"></span>
-          <span class="n">${pname(p)}</span>
+          <span class="n">${pname(p)}${startupMark(p)}</span>
           <span class="tm ${p.err ? "err" : ""}">${p.err ? t("err") : UPTIME[p.id]}</span>
           <button class="mini" data-toggle="${p.id}">${p.err ? t("retry") : t("disconnect")}</button>
         </div>`).join("");
@@ -1266,7 +1357,7 @@
           ${MARK.replace("MARKCLASS", lamp)}
           <div class="who">
             <div class="t">${title}</div>
-            <div class="s ${locked || fail ? "err" : ""}"><span class="lamp-dot ${lamp}"></span><span>${name}</span></div>
+            <div class="s ${locked || fail ? "err" : ""}"><span class="lamp-dot ${lamp}"></span><span>${name}</span>${startupMark(p)}</div>
           </div>
           ${live ? `<div class="pop-rate"><div>↑ 12 kb/s</div><div>↓ 48 kb/s</div></div>` : ""}
         </div>
@@ -1303,9 +1394,7 @@
           ? t("retry")
           : live ? t("disconnect") : t("pop_connect");
         const owns = live && p.tun && routeOwner() && routeOwner().id === p.id;
-        const nameLine = simpleOn
-          ? pname(p)
-          : `${pname(p)}${owns ? `<span class="route-tag">${t("route_tag")}</span>` : ""}`;
+        const nameLine = `${pname(p)}${startupMark(p)}${!simpleOn && owns ? `<span class="route-tag">${t("route_tag")}</span>` : ""}`;
         const sub = simpleOn
           ? (err ? `<div class="u err">${t("fail")}</div>` : "")
           : `<div class="u ${err ? "err" : ""}">${host}</div>`;
@@ -1327,7 +1416,7 @@
         let st = "";
         if (p.err) st = t("fail");
         else if (live) st = extIPOn ? "203.0.113.17" : t("pill_on");
-        return `<button type="button" data-profile="${p.id}"><span>${selected ? "✓ " : ""}${pname(p)}${st ? "  ·  " + st : ""}</span></button>`;
+        return `<button type="button" data-profile="${p.id}"><span>${selected ? "✓ " : ""}${pname(p)}${startupMark(p)}${st ? "  ·  " + st : ""}</span></button>`;
       }).join("")}</div>`;
     }
 
@@ -1519,7 +1608,7 @@
           </div>
         </div>`,
       edit: () => {
-        const p = PROFILES.find((x) => x.id === editingId) || active();
+        const p = newProfile || PROFILES.find((x) => x.id === editingId) || active();
         const adv = editTab === "adv";
         const manual = loftMode === "manual";
         const main = `
@@ -1585,9 +1674,9 @@
               <button type="button" class="${adv ? "" : "on"}" data-edittab="main">${t("edit_main")}</button>
               <button type="button" class="${adv ? "on" : ""}" data-edittab="adv">${t("edit_adv")}</button>
             </div>
-            ${adv ? advanced : main}
+            ${adv ? advanced : main + startupField()}
             <div class="edit-foot">
-              <button class="btn connect on" data-go="list">${t("save")}</button>
+              <button class="btn connect on" data-save-startup data-go="list">${t("save")}</button>
               <div class="edit-alt">
                 <button class="btn back" data-go="list">${t("back")}</button>
                 <button class="btn back" style="color:var(--copper)">${t("delete")}</button>
@@ -1670,9 +1759,9 @@
               <button type="button" class="${manual ? "" : "on"}" data-vless-mode="link">${t("edit.vless.link")}</button>
               <button type="button" class="${manual ? "on" : ""}" data-vless-mode="manual">${t("edit.vless.manual")}</button>
             </div>
-            ${manual ? manualFields : linkFields}` }
+            ${manual ? manualFields : linkFields}${startupField()}` }
             <div class="edit-foot">
-              <button class="btn connect on" data-go="list">${t("edit.save")}</button>
+              <button class="btn connect on" data-save-startup data-go="list">${t("edit.save")}</button>
               <div class="edit-alt">
                 <button class="btn back" data-go="list">${t("back")}</button>
                 <button class="btn back" style="color:var(--copper)">${t("edit.delete")}</button>
@@ -1733,7 +1822,6 @@ outbounds:
             <div class="pref"><div style="min-width:0;flex:1"><div class="n">${t("split")}</div><div class="d">${t("split_d")}</div><button type="button" class="ghost-sm" data-go="split">${t("split_lists")}</button></div><div class="toggle ${splitOn ? "on" : ""}" data-split><i></i></div></div>
             <div class="pref"><div style="min-width:0;flex:1"><div class="n">${t("local_dns")}</div><div class="d">${t("local_dns_d")}</div>${localDns === "sys" ? "" : `<input class="field sm" style="margin-top:8px" spellcheck="false" placeholder="${localDns === "doh" ? "https://common.dot.dns.yandex.net/dns-query" : "77.88.8.8"}" />`}</div><select class="loft-select" data-ldns>${["sys", "ip", "doh"].map((id) => `<option value="${id}" ${localDns === id ? "selected" : ""}>${t("local_dns_" + id)}</option>`).join("")}</select></div>`;
         const client = `
-            <div class="pref"><div><div class="n">${t("auto")}</div><div class="d">${t("auto_d")}</div></div><div class="toggle on"><i></i></div></div>
             <div class="pref"><div><div class="n">${t("reconnect")}</div><div class="d">${t("reconnect_d")}</div></div><div class="toggle ${reconnectOn ? "on" : ""}" data-reconnect><i></i></div></div>
             <div class="pref"><div><div class="n">${t("multi")}</div><div class="d">${t("multi_d")}</div></div><div class="toggle ${multi ? "on" : ""}" data-multi><i></i></div></div>
             <div class="pref"><div><div class="n">${t("socks_share")}</div><div class="d">${t("socks_share_d")}</div></div><div class="toggle ${sharedSocks ? "on" : ""}" data-socks><i></i></div></div>
@@ -2035,16 +2123,16 @@ outbounds:
             <h1>${t("journal")}</h1>
             <p class="sub">${t("journal_d")}</p>
             <div class="jhead">
-              <button type="button">${t("copy")}</button>
-              <button type="button">${t("export")}</button>
+              <button type="button" data-log="copy">${icon("copy")}${t("copy")}</button>
+              <button type="button" data-log="export">${icon("export")}${t("export")}</button>
             </div>
             <div class="log">21:14:02\tfront\tGET cdn.example.com /static/v3/build
 21:14:03\tsession\thello loft/1.0
 21:14:03\tsession\toverlay 10.8.17.4
 21:14:04\tfront\tmux up · mask</div>
             <div class="jfoot">
-              <button type="button">${t("clear_log")}</button>
-              <button type="button" data-go="main">${t("back")}</button>
+              <button type="button" data-log="clear">${icon("clear")}${t("clear_log")}</button>
+              <button type="button" data-go="main">${icon("back")}${t("back")}</button>
             </div>
           </div>
         </div>`,
@@ -2054,7 +2142,7 @@ outbounds:
           <div class="body">
             ${MARK.replace("MARKCLASS", "on")}
             <h1>loft</h1>
-            <p class="ver">${t("about.ver")}</p>
+            <p class="ver">1.0.61</p>
             <div class="spec-cap">${t("protos")}</div>
             <div class="spec">
               <span class="k">loft/1.0</span><span class="v">get · ws · h2 · quic · h3 · l3 · mask</span>
@@ -2072,7 +2160,7 @@ outbounds:
           <div class="body">
             <h1>${t("upd.offer.title")}</h1>
             <p>${t("upd.offer.body")}</p>
-            <button class="btn connect on">${t("upd.install")}</button>
+            <button class="btn connect on">${t("upd_install").replace("%@", "1.0.61")}</button>
             <button class="btn ghost">${t("upd.later")}</button>
             <div class="quiet" data-quiet>
               <div class="loft-check" data-check></div>
@@ -2168,7 +2256,13 @@ outbounds:
             <button type="button">${t("menu_quit")}</button>
           </div>
         </span>
-        <span class="mb-nav" data-go="list">${t("conns")}</span>
+        <span class="app-menu" id="mb-connections">
+          <span class="mb-nav">${t("conns")}</span>
+          <div class="app-drop">
+            ${PROFILES.map(p => `<button type="button" data-connection="${p.id}">${startupMark(p)} ${pname(p)} ›</button>`).join("")}
+            <hr><button type="button" data-go="list">${t("conns")}…</button>
+          </div>
+        </span>
         <span class="app-menu" id="mb-tools">
           <span class="mb-nav">${t("menu_tools")}</span>
           <div class="app-drop">
@@ -2193,6 +2287,14 @@ outbounds:
       };
       wireMenu("mb-app");
       wireMenu("mb-tools");
+      wireMenu("mb-connections");
+      left.querySelectorAll("[data-connection]").forEach(b => {
+        b.onclick = ev => {
+          ev.stopPropagation();
+          const rect = b.getBoundingClientRect();
+          openStartup(rect.right, rect.top, PROFILES.find(p => p.id === b.dataset.connection));
+        };
+      });
       const langSub = document.getElementById("mb-lang");
       if (langSub) {
         langSub.onclick = (ev) => ev.stopPropagation();
@@ -2232,7 +2334,29 @@ outbounds:
       svg.style.opacity = "1";
     }
 
+    let travelStartup = "off";
+    sceneEl.addEventListener("click", ev => {
+      const b = ev.target.closest("[data-startup]");
+      if (b) {
+        const rect = b.getBoundingClientRect();
+        openStartup(rect.left, rect.bottom);
+      }
+    });
+    document.addEventListener("contextmenu", ev => {
+      const row = ev.target.closest("[data-profile],[data-prefer],[data-connection]");
+      if (!row) return;
+      const p = PROFILES.find(x => x.id === (row.dataset.profile || row.dataset.prefer || row.dataset.connection));
+      if (!p) return;
+      ev.preventDefault();
+      openStartup(ev.clientX, ev.clientY, p);
+    });
     function show(name, keep) {
+      closeStartup();
+      if (name !== current || !keep) {
+        if (name !== "edit") newProfile = null;
+        if (name === "edit") startupDraft = newProfile ? "off" : PROFILES.find(p => p.id === editingId)?.startup || "off";
+        if (name === "editvless") startupDraft = travelStartup;
+      }
       current = name;
       if (!keep) {
         PROFILES.forEach((p) => {
@@ -2258,6 +2382,11 @@ outbounds:
       if (!keep && name === "splitadd") { editRouteId = null; addBack = "split"; }
       if (name !== "split" && name !== "splitexcl" && name !== "splitundo" && name !== "splitadd") { mbanner = null; mundo = null; }
       sceneEl.innerHTML = scenes[name]();
+      if (name === "journal") wireJournal(sceneEl, {
+        empty: t("journal_empty"),
+        copied: icon("done") + t("journal_copied"),
+        filename: () => "loft-journal.txt"
+      });
       document.querySelectorAll("nav button[data-scene]").forEach((b) => b.classList.toggle("on", b.dataset.scene === name));
       mb.classList.toggle("open", name === "on" || name === "off" || name === "hero" || name === "switch" || name === "err" || name === "hold");
       paintMenuLamp(name);
@@ -2265,6 +2394,24 @@ outbounds:
       sceneEl.querySelectorAll("[data-go]").forEach((b) => {
         b.onclick = () => {
           applySceneZoneFields();
+          if (b.classList.contains("head-plus")) {
+            editTab = "main";
+            const n = PROFILES.length + 1;
+            newProfile = {
+              id: "demo" + n, en: "Loft " + n, startup: "off", up: false, tun: true,
+              host: "demo.example.com", path: "/", kind: "get", file: "demo" + n + ".loft",
+              socks: "", ip: "10.8.17." + (n + 10), gw: "10.8.17.1"
+            };
+          }
+          if (b.hasAttribute("data-save-startup")) {
+            if (newProfile) {
+              editingId = newProfile.id;
+              PROFILES.push(newProfile);
+              UPTIME[editingId] = "0:00";
+            }
+            if (current === "editvless") travelStartup = startupDraft;
+            else PROFILES.find(p => p.id === editingId).startup = startupDraft;
+          }
           show(b.dataset.go);
         };
       });

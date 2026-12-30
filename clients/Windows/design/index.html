@@ -814,6 +814,7 @@
     </div>
   </div>
 
+  <script src="../../design-journal.js"></script>
   <script>var L10N_PACKS = {};</script>
   <script src="../../macOS/lang/en.lang"></script>
   <script src="../../macOS/lang/ru.lang"></script>
@@ -1799,9 +1800,9 @@ outbounds:
 21:14:03\tsession\toverlay 10.8.17.4
 21:14:04\tfront\tmux up · mask</div>
             <div class="jfoot">
-              <button type="button">${t("copy")}</button>
-              <button type="button">${t("export")}</button>
-              <button type="button">${t("clear_log")}</button>
+              <button type="button" data-log="copy">${t("copy")}</button>
+              <button type="button" data-log="export">${t("export")}</button>
+              <button type="button" data-log="clear">${t("clear_log")}</button>
               <button type="button" data-go="main">${t("win.close")}</button>
             </div>
           </div>
@@ -1812,7 +1813,7 @@ outbounds:
           <div class="body">
             ${MARK.replace("MARKCLASS", "on")}
             <h1>loft</h1>
-            <p class="ver">${t("about.ver")}</p>
+            <p class="ver">1.0.60</p>
             <div class="spec-cap">${t("protos")}</div>
             <div class="spec">
               ${["loft", "sstp", "vless", "trojan"].map(p =>
@@ -1830,7 +1831,7 @@ outbounds:
           <div class="body">
             <h1>${t("upd.offer.title")}</h1>
             <p>${t("upd.offer.body")}</p>
-            <button class="btn connect on">${t("upd.install")}</button>
+            <button class="btn connect on">${t("upd_install").replace("%@", "1.0.60")}</button>
             <button class="btn ghost">${t("upd.later")}</button>
             <div class="quiet" data-quiet>
               <div class="loft-check" data-check></div>
@@ -1982,6 +1983,15 @@ outbounds:
       }
       if (name === "about" && !keep) aboutChecked = false;
       sceneEl.innerHTML = scenes[name]();
+      if (name === "journal") wireJournal(sceneEl, {
+        filename: () => {
+          const now = new Date();
+          const pad = n => String(n).padStart(2, "0");
+          const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(pad).join("");
+          const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map(pad).join("");
+          return "Loft-journal-" + day + "-" + time + ".log";
+        }
+      });
       document.querySelectorAll("nav button[data-scene]").forEach((b) => b.classList.toggle("on", b.dataset.scene === name));
       mb.classList.toggle("open", ["on", "off", "hero", "switch", "err", "hold", "traymenu"].includes(name));
       paintMenuLamp(name);

@@ -22,7 +22,7 @@ v1 已带：密钥、经 `loft-front` 的出站 `get` / `ws` / `h2` / `quic` / `
 
 ## 2. 接入协议（1.0）
 
-软件 `1.0.22`。协议 `1.0`（Hello 里 `0x0100`）。SOCKS 和 TUN 留在本机。规范：名册、诱饵、伪装、**具名地址列表**、覆盖网转发，过滤路径上的客户端都必须有。
+软件 `1.0.61`。协议 `1.0`（Hello 里 `0x0100`）。SOCKS 和 TUN 留在本机。规范：名册、诱饵、伪装、**具名地址列表**、覆盖网转发，过滤路径上的客户端都必须有。
 
 | 应用里 | 信道上 |
 |--------|--------|
@@ -333,12 +333,15 @@ NSStatusItem（L + 灯的窗口）
 
 主窗口 / 状态        — 覆盖网、前置、SOCKS；底栏 日志 / 重置 / 列表 / 设置
 主窗口 / 连接        — 列表；底部 导入 / 导出 / 手动；多个出站开关
+启动 Loft 时          — 每个连接可在“连接”选项卡和右键菜单中设置。
+                       光标表示手动（默认），闪电表示始终连接，带 A 的闪电表示记住状态。
 日志                 — 520×480 日志，上方 复制 / 导出，下方 清除 / 返回。
+                       16×16 图标位于文字左侧，垂直居中。复制成功后显示对勾 1.5 秒。
                        loft-front 写英文；窗口按界面语言显示。
 编辑                 — 名称、loft://（或 SSTP/VLESS 字段）、SOCKS、隧道；
                        高级页 — mux、DNS
 首次打开             — 密钥 → 地址，或导入文件
-设置                 — 登录、自动连接、启动时检查更新、简化界面、多个出站、共用 SOCKS、
+设置                 — 登录、启动时检查更新、简化界面、多个出站、共用 SOCKS、
                        路由（故障切换 / Hold / 断线时在菜单里 / 分流开关 + 列表）
 分流                 — 目录页签 Local / Global（+ 自建），安静行 `Local · 绕过 Loft`，
                        搜索，服务行没有 via/bypass，忽略条目，区域编辑器，Keenetic+loft 导入
@@ -429,7 +432,10 @@ Connection 打开配置的 `NSMenu`（当前那条打勾，状态 打开/关闭/
 | front | Front |
 | socks | SOCKS5 |
 | launch | Open at login |
-| auto | Connect at launch |
+| startup | Loft 启动时 |
+| startup.off | 不连接 |
+| startup.always | 始终连接 |
+| startup.remember | 记住连接状态 |
 | quit | Quit |
 | menu_quit | Quit Loft |
 | open | Open Loft |
@@ -464,7 +470,7 @@ Connection 打开配置的 `NSMenu`（当前那条打勾，状态 打开/关闭/
 | route.reset | Reset routes (Settings footer) |
 | route.held | route closed |
 | open.one / close.one | Open / Disconnect |
-| about.ver | 1.0.22 |
+| about.ver | 1.0.61 |
 | about.proto | protocols (caption; spec rows sit tight under it) |
 | about.loft | loft/1.0 · get · ws · h2 · quic · h3 · l3 · mask |
 | about.sstp | SSTP · ppp · mschapv2 · pap |
