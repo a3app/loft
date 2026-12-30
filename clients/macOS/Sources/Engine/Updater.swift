@@ -41,8 +41,13 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
 
     /// Own URL session so the download delegate callbacks below reach this object.
     private var session: URLSession!
-    /// Progress callback of the running `install` (fraction 0...1), nil when idle.
-    private var progress: ((Double) -> Void)?
+    enum InstallProgress: Equatable {
+        case downloading(Double?) // nil until the byte count is known
+        case installing
+        case restarting
+    }
+    private var progress: ((InstallProgress) -> Void)?
+    private var assetSize: Int64 = 0
     /// Completion of the running download, nil when idle.
     private var finish: ((Result<URL, Error>) -> Void)?
     /// True after `didFinishDownloadingTo` copied the DMG. Trailing URLSession
@@ -131,15 +136,17 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
     }
 
     /// Downloads the DMG, checks SHA-256 when GitHub published sums, then swaps and relaunches.
-    func install(_ offer: Offer, progress: @escaping (Double) -> Void, done: @escaping (Error?) -> Void) {
+    func install(_ offer: Offer, progress: @escaping (InstallProgress) -> Void, done: @escaping (Error?) -> Void) {
         acceptedDownload = false
+        assetSize = offer.size
         self.progress = progress
+        progress(.downloading(assetSize > 0 ? 0 : nil))
         self.finish = { result in
             switch result {
             case .failure(let e):
                 done(e)
             case .success(let dmg):
-                progress(1)
+                progress(.installing)
                 DispatchQueue.global(qos: .userInitiated).async {
                     do {
                         try self.swap(dmg, offer: offer)
@@ -159,8 +166,9 @@ final class Updater: NSObject, URLSessionDownloadDelegate {
 
     /// Download progress from URLSession; forwarded as a fraction when the total size is known.
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard totalBytesExpectedToWrite > 0 else { return }
-        progress?(Double(totalBytesWritten) / Double(totalBytesExpectedToWrite))
+        let total = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : assetSize
+        guard total > 0 else { return }
+        progress?(.downloading(min(1, max(0, Double(totalBytesWritten) / Double(total)))))
     }
 
     /// Download finished: URLSession deletes `location` once this returns, so the

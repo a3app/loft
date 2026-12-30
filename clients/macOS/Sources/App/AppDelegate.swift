@@ -160,23 +160,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Both update windows share the installer and the restart, even if the
     /// initiating window closes while the download is in progress.
-    func installUpdate(_ offer: Updater.Offer, status: @escaping (String, Bool) -> Void) {
+    func installUpdate(_ offer: Updater.Offer, status: @escaping (String, Updater.InstallProgress?) -> Void) {
         guard updatePhase == .idle else { return }
         updatePhase = .installing
-        status(String(format: L10n.t("upd_downloading"), 0), true)
-        installer.install(offer, progress: { p in
-            let text = p >= 1 ? L10n.t("upd_installing")
-                : String(format: L10n.t("upd_downloading"), Int((p * 100).rounded()))
-            status(text, true)
+        installer.install(offer, progress: { stage in
+            status(stage.caption, stage)
         }, done: { [weak self] error in
             guard let self = self else { return }
             if let error = error {
                 self.updatePhase = .idle
-                status(Updater.failureText(error), false)
+                status(Updater.failureText(error), nil)
                 return
             }
             self.updatePhase = .restarting
-            status(L10n.t("upd_relaunch"), true)
+            status(L10n.t("upd_relaunch"), .restarting)
             // Quit on the next run-loop turn so halt can reply on the main queue.
             NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
         })

@@ -453,7 +453,7 @@ final class HeartView: FlippedView {
 }
 
 /// Filled rounded button. `lampOn` uses the lamp fill; `compact` shrinks padding.
-final class PillButton: NSButton {
+class PillButton: NSButton {
     /// Gold "primary" fill; off means the neutral slate fill.
     var lampOn = false { didSet { needsDisplay = true } }
     /// Smaller corner radius, font and padding for tight rows. With the title "+"

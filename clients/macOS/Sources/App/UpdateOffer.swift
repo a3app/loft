@@ -6,11 +6,80 @@
 
 import AppKit
 
+extension Updater.InstallProgress {
+    var caption: String {
+        switch self {
+        case .downloading(let fraction):
+            let format = L10n.t("upd_downloading")
+            guard let fraction = fraction else {
+                return format.replacingOccurrences(of: " %d%%", with: "")
+            }
+            return String(format: format, Int((fraction * 100).rounded()))
+        case .installing: return L10n.t("upd_installing")
+        case .restarting: return L10n.t("upd_relaunch")
+        }
+    }
+
+    var fraction: CGFloat? {
+        switch self {
+        case .downloading(let value): return value.map { CGFloat($0) }
+        case .installing: return nil
+        case .restarting: return 1
+        }
+    }
+}
+
+/// Draw inside the button so neither update window changes size between stages.
+final class UpdateButton: PillButton {
+    private var animation: Timer?
+    var stage: Updater.InstallProgress? {
+        didSet {
+            guard stage != oldValue else { return }
+            needsDisplay = true
+            let animate = stage != nil && stage?.fraction == nil &&
+                !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            if !animate {
+                animation?.invalidate()
+                animation = nil
+            } else if animation == nil {
+                let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+                    self?.needsDisplay = true
+                }
+                RunLoop.main.add(timer, forMode: .common)
+                animation = timer
+            }
+        }
+    }
+
+    deinit { animation?.invalidate() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard let stage = stage else { return }
+        let track = NSRect(x: 8, y: isFlipped ? bounds.maxY - 5 : 2,
+                           width: max(0, bounds.width - 16), height: 3)
+        Palette.lamp.withAlphaComponent(0.18).setFill()
+        loftRound(track, radius: 1.5).fill()
+        var bar = track
+        if let fraction = stage.fraction {
+            bar.size.width *= fraction
+        } else {
+            // Verification and installation report no byte count.
+            bar.size.width *= 0.28
+            let position = animation == nil ? 0.5 : 0.5 - 0.5 * cos(ProcessInfo.processInfo.systemUptime * 4)
+            bar.origin.x += (track.width - bar.width) * CGFloat(position)
+        }
+        guard bar.width > 0 else { return }
+        Palette.lamp.setFill()
+        loftRound(bar, radius: min(1.5, bar.width / 2)).fill()
+    }
+}
+
 /// Small loft window when launch check finds a newer DMG.
 final class UpdateOfferWindowController: NSWindowController {
     /// The release being offered (version and DMG asset).
     private let offer: Updater.Offer
-    private let go = PillButton(frame: .zero)
+    private let go = UpdateButton(frame: .zero)
     private let later = GhostButton(frame: .zero)
     private let check = LoftCheck(frame: .zero)
     /// True while a download or install runs; blocks Later and the quiet checkbox.
@@ -119,9 +188,10 @@ final class UpdateOfferWindowController: NSWindowController {
     }
 
     private func startInstall() {
-        AppDelegate.shared?.installUpdate(offer) { [weak self] title, busy in
-            self?.busy = busy
-            self?.setBtn(title, lamp: false, enabled: !busy)
+        AppDelegate.shared?.installUpdate(offer) { [weak self] title, stage in
+            self?.busy = stage != nil
+            self?.go.stage = stage
+            self?.setBtn(title, lamp: false, enabled: stage == nil)
         }
     }
 }

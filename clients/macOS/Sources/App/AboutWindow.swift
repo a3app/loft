@@ -9,7 +9,7 @@ import AppKit
 final class AboutWindowController: NSWindowController {
     private let software: String
     private let updater = Updater()
-    private let actionBtn = PillButton(frame: .zero)
+    private let actionBtn = UpdateButton(frame: .zero)
     private let kick = NSTextField(labelWithString: "")
     private let blurb = NSTextField(wrappingLabelWithString: "")
     private var offer: Updater.Offer?
@@ -193,9 +193,10 @@ final class AboutWindowController: NSWindowController {
 
     private func startInstall(_ offer: Updater.Offer) {
         guard !busy else { return }
-        AppDelegate.shared?.installUpdate(offer) { [weak self] title, busy in
-            self?.busy = busy
-            self?.setBtn(title, lamp: false, enabled: !busy)
+        AppDelegate.shared?.installUpdate(offer) { [weak self] title, stage in
+            self?.busy = stage != nil
+            self?.actionBtn.stage = stage
+            self?.setBtn(title, lamp: false, enabled: stage == nil)
         }
     }
 }
