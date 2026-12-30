@@ -204,6 +204,7 @@ func frontHostPort(raw string) string {
 // stallCool must pass before the next one. stallQuiet is how long without
 // mux bytes before a dead ping counts. The probe timeouts bound one tick.
 const (
+	stallTick   = time.Second
 	stallNeed   = 3
 	stallCool   = 8 * time.Second
 	stallQuiet  = 4 * time.Second
@@ -211,14 +212,22 @@ const (
 	muxPingTO   = 2500 * time.Millisecond
 )
 
-// stallTick is WatchStall's sample period. Tests shorten it.
-var stallTick = time.Second
+// Keep network probes local to each watcher so its timing can be tested
+// independently of the host's route and gateway.
+type stallProbes struct {
+	path  func() PathInfo
+	radio func(context.Context) (time.Duration, error)
+}
 
 // WatchStall samples path/radio/overlay ping once a second. A brief cell
 // hole keeps mux. Persistent mux ping-dead while the node SYN still works
 // is GET HOL: fire a path event so Supervise rebinds GET (or Parks others).
 // d may be nil: stall still fires, TICK lines stay off.
 func WatchStall(ctx context.Context, h *Holder, d *Drive) <-chan struct{} {
+	return watchStall(ctx, h, d, stallProbes{path: SamplePath, radio: probeRadio})
+}
+
+func watchStall(ctx context.Context, h *Holder, d *Drive, probes stallProbes) <-chan struct{} {
 	ch := make(chan struct{}, 1)
 	if h == nil {
 		return ch
@@ -229,14 +238,14 @@ func WatchStall(ctx context.Context, h *Holder, d *Drive) <-chan struct{} {
 	go func() {
 		t := time.NewTicker(stallTick)
 		defer t.Stop()
-		d.last = SamplePath()
+		d.last = probes.path()
 		d.Event("PATH", pathKV(d.last)...)
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				d.tick(ctx, h, ch)
+				d.tick(ctx, h, ch, probes)
 			}
 		}
 	}()
@@ -249,8 +258,8 @@ func WatchStall(ctx context.Context, h *Holder, d *Drive) <-chan struct{} {
 // stallNeed samples in a row. A wall-clock jump larger than two keepalive
 // intervals (the process was frozen in sleep) fires at once and skips the
 // probes: Ping cannot revive a session the node already dropped.
-func (d *Drive) tick(ctx context.Context, h *Holder, fire chan<- struct{}) {
-	p := SamplePath()
+func (d *Drive) tick(ctx context.Context, h *Holder, fire chan<- struct{}, probes stallProbes) {
+	p := probes.path()
 	if p.Key() != d.last.Key() {
 		d.Event("PATH", append(pathKV(p), "was="+d.last.Egress)...)
 		d.last = p
@@ -307,7 +316,7 @@ func (d *Drive) tick(ctx context.Context, h *Holder, fire chan<- struct{}) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		radioMs, radioErr = probeRadio(ctx)
+		radioMs, radioErr = probes.radio(ctx)
 	}()
 	if host, _ := d.front.Load().(string); host != "" {
 		wg.Add(1)

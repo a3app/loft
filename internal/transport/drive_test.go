@@ -7,6 +7,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/a3app/loft/internal/mux"
@@ -90,6 +91,13 @@ func TestDriveMs(t *testing.T) {
 	}
 }
 
+func testStallProbes() stallProbes {
+	return stallProbes{
+		path:  func() PathInfo { return PathInfo{} },
+		radio: func(context.Context) (time.Duration, error) { return 0, nil },
+	}
+}
+
 // TestWatchStallSleepGapFires is a lid-closed laptop: the previous tick
 // was 60 s ago on the wall clock, keepalive is 15 s, so two Ping intervals
 // were missed and WatchStall must reconnect on this tick, not after three
@@ -103,7 +111,7 @@ func TestWatchStallSleepGapFires(t *testing.T) {
 	h := &Holder{}
 	h.Set(&sessDialer{sess: ms, done: make(chan struct{})})
 	ch := make(chan struct{}, 1)
-	d.tick(context.Background(), h, ch)
+	d.tick(context.Background(), h, ch, testStallProbes())
 	select {
 	case <-ch:
 	default:
@@ -122,7 +130,7 @@ func TestWatchStallSkipsPingWhenBytes(t *testing.T) {
 	h.Set(&sessDialer{sess: ms, done: make(chan struct{})})
 	ch := make(chan struct{}, 1)
 	t0 := time.Now()
-	d.tick(context.Background(), h, ch)
+	d.tick(context.Background(), h, ch, testStallProbes())
 	if time.Since(t0) > 2*time.Second {
 		t.Fatalf("pinged despite recent bytes: %s", time.Since(t0))
 	}
@@ -134,22 +142,24 @@ func TestWatchStallSkipsPingWhenBytes(t *testing.T) {
 }
 
 func TestWatchStallNilDriveFiresOnClosedMux(t *testing.T) {
-	old := stallTick
-	stallTick = 15 * time.Millisecond
-	t.Cleanup(func() { stallTick = old })
-
-	ms := mux.NewClient()
-	ms.Close()
-	h := &Holder{}
-	h.Set(&sessDialer{sess: ms, done: make(chan struct{})})
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	ch := WatchStall(ctx, h, nil)
-	select {
-	case <-ch:
-	case <-ctx.Done():
-		t.Fatal("no mux stall")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		ms := mux.NewClient()
+		ms.Close()
+		h := &Holder{}
+		h.Set(&sessDialer{sess: ms, done: make(chan struct{})})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ch := watchStall(ctx, h, nil, testStallProbes())
+		// Let the watcher install its ticker, then finish exactly one sample.
+		synctest.Wait()
+		time.Sleep(stallTick)
+		synctest.Wait()
+		select {
+		case <-ch:
+		default:
+			t.Fatal("closed mux did not fire on the first tick")
+		}
+	})
 }
 
 type sessDialer struct {
