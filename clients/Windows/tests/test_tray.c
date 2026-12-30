@@ -1,6 +1,7 @@
 /* Exercise real Win32 popups without loading user settings or starting Loft. */
 #include "common.h"
 #include "install.h"
+#include "service_control.h"
 #include <gdiplus.h>
 #include <assert.h>
 #include "store_tx.h"
@@ -942,6 +943,68 @@ static int test_reconnect(int port, const wchar_t *root) {
     return 1;
 }
 
+/* The Go test drives a real update transaction in a temporary directory.
+   The test desktop uses a private store and never registers associations. */
+static int update_desktop(int argc, wchar_t **argv) {
+    wchar_t fail[MAX_PATH];
+    assert(layout_join(fail, test_store, L"fail-once"));
+    if (argc == 1) {
+        /* Fail after consuming the snapshot, before advertising readiness.
+           Rollback must rearm it for the old binary. */
+        if (GetFileAttributesW(fail) != INVALID_FILE_ATTRIBUTES) {
+            SessionSnapshot snapshot;
+            if (!resume_take(&snapshot) || !snapshot.id[0][0] || !snapshot.id[1][0]) return 2;
+            assert(DeleteFileW(fail));
+            return 1;
+        }
+        ready = 1;
+        return wWinMain(GetModuleHandleW(NULL), NULL, NULL, SW_SHOWNORMAL);
+    }
+    if (argc == 5 && !wcscmp(argv[1], L"--test-apply")) {
+        int rollback = GetFileAttributesW(fail) != INVALID_FILE_ATTRIBUTES;
+        DWORD pid = wcstoul(argv[4], NULL, 10);
+        assert(pid && !service_owned(argv[2]));
+        InstallResult result = install_run(LOFT_UPDATE, argv[2], argv[3], pid, 1, 0);
+        printf("Desktop transaction result=%d expected=%d\n", result, rollback ? INSTALL_LAUNCH : INSTALL_OK);
+        return result != (rollback ? INSTALL_LAUNCH : INSTALL_OK);
+    }
+    if (argc == 3 && !wcscmp(argv[1], L"--test-close")) {
+        int closed = 0;
+        return !install_close_client(argv[2], 0, &closed) || !closed;
+    }
+    if (argc != 5 || wcscmp(argv[1], L"--test-origin")) return 2;
+    WSADATA data;
+    assert(WSAStartup(MAKEWORD(2, 2), &data) == 0);
+    g.inst = GetModuleHandleW(NULL);
+    WNDCLASSW cls = {.lpfnWndProc=test_message_proc(), .hInstance=g.inst, .lpszClassName=L"LoftMsg"};
+    assert(RegisterClassW(&cls));
+    g.msg = CreateWindowW(cls.lpszClassName, L"Loft", WS_POPUP, 0, 0, 0, 0, NULL, NULL, g.inst, NULL);
+    assert(g.msg);
+    app_boot();
+    assert(!g.nprof);
+    g.prefs.ext_ip = g.prefs.auto_connect = g.prefs.update_check = 0;
+    g.prefs.multi = g.prefs.diag = 1;
+    for (int i = 0; i < 2; i++) {
+        LoftParsed p = {0};
+        loft_profile_clear(&p.p);
+        p.p.tun = 0;
+        snprintf(p.p.name, sizeof p.p.name, "loopback-%d", i);
+        strcpy(p.p.kind, "ws");
+        snprintf(p.p.url, sizeof p.p.url, "wss://127.0.0.1:%d", _wtoi(argv[2]));
+        snprintf(p.p.socks, sizeof p.p.socks, "127.0.0.1:%d", _wtoi(argv[3+i]));
+        strcpy(p.key, "test-token-please-change");
+        assert(store_add_parsed(&p) == i);
+        session_connect(i);
+    }
+    HANDLE map = resume_begin();
+    assert(map);
+    g.update.phase = UV_INSTALLING;
+    MSG msg;
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) DispatchMessageW(&msg);
+    CloseHandle(map);
+    return 0;
+}
+
 static void test_update_handoff(void) {
     SessionSnapshot saved;
     HANDLE gui = resume_begin();
@@ -984,6 +1047,11 @@ static void test_update_handoff(void) {
 }
 
 int wmain(int argc, wchar_t **argv) {
+    DWORD len = GetEnvironmentVariableW(L"LOFT_TEST_UPDATE_STORE", test_store, MAX_PATH);
+    if (len) {
+        assert(len < MAX_PATH && GetEnvironmentVariableW(L"GITHUB_ACTIONS", NULL, 0));
+        return update_desktop(argc, argv);
+    }
     if (argc == 2 && !wcscmp(argv[1], L"--test-resume")) {
         SessionSnapshot saved;
         return !(resume_take(&saved) && saved.tun == 4 && !strcmp(saved.id[3], "test-resume") &&

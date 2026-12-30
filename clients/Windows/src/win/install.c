@@ -23,6 +23,11 @@ int install_normalize(const wchar_t *input, wchar_t *dir) {
 /* elevated reports whether this process runs with administrator rights
    (UAC elevation). */
 int install_elevated(void) {
+#ifdef LOFT_UI_TEST
+    /* A hosted test runner has no interactive Explorer desktop. Exercise
+       the normal same-user launch in the isolated test executable. */
+    return 0;
+#else
     HANDLE tok = NULL;
     TOKEN_ELEVATION el;
     DWORD n = 0;
@@ -31,6 +36,7 @@ int install_elevated(void) {
     if (GetTokenInformation(tok, TokenElevation, &el, sizeof el, &n)) on = el.TokenIsElevated ? 1 : 0;
     CloseHandle(tok);
     return on;
+#endif
 }
 
 /* launch_user starts exe as the normal desktop user while this process is

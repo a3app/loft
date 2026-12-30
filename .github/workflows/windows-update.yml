@@ -129,6 +129,12 @@ jobs:
           Copy-Item .\packages\test-tray.exe $env:LOFT_TEST_DESKTOP
           & .\packages\test-core.exe '-test.v' '-test.timeout=90s' '-test.run=^Test(WindowsReconnect|UplinkChangeDebounce|DebugFrontGETProbeAndEcho)$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Restore two live desktop connections after file replacement and failed launch rollback
+        run: |
+          $env:LOFT_TEST_DESKTOP = Join-Path $env:RUNNER_TEMP 'Loft desktop\test-tray.exe'
+          $env:LOFT_TEST_PREVIOUS = (Get-Item .\packages\test-tray-x86.exe).FullName
+          & .\packages\test-core.exe '-test.v' '-test.timeout=130s' '-test.run=^TestWindowsUpdateResume$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Render Loft and System at 100, 125, 150 and 200 percent on x64 and x86
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
         run: |
