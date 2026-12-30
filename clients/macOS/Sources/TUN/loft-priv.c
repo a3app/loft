@@ -24,6 +24,7 @@
      changed, so a later run (even after a crash) can undo exactly that.
    Linked with utun.c. */
 #include "utun.h"
+#include "boot_route.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1472,6 +1473,17 @@ static void rebind_excl(const char *gw) {
     for (i = 0; i < n; i++) add_excl(ips[i]);
 }
 
+/* Boot must not change a physical or third-party default. Even if another
+   process installs one after our lookup, add (never change) preserves it. */
+static int repair_missing_default(const char *saved) {
+    char found[64];
+    discover_phys_gw(found, sizeof found);
+    const char *hop = found[0] ? found : saved;
+    if (!gw_on_link(hop)) return 1;
+    char *add[] = { "route", "-n", "add", "-inet", "default", (char *)hop, NULL };
+    return runv(1, "/sbin/route", add);
+}
+
 /* main: --sock hold, --down/--restore/--hold, --set-default/--clear-default, --kill/--reap.
    Parses all flags, refuses to run without root, then runs exactly one mode;
    the order of the checks below decides which flag wins. One-shot modes
@@ -1482,7 +1494,7 @@ int main(int argc, char **argv) {
     int i, tun, drop_bh = 0, down = 0, hold = 0, want_default = 0, set_default = 0, clear_default = 0;
     int do_kill = 0, force = 0, reap = 0, restore = 0, overlay_only = 0, rebind = 0, pin = 0, discover = 0;
     int apply_dns = 0, restore_dns_only = 0, drop_split = 0, split_ifdown = 0;
-    int apply_split = 0, clear_split = 0, keep_direct = 0, cleanup_leftover = 0;
+    int repair_default = 0, apply_split = 0, clear_split = 0, keep_direct = 0, cleanup_leftover = 0;
     pid_t kill_pid = 0;
     char name[16];
     for (i = 1; i < argc; i++) {
@@ -1515,6 +1527,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--restore-dns")) restore_dns_only = 1;
         else if (!strcmp(argv[i], "--drop-split")) drop_split = 1;
         else if (!strcmp(argv[i], "--ifdown")) split_ifdown = 1;
+        else if (!strcmp(argv[i], "--repair-default")) repair_default = 1;
         else if (!strcmp(argv[i], "--cleanup-leftover")) cleanup_leftover = 1;
         else if (!strcmp(argv[i], "--apply-split")) apply_split = 1;
         else if (!strcmp(argv[i], "--clear-split")) clear_split = 1;
@@ -1532,16 +1545,19 @@ int main(int argc, char **argv) {
         printf("%s\n", buf);
         return 0;
     }
-    if (cleanup_leftover && !sock && !down && !restore) {
-        /* Boot: undo loft leftovers. Never ifconfig-down a foreign utun.
-           0/1 is dropped only when loft stamped that it installed the split. */
-        int ours = stamped_default();
+    if ((cleanup_leftover || repair_default) && !sock && !down && !restore) {
+        int ours = cleanup_leftover && stamped_default();
         if (ours) {
             drop_split_default();
-            route_restore_default(gw);
             unstamp_default();
         }
-        route_unhold();
+        char route[2048];
+        char *get[] = { "route", "-n", "get", "-inet", "default", NULL };
+        int missing = dns_capture("/sbin/route", get, route, sizeof route) != 0;
+        int held = !missing && cleanup_leftover && loft_held_default(route);
+        if (held) route_unhold();
+        if (repair_default) return missing ? repair_missing_default(gw) : 0;
+        if (held || (ours && missing)) repair_missing_default(gw);
         ipv6_undrop_global();
         dns_restore();
         wipe_excl();

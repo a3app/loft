@@ -372,8 +372,23 @@ enum Priv {
     }
 
     /// Boot-time cleanup: undo loft leftovers only. Foreign 0/1 (WireGuard etc.) stays.
-    static func reapStale() {
+    static func reapStale(resumingUpdate: Bool, hold: Bool) {
         restoreLoftLeftovers()
+        // An older helper could remove the physical default on its final cleanup.
+        // Never run the force-reset path here: it can take down another VPN.
+        guard resumingUpdate, !hold, isSetuidRoot(installedPriv()) else { return }
+        let path = activePath("default")
+        guard path.gw.isEmpty, path.iface.isEmpty, !splitDefaultPresent() else { return }
+        var args = ["--repair-default"]
+        let gw = savedGW()
+        if isUsableGW(gw) { args += ["--gw", gw] }
+        do {
+            try run(installedPriv(), args)
+            flushGatewayCache()
+            logRoute("default")
+        } catch {
+            LoftLog.shared.add("loft", "update: could not restore missing default route")
+        }
     }
 
     /// True when a leftover loft stamp or holder is on this Mac.

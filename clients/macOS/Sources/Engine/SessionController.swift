@@ -155,7 +155,7 @@ final class SessionController {
         try store.load()
         try? Priv.ensureSetuid()
         FrontHelper.reapOrphans()
-        Priv.reapStale()
+        Priv.reapStale(resumingUpdate: CommandLine.arguments.contains("--resume-update"), hold: store.hold)
         lastPathGW = Priv.cachedGateway()
         Priv.onPathChange = { [weak self] in self?.networkChanged() }
         Priv.startPathWatch()

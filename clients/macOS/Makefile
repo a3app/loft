@@ -53,7 +53,7 @@ all: app
 # Each `make app` / `make macos` raises the patch, then stamps Info.plist.
 # run / shot / front-probe do not bump. CI: `make dmg BUMP=0`.
 # Sign: ad-hoc unless CODESIGN_IDENTITY is a Developer ID (see pack/identity.sh).
-app: test-crypto test-handshake test-profiles $(APP)/Contents/MacOS/loft
+app: test-boot-route test-crypto test-handshake test-profiles $(APP)/Contents/MacOS/loft
 	@if [ "$(BUMP)" = "0" ]; then \
 		v=$$(tr -d ' \n' < $(MACVER_FILE)); \
 	else \
@@ -80,7 +80,12 @@ dmgs:
 	rm -rf $(APP)
 	$(MAKE) dmg ARCH=x86_64 BUMP=0
 
-.PHONY: test-handshake test-profiles
+.PHONY: test-boot-route test-handshake test-profiles
+test-boot-route:
+	mkdir -p $(HOSTOBJ)
+	$(CLANG) -Wall -Wextra tests/test_boot_route.c -o $(HOSTOBJ)/test_boot_route
+	$(HOSTOBJ)/test_boot_route
+
 test-profiles:
 	mkdir -p $(HOSTOBJ)
 	$(SWIFTC) -swift-version 5 Sources/App/L10n.swift Sources/Engine/ProfileFiles.swift \
@@ -123,7 +128,7 @@ $(OBJ)/target-arch:
 	mkdir -p $(OBJ)
 	echo $(ARCH) > $@
 
-$(MACOS)/loft-priv: $(OBJ)/target-arch Sources/TUN/loft-priv.c $(OBJ)/utun.o
+$(MACOS)/loft-priv: $(OBJ)/target-arch Sources/TUN/loft-priv.c Sources/TUN/boot_route.h $(OBJ)/utun.o
 	mkdir -p $(MACOS)
 	$(CLANG) Sources/TUN/loft-priv.c $(OBJ)/utun.o -o $(MACOS)/loft-priv \
 		$(CARCH) -I Sources/TUN
