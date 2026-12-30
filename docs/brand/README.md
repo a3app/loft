@@ -6,7 +6,7 @@ Build and run: [docs/guide.md](../guide.md). Protocol: [docs/protocol.md](../pro
 
 The mark is an L-roof with a lamp: the letter L, and a window that is lit when the tunnel is up.
 
-Solid fills only on the mark and in the tray. A light glow on the window is used only on the app icon.
+Use solid fills for the static mark and tray icons. A soft window glow is reserved for the app icon and animated marks.
 
 ## Palette
 
@@ -39,6 +39,13 @@ Do not use Ultra Light, Heavy, or italic in the lockup.
 Stack: `"Avenir Next", Avenir, "Helvetica Neue", "Segoe UI", ui-sans-serif, system-ui, sans-serif`.
 
 On macOS the font is system and includes Cyrillic. On Windows, identical wordmark pixels require SVG outlines or an installed font file.
+
+## Motion
+
+[Open the motion gallery](https://a3app.github.io/loft/brand/animations/?lang=en) or open [animations/index.html](animations/index.html) locally. Each SVG runs on its own and shows the finished mark when reduced motion is enabled.
+
+- **[Short lines](animations/short-lines.svg)** is the panel startup animation. A cycle lasts 2.58 seconds. The panel opens immediately when ready, even mid-cycle.
+- The four studies are [One stroke](animations/one-stroke.svg), [Blueprint](animations/blueprint.svg), [Contact](animations/contact.svg) and [One byte](animations/one-byte.svg).
 
 ## Files
 

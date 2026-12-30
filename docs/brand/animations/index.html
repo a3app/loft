@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>loft · Motion</title>
+  <style>
+    :root {
+      --ink: #1a1714; --mute: #72655a; --line: #d9cfc2; --lamp: #e8b84a;
+      font: 16px/1.45 "Avenir Next", Avenir, "Helvetica Neue", "Segoe UI", system-ui, sans-serif;
+      color: var(--ink); background: #f6f0e8;
+    }
+    * { box-sizing: border-box }
+    body { max-width: 1110px; margin: auto; padding: 0 clamp(16px, 4vw, 46px) 48px }
+    a { color: inherit; text-decoration: none }
+    a:focus-visible, input:focus-visible { outline: 2px solid #99581d; outline-offset: 3px }
+    header, .caption, .controls, nav a { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+    header { padding: 24px 0; border-bottom: 1px solid var(--line); font-size: .9rem }
+    header a:hover, .languages [aria-current] { text-decoration: underline; text-underline-offset: 4px }
+    .languages { display: flex; gap: 15px }
+    h1 { font-size: clamp(2rem, 5vw, 3.2rem); font-weight: 600; letter-spacing: -.045em; margin: .85em 0 .6em }
+    main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 32%); gap: clamp(18px, 3vw, 36px) }
+    figure { margin: 0 }
+    .stage {
+      container-type: inline-size; position: relative; display: grid; place-items: center;
+      min-height: clamp(320px, 39vw, 430px); border: 1px solid var(--line); border-radius: 16px;
+      background: radial-gradient(circle, #e8dfd2 1px, transparent 1px) center / 20px 20px, #fffcf7;
+    }
+    .lockup { --unit: min(.26cqw, 1.65px); text-align: center; width: 100%; line-height: 1 }
+    .canvas { height: calc(148 * var(--unit)); display: grid; place-items: center }
+    img { display: block; height: calc(var(--units, 120) * var(--unit)); max-width: 100% }
+    .lockup b { display: block; font-size: calc(23 * var(--unit)); font-weight: 600; letter-spacing: -.04em; margin-top: calc(-17 * var(--unit)) }
+    .caption, .controls { font-size: .85rem; color: var(--mute); position: absolute; left: 20px; right: 20px }
+    .caption { top: 18px; font-variant-numeric: tabular-nums }
+    .controls { bottom: 18px; color: var(--ink) }
+    label:not([hidden]) { cursor: pointer; display: flex; align-items: center; gap: 7px }
+    input { accent-color: var(--ink); width: 16px; height: 16px; margin: 0 }
+    #download { padding: 9px 16px; border-radius: 24px; background: var(--ink); color: #fff }
+    #download:hover { background: #493725 }
+    figcaption { margin-top: 16px; color: var(--mute); max-width: 60ch }
+    h2 { font-size: 1.25rem; letter-spacing: -.02em; font-weight: 600; color: var(--ink); margin: 0 0 4px }
+    nav { counter-reset: item }
+    nav a { justify-content: start; padding: 18px 14px; letter-spacing: -.015em; border-radius: 10px; font-weight: 500 }
+    nav a::before { counter-increment: item; content: counter(item, decimal-leading-zero); font-size: .78rem; font-variant-numeric: tabular-nums; color: var(--mute) }
+    nav a:hover { background: #efe7db }
+    nav [aria-current] { background: #fff; box-shadow: inset 0 0 0 1px var(--line) }
+    nav [aria-current]::after { content: ""; margin-left: auto; width: 9px; height: 11px; border-radius: 2px; background: var(--lamp) }
+    nav p { margin: 0 0 10px 14px; color: var(--mute); font-size: .75rem; font-weight: 600; letter-spacing: .07em; text-transform: uppercase }
+    nav p:not(:first-child) { margin-top: 28px }
+    @media (max-width: 760px) {
+      main { grid-template-columns: 1fr; gap: 24px }
+      .stage { min-height: 310px }
+      .lockup { --unit: min(.26cqw, 1.18px) }
+      nav a { padding-block: 12px }
+      nav p:not(:first-child) { margin-top: 16px }
+      .caption, .controls { left: 14px; right: 14px }
+      #download { padding: 9px 12px }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="../index.html#motion" data-ru="← Брендбук loft" data-zh="← loft 品牌手册">← loft brand</a>
+    <div class="languages">
+      <a href="?lang=en" lang="en">EN</a>
+      <a href="?lang=ru" lang="ru">RU</a>
+      <a href="?lang=zh" lang="zh">中文</a>
+    </div>
+  </header>
+  <h1 data-ru="Анимации знака" data-zh="标志动画">Logo motion</h1>
+  <main>
+    <figure>
+      <div class="stage">
+        <div class="caption"><span id="category">Panel startup</span><span id="duration">2.58 s</span></div>
+        <div class="lockup" aria-hidden="true">
+          <div class="canvas"><img src="short-lines.svg" alt=""></div>
+          <b>loft</b>
+        </div>
+        <div class="controls">
+          <label hidden><input type="checkbox" checked><span data-ru="Анимация" data-zh="播放动画">Animate</span></label>
+          <a id="download" href="short-lines.svg" download data-ru="Скачать SVG ↓" data-zh="下载 SVG ↓">Download SVG ↓</a>
+        </div>
+      </div>
+      <figcaption aria-live="polite">
+        <h2>Short lines</h2>
+        <span>Two short lines trace the mark and meet at the window.</span>
+      </figcaption>
+    </figure>
+    <nav>
+      <p data-ru="Загрузка панели" data-zh="面板启动">Panel startup</p>
+      <a href="short-lines.svg" aria-current="true" data-units="120" data-duration="2.58"
+         data-ru="Короткие линии" data-zh="短线"
+         data-about="Two short lines trace the mark and meet at the window."
+         data-about-ru="Две короткие линии обводят знак и сходятся в окне. Из тонкой полоски раскрывается тёплый свет."
+         data-about-zh="两条短线勾勒出标志，在窗口相遇。一线暖光随之展开。">Short lines</a>
+      <p data-ru="Эскизы" data-zh="设计草案">Studies</p>
+      <a href="one-stroke.svg" data-units="148" data-duration="2.56"
+         data-ru="Одним штрихом" data-zh="一笔成形"
+         data-about="One continuous stroke draws the outline from the lower left. The window lights up as the mark fills in."
+         data-about-ru="Один штрих ведёт контур от левого нижнего угла. Знак набирает цвет, в окне загорается свет."
+         data-about-zh="从左下角起笔，一笔勾出轮廓。标志填色时，窗口亮起。">One stroke</a>
+      <a href="blueprint.svg" data-units="148" data-duration="2.56"
+         data-ru="Архитектурный штрих" data-zh="建筑制图"
+         data-about="Fine construction lines set the angle of the roof and the height of the window, then fade away."
+         data-about-ru="Тонкие направляющие задают наклон крыши и высоту окна. Когда контур замыкается, они исчезают."
+         data-about-zh="细辅助线定出屋顶的角度与窗口的高度，轮廓闭合后逐渐隐去。">Blueprint</a>
+      <a href="contact.svg" data-units="136" data-duration="2.98"
+         data-ru="Контакт" data-zh="接通"
+         data-about="Two signals arrive along opposite lines. A slit of light opens where they meet."
+         data-about-ru="Два сигнала приходят с разных сторон. В точке их встречи загорается узкая полоска света и раскрывается окно."
+         data-about-zh="两个信号从两侧传来，交汇处亮起一道细光，随后铺满窗口。">Contact</a>
+      <a href="one-byte.svg" data-units="136" data-duration="2.98"
+         data-ru="Один байт" data-zh="一个字节"
+         data-about="Four lines deliver two bits each. Eight points of light merge into a single window."
+         data-about-ru="Четыре линии передают по два бита. Восемь светящихся ячеек сливаются в одно окно."
+         data-about-zh="四条线路各送来两位数据。八个光点汇成一扇亮起的窗。">One byte</a>
+    </nav>
+  </main>
+  <script>
+    const language = new URLSearchParams(location.search).get('lang') || navigator.language.split('-')[0];
+    const lang = ['ru', 'zh'].includes(language) ? language : 'en';
+    document.documentElement.lang = lang;
+    document.querySelectorAll('[data-' + lang + ']').forEach(el => el.textContent = el.dataset[lang]);
+    document.title = 'loft · ' + document.querySelector('h1').textContent;
+    document.querySelector('.languages [lang="' + lang + '"]').setAttribute('aria-current', 'true');
+
+    const choices = [...document.querySelectorAll('nav a')];
+    const preview = document.querySelector('img');
+    const animate = document.querySelector('input');
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    const download = document.querySelector('#download');
+    const headings = document.querySelectorAll('nav p');
+    function show() {
+      const current = choices.find(a => a.hash === location.hash) || choices[0];
+      const data = current.dataset;
+      choices.forEach(a => a.removeAttribute('aria-current'));
+      current.setAttribute('aria-current', 'true');
+      document.querySelectorAll('.languages a').forEach(a => a.hash = current.hash);
+      document.querySelector('#category').textContent = headings[current === choices[0] ? 0 : 1].textContent;
+      document.querySelector('#duration').textContent = Number(data.duration).toLocaleString(lang) + ({en:' s', ru:' с', zh:' 秒'})[lang];
+      document.querySelector('h2').textContent = current.textContent;
+      document.querySelector('figcaption span').textContent = current.getAttribute('data-about-' + lang) || data.about;
+      download.href = data.file;
+      preview.style.setProperty('--units', animate.checked ? data.units : 96);
+      preview.style.transform = animate.checked ? '' : 'translateX(-5%)';
+      preview.src = animate.checked ? data.file : '../svg/loft-mark.svg';
+    }
+    function syncMotion() {
+      animate.checked = !reduced.matches;
+      animate.disabled = reduced.matches;
+      show();
+    }
+    choices.forEach(a => {
+      a.dataset.file = a.getAttribute('href');
+      a.href = '#' + a.dataset.file.replace('.svg', '');
+    });
+    animate.parentElement.hidden = false;
+    animate.addEventListener('change', show);
+    reduced.addEventListener('change', syncMotion);
+    window.addEventListener('hashchange', show);
+    syncMotion();
+  </script>
+</body>
+</html>

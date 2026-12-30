@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="442" height="170" viewBox="-124 -20 353.6 136" color="#1a1714" role="img">
+  <title>loft · Contact</title>
+  <style>
+    .traces { display: none }
+    @media (prefers-reduced-motion: no-preference) {
+      .mark { --cycle: 2.98s infinite both; animation: fade var(--cycle) linear }
+      .traces { display: inline }
+      .wire { stroke: #69553d; stroke-width: 1.1; animation: wire var(--cycle) var(--start) }
+      .edge { stroke-width: 2.12; animation: edge var(--cycle) var(--start) }
+      .pulse, .tip, .inside path { stroke-dasharray: .015 2; stroke: #d8902d; stroke-width: 3.4 }
+      .pulse { animation: pulse var(--cycle) calc(30ms + var(--start)) linear }
+      .tip { animation: tip var(--cycle) var(--start) }
+      .send { animation-delay: calc(840ms + var(--delivery)) }
+      .inside path {
+        stroke: #ffd26b; stroke-width: 2.3; stroke-dasharray: .11 2;
+        animation: pulse var(--cycle) calc(1170ms + var(--delivery)) linear;
+      }
+      .frame { animation: frame var(--cycle) }
+      .body { animation: fill var(--cycle) }
+      .light { transform-box: fill-box; transform-origin: center }
+      .light { animation: light var(--cycle) }
+      @keyframes wire {
+        0% { stroke-dashoffset: 1; opacity: 0 }
+        12%, 41% { stroke-dashoffset: 0; opacity: .46 }
+        54%, 100% { stroke-dashoffset: -1; opacity: 0 }
+      }
+      @keyframes pulse {
+        0% { stroke-dashoffset: 0; opacity: 0 }
+        1%, 10% { opacity: 1 }
+        11%, 100% { stroke-dashoffset: -1; opacity: 0 }
+      }
+      @keyframes tip {
+        0%, 12% { stroke-dashoffset: 0; opacity: 0 }
+        13%, 32% { opacity: 1 }
+        33%, 100% { stroke-dashoffset: -1; opacity: 0 }
+      }
+      @keyframes edge {
+        0%, 12% { stroke-dashoffset: 1; opacity: 0 }
+        13% { opacity: 1 }
+        33% { stroke-dashoffset: 0; opacity: 1 }
+        41%, 100% { stroke-dashoffset: 0; opacity: 0 }
+      }
+      @keyframes frame {
+        0%, 25% { stroke-dashoffset: 1; opacity: 0 }
+        29% { opacity: 1 }
+        38%, 100% { stroke-dashoffset: 0; opacity: 0 }
+      }
+      @keyframes fill { 0%, 33.5% { opacity: 0 } 42%, 100% { opacity: 1 } }
+      @keyframes light {
+        0%, 50% { transform: scaleY(.07); opacity: 0 }
+        51% { transform: scaleY(.07); opacity: 1 }
+        61%, 100% { transform: scaleY(1); opacity: 1 }
+      }
+      @keyframes fade { 0%, 88% { opacity: 1 } 100% { opacity: 0 } }
+    }
+  </style>
+  <defs>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#f6d582"/><stop offset="1" stop-color="#e8b84a"/>
+    </linearGradient>
+    <path id="wire0" pathLength="1" d="M-113.2 3.52 H-59.6 Q-56.6 3.52 -53.6 6.52 L-33.6 26.52 Q-30.6 29.52 -27.6 29.52 H17.6"/>
+    <path id="edge0" pathLength="1" d="M17.6 29.52 L37.764 6.7191 A.96 .96 0 0 1 39.0071 6.7437 L57.6 29.52 V63.76 A4.4 4.4 0 0 0 62 68.16 H84.8"/>
+    <path id="wire2" pathLength="1" d="M218.8 94.16 H172.1 Q169.1 94.16 166.1 91.16 L146.1 71.16 Q143.1 68.16 140.1 68.16 H84.8"/>
+    <path id="edge2" pathLength="1" d="M84.8 68.16 A3.2 3.2 0 0 1 88 71.36 V86.16 A3.84 3.84 0 0 1 84.16 90 H40 H21.44 A3.84 3.84 0 0 1 17.6 86.16 V29.52"/>
+  </defs>
+  <g class="mark" stroke-linecap="round" stroke-linejoin="round">
+    <g class="traces" fill="none" stroke="currentColor" stroke-dasharray="1 1">
+      <g style="--start:0ms;--delivery:0ms">
+        <use href="#wire0" class="wire"/>
+        <use href="#wire0" class="pulse"/>
+        <use href="#edge0" class="edge"/>
+        <use href="#edge0" class="tip"/>
+        <use href="#wire0" class="pulse send"/>
+      </g>
+      <g style="--start:100ms;--delivery:0ms">
+        <use href="#wire2" class="wire"/>
+        <use href="#wire2" class="pulse"/>
+        <use href="#edge2" class="edge"/>
+        <use href="#edge2" class="tip"/>
+        <use href="#wire2" class="pulse send"/>
+      </g>
+      <rect class="frame" pathLength="1" stroke-width="1.45" x="28.8" y="36.24" width="17.6" height="21.84" rx="2.56"/>
+    </g>
+    <path class="body" fill="currentColor" d="M17.6 29.52 L37.764 6.7191 A.96 .96 0 0 1 39.0071 6.7437 L57.6 29.52 V63.76 A4.4 4.4 0 0 0 62 68.16 H84.8 A3.2 3.2 0 0 1 88 71.36 V86.16 A3.84 3.84 0 0 1 84.16 90 H21.44 A3.84 3.84 0 0 1 17.6 86.16 Z"/>
+    <g class="traces inside" fill="none">
+      <path pathLength="1" style="--delivery:0ms" d="M17.6 29.52 L22.8 34.72 V43.16 L26.8 47.16 H37.6"/>
+      <path pathLength="1" style="--delivery:0ms" d="M84.8 68.16 H61.8 L52.6 58.96 V51.16 L48.6 47.16 H37.6"/>
+    </g>
+    <g class="light">
+      <rect x="28.8" y="36.24" width="17.6" height="21.84" rx="2.56" fill="#f4b437" opacity=".38" style="filter:blur(4px)"/>
+      <rect x="28.8" y="36.24" width="17.6" height="21.84" rx="2.56" fill="url(#glass)"/>
+    </g>
+  </g>
+</svg>

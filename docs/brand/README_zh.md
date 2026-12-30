@@ -6,7 +6,7 @@
 
 标志是带灯的 L 形屋顶：字母 L，覆盖网打开时窗口亮着。
 
-实心填色只用在标志和托盘上。窗口上那点微光只用在应用图标。
+静态标志和托盘图标使用纯色填充。只有应用图标和标志动画中的窗口可以带有柔和的光晕。
 
 ## 色板
 
@@ -39,6 +39,13 @@ Lockup 里不要用 Ultra Light、Heavy 或斜体。
 栈：`"Avenir Next", Avenir, "Helvetica Neue", "Segoe UI", ui-sans-serif, system-ui, sans-serif`。
 
 macOS 上这是系统字体，带西里尔文。Windows 上要像素级一样的 wordmark，得用 SVG 轮廓或装上字体文件。
+
+## 动画
+
+[查看动画集](https://a3app.github.io/loft/brand/animations/?lang=zh)，也可以在本地打开 [animations/index.html](animations/index.html)。每个 SVG 都能独立使用。系统开启“减少动态效果”时，直接显示完整标志。
+
+- **[短线](animations/short-lines.svg)** 用于面板启动。每轮动画持续 2.58 秒。面板就绪后立即打开，无需等待动画结束。
+- 另外四个设计草案为[一笔成形](animations/one-stroke.svg)、[建筑制图](animations/blueprint.svg)、[接通](animations/contact.svg)和[一个字节](animations/one-byte.svg)。
 
 ## 文件
 

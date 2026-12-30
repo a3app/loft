@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="212" height="185" viewBox="-32 -26 169.6 148" color="#1a1714" role="img">
+  <title>loft · One stroke</title>
+  <style>
+    .traces { display: none }
+    @media (prefers-reduced-motion: no-preference) {
+      .mark { --cycle: 2.56s infinite both; animation: fade var(--cycle) linear }
+      .traces { display: inline }
+      .body { animation: fill var(--cycle) }
+      .pen, .frame { animation: draw var(--cycle) cubic-bezier(.33,.16,.67,.84) }
+      .frame { animation-name: frame }
+      .light { animation: light var(--cycle) }
+      @keyframes draw {
+        0% { stroke-dashoffset: 1; opacity: 0 }
+        1% { opacity: 1 }
+        30.8% { stroke-dashoffset: 0; opacity: 1; stroke-width: 2.4 }
+        41%, 100% { stroke-dashoffset: 0; opacity: 0; stroke-width: 0 }
+      }
+      @keyframes frame {
+        0%, 21.3% { stroke-dashoffset: 1; opacity: 0 }
+        23% { opacity: 1 }
+        30.8% { stroke-dashoffset: 0; opacity: 1 }
+        41%, 100% { stroke-dashoffset: 0; opacity: 0 }
+      }
+      @keyframes fill { 0%, 30.8% { opacity: 0 } 41%, 100% { opacity: 1 } }
+      @keyframes light { 0%, 36% { opacity: 0 } 44%, 100% { opacity: 1 } }
+      @keyframes fade { 0%, 88% { opacity: 1 } 100% { opacity: 0 } }
+    }
+  </style>
+  <defs>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#f6d582"/><stop offset="1" stop-color="#e8b84a"/>
+    </linearGradient>
+  </defs>
+  <g class="mark" stroke-linecap="round" stroke-linejoin="round">
+    <path class="body" fill="currentColor" d="M17.6 29.52 L37.764 6.7191 A.96 .96 0 0 1 39.0071 6.7437 L57.6 29.52 V63.76 A4.4 4.4 0 0 0 62 68.16 H84.8 A3.2 3.2 0 0 1 88 71.36 V86.16 A3.84 3.84 0 0 1 84.16 90 H21.44 A3.84 3.84 0 0 1 17.6 86.16 Z"/>
+    <g class="traces" fill="none" stroke="currentColor" stroke-dasharray="1 1">
+      <path class="pen" pathLength="1" stroke-width="2.4" d="M17.6 86.16 V29.52 L37.764 6.7191 A.96 .96 0 0 1 39.0071 6.7437 L57.6 29.52 V63.76 A4.4 4.4 0 0 0 62 68.16 H84.8 A3.2 3.2 0 0 1 88 71.36 V86.16 A3.84 3.84 0 0 1 84.16 90 H21.44 A3.84 3.84 0 0 1 17.6 86.16 Z"/>
+      <rect class="frame" pathLength="1" stroke-width="1.85" x="28.8" y="36.24" width="17.6" height="21.84" rx="2.56"/>
+    </g>
+    <g class="light">
+      <rect x="28.8" y="36.24" width="17.6" height="21.84" rx="2.56" fill="#f4b437" opacity=".38" style="filter:blur(4px)"/>
+      <rect x="28.8" y="36.24" width="17.6" height="21.84" rx="2.56" fill="url(#glass)"/>
+    </g>
+  </g>
+</svg>

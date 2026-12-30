@@ -625,7 +625,7 @@ def write_readme() -> None:
 
 Марка протокола — **L-крыша с лампой**. Буква L (Loft) + чердак overlay над HTTPS + тёплое окно (туннель жив).
 
-Solid fills only на марке и в трее. Лёгкое свечение окна — только на app icon.
+Для статичного знака и иконок в трее используем сплошную заливку. Лёгкое свечение окна допускается на иконке приложения и в анимациях.
 
 ## Palette
 
@@ -657,6 +657,13 @@ Solid fills only на марке и в трее. Лёгкое свечение �
 Стек: `"Avenir Next", Avenir, "Helvetica Neue", "Segoe UI", ui-sans-serif, system-ui, sans-serif`.
 
 На macOS шрифт системный, кириллица полная. На Windows для пиксель-идентичного wordmark — контуры в SVG или поставленный файл шрифта.
+
+## Анимации
+
+[Открыть галерею](https://a3app.github.io/loft/brand/animations/?lang=ru) можно и локально через [animations/index.html](animations/index.html). Каждый SVG работает самостоятельно. Если в системе включено уменьшение движения, сразу виден готовый знак.
+
+- **[Короткие линии](animations/short-lines.svg)** — анимация загрузки панели. Цикл длится 2,58 секунды. Панель открывается сразу по готовности, даже в середине цикла.
+- Ещё четыре эскиза — [Одним штрихом](animations/one-stroke.svg), [Архитектурный штрих](animations/blueprint.svg), [Контакт](animations/contact.svg) и [Один байт](animations/one-byte.svg).
 
 ## Files
 

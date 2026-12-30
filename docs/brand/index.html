@@ -138,6 +138,10 @@
       font-size: 0.92rem; font-weight: 500; color: var(--mute); letter-spacing: -0.01em;
     }
     .page-foot .heart { width: 14px; height: 12px; }
+    .motion { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); align-items: center; gap: 24px; color: inherit; text-decoration: none; }
+    .motion:hover { border-color: var(--copper); }
+    .motion p { margin: 6px 0 12px; max-width: 46ch; }
+    .motion u { text-underline-offset: 4px; text-decoration-color: var(--copper); }
   </style>
 </head>
 <body>
@@ -183,6 +187,16 @@
       <div class="stage"><img src="svg/loft-wordmark.svg" alt="loft" style="max-width:70%" /></div>
     </div>
   </div>
+
+  <h2 id="motion">Motion</h2>
+  <a class="card motion" href="animations/index.html">
+    <div class="stage"><img src="animations/short-lines.svg" alt="" /></div>
+    <div>
+      <h3>Short lines · Panel startup</h3>
+      <p>Two strokes trace the mark and light the window. The panel opens as soon as it’s ready.</p>
+      <u>Explore all five animations →</u>
+    </div>
+  </a>
 
   <h2>Type</h2>
   <p class="sub" style="margin-top:-8px">The face is <strong>Avenir Next</strong>. Geometric humanist sans: the round “o” rhymes with the lamp window; even weight rhymes with the L-roof.</p>
