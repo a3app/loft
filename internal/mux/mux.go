@@ -156,12 +156,23 @@ func newSession(client bool) *Session {
 
 // Open starts a stream with CmdOpen. target is host:port (overlay or Internet).
 func (s *Session) Open(target string) (*Stream, error) {
+	return s.open(target, false)
+}
+
+// TryOpen is for short exchanges such as gateway DNS. Opening, writing
+// and closing never wait for queue space. Reads still use SetReadDeadline.
+func (s *Session) TryOpen(target string) (*Stream, error) {
+	return s.open(target, true)
+}
+
+func (s *Session) open(target string, nonblocking bool) (*Stream, error) {
 	if s.closed.Load() {
 		return nil, ErrClosed
 	}
 	id := s.nextID.Add(2) - 2
 	st := newStream(s, id)
 	st.target = target
+	st.nonblocking = nonblocking
 	s.mu.Lock()
 	s.streams[id] = st
 	s.mu.Unlock()
@@ -170,8 +181,8 @@ func (s *Session) Open(target string) (*Stream, error) {
 		st.kill()
 		return nil, err
 	}
-	if err := s.send(wire.Frame{Cmd: wire.CmdOpen, StreamID: id, Payload: EncodeTarget(host, wire.Port(portStr))}); err != nil {
-		st.Close()
+	if err := st.enqueue(wire.Frame{Cmd: wire.CmdOpen, StreamID: id, Payload: EncodeTarget(host, wire.Port(portStr))}); err != nil {
+		st.kill()
 		return nil, err
 	}
 	return st, nil
@@ -903,6 +914,8 @@ func (s *Session) Close() {
 // the reader refills in from the park head. Skipping park reordered bytes and
 // HTTP/2 on a relay hub died with "frame too large".
 type Stream struct {
+	nonblocking bool
+
 	sess   *Session
 	id     uint32
 	target string
@@ -924,6 +937,13 @@ type Stream struct {
 // newStream is an inbound or outbound stream on s.
 func newStream(s *Session, id uint32) *Stream {
 	return &Stream{sess: s, id: id, in: make(chan []byte, 64), done: make(chan struct{}), wake: make(chan struct{}, 1)}
+}
+
+func (st *Stream) enqueue(f wire.Frame) error {
+	if st.nonblocking {
+		return st.sess.trySend(f)
+	}
+	return st.sess.send(f)
 }
 
 // Target is the Open host:port.
@@ -1208,7 +1228,7 @@ func (st *Stream) Write(p []byte) (int, error) {
 			chunk = chunk[:lim]
 		}
 		buf := append([]byte(nil), chunk...)
-		if err := st.sess.send(wire.Frame{Cmd: wire.CmdData, StreamID: st.id, Payload: buf}); err != nil {
+		if err := st.enqueue(wire.Frame{Cmd: wire.CmdData, StreamID: st.id, Payload: buf}); err != nil {
 			return n, err
 		}
 		n += len(chunk)
@@ -1236,7 +1256,7 @@ func (st *Stream) Close() error {
 	if st.dead.Swap(true) {
 		return nil
 	}
-	_ = st.sess.send(wire.Frame{Cmd: wire.CmdClose, StreamID: st.id})
+	_ = st.enqueue(wire.Frame{Cmd: wire.CmdClose, StreamID: st.id})
 	st.closeIn()
 	st.sess.drop(st.id)
 	return nil

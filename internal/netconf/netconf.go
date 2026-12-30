@@ -54,7 +54,7 @@ type Network struct {
 
 // DNS is overlay resolver policy. Servers are pushed to clients in Status.
 // Upstream is how this node answers queries to the gateway on port 53.
-// Empty servers: the gateway address. Empty upstream: DoH to 1.1.1.1.
+// Empty servers use the gateway. Empty upstream uses the built-in DoH pair.
 type DNS struct {
 	Enabled  *bool    `yaml:"enabled,omitempty" json:"enabled,omitempty"` // nil = on
 	Servers  []string `yaml:"servers,omitempty" json:"servers,omitempty"`
@@ -408,12 +408,17 @@ func (n *Network) DNSServers() []string {
 	return out
 }
 
-// DNSUpstream is how this node answers gateway:53; empty means DoH to 1.1.1.1.
+// DefaultDNSUpstream returns an independent copy of the ordered DoH defaults.
+func DefaultDNSUpstream() []string {
+	return []string{"https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"}
+}
+
+// DNSUpstream preserves an explicit administrator policy, including private resolvers.
 func (n *Network) DNSUpstream() []string {
 	if len(n.DNS.Upstream) > 0 {
 		return append([]string(nil), n.DNS.Upstream...)
 	}
-	return []string{"https://1.1.1.1/dns-query"}
+	return DefaultDNSUpstream()
 }
 
 // validateDNS requires DNS.Servers to be IPs and DNS.Upstream to pass CheckUpstream.

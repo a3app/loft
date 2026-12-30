@@ -4,7 +4,7 @@ package netconf
 
 import "testing"
 
-// TestDNSServersDefaultGateway uses the gateway and Cloudflare DoH when DNS is empty.
+// TestDNSServersDefaultGateway uses the gateway and two independent DoH endpoints when DNS is empty.
 func TestDNSServersDefaultGateway(t *testing.T) {
 	n := &Network{ID: "n", CIDR: "10.8.0.0/24", Gateway: "10.8.0.1"}
 	if err := n.Validate(); err != nil {
@@ -14,7 +14,7 @@ func TestDNSServersDefaultGateway(t *testing.T) {
 	if len(got) != 1 || got[0] != "10.8.0.1" {
 		t.Fatalf("%v", got)
 	}
-	if n.DNSUpstream()[0] != "https://1.1.1.1/dns-query" {
+	if servers := n.DNSUpstream(); len(servers) != 2 || servers[0] != "https://1.1.1.1/dns-query" || servers[1] != "https://8.8.8.8/dns-query" {
 		t.Fatalf("%v", n.DNSUpstream())
 	}
 }
@@ -41,6 +41,9 @@ func TestDNSCustomServers(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := n.DNSServers()
+	if up := n.DNSUpstream(); len(up) != 1 || up[0] != "tls://1.1.1.1" {
+		t.Fatalf("explicit DNS policy changed: %v", up)
+	}
 	if len(got) != 2 || got[0] != "1.1.1.1" || got[1] != "8.8.8.8" {
 		t.Fatalf("%v", got)
 	}

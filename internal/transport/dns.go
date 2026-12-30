@@ -5,11 +5,12 @@ package transport
 //
 // Members' devices use the overlay gateway as their DNS server. The node
 // does not resolve names itself: it forwards each query to the configured
-// upstreams (Cloudflare DoH when none is set). The query rides the tunnel to
+// upstreams (Cloudflare then Google DoH by default). The query rides the tunnel to
 // the node, so the member's local network never sees the names.
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/binary"
 	"fmt"
@@ -20,7 +21,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/a3app/loft/internal/dnswire"
 	"github.com/a3app/loft/internal/mux"
+	"github.com/a3app/loft/internal/netconf"
 )
 
 // dnsPort, dnsMax, and dnsTimeout are the overlay DNS stub limits.
@@ -43,25 +46,26 @@ type dnsUp struct {
 	sni  string
 }
 
-// newDNSResolver parses upstream URLs. Empty list uses Cloudflare DoH.
+// newDNSResolver parses upstream URLs. Only an empty list selects the public defaults.
 func newDNSResolver(raw []string) *dnsResolver {
 	r := &dnsResolver{
 		cli: &http.Client{
-			Timeout: dnsTimeout,
+			Timeout:       dnsTimeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 			Transport: &http.Transport{
-				Proxy:           nil,
-				TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}},
+				Proxy:             nil,
+				ForceAttemptHTTP2: true,
+				TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12},
 			},
 		},
+	}
+	if len(raw) == 0 {
+		raw = netconf.DefaultDNSUpstream()
 	}
 	for _, s := range raw {
 		if u, err := parseDNSUp(s); err == nil {
 			r.ups = append(r.ups, u)
 		}
-	}
-	if len(r.ups) == 0 {
-		u, _ := parseDNSUp("https://1.1.1.1/dns-query")
-		r.ups = []dnsUp{u}
 	}
 	return r
 }
@@ -108,18 +112,26 @@ func (r *dnsResolver) Resolve(q []byte) []byte {
 	if dnsQType(q) == dnsTypeAAAA && OverlayIPv6() == "" {
 		return dnsNoData(q)
 	}
-	for _, u := range r.ups {
+	// Reserve time for each remaining upstream, including connect and TLS.
+	until := time.Now().Add(dnsTimeout)
+	for i, u := range r.ups {
+		remaining := time.Until(until)
+		if remaining <= 0 {
+			break
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), remaining/time.Duration(len(r.ups)-i))
 		var ans []byte
 		var err error
 		switch u.kind {
 		case "https":
-			ans, err = r.doH(u.addr, q)
+			ans, err = r.doH(ctx, u.addr, q)
 		case "tls":
-			ans, err = dnsOverTLS(u.addr, u.sni, q)
+			ans, err = dnsOverTLS(ctx, u.addr, u.sni, q)
 		default:
-			ans, err = dnsOverUDP(u.addr, q)
+			ans, err = dnsOverUDP(ctx, u.addr, q)
 		}
-		if err != nil || len(ans) < 12 {
+		cancel()
+		if err != nil || !dnswire.Match(q, ans) || dnswire.Retry(ans) || ans[2]&2 != 0 {
 			continue
 		}
 		return ans
@@ -128,8 +140,8 @@ func (r *dnsResolver) Resolve(q []byte) []byte {
 }
 
 // doH POSTs application/dns-message to a DoH URL.
-func (r *dnsResolver) doH(rawURL string, q []byte) ([]byte, error) {
-	req, err := http.NewRequest(http.MethodPost, rawURL, bytes.NewReader(q))
+func (r *dnsResolver) doH(ctx context.Context, rawURL string, q []byte) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(q))
 	if err != nil {
 		return nil, err
 	}
@@ -143,40 +155,57 @@ func (r *dnsResolver) doH(rawURL string, q []byte) ([]byte, error) {
 	if res.StatusCode != 200 {
 		return nil, fmt.Errorf("doh %d", res.StatusCode)
 	}
-	b, err := io.ReadAll(io.LimitReader(res.Body, dnsMax))
+	b, err := io.ReadAll(io.LimitReader(res.Body, dnsMax+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(b) > dnsMax {
+		return nil, fmt.Errorf("oversized DoH reply")
 	}
 	return b, nil
 }
 
 // dnsOverTLS exchanges one length-prefixed query on DoT.
-func dnsOverTLS(addr, sni string, q []byte) ([]byte, error) {
-	d := &net.Dialer{Timeout: dnsTimeout}
-	c, err := tls.DialWithDialer(d, "tcp", addr, &tls.Config{MinVersion: tls.VersionTLS12, ServerName: sni})
+func dnsOverTLS(ctx context.Context, addr, sni string, q []byte) ([]byte, error) {
+	d := &tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: sni}}
+	c, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(dnsTimeout))
+	deadline, _ := ctx.Deadline()
+	_ = c.SetDeadline(deadline)
 	return dnsTCPExchange(c, q)
 }
 
 // dnsOverUDP sends one UDP query and reads one reply.
-func dnsOverUDP(addr string, q []byte) ([]byte, error) {
-	c, err := net.DialTimeout("udp", addr, dnsTimeout)
+func dnsOverUDP(ctx context.Context, addr string, q []byte) ([]byte, error) {
+	c, err := new(net.Dialer).DialContext(ctx, "udp", addr)
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(dnsTimeout))
+	deadline, _ := ctx.Deadline()
+	_ = c.SetDeadline(deadline)
 	if _, err := c.Write(q); err != nil {
 		return nil, err
 	}
-	buf := make([]byte, dnsMax)
+	buf := make([]byte, dnsMax+1)
 	n, err := c.Read(buf)
 	if err != nil {
 		return nil, err
+	}
+	if n > dnsMax {
+		return nil, fmt.Errorf("oversized UDP reply")
+	}
+	if dnswire.Match(q, buf[:n]) && buf[2]&2 != 0 {
+		tcp, err := new(net.Dialer).DialContext(ctx, "tcp", addr)
+		if err != nil {
+			return nil, err
+		}
+		defer tcp.Close()
+		_ = tcp.SetDeadline(deadline)
+		return dnsTCPExchange(tcp, q)
 	}
 	return buf[:n], nil
 }

@@ -1,102 +1,213 @@
 package inbound
 
-// tun_dns.go answers overlay gateway:53 in-process.
-// With a session the upstream dial is not protected: split routes send that
-// datagram into the TUN and the node exits it. The node's own resolver on
-// gateway:53 answers SERVFAIL, so the stub does not address the query there.
-// With no session the upstream dial stays pinned off the TUN.
+// Gateway DNS is resolved inside the session. A host socket would follow
+// Windows' competing default routes or a split exclusion for the resolver.
 
 import (
+	"crypto/rand"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/a3app/loft/internal/protect"
+	"github.com/a3app/loft/internal/dnswire"
+	"github.com/a3app/loft/internal/mux"
 	"github.com/a3app/loft/internal/transport"
 )
 
 const (
 	dnsTypeAAAA = 28
 	dnsMax      = 4096
+	dnsBudget   = 3 * time.Second
+	dnsPrimary  = "1.1.1.1:53"
+	dnsBackup   = "8.8.8.8:53"
 )
 
-// dnsStubAddr is the UDP resolver the stub dials (1.1.1.1 through the
-// session when one is up, the same address pinned off the TUN when not).
-var dnsStubAddr = "1.1.1.1:53"
-
-// dnsStubSync answers on the caller goroutine (tests).
-var dnsStubSync bool
-
-// dnsDial reaches dnsStubAddr. viaTunnel skips the off-TUN pin so the
-// kernel's split default carries the datagram on the mux.
-var dnsDial = func(viaTunnel bool, addr string, timeout time.Duration) (net.Conn, error) {
-	if viaTunnel {
-		return net.DialTimeout("udp", addr, timeout)
-	}
-	return protect.Timeout("udp", addr, timeout)
+// The mux datagram protocol has no source port. Reserve a separate ID for
+// each in-flight exchange, then restore the caller's ID and exact tuple.
+type dnsKey struct {
+	session *mux.Session
+	addr    string
+	id      uint16
 }
 
-var dnsStubSeen atomic.Uint32
+type dnsWaiter struct {
+	query []byte
+	reply chan []byte
+}
 
-// overlayDNS is true when ip is the Status gateway / overlay resolver.
-func overlayDNS(ip net.IP) bool {
-	if ip == nil {
+type tunDNS struct {
+	mu           sync.Mutex
+	pending      map[dnsKey]dnsWaiter
+	backoffUntil time.Time
+	logs         atomic.Uint32
+}
+
+func (d *tunDNS) deliver(sess *mux.Session, addr string, b []byte) bool {
+	if len(b) < 12 || len(b) > dnsMax || b[2]&0x80 == 0 {
 		return false
 	}
-	if gw := net.ParseIP(transport.OverlayGateway()); gw != nil && ip.Equal(gw) {
-		return true
+	key := dnsKey{sess, addr, binary.BigEndian.Uint16(b)}
+	d.mu.Lock()
+	w, ok := d.pending[key]
+	d.mu.Unlock()
+	if !ok || !dnswire.Match(w.query, b) {
+		return false
 	}
-	for _, s := range transport.OverlayDNS() {
-		d := net.ParseIP(s)
-		if d != nil && ip.Equal(d) && d.IsPrivate() {
-			return true
-		}
+	select {
+	case w.reply <- append([]byte(nil), b...):
+	default:
 	}
-	return false
+	return true
 }
 
-// answerDNS resolves q off-TUN and rebuilds a UDP reply onto the remembered flow.
-func (t *tunStack) answerDNS(addr string, q []byte) {
-	ans := stubDNS(q, t.sessionUp())
-	if len(ans) == 0 {
-		return
+func (d *tunDNS) udp(sess *mux.Session, addr string, q []byte, deadline time.Time) ([]byte, error) {
+	w := dnsWaiter{append([]byte(nil), q...), make(chan []byte, 1)}
+	var seed [2]byte
+	rand.Read(seed[:])
+	k := dnsKey{sess, addr, binary.BigEndian.Uint16(seed[:])}
+	d.mu.Lock()
+	if len(d.pending) >= maxUDP {
+		d.mu.Unlock()
+		return nil, mux.ErrCongested
 	}
-	n := dnsStubSeen.Add(1)
-	if n <= 8 {
-		fmt.Fprintf(os.Stderr, "tun dns dest=%s n=%d\n", addr, len(ans))
+	if d.pending == nil {
+		d.pending = make(map[dnsKey]dnsWaiter)
 	}
-	t.onOverlayUDP(addr, ans)
+	for d.pending[k].reply != nil {
+		k.id++
+	}
+	binary.BigEndian.PutUint16(w.query, k.id)
+	d.pending[k] = w
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		delete(d.pending, k)
+		d.mu.Unlock()
+	}()
+	if err := sess.WriteDgram(addr, w.query); err != nil {
+		return nil, err
+	}
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	select {
+	case ans := <-w.reply:
+		copy(ans[:2], q[:2])
+		return ans, nil
+	case <-sess.Done():
+		return nil, net.ErrClosed
+	case <-timer.C:
+		return nil, os.ErrDeadlineExceeded
+	}
 }
 
-// stubDNS answers a wire query via dnsStubAddr. AAAA is NODATA while overlay
-// IPv6 is off so Happy Eyeballs does not leave the tunnel.
-// viaTunnel selects the unprotected dial; see dnsDial.
-func stubDNS(q []byte, viaTunnel bool) []byte {
-	if len(q) < 12 || len(q) > dnsMax {
-		return dnsFail(q)
+// A TCP retry must not repeat a truncated UDP exchange.
+func dnsTCP(sess *mux.Session, addr string, q []byte, deadline time.Time) ([]byte, error) {
+	c, err := sess.TryOpen(addr)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	_ = c.SetDeadline(deadline)
+	buf := binary.BigEndian.AppendUint16(nil, uint16(len(q)))
+	if _, err = c.Write(append(buf, q...)); err != nil {
+		return nil, err
+	}
+	if _, err = io.ReadFull(c, buf); err != nil {
+		return nil, err
+	}
+	n := int(binary.BigEndian.Uint16(buf))
+	if n < 12 || n > dnsMax {
+		return nil, fmt.Errorf("dns length %d", n)
+	}
+	ans := make([]byte, n)
+	if _, err = io.ReadFull(c, ans); err != nil {
+		return nil, err
+	}
+	if !dnswire.Match(q, ans) || ans[2]&2 != 0 {
+		return nil, fmt.Errorf("invalid dns reply")
+	}
+	return ans, nil
+}
+
+func overlayDNS(ip net.IP) bool {
+	return ip != nil && ip.Equal(net.ParseIP(transport.OverlayGateway()))
+}
+
+// Only the virtual gateway has built-in upstreams. Explicit public or
+// private DNS addresses are never substituted. No session means SERVFAIL.
+func (d *tunDNS) resolve(sess *mux.Session, q []byte, tcp bool, budget time.Duration) []byte {
+	if len(q) < 12 || len(q) > dnsMax || q[2]&0x80 != 0 {
+		return nil
 	}
 	if dnsQType(q) == dnsTypeAAAA && transport.OverlayIPv6() == "" {
 		return dnsNoData(q)
 	}
-	c, err := dnsDial(viaTunnel, dnsStubAddr, 3*time.Second)
-	if err != nil {
+	if sess == nil || sess.Closed() {
 		return dnsFail(q)
 	}
-	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
-	if _, err := c.Write(q); err != nil {
-		return dnsFail(q)
+	until := time.Now().Add(budget)
+	servers := [2]string{dnsPrimary, dnsBackup}
+	d.mu.Lock()
+	if time.Now().Before(d.backoffUntil) {
+		servers[0], servers[1] = servers[1], servers[0]
 	}
-	buf := make([]byte, dnsMax)
-	n, err := c.Read(buf)
-	if err != nil || n < 12 {
-		return dnsFail(q)
+	d.mu.Unlock()
+	for i, addr := range servers {
+		start := time.Now()
+		if sess.Closed() || !start.Before(until) {
+			break
+		}
+		host, _, _ := net.SplitHostPort(addr)
+		if transport.LookupAddr("", net.ParseIP(host)) == transport.ActDrop {
+			continue
+		}
+		deadline := until
+		if i == 0 {
+			deadline = until.Add(-budget * 2 / 3)
+		}
+		var ans []byte
+		var err error
+		if tcp {
+			ans, err = dnsTCP(sess, addr, q, deadline)
+		} else {
+			ans, err = d.udp(sess, addr, q, deadline)
+		}
+		ok := err == nil && !dnswire.Retry(ans)
+		changed := false
+		if addr == dnsPrimary && !sess.Closed() && err != mux.ErrCongested {
+			d.mu.Lock()
+			wasPrimary := d.backoffUntil.IsZero()
+			if ok {
+				d.backoffUntil = time.Time{}
+			} else {
+				d.backoffUntil = time.Now().Add(30 * time.Second)
+			}
+			changed = wasPrimary != ok
+			d.mu.Unlock()
+		}
+		if n := d.logs.Add(1); changed || n <= 8 || (!ok && n%64 == 0) {
+			result := "ok"
+			if err != nil {
+				result = err.Error()
+			} else if !ok {
+				result = fmt.Sprintf("rcode=%d", ans[3]&15)
+			}
+			fmt.Fprintf(os.Stderr, "tun dns path=mux upstream=%s attempt=%d tcp=%t elapsed=%dms result=%s\n",
+				addr, i+1, tcp, time.Since(start).Milliseconds(), result)
+		}
+		if ok {
+			return ans
+		}
+		if err == mux.ErrCongested {
+			break // Both upstreams share the same queue.
+		}
 	}
-	return buf[:n]
+	return dnsFail(q)
 }
 
 // serveLocalDNSTCP answers length-prefixed DNS on a gVisor TCP Open to gateway:53.
@@ -115,7 +226,7 @@ func (t *tunStack) serveLocalDNSTCP(c net.Conn) {
 		if _, err := io.ReadFull(c, q); err != nil {
 			return
 		}
-		ans := stubDNS(q, t.sessionUp())
+		ans := t.dns.resolve(t.session(), q, true, dnsBudget)
 		if len(ans) == 0 {
 			return
 		}

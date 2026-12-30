@@ -70,7 +70,7 @@ ipif overlay 10.8.0.0/24
   dns enable
   dns 10.8.0.1
   dns upstream https://1.1.1.1/dns-query
-  dns upstream tls://1.1.1.1
+  dns upstream https://8.8.8.8/dns-query
   listen 0.0.0.0 443 front ws
 create member alice
 config member alice multi enable 4
@@ -80,7 +80,11 @@ ip access-list overlay
   permit tcp host 10.8.0.2 host 10.8.0.5 eq 22
 ```
 
-`dns.servers` is pushed in Status and programmed on the client TUN. Queries to the gateway on port 53 (UDP CmdDgram and TCP Open) are answered by the node. `dns.upstream` is how the node fetches answers: `https://` is DNS-over-HTTPS, `tls://` is DNS-over-TLS (port 853), a bare IP is UDP/53. `quic://` is reserved. Empty `servers` means the gateway. `enabled: false` leaves OS DNS alone.
+The client receives `dns.servers` in Status and uses the gateway if the list is empty. Setting `enabled: false` leaves the system DNS configuration unchanged.
+
+The Go client's built-in TUN resolver sends gateway queries through the Loft session. It tries Cloudflare (`1.1.1.1`) first, then Google (`8.8.8.8`) on timeout, connection failure, SERVFAIL or REFUSED. The backup takes priority for 30 seconds. Both providers may see the requested names. The node reaches them over UDP or TCP on port 53. Without a session the client never sends these requests over the physical interface. Other DNS addresses in the profile are used as configured.
+
+Queries that reach the node's gateway on port 53 use `dns.upstream`. The node supports DNS-over-HTTPS (`https://`), DNS-over-TLS (`tls://`, port 853), and UDP/53 with TCP retry for truncated replies. The `quic://` scheme is reserved. An empty list defaults to Cloudflare and Google over HTTPS. Explicit lists never gain extra public resolvers. NXDOMAIN and successful empty replies are final.
 
 A member key is `lt_` plus 48 hex characters (24 bytes). `network.conf` stores SHA-256. Plaintext lives in `{dir}/members.keys` (mode 0600), because HMAC and HKDF cannot run from the hash. An operator can re-read that file to emit client YAML again. Old configs may still carry `keep_keys`; the node ignores it.
 

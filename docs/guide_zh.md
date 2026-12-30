@@ -70,7 +70,7 @@ ipif overlay 10.8.0.0/24
   dns enable
   dns 10.8.0.1
   dns upstream https://1.1.1.1/dns-query
-  dns upstream tls://1.1.1.1
+  dns upstream https://8.8.8.8/dns-query
   listen 0.0.0.0 443 front ws
 create member alice
 config member alice multi enable 4
@@ -80,7 +80,11 @@ ip access-list overlay
   permit tcp host 10.8.0.2 host 10.8.0.5 eq 22
 ```
 
-`dns.servers` 塞进 Status，写到客户端 TUN。打到网关 53 端口的查询（UDP CmdDgram 和 TCP Open）由节点答。`dns.upstream` 是节点怎么取答案：`https://` 是 DNS-over-HTTPS，`tls://` 是 DNS-over-TLS（端口 853），光 IP 是 UDP/53。`quic://` 预留。空 `servers` 就是网关。`enabled: false` 不碰系统 DNS。
+客户端通过 Status 接收 `dns.servers`。列表为空时使用网关。`enabled: false` 保留系统 DNS 设置。
+
+Go 客户端的内置 TUN 解析器通过 Loft 会话转发发往网关的查询。它优先使用 Cloudflare（`1.1.1.1`），超时、连接失败或收到 SERVFAIL、REFUSED 时改用 Google（`8.8.8.8`）。接下来的 30 秒内优先使用备用服务器。两家提供商都可能看到查询的域名。节点通过 UDP 或 TCP 的 53 端口访问它们。没有会话时，客户端不会通过物理网卡发送这些查询。配置中的其他 DNS 地址保持不变。
+
+直接到达节点网关 53 端口的查询使用 `dns.upstream`。节点支持 DNS-over-HTTPS（`https://`）、DNS-over-TLS（`tls://`，853 端口）和 UDP/53，收到截断的 UDP 响应时用 TCP 重试。`quic://` 为保留协议。列表为空时默认通过 HTTPS 使用 Cloudflare 和 Google。显式列表不会追加公共 DNS。收到 NXDOMAIN 或成功的空响应后不再重试。
 
 成员密钥是 `lt_` 加 48 个十六进制字符（24 字节）。`network.conf` 存 SHA-256。明文在 `{dir}/members.keys`（权限 0600），因为 HMAC 和 HKDF 不能从哈希跑。运营方能再读这个文件，再生成客户端 YAML。旧配置里可能还留着 `keep_keys`，节点会忽略它。
 

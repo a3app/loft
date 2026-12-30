@@ -17,6 +17,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -117,9 +118,15 @@ func ifaceIPv4(name string) string {
 	return ""
 }
 
-// egressAddr is the source IPv4 of a UDP datagram toward 1.1.1.1.
-// The ephemeral port is stripped: a new socket every tick would look like a path change.
+// egressAddr samples the physical source IPv4. Like probeRadio, avoid
+// seeding Windows' destination cache with a path outside the tunnel.
 func egressAddr() string {
+	if runtime.GOOS == "windows" {
+		if name := protect.PhysicalName(); name != "" {
+			return ifaceIPv4(name)
+		}
+		return ""
+	}
 	d := *protect.NetDialer(400 * time.Millisecond)
 	c, err := d.Dial("udp4", "1.1.1.1:53")
 	if err != nil {

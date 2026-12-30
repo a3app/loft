@@ -471,9 +471,18 @@ func btoi(v bool) int {
 	return 0
 }
 
-// probeRadio checks the local link: a TCP SYN to the gateway, then to
-// 1.1.1.1 and 8.8.8.8. Any answer, even a refusal, means the link is up.
+// probeRadio checks the local link. Session pings measure actual connectivity.
 func probeRadio(ctx context.Context) (time.Duration, error) {
+	// Windows 7 can reuse a path cached by a physical-interface probe
+	// for ordinary applications, even after a more specific route is added.
+	// Inspect the local routing table without opening an off-tunnel socket.
+	if runtime.GOOS == "windows" {
+		start := time.Now()
+		if protect.UplinkKey() == "" {
+			return time.Since(start), fmt.Errorf("no physical IPv4 route")
+		}
+		return time.Since(start), nil
+	}
 	if g := defaultGateway(); g != "" {
 		dt, err := probeTCP(ctx, net.JoinHostPort(g, "80"), 400*time.Millisecond)
 		if radioUp(err) {
