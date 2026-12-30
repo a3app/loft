@@ -613,10 +613,80 @@ pre.diff .dr{background:var(--diff-r);text-decoration:line-through;text-decorati
 </head>
 <body>
 <!-- Kept inline so an interrupted download never leaves a hidden, inert page. -->
-<div id="lp-start" style="position:fixed;inset:0;display:grid;place-items:center;z-index:1000;background:var(--bg);color:var(--ink)">
-  <div style="text-align:center;padding:24px">
-    <strong style="font-size:24px">loft</strong>
-    <p id="lp-progress" role="status" style="margin:12px 0 18px">Загружаем панель…</p>
+<div id="lp-start">
+  <style>
+    #lp-start{position:fixed;inset:0;display:grid;place-items:center;overflow:auto;z-index:1000;background:var(--bg);color:var(--ink)}
+    #lp-start>div{max-width:100%;padding:24px;text-align:center}
+    #lp-start svg{display:block;width:230.4px;max-width:100%;height:auto;margin:-18px auto -7px}
+    #lp-start strong{display:block;font-size:27px;line-height:34px;font-weight:600;letter-spacing:-.04em}
+    #lp-start .lp-traces{display:none}
+    #lp-progress{margin:12px 0 18px}
+    #lp-start.lp-loading #lp-progress{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+    /* Two short strokes draw the mark, then meet at the window. */
+    @media (prefers-reduced-motion:no-preference){
+      #lp-start.lp-loading svg{--lp-cycle:2.58s infinite both;animation:lp-fade var(--lp-cycle) linear}
+      #lp-start.lp-loading .lp-traces{display:inline}
+      #lp-start .lp-lead{animation:lp-lead var(--lp-cycle)}
+      #lp-start .lp-edge{animation:lp-edge var(--lp-cycle) cubic-bezier(.33,.15,.67,.85)}
+      #lp-start .lp-second{animation-delay:25ms}
+      #lp-start.lp-loading .lp-body{animation:lp-fill var(--lp-cycle)}
+      #lp-start .lp-contact{animation:lp-contact var(--lp-cycle)}
+      #lp-start.lp-loading .lp-window{transform-box:fill-box;transform-origin:center;animation:lp-light var(--lp-cycle)}
+      @keyframes lp-lead{
+        0%{stroke-dasharray:0 2;stroke-dashoffset:0;opacity:0}
+        4%,12%{opacity:.72}
+        8.5%{stroke-dasharray:.71 2;stroke-dashoffset:-.29}
+        18%,100%{stroke-dasharray:0 2;stroke-dashoffset:-1;opacity:0}
+      }
+      @keyframes lp-edge{
+        0%,8.5%{stroke-dashoffset:1;opacity:0}
+        11%,32%{opacity:1}
+        32%{stroke-dashoffset:0;stroke-width:1.9}
+        41%,100%{stroke-dashoffset:0;stroke-width:0;opacity:0}
+      }
+      @keyframes lp-fill{0%,32%{opacity:0}42%,100%{opacity:1}}
+      @keyframes lp-contact{
+        0%,34%{stroke-dasharray:0 2;stroke-dashoffset:0;opacity:0}
+        38%{stroke-dasharray:.25 2;stroke-dashoffset:0;opacity:1}
+        46%{stroke-dasharray:.19 2;stroke-dashoffset:-.81;opacity:1}
+        50%,100%{stroke-dasharray:0 2;stroke-dashoffset:-1;opacity:0}
+      }
+      @keyframes lp-light{
+        0%,46%{transform:scale(.17,.06);opacity:0}
+        49%{transform:scale(1,.22);opacity:1}
+        60%,100%{transform:scale(1);opacity:1}
+      }
+      @keyframes lp-fade{0%,88%{opacity:1}100%{opacity:0}}
+    }
+  </style>
+  <div>
+    <svg viewBox="-43.2 -12 192 120" aria-hidden="true">
+      <defs>
+        <linearGradient id="lp-glass" x1="0" y1="0" x2="0" y2="1">
+          <stop stop-color="#f6d582"/><stop offset="1" stop-color="var(--lamp)"/>
+        </linearGradient>
+      </defs>
+      <path class="lp-body" fill="currentColor" d="M17.6 29.52 L37.764 6.7191 A.96 .96 0 0 1 39.0071 6.7437 L57.6 29.52 V63.76 A4.4 4.4 0 0 0 62 68.16 H84.8 A3.2 3.2 0 0 1 88 71.36 V86.16 A3.84 3.84 0 0 1 84.16 90 H21.44 A3.84 3.84 0 0 1 17.6 86.16 Z"/>
+      <g class="lp-traces" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+        <path class="lp-lead" pathLength="1" d="M-19.7 40.12 H4 Q8.22 40.12 10.95 37.05 L17.6 29.52"/>
+        <path class="lp-lead lp-second" pathLength="1" d="M125.3 60.8 H105 C95.61 60.8 88 68.41 88 77.8"/>
+        <g stroke-width="1.9" stroke-dasharray="1 1">
+          <path class="lp-edge" pathLength="1" d="M17.6 29.52 L37.764 6.7191 A.96 .96 0 0 1 39.0071 6.7437 L57.6 29.52 V63.76 A4.4 4.4 0 0 0 62 68.16 H84.8 A3.2 3.2 0 0 1 88 71.36 V77.8"/>
+          <path class="lp-edge lp-second" pathLength="1" d="M88 77.8 V86.16 A3.84 3.84 0 0 1 84.16 90 H21.44 A3.84 3.84 0 0 1 17.6 86.16 V29.52"/>
+        </g>
+        <g stroke="#f3c45f" stroke-width="1.35">
+          <path class="lp-contact" pathLength="1" d="M17.6 29.52 C24.6 37.43 21.3 47.16 32.2 47.16 H37.6"/>
+          <path class="lp-contact" pathLength="1" d="M88 77.8 H64.8 Q50.6 77.8 50.6 63.6 V53.6 Q50.6 47.16 44.16 47.16 H37.6"/>
+        </g>
+      </g>
+      <g class="lp-window">
+        <rect x="28.8" y="36.24" width="17.6" height="21.84" rx="2.56" fill="#f4b437" opacity=".38" style="filter:blur(4px)"/>
+        <rect x="28.8" y="36.24" width="17.6" height="21.84" rx="2.56" fill="url(#lp-glass)"/>
+      </g>
+    </svg>
+    <strong>loft</strong>
+    <p id="lp-progress" role="status">Загружаем панель…</p>
     <button class="btn pri" type="button" id="lp-retry" hidden>Повторить</button>
     <noscript>Для работы панели включите JavaScript.</noscript>
   </div>
@@ -633,8 +703,14 @@ pre.diff .dr{background:var(--diff-r);text-decoration:line-through;text-decorati
   status.textContent = text[0];
   retry.textContent = text[1];
   retry.onclick = () => location.reload();
-  const slow = setTimeout(() => { status.textContent = text[2]; retry.hidden = false; }, 10000);
-  const fail = () => { clearTimeout(slow); status.textContent = text[3]; retry.hidden = false; };
+  box.classList.add('lp-loading');
+  function notice(message) {
+    box.classList.remove('lp-loading');
+    status.textContent = message;
+    retry.hidden = false;
+  }
+  const slow = setTimeout(() => notice(text[2]), 10000);
+  const fail = () => { clearTimeout(slow); notice(text[3]); };
   function onError(event) {
     if (event.target?.getAttribute?.('src') !== 'live.js') return;
     // Retry a failed script fetch only. Never replay a running script or a form.
