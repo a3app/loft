@@ -197,7 +197,7 @@ final class JournalWindowController: NSWindowController, NSWindowDelegate, NSTex
         exportBtn.leadingGlyph = JournalGlyph.export.path
         exportBtn.font = Palette.body(12.5)
         exportBtn.tone = Palette.mute
-        exportBtn.alignment = .right
+        exportBtn.alignment = .left
         exportBtn.refusesFirstResponder = true
         exportBtn.target = self
         exportBtn.action = #selector(exportTap)
@@ -213,7 +213,7 @@ final class JournalWindowController: NSWindowController, NSWindowDelegate, NSTex
         back.leadingGlyph = JournalGlyph.back.path
         back.font = Palette.body(12.5)
         back.tone = Palette.mute
-        back.alignment = .right
+        back.alignment = .left
         back.refusesFirstResponder = true
         back.target = self
         back.action = #selector(backTap)
@@ -252,6 +252,12 @@ final class JournalWindowController: NSWindowController, NSWindowDelegate, NSTex
         text.typingAttributes = attrs
     }
 
+    private func rightColumnWidth() -> CGFloat {
+        let font = Palette.body(12.5)
+        return 24 + max(loftInkSize(L10n.t("export"), font: font).width,
+                        loftInkSize(L10n.t("back"), font: font).width)
+    }
+
     /// Positions title, Copy/Export, scroll, Clear/Back; resizes the window.
     private func layout() {
         let w: CGFloat = 520
@@ -270,11 +276,13 @@ final class JournalWindowController: NSWindowController, NSWindowDelegate, NSTex
         text.frame = NSRect(x: 0, y: 0, width: inner, height: scrollH)
         text.textContainer?.containerSize = NSSize(width: inner, height: CGFloat.greatestFiniteMagnitude)
         let btnW: CGFloat = 144
-        let span = (w - 40) - btnW
+        // The two right-hand glyphs start in the same column in every language.
+        let rightW = rightColumnWidth()
+        let rightX = w - 20 - rightW
         copyBtn.frame = NSRect(x: 20, y: topY, width: btnW, height: btnH)
-        exportBtn.frame = NSRect(x: 20 + span, y: topY, width: btnW, height: btnH)
+        exportBtn.frame = NSRect(x: rightX, y: topY, width: rightW, height: btnH)
         clearBtn.frame = NSRect(x: 20, y: botY, width: btnW, height: btnH)
-        back.frame = NSRect(x: 20 + span, y: botY, width: btnW, height: btnH)
+        back.frame = NSRect(x: rightX, y: botY, width: rightW, height: btnH)
         if let win = window {
             loftResize(win, bodyHeight: bodyH)
         }
@@ -288,10 +296,15 @@ final class JournalWindowController: NSWindowController, NSWindowDelegate, NSTex
         } else {
             sub.stringValue = L10n.t("journal_d")
         }
-        copyBtn.title = L10n.t(copyReset == nil ? "copy" : "journal_copied")
-        exportBtn.title = L10n.t("export")
-        clearBtn.title = L10n.t("clear_log")
-        back.title = L10n.t("back")
+        // Log lines also trigger reload. Avoid changing button cells mid-click.
+        let copyTitle = L10n.t(copyReset == nil ? "copy" : "journal_copied")
+        if copyBtn.title != copyTitle { copyBtn.title = copyTitle }
+        if exportBtn.title != L10n.t("export") || back.title != L10n.t("back") {
+            exportBtn.title = L10n.t("export")
+            back.title = L10n.t("back")
+            layout()
+        }
+        if clearBtn.title != L10n.t("clear_log") { clearBtn.title = L10n.t("clear_log") }
         // Skip the redraw when hidden, unchanged, or while the user has a selection
         // (replacing the text would lose it).
         guard window?.isVisible == true else { return }

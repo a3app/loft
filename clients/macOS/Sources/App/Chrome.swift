@@ -700,35 +700,31 @@ final class GhostButton: NSButton {
             .foregroundColor: color,
             .paragraphStyle: p
         ]
-        let t = title as NSString
-        let sz = t.size(withAttributes: attrs)
-        var y = loftTextY(bounds.height, sz.height, flipped: isFlipped)
-        if pressed { y += isFlipped ? 1 : -1 }
         guard let glyph = leadingGlyph else {
+            let t = title as NSString
+            let sz = t.size(withAttributes: attrs)
+            var y = loftTextY(bounds.height, sz.height, flipped: isFlipped)
+            if pressed { y += isFlipped ? 1 : -1 }
             t.draw(in: NSRect(x: 0, y: y, width: bounds.width, height: sz.height + 2), withAttributes: attrs)
             return
         }
 
-        // Align the whole pair at the requested edge. In either orientation
-        // the icon follows the visible capitals, including the pressed offset.
+        // Fixed journal grid: press and copy feedback only change the artwork
+        // and color. The baseline and the icon share the same cap-height axis.
         let side: CGFloat = 16
-        let gap: CGFloat = 6
-        let width = min(ceil(sz.width), max(0, bounds.width - side - gap))
-        let x = alignment == .right ? bounds.maxX - width - gap - side : bounds.minX
-        let top = isFlipped ? y : y + sz.height
-        let center = top + (isFlipped ? 1 : -1) * (ceil(face.ascender) - face.capHeight / 2)
-        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
-        let mid = (center * scale).rounded() / scale
+        let textX = bounds.minX + side + 6
+        let mid = bounds.midY
         NSGraphicsContext.saveGraphicsState()
         let transform = NSAffineTransform()
-        transform.translateX(by: x, yBy: mid)
+        transform.translateX(by: bounds.minX, yBy: mid)
         transform.scaleX(by: side / 24, yBy: (isFlipped ? side : -side) / 24)
         transform.translateX(by: 0, yBy: -12)
         transform.concat()
         color.setStroke()
         glyph.stroke()
         NSGraphicsContext.restoreGraphicsState()
-        t.draw(in: NSRect(x: x + side + gap, y: y, width: width, height: sz.height), withAttributes: attrs)
+        let caption = NSRect(x: textX, y: bounds.minY, width: max(0, bounds.maxX - textX), height: bounds.height)
+        loftDrawInk(title, attrs: attrs, in: caption, alignment: .left, flipped: isFlipped)
     }
 }
 

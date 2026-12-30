@@ -2175,7 +2175,7 @@ outbounds:
           <div class="body">
             ${MARK.replace("MARKCLASS", "on")}
             <h1>loft</h1>
-            <p class="ver">1.0.63</p>
+            <p class="ver">1.0.64</p>
             <div class="spec-cap">${t("protos")}</div>
             <div class="spec">
               <span class="k">loft/1.0</span><span class="v">get · ws · h2 · quic · h3 · l3 · mask</span>
@@ -2193,7 +2193,7 @@ outbounds:
           <div class="body">
             <h1>${t("upd.offer.title")}</h1>
             <p>${t("upd.offer.body")}</p>
-            <button class="btn connect on" data-install>${t("upd_install").replace("%@", "1.0.63")}</button>
+            <button class="btn connect on" data-install>${t("upd_install").replace("%@", "1.0.64")}</button>
             <button class="btn ghost">${t("upd.later")}</button>
             <div class="quiet" data-quiet>
               <div class="loft-check" data-check></div>
@@ -2453,6 +2453,11 @@ outbounds:
       if (!keep && name === "splitadd") { editRouteId = null; addBack = "split"; }
       if (name !== "split" && name !== "splitexcl" && name !== "splitundo" && name !== "splitadd") { mbanner = null; mundo = null; }
       sceneEl.innerHTML = scenes[name]();
+      if (name === "journal") {
+        const right = sceneEl.querySelectorAll(".jhead button:last-child, .jfoot button:last-child");
+        const width = Math.ceil(Math.max(...Array.from(right, b => b.getBoundingClientRect().width))) + 1;
+        right.forEach(b => b.style.width = width + "px");
+      }
       if (name === "journal") wireJournal(sceneEl, {
         empty: t("journal_empty"),
         copied: icon("done") + t("journal_copied"),
@@ -2499,7 +2504,7 @@ outbounds:
         el.onclick = (ev) => {
           ev.stopPropagation();
           if (aboutChecked) return;
-          el.textContent = t("upd_install").replace("%@", "1.0.63");
+          el.textContent = t("upd_install").replace("%@", "1.0.64");
           el.onclick = () => previewUpdate(el);
         };
       });
