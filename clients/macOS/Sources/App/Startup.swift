@@ -28,14 +28,21 @@ extension ProfileStore.Startup {
             path.lineCapStyle = .round
             switch self {
             case .off:
-                path.move(to: point(4, 2.5))
-                path.line(to: point(20.7, 13))
-                path.line(to: point(13.7, 13.8))
-                path.line(to: point(17.3, 20.2))
-                path.line(to: point(13.7, 21.9))
-                path.line(to: point(10.3, 15.4))
-                path.line(to: point(5.7, 20.4))
-                path.close()
+                // Leave a clear channel on either side of the slash at 16 pt.
+                path.move(to: point(10.5, 6.4))
+                path.line(to: point(14.4, 2))
+                path.line(to: point(13.1, 9))
+                path.move(to: point(15.2, 11))
+                path.line(to: point(19.3, 11))
+                path.line(to: point(17.5, 13))
+                path.move(to: point(13.5, 17.5))
+                path.line(to: point(9.5, 22))
+                path.line(to: point(10.8, 15))
+                path.move(to: point(8.8, 13))
+                path.line(to: point(4.7, 13))
+                path.line(to: point(6.6, 10.8))
+                path.move(to: point(3, 3))
+                path.line(to: point(21, 21))
             case .always, .remember:
                 let offset: CGFloat = self == .remember ? -2.9 : 0
                 path.move(to: point(14.4 + offset, 2))
@@ -86,7 +93,7 @@ final class StartupBadge: NSView {
     private var mode: ProfileStore.Startup?
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func place(_ next: ProfileStore.Startup?, after name: NSTextField) {
+    func place(_ next: ProfileStore.Startup?, after name: NSTextField, centerY: CGFloat? = nil) {
         isHidden = next == nil
         toolTip = next?.hint
         guard let next = next else { return }
@@ -97,7 +104,7 @@ final class StartupBadge: NSView {
         }
         let side = ProfileStore.Startup.iconSize
         let scale = name.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
-        let center = (name.loftCapCenterY * scale).rounded() / scale
+        let center = ((centerY ?? name.loftCapCenterY) * scale).rounded() / scale
         frame = NSRect(x: name.frame.maxX + 4, y: center - side / 2, width: side, height: side)
     }
 }

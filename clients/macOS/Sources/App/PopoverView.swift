@@ -279,12 +279,12 @@ final class PopoverView: FlippedView {
         let subY: CGFloat = y + 20
         let subH: CGFloat = 16
         let dotS: CGFloat = 7
-        subDot.frame = NSRect(x: textX, y: subY + round((subH - dotS) / 2) + 3, width: dotS, height: dotS)
+        subDot.frame = NSRect(x: textX, y: subY + (subH - dotS) / 2, width: dotS, height: dotS)
         let mode = p.map { engine.store.startup($0.id) }
         let badgeWidth = mode == nil ? 0 : ProfileStore.Startup.iconSpace
         let nameWidth = min(Palette.textWidth(name, font: Palette.body(12)) + 4, max(20, textW - 11 - badgeWidth))
         subLab.frame = NSRect(x: textX + 11, y: subY, width: nameWidth, height: subH)
-        startupBadge.place(mode, after: subLab)
+        startupBadge.place(mode, after: subLab, centerY: subDot.frame.midY)
         connHit.contextProfileID = p?.id
         rateUp.frame = NSRect(x: w - pad - rateW, y: y + 1, width: rateW, height: 18)
         rateDown.frame = NSRect(x: w - pad - rateW, y: subY, width: rateW, height: subH)
@@ -437,29 +437,23 @@ final class PopoverView: FlippedView {
         let m = NSMenu()
         m.autoenablesItems = false
         let multi = engine.store.multi
-        let rows: [(LoftProfile, String)] = engine.profilesByFreshness().map { p in
-            let name = p.name.isEmpty ? Palette.hostOf(p.url) : p.name
-            let st = menuStatus(engine, p.id)
-            return (p, st.isEmpty ? name : "\(name)  ·  \(st)")
+        let rows = engine.profilesByFreshness().map { p in
+            (p, p.name.isEmpty ? Palette.hostOf(p.url) : p.name, menuStatus(engine, p.id))
         }
-        let rowW = max(160, rows.map { ConnPickRow.width(for: $0.1) + ProfileStore.Startup.iconSpace }.max() ?? 160)
-        for (p, title) in rows {
-            let it = NSMenuItem(title: title, action: multi ? #selector(menuPrefer(_:)) : nil, keyEquivalent: "")
+        let rowW = ConnPickRow.menuWidth(rows.map { ($0.1, $0.2) })
+        for (p, name, status) in rows {
+            let it = NSMenuItem(title: name, action: multi ? #selector(menuPrefer(_:)) : nil, keyEquivalent: "")
             it.target = multi ? self : nil
             it.representedObject = p.id
             it.state = p.id == engine.displayID ? .on : .off
-            let mode = engine.store.startup(p.id)
-            mode.decorate(it)
             it.submenu = connectionSubmenu(engine, p)
+            let row = ConnPickRow(item: it, status: status, mode: engine.store.startup(p.id), width: rowW)
             if multi {
-                let row = ConnPickRow(title: title, checked: it.state == .on, pid: p.id, width: rowW)
-                row.mode = mode
-                row.toolTip = it.toolTip
                 row.onPick = { [weak self] id in
                     self?.engine?.prefer(id)
                 }
-                it.view = row
             }
+            it.view = row
             m.addItem(it)
         }
         trackingMenu = true
@@ -582,42 +576,45 @@ final class PopoverView: FlippedView {
     @objc private func tapSettings() { onSettings?() }
 }
 
-/// One connection row in the popover menu. Click sets priority; the system still
-/// draws the submenu chevron so Connect / tunnel / default / setup stay on the arrow.
-private final class ConnPickRow: NSView {
-    /// Row height that matches standard menu items.
-    static let rowH: CGFloat = 22
-    /// Left column for the check mark.
-    static let checkW: CGFloat = 20
-    /// Right column kept free for the system submenu arrow.
-    static let chevronW: CGFloat = 18
-    /// Standard menu font, so the custom row matches normal items.
+/// Shared by the menu bar and the popover. Only multi mode handles clicks
+/// on the title itself. AppKit handles the submenu in every mode.
+final class ConnPickRow: NSView {
+    private static let checkW: CGFloat = 20
+    private static let chevronW: CGFloat = 18
+    private static let badgeW = ProfileStore.Startup.iconSize + 12
     private static var menuFont: NSFont { NSFont.menuFont(ofSize: 0) }
-
-    /// Profile id this row stands for.
-    let pid: String
     private let title: String
-    var mode = ProfileStore.Startup.off
+    private let suffix: String
+    private let mode: ProfileStore.Startup
     private let checked: Bool
-    /// Called with `pid` when the row (not its arrow) is clicked.
     var onPick: ((String) -> Void)?
 
-    /// Fixed-size row; `width` should come from `width(for:)` of the longest title.
-    init(title: String, checked: Bool, pid: String, width: CGFloat) {
-        self.title = title
-        self.checked = checked
-        self.pid = pid
-        super.init(frame: NSRect(x: 0, y: 0, width: width, height: Self.rowH))
+    private static func suffixText(_ status: String) -> String {
+        status.isEmpty ? "" : "  ·  " + status
     }
 
-    /// Not used: built in code, never from a nib.
+    private static func textWidth(_ text: String) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: menuFont]).width)
+    }
+
+    static func menuWidth(_ rows: [(String, String)]) -> CGFloat {
+        let widest = rows.map { textWidth($0.0) + textWidth(suffixText($0.1)) }.max() ?? 0
+        return min(320, max(160, checkW + widest + badgeW + chevronW))
+    }
+
+    init(item: NSMenuItem, status: String = "", mode: ProfileStore.Startup, width: CGFloat) {
+        title = item.title
+        suffix = Self.suffixText(status)
+        checked = item.state == .on
+        self.mode = mode
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 22))
+        item.title = title + suffix
+        item.toolTip = item.title + " — " + mode.hint
+        toolTip = item.toolTip
+        setAccessibilityLabel(item.toolTip)
+    }
+
     required init?(coder: NSCoder) { nil }
-
-    /// Width a row needs for `title` plus the check and arrow columns.
-    static func width(for title: String) -> CGFloat {
-        let w = (title as NSString).size(withAttributes: [.font: menuFont]).width
-        return ceil(checkW + 8 + w + chevronW + 10)
-    }
 
     /// Keeps the menu from resizing the row.
     override var intrinsicContentSize: NSSize { frame.size }
@@ -652,7 +649,7 @@ private final class ConnPickRow: NSView {
 
     /// Clicks on the chevron (right ~28pt) fall through so the submenu still opens.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        if point.x > bounds.maxX - 28 { return nil }
+        if onPick == nil || point.x > bounds.maxX - 28 { return nil }
         return super.hitTest(point)
     }
 
@@ -671,14 +668,24 @@ private final class ConnPickRow: NSView {
             let y = ((bounds.height - sz.height) / 2).rounded()
             (mark as NSString).draw(at: NSPoint(x: 6, y: y), withAttributes: attrs)
         }
-        let sz = (title as NSString).size(withAttributes: attrs)
-        let y = ((bounds.height - sz.height) / 2).rounded()
-        (title as NSString).draw(at: NSPoint(x: Self.checkW, y: y), withAttributes: attrs)
+        // Reserve the status (including the IP) and both glyphs before eliding the name.
+        let end = bounds.maxX - Self.chevronW - Self.badgeW
+        let available = max(0, end - Self.checkW)
+        let suffixW = min(Self.textWidth(suffix), max(0, available - 40))
+        let height = ("Ag" as NSString).size(withAttributes: attrs).height
+        let y = ((bounds.height - height) / 2).rounded()
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        var textAttrs = attrs
+        textAttrs[.paragraphStyle] = style
+        let nameW = available - suffixW
+        (title as NSString).draw(in: NSRect(x: Self.checkW, y: y, width: nameW, height: height), withAttributes: textAttrs)
+        let suffixX = Self.checkW + min(nameW, Self.textWidth(title))
+        (suffix as NSString).draw(in: NSRect(x: suffixX, y: y, width: suffixW, height: height), withAttributes: textAttrs)
         let icon = mode.icon(color: ink)
-        // This custom menu row is unflipped. Align to the title's capital letters.
-        let baseline = y + sz.height - ceil(Self.menuFont.ascender)
+        let baseline = y + height - ceil(Self.menuFont.ascender)
         let center = baseline + Self.menuFont.capHeight / 2
-        let origin = NSPoint(x: Self.checkW + ceil(sz.width) + 4, y: round(center - icon.size.height / 2))
+        let origin = NSPoint(x: end + 8, y: round(center - icon.size.height / 2))
         icon.draw(in: NSRect(origin: origin, size: icon.size), from: .zero,
                   operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         let chev = "›"
@@ -689,7 +696,8 @@ private final class ConnPickRow: NSView {
 
     /// Click on the row: prefer this profile and close the menu.
     override func mouseUp(with event: NSEvent) {
-        onPick?(pid)
+        guard let id = enclosingMenuItem?.representedObject as? String, let pick = onPick else { return }
+        pick(id)
         enclosingMenuItem?.menu?.cancelTracking()
     }
 }

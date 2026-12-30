@@ -274,7 +274,7 @@
     .row .k { display: inline-flex; align-items: center; gap: 6px; }
     .conn-menu {
       position: absolute;
-      left: calc(100% + 6px);
+      right: clamp(4px, 100% - 328px, 392px);
       top: 118px;
       min-width: 220px;
       background: #2a2420;
@@ -324,7 +324,14 @@
     .glyph { display: inline-block; flex: none; width: 16px; height: 16px; vertical-align: middle; }
     .startup-mark { display: inline-flex; vertical-align: middle; color: var(--mute); margin-inline-start: 4px; }
     .pop-head .s .startup-mark { margin: 0; }
-    .conn-menu button:hover .startup-mark { color: inherit; }
+    .conn-menu, #mb-connections > .app-drop { width: max-content; min-width: 160px; max-width: 320px; }
+    .conn-menu button.connection-choice, .menubar .app-drop button.connection-choice {
+      display: grid; grid-template-columns: 14px minmax(0, 1fr) 16px 10px;
+      gap: 6px; align-items: center; padding: 3px 6px; line-height: 16px;
+    }
+    .connection-choice .choice-title { display: flex; align-items: center; min-width: 0; white-space: nowrap; overflow: hidden; }
+    .connection-choice .startup-mark { color: inherit; margin: 0; }
+    .connection-choice .sub-arr { text-align: center; font-size: 15px; }
     .onb.edit .body { overflow-y: auto; }
     .onb.edit .body > * { flex-shrink: 0; }
     .startup-field { margin: 8px 0 4px; }
@@ -775,7 +782,9 @@
       display: flex; align-items: center; gap: 8px; padding: 5px 2px;
       font-size: 12.5px; cursor: pointer; border-radius: 8px;
     }
-    .other .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .other .n { flex: 1; min-width: 0; display: flex; align-items: center; }
+    .other .n .startup-mark, .connection-choice .startup-mark { flex: none; }
+    .other .profile-label, .connection-choice .profile-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .other .tm { color: var(--mute); font-size: 11.5px; }
     .other .tm.err { color: var(--err); }
     .other .mini { padding: 4px 9px; font-size: 11px; }
@@ -835,7 +844,6 @@
     #scene[dir="rtl"] .route-tag, #scene[dir="rtl"] .pop-badge { margin-left: 0; margin-right: 6px; }
     #scene[dir="rtl"] .chev { margin-left: 0; margin-right: 4px; }
     #scene[dir="rtl"] .mbanner { padding: 8px 12px 8px 8px; }
-    #scene[dir="rtl"] .conn-menu { left: auto; right: calc(100% + 6px); }
     #scene[dir="rtl"] .toggle i { left: auto; right: 2px; transition: right .2s ease; }
     #scene[dir="rtl"] .toggle.on i { left: auto; right: 16px; }
     #scene[dir="rtl"] .loft-check.on::after { left: auto; right: 5px; }
@@ -965,7 +973,7 @@
       clear: '<path d="M3 6h18M9 6V2.5h6V6M5.5 6l1 15.5h11l1-15.5M10 10v7.5M14 10v7.5"/>',
       back: '<path d="M20.5 12h-17M10.5 5l-7 7 7 7"/>',
       done: '<path d="M3.5 12.5 9 18 20.5 6"/>',
-      off: '<path d="M4 2.5 20.7 13l-7 .8 3.6 6.4-3.6 1.7-3.4-6.5-4.6 5Z"/>',
+      off: '<path d="M10.5 6.4 14.4 2 13.1 9M15.2 11H19.3L17.5 13M13.5 17.5 9.5 22 10.8 15M8.8 13H4.7L6.6 10.8M3 3 21 21"/>',
       always: '<path d="M14.4 2 4.7 13h6.4L9.5 22l9.8-11h-6.5Z"/>',
       remember: '<path d="M11.5 2 1.8 13h6.4L6.6 22l9.8-11H9.9ZM14.2 21.3 18 12.5l3.8 8.8M15.5 18.5h5"/>'
     };
@@ -1327,7 +1335,7 @@
       const rows = PROFILES.filter((p) => p.id !== activeId && (p.up || p.err)).map((p) => `
         <div class="other" data-prefer="${p.id}">
           <span class="lamp-dot ${p.err ? "err" : "on"}"></span>
-          <span class="n">${pname(p)}${startupMark(p)}</span>
+          <span class="n"><span class="profile-label">${pname(p)}</span>${startupMark(p)}</span>
           <span class="tm ${p.err ? "err" : ""}">${p.err ? t("err") : UPTIME[p.id]}</span>
           <button class="mini" data-toggle="${p.id}">${p.err ? t("retry") : t("disconnect")}</button>
         </div>`).join("");
@@ -1414,6 +1422,13 @@
       }).join("");
     }
 
+    function connectionChoice(p, status = "", bar = false) {
+      const field = bar ? "data-connection" : "data-profile";
+      return `<button type="button" class="connection-choice" ${field}="${p.id}" title="${escAttr(pname(p))}">
+        <span>${p.id === activeId ? "✓" : ""}</span>
+        <span class="choice-title"><span class="profile-label">${pname(p)}</span>${status ? `<span>  ·  ${status}</span>` : ""}</span>
+        ${startupMark(p)}<span class="sub-arr">›</span></button>`;
+    }
     function connMenu() {
       return `<div class="conn-menu">${PROFILES.map((p) => {
         const selected = p.id === activeId;
@@ -1421,7 +1436,7 @@
         let st = "";
         if (p.err) st = t("fail");
         else if (live) st = extIPOn ? "203.0.113.17" : t("pill_on");
-        return `<button type="button" data-profile="${p.id}"><span>${selected ? "✓ " : ""}${pname(p)}${startupMark(p)}${st ? "  ·  " + st : ""}</span></button>`;
+        return connectionChoice(p, st);
       }).join("")}</div>`;
     }
 
@@ -2264,7 +2279,7 @@ outbounds:
         <span class="app-menu" id="mb-connections">
           <span class="mb-nav">${t("conns")}</span>
           <div class="app-drop">
-            ${PROFILES.map(p => `<button type="button" data-connection="${p.id}">${startupMark(p)} ${pname(p)} ›</button>`).join("")}
+            ${PROFILES.map(p => connectionChoice(p, "", true)).join("")}
             <hr><button type="button" data-go="list">${t("conns")}…</button>
           </div>
         </span>

@@ -82,7 +82,7 @@ final class SessionRow: FlippedView {
         let actH: CGFloat = 22
         act.frame = NSRect(x: width - inset - actW, y: round((h - actH) / 2), width: actW, height: actH)
         let dotS: CGFloat = 7
-        dot.frame = NSRect(x: inset, y: round((h - dotS) / 2), width: dotS, height: dotS)
+        dot.frame = NSRect(x: inset, y: bounds.midY - dotS / 2, width: dotS, height: dotS)
         // The name keeps at least ~55% of the room; uptime or status gets what is left.
         let nameX = inset + dotS + 8
         let room = act.frame.minX - 8 - nameX - ProfileStore.Startup.iconSpace
@@ -93,7 +93,7 @@ final class SessionRow: FlippedView {
         let timeX = act.frame.minX - 8 - timeW
         time.frame = NSRect(x: timeX, y: round((h - 18) / 2), width: timeW, height: 18)
         name.frame = NSRect(x: nameX, y: round((h - 18) / 2), width: min(nameNeed, max(20, timeX - 8 - nameX - ProfileStore.Startup.iconSpace)), height: 18)
-        badge.place(mode, after: name)
+        badge.place(mode, after: name, centerY: bounds.midY)
     }
 
     /// Row click: makes this session the preferred one.

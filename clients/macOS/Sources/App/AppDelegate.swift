@@ -340,11 +340,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let simple = engine.store.simple
-        for p in rows {
-            let name = p.name.isEmpty ? Palette.hostOf(p.url) : p.name
+        let names = rows.map { $0.name.isEmpty ? Palette.hostOf($0.url) : $0.name }
+        let width = ConnPickRow.menuWidth(names.map { ($0, "") })
+        for (p, name) in zip(rows, names) {
             let it = NSMenuItem(title: name, action: nil, keyEquivalent: "")
             it.state = p.id == engine.displayID ? .on : .off
-            engine.store.startup(p.id).decorate(it)
+            it.view = ConnPickRow(item: it, mode: engine.store.startup(p.id), width: width)
             it.submenu = connectionSubmenu(p, simple: simple)
             menu.addItem(it)
         }
