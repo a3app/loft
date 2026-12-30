@@ -1,5 +1,6 @@
 /* Real tunnel planner and transaction, with a simulated IP Helper backend. */
 #include "tunnel.h"
+#include "../service/readiness.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -57,7 +58,7 @@ static int dns(const char *value) {
 
 static int exists(const RouteKey *row) { return find(row) >= 0; }
 static int matches(const char *value) { return !strcmp(value, sys.dns); }
-static const TunnelOps ops = {add, remove_row, addr, set_mtu, dns, exists, matches, NULL, NULL};
+static const TunnelOps ops = {add, remove_row, addr, set_mtu, dns, exists, matches, NULL, NULL, NULL};
 static LoftRoutes split;
 static LoftPrefs prefs;
 static RouteKey gateway = {.index = 7, .hop = 0xc0000201};
@@ -140,6 +141,76 @@ static void verify_rollback(void) {
     assert(tc_clear(&state, &ops));
 }
 
+/* Drive the production wait loop with a fake clock and the real transaction. */
+static struct {
+    uint32_t now;
+    unsigned cancel, tentative, unreachable;
+    int duplicate;
+    Readiness address, routes;
+} sim;
+
+static uint32_t clock_ms(void) { return sim.now; }
+static int wait_ms(uint32_t delay) {
+    assert(delay <= 50);
+    sim.now += delay;
+    return !sim.cancel || sim.now < sim.cancel;
+}
+
+static int probe_address(const void *arg) {
+    assert(sys.ip == *(const uint32_t *)arg && sys.mtu && !sys.count && !*sys.dns);
+    if (sim.duplicate) return PROBE_FAILED;
+    return sim.address.attempts <= sim.tentative ? PROBE_PENDING : PROBE_READY;
+}
+
+static int probe_paths(const void *arg) {
+    const TunnelConfig *cfg = arg;
+    assert(sys.count == cfg->count && !*sys.dns);
+    return sim.routes.attempts <= sim.unreachable ? PROBE_PENDING : PROBE_READY;
+}
+
+static int ready_address(uint32_t ip) {
+    return await_ready(&sim.address, 525, clock_ms, wait_ms, probe_address, &ip);
+}
+
+static int ready_paths(const TunnelConfig *cfg) {
+    return await_ready(&sim.routes, 125, clock_ms, wait_ms, probe_paths, cfg);
+}
+
+static void readiness(void) {
+    TunnelConfig cfg = config(1);
+    TunnelOps checked = ops;
+    checked.address_ready = ready_address;
+    checked.verify_paths = ready_paths;
+    for (unsigned scenario = 0; scenario < 6; scenario++) {
+        memset(&sys, 0, sizeof sys);
+        memset(&sim, 0, sizeof sim);
+        TunnelState state = {0};
+        switch (scenario) {
+        case 0: break; /* healthy fast path */
+        case 1: sim.now = UINT32_MAX - 25; sim.tentative = 3; sim.unreachable = 2; break;
+        case 2: sim.tentative = 99; break;
+        case 3: sim.duplicate = 1; break;
+        case 4: sim.tentative = 99; sim.cancel = 100; break;
+        case 5: sim.unreachable = 99; break;
+        }
+        int success = scenario < 2;
+        assert(tc_apply(&state, &cfg, &gateway, &checked) == success);
+        if (success) {
+            assert(matches(cfg.dns) && defaults() && sim.address.elapsed == sim.tentative * 50 &&
+                   sim.routes.elapsed == sim.unreachable * 50);
+            assert(tc_clear(&state, &checked));
+        } else if (scenario == 5) {
+            assert(sim.routes.expired && sim.now == 125 && sys.deleted == cfg.count);
+        } else {
+            assert(!sim.routes.attempts && !sys.deleted && sys.addr_calls == 2);
+            if (scenario == 2) assert(sim.address.expired && sim.now == 525);
+            if (scenario == 3) assert(!sim.address.expired && !sim.now && sim.address.attempts == 1);
+            if (scenario == 4) assert(!sim.address.expired && sim.now == 100 && sim.address.attempts == 2);
+        }
+        assert(!sys.count && !sys.mtu && !sys.ip && !*sys.dns && !state.count && !state.ip);
+    }
+}
+
 static void ownership(void) {
     memset(&sys, 0, sizeof sys);
     TunnelConfig c = config(1);
@@ -161,6 +232,7 @@ int main(void) {
     repeated();
     rollback();
     verify_rollback();
+    readiness();
     ownership();
     TunnelConfig c = {0};
     assert(!tc_route(&c, "10.0.0.0/xyz", TC_VIA));
@@ -170,6 +242,6 @@ int main(void) {
     assert(!tc_insert(&c, (TunnelRoute){TC_ROUTES, 32, TC_VIA}));
     assert(!tunnel_config(&c, "10.1.2.3", "", "", "bad", 0, &prefs, &split));
     assert(!tunnel_config(&c, "10.1.2.3", "", "", "", 1, &prefs, &split));
-    puts("tunnel: default toggle, 500 updates, DNS, MTU, gateway, ownership, limits and rollback OK");
+    puts("tunnel: readiness, cancellation, default toggle, 500 updates, DNS, MTU, gateway, ownership, limits and rollback OK");
     return 0;
 }

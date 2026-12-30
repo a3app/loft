@@ -121,6 +121,17 @@ static void highlight(int id, int x, int y, int w, int h) {
               focused(id) ? C_LAMP : CLR_INVALID);
 }
 
+/* The hit area is wider than the visible thumb. */
+void ui_journal_scroll(Win *w) {
+    RECT thumb;
+    if (!pdc || !journal_thumb(w, &thumb)) return;
+    int hot = w->hot == HIT_JOURNAL_SCROLL;
+    int width = sc(hot || w->dragging ? 7 : 5);
+    int x = (thumb.left + thumb.right - width) / 2;
+    plate(x, thumb.top, width, thumb.bottom - thumb.top, (width + 1) / 2,
+          w->dragging ? C_LAMP : hot ? C_STONE : C_MUTE, CLR_INVALID);
+}
+
 void ui_field(HWND ed, int x, int y, int w, int h) {
     span(y, h);
     if (mode || !pdc) return;

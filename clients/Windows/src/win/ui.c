@@ -168,79 +168,8 @@ static void field(HWND ed, int x, int *y, int w, const char *label) {
     *y += sc(44);
 }
 
-/* journal_text joins the journal (the in-app log, a ring buffer of
-   LOFT_JOURNAL lines in g.journal) into one CRLF-separated string, oldest
-   line first. The caller frees the result. */
-static char *journal_text(void) {
-    int count = g.nj < LOFT_JOURNAL ? g.nj : LOFT_JOURNAL;
-    int start = g.nj < LOFT_JOURNAL ? 0 : g.nj % LOFT_JOURNAL;
-    char *b;
-    int i, o = 0;
-    b = (char *)malloc((size_t)count * 242u + 1u);
-    if (!b) return NULL;
-    for (i = 0; i < count; i++) {
-        const char *line = g.journal[(start + i) % LOFT_JOURNAL];
-        int L = (int)strlen(line);
-        memcpy(b + o, line, (size_t)L);
-        o += L;
-        b[o++] = '\r';
-        b[o++] = '\n';
-    }
-    b[o] = 0;
-    return b;
-}
-
-/* Keep the selection and viewport stable while the user reads old lines.
-   Only append new entries and remove lines evicted from the ring. */
-void journal_sync(void) {
-    Win *w = chrome_win(chrome_find(WK_JOURNAL));
-    if (!w || !w->ed[0] || w->journal_seen == g.nj) return;
-    HWND ed = w->ed[0];
-    int first = max(0, g.nj - LOFT_JOURNAL);
-    int seen = w->journal_seen;
-    int drop = first - max(0, seen - LOFT_JOURNAL);
-    DWORD a = 0, b = 0;
-    SendMessageW(ed, EM_GETSEL, (WPARAM)&a, (LPARAM)&b);
-    int top = (int)SendMessageW(ed, EM_GETFIRSTVISIBLELINE, 0, 0);
-    SCROLLINFO si = {0};
-    si.cbSize = sizeof si;
-    si.fMask = SIF_ALL;
-    int follow = !seen || (a == b && (!GetScrollInfo(ed, SB_VERT, &si) ||
-                          si.nPos + (int)si.nPage >= si.nMax));
-    SendMessageW(ed, EM_SETREADONLY, FALSE, 0);
-    if (!g.nj || seen <= first) {
-        SetWindowTextW(ed, L"");
-        seen = first;
-        follow = 1;
-    } else if (drop > 0) {
-        int cut = (int)SendMessageW(ed, EM_LINEINDEX, drop, 0);
-        if (cut > 0) {
-            SendMessageW(ed, EM_SETSEL, 0, cut);
-            SendMessageW(ed, EM_REPLACESEL, FALSE, (LPARAM)L"");
-            a = a > (DWORD)cut ? a - cut : 0;
-            b = b > (DWORD)cut ? b - cut : 0;
-            top = max(0, top - drop);
-        }
-    }
-    int end = GetWindowTextLengthW(ed);
-    SendMessageW(ed, EM_SETSEL, end, end);
-    for (int i = seen; i < g.nj; i++) {
-        wchar_t line[244];
-        int n = widen(g.journal[i % LOFT_JOURNAL], line, 242);
-        wcscpy(line + n, L"\r\n");
-        SendMessageW(ed, EM_REPLACESEL, FALSE, (LPARAM)line);
-    }
-    SendMessageW(ed, EM_SETREADONLY, TRUE, 0);
-    if (follow) SendMessageW(ed, EM_SCROLLCARET, 0, 0);
-    else {
-        SendMessageW(ed, EM_SETSEL, a, b);
-        SendMessageW(ed, EM_LINESCROLL, 0, top - SendMessageW(ed, EM_GETFIRSTVISIBLELINE, 0, 0));
-    }
-    w->journal_seen = g.nj;
-}
-
 /* copy_utf puts UTF-8 text on the Windows clipboard as Unicode text. */
-static void copy_utf(const char *s) {
+static void copy_utf(HWND owner, const char *s) {
     int nw;
     HGLOBAL mem;
     wchar_t *w;
@@ -256,7 +185,7 @@ static void copy_utf(const char *s) {
     }
     MultiByteToWideChar(CP_UTF8, 0, s, -1, w, nw);
     GlobalUnlock(mem);
-    if (!OpenClipboard(NULL)) {
+    if (!OpenClipboard(owner)) {
         GlobalFree(mem);
         return;
     }
@@ -778,19 +707,26 @@ void ui_update_progress(int percent) {
     repaint_update();
 }
 
-/* layout_journal draws the journal window: a read-only multi-line edit box
-   that fills the window, with Copy and Clear buttons below. */
-static void layout_journal(HWND hwnd, Win *w, int ww, int hh) {
-    int y = ui_bar(ww, 1);
-    int x = sc(12);
-    int eh;
-    (void)hwnd;
-    eh = hh - y - sc(48);
-    if (eh < sc(40)) eh = sc(40);
-    ui_field(w->ed[0], x, y + sc(8), ww - 2 * x, eh);
-    move_ed(w->ed[0], x + sc(8), y + sc(16), ww - 2 * x - sc(16), eh - sc(16), 1);
-    ui_button(ID_EXPORT, x, hh - sc(36), sc(110), sc(26), loft_t("copy"), 2);
-    ui_button(ID_DELETE, x + sc(118), hh - sc(36), sc(110), sc(26), loft_t("clear_log"), 2);
+/* Keep related actions together on two rows on narrow work areas. */
+static void layout_journal(Win *w, int ww, int hh) {
+    int y = ui_bar(ww, 1) + sc(8), x = sc(12), inset = sc(10);
+    int gap = sc(8), bh = sc(32), bottom = hh - x - bh;
+    int width = ww - 2 * x, stacked = width < sc(500);
+    int row = stacked ? bottom - bh - gap : bottom;
+    int bw = stacked ? (width - gap) / 2 : sc(118);
+    int eh = max(sc(40), row - y - sc(12));
+    int gutter = g.prefs.native_ui ? inset : sc(20);
+    ui_field(w->ed[0], x, y, width, eh);
+    move_ed(w->ed[0], x + inset, y + inset, width - inset - gutter, eh - 2 * inset, 1);
+    if (!draw_mode()) {
+        if (g.prefs.native_ui) SetRectEmpty(&w->journal_track);
+        else SetRect(&w->journal_track, ww - x - gutter, y + inset, ww - x - sc(2), y + eh - inset);
+        ui_journal_scroll(w);
+    }
+    ui_button(ID_JOURNAL_COPY, x, row, bw, bh, loft_t("copy"), 0);
+    ui_button(ID_DELETE, x + bw + gap, row, bw, bh, loft_t("clear_log"), 0);
+    ui_button(ID_EXPORT, ww - x - 2 * bw - gap, bottom, bw, bh, loft_t("export"), 0);
+    ui_button(ID_JOURNAL_CLOSE, ww - x - bw, bottom, bw, bh, loft_t("win.close"), 1);
 }
 
 /* layout_routes draws the split-routing editor. A zone is a named group of
@@ -864,11 +800,7 @@ void ui_create(HWND hwnd, Win *w) {
         ed_set(w->ed[0], port);
         ed_set(w->ed[1], g.prefs.ext_ip_url);
     } else if (w->kind == WK_JOURNAL) {
-        w->ed[0] = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | ES_AUTOHSCROLL | WS_HSCROLL, 0, 0, 0, 0, hwnd, (HMENU)(INT_PTR)710, g.inst, NULL);
-        if (w->ed[0]) {
-            SendMessageW(w->ed[0], WM_SETFONT, (WPARAM)g.f_mono, TRUE);
-            SendMessageW(w->ed[0], EM_SETLIMITTEXT, LOFT_JOURNAL * 244, 0);
-        }
+        journal_create(w);
     } else if (w->kind == WK_ROUTES) {
         w->ed[0] = make_edit(hwnd, 710, 0);
         w->ed[1] = make_edit(hwnd, 711, 0);
@@ -894,7 +826,7 @@ void ui_layout(HWND hwnd, Win *w, int ww, int hh) {
     case WK_SET: layout_settings(hwnd, w, ww, hh); break;
     case WK_EDIT: layout_edit(hwnd, w, ww, hh); break;
     case WK_ABOUT: layout_about(ww); break;
-    case WK_JOURNAL: layout_journal(hwnd, w, ww, hh); break;
+    case WK_JOURNAL: layout_journal(w, ww, hh); break;
     case WK_ROUTES: layout_routes(hwnd, w, ww, hh); break;
     case WK_UPDATE: layout_update(ww); break;
     case WK_FIRST: layout_first(hwnd, w, ww, hh); break;
@@ -1288,12 +1220,16 @@ void ui_command(HWND hwnd, Win *w, int id) {
     case ID_SETTINGS: pop_close(); open_settings(); break;
     case ID_QUIT: quit_app(); return;
     case ID_IMPORT: pop_close(); import_dialog(pop_kind(w->kind) ? NULL : hwnd); break;
+    case ID_JOURNAL_CLOSE: chrome_hide(hwnd); return;
+    case ID_JOURNAL_COPY: {
+        char *t = journal_text();
+        copy_utf(hwnd, t);
+        free(t);
+        return;
+    }
     case ID_EXPORT:
-        if (w->kind == WK_JOURNAL) {
-            char *t = journal_text();
-            copy_utf(t);
-            free(t);
-        } else export_profile(hwnd, w->kind == WK_EDIT ? w->extra[0] : g.active);
+        if (w->kind == WK_JOURNAL) journal_export(hwnd, GetSaveFileNameW);
+        else export_profile(hwnd, w->kind == WK_EDIT ? w->extra[0] : g.active);
         break;
     case ID_SAVE: if (save_edit(w)) ShowWindow(hwnd, SW_HIDE); break;
     case ID_DELETE:
@@ -1480,9 +1416,11 @@ void open_about(void) {
 /* open_journal shows the journal window with the current log. */
 void open_journal(void) {
     HWND h = chrome_find(WK_JOURNAL);
-    if (!h) h = chrome_open(WK_JOURNAL, sc(520), sc(512));
-    journal_sync();
+    if (!h) h = chrome_open(WK_JOURNAL, sc(640), sc(512));
+    if (!h) return;
     show_wnd(h);
+    UpdateWindow(h);
+    journal_sync();
 }
 
 /* open_routes shows the split-routing editor. */

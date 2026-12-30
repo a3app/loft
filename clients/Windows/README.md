@@ -95,6 +95,12 @@ For each TUN attempt Windows resolves IPv4 once for the service and core. DNS ha
 
 The journal shows attempt IDs, uplink, gateway, DNS timing, IPv4, TCP, TLS and QUIC results. Diagnostics also saves `%APPDATA%\loft\journal.log`. Review network addresses and interface names before sharing it.
 
+The service waits up to 5 seconds for the Wintun IPv4 address to become a usable source on a connected interface. It then allows up to 1.5 seconds for Windows to select Wintun for every tunnel DNS server combined. A duplicate address fails immediately. If either check fails, the service tries to restore the previous configuration.
+
+In the journal, `wait=900+50ms` means 900 ms for the address and 50 ms for DNS routes. In `%ProgramData%\loft\svc.log`, `dad` shows the initial and final duplicate address detection states. `address` and `routes` show elapsed milliseconds and probe counts. For `stage=dns-route`, compare `tun` with the selected interface `via`. A zero value for `via` means the lookup did not return a route. The service log can include internal addresses even when desktop diagnostics are off.
+
+When Loft configures DNS through the registry, the service logs the Wintun adapter GUID and separate results for notifying Windows (`notify`) and flushing the resolver cache (`flush`). A zero means success. Check the `dns registry set` and `dns registry restore` entries to confirm which adapter was updated.
+
 Double-click `loft.exe`. A second launch passes its command line to the running instance (`Local\LoftClient`).
 
 User files live under `%APPDATA%\loft`: profiles, DPAPI keys, prefs, routes, journal, and the per-profile instance file that `loft-core` receives as `-instance-file`. Profile YAML does not contain the key. Export to `.loft` includes the key and asks first.

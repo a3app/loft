@@ -57,6 +57,7 @@ typedef struct {
     int (*dns_matches)(const char *);
     int (*select_path)(RouteKey *);
     int (*verify_paths)(const TunnelConfig *);
+    int (*address_ready)(uint32_t ip);
 } TunnelOps;
 
 /* Parse resolver lists, normalize IPv4 and skip valid IPv6 in mixed lists.

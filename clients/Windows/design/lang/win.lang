@@ -274,6 +274,7 @@ WIN_PACKS["zh"] = {
 };
 
 WIN_PACKS["fr"] = {
+  "win.close": "Fermer",
   "appearance": "Apparence",
   "appearance.d": "Le mode système reprend les couleurs de Windows et désactive les animations.",
   "appearance.system": "Système",
@@ -283,6 +284,7 @@ WIN_PACKS["fr"] = {
 };
 
 WIN_PACKS["de"] = {
+  "win.close": "Schließen",
   "appearance": "Darstellung",
   "appearance.d": "Im Systemmodus gelten die Windows-Farben. Animationen sind aus.",
   "appearance.system": "System",
@@ -292,6 +294,7 @@ WIN_PACKS["de"] = {
 };
 
 WIN_PACKS["it"] = {
+  "win.close": "Chiudi",
   "appearance": "Aspetto",
   "appearance.d": "La modalità di sistema usa i colori di Windows e disattiva le animazioni.",
   "appearance.system": "Sistema",
@@ -301,6 +304,7 @@ WIN_PACKS["it"] = {
 };
 
 WIN_PACKS["pt"] = {
+  "win.close": "Fechar",
   "appearance": "Aparência",
   "appearance.d": "O modo do sistema usa as cores do Windows e desativa as animações.",
   "appearance.system": "Sistema",
@@ -310,6 +314,7 @@ WIN_PACKS["pt"] = {
 };
 
 WIN_PACKS["vi"] = {
+  "win.close": "Đóng",
   "appearance": "Giao diện",
   "appearance.d": "Chế độ hệ thống dùng màu của Windows và tắt hiệu ứng chuyển động.",
   "appearance.system": "Hệ thống",
@@ -319,6 +324,7 @@ WIN_PACKS["vi"] = {
 };
 
 WIN_PACKS["ja"] = {
+  "win.close": "閉じる",
   "appearance": "外観",
   "appearance.d": "システムでは Windows の配色を使い、アニメーションを無効にします。",
   "appearance.system": "システム",
@@ -328,6 +334,7 @@ WIN_PACKS["ja"] = {
 };
 
 WIN_PACKS["ko"] = {
+  "win.close": "닫기",
   "appearance": "모양",
   "appearance.d": "시스템 모드는 Windows 색상을 사용하고 애니메이션을 끕니다.",
   "appearance.system": "시스템",

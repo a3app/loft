@@ -51,10 +51,10 @@ INSTALL_HDR := src/win/layout.h src/win/service_control.h src/win/registration.h
 GUI_SRC := src/update_view.c src/tunnel.c src/util.c src/json.c src/l10n.c src/profile.c src/share.c src/routes.c \
 	src/win/utf.c src/win/key.c src/win/service_client.c src/win/assoc.c \
 	$(INSTALL_SRC) src/win/store_tx.c src/win/store.c src/win/app.c src/win/session.c src/win/core_process.c src/win/net.c \
-	src/win/draw.c src/win/chrome.c src/win/tray.c src/win/ui.c $(UPDATE_GUI) src/win/main.c
+	src/win/draw.c src/win/chrome.c src/win/tray.c src/win/journal.c src/win/ui.c $(UPDATE_GUI) src/win/main.c
 HDR := src/win/store_tx.h src/update_view.h src/win/session.h src/tunnel.h src/util.h src/json.h src/l10n.h src/profile.h src/share.h src/routes.h src/win/common.h src/win/update.h $(INSTALL_HDR)
 
-GUI_LIBS := -lgdiplus -lws2_32 -lcrypt32 -lwinhttp -lshell32 -lcomdlg32 -lole32 -luuid -lgdi32 -luser32 -ladvapi32 -luserenv -lbcrypt
+GUI_LIBS := -lgdiplus -lws2_32 -lcrypt32 -lwinhttp -lshell32 -lcomdlg32 -lcomctl32 -lole32 -luuid -lgdi32 -luser32 -ladvapi32 -luserenv -lbcrypt
 SERVICE_LIBS := -lfwpuclnt -liphlpapi -ladvapi32 -lws2_32 -luser32 -lshell32 -lole32 -lcrypt32 -lbcrypt
 
 .PHONY: all test core core-arm64 front front-arm64 assets clean release github portable store payload
@@ -122,7 +122,7 @@ $(DIST)/obj/x86/service.res: $(DIST)/obj/loft-trust.pem res/service.rc res/app.m
 	mkdir -p $(@D)
 	$(WR86) -O coff -I $(ROOT)/docs/brand/windows -I $(DIST)/obj -o $@ res/service.rc
 
-$(DIST)/x64/bin/loft-service.exe: $(SERVICE_SRC) service/network.h service/hold.h src/tunnel.h $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/x64/service.res
+$(DIST)/x64/bin/loft-service.exe: $(SERVICE_SRC) service/network.h service/readiness.h service/hold.h src/tunnel.h $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/x64/service.res
 	mkdir -p $(@D)
 	$(CC64) $(CFLAGS) -o $@ $(SERVICE_SRC) $(DIST)/obj/x64/service.res $(SERVICE_LIBS)
 
@@ -155,12 +155,12 @@ test-portable: $(DIST)/obj/x64/app.res
 	$(CC64) $(CFLAGS) -mconsole -ULOFT_VERSION -DLOFT_VERSION=\"0.0.0\" -o $(DIST)/obj/x64/test-portable.exe \
 		tests/test_portable.c service/verify.c src/win/update_manifest.c $(UPDATE_COMMON) $(INSTALL_SRC) $< $(GUI_LIBS)
 
-# Build a previous service that accepts the current release.
+# The previous service also exercises the Win7 registry DNS path on modern Windows.
 test-service: $(DIST)/obj/x64/service.res
-	$(CC64) $(CFLAGS) -DLOFT_PREVIOUS_FIXTURE -ULOFT_VERSION -DLOFT_VERSION=\"0.0.0\" -o $(DIST)/obj/x64/previous-service.exe \
+	$(CC64) $(CFLAGS) -DLOFT_PREVIOUS_FIXTURE -DLOFT_TEST_REGISTRY_DNS -ULOFT_VERSION -DLOFT_VERSION=\"0.0.0\" -o $(DIST)/obj/x64/previous-service.exe \
 		$(SERVICE_SRC) $< $(SERVICE_LIBS)
 
-$(DIST)/x86/bin/loft-service.exe: $(SERVICE_SRC) service/network.h service/hold.h src/tunnel.h $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/x86/service.res
+$(DIST)/x86/bin/loft-service.exe: $(SERVICE_SRC) service/network.h service/readiness.h service/hold.h src/tunnel.h $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/x86/service.res
 	mkdir -p $(@D)
 	$(CC86) $(CFLAGS) -o $@ $(SERVICE_SRC) $(DIST)/obj/x86/service.res $(SERVICE_LIBS)
 
@@ -176,7 +176,7 @@ $(DIST)/arm64/loft.exe: $(GUI_SRC) $(HDR) $(DIST)/obj/version $(DIST)/obj/arm64/
 	mkdir -p $(@D)
 	$(CCARM) $(CFLAGS) -o $@ $(GUI_SRC) $(DIST)/obj/arm64/app.res $(GUI_LIBS)
 
-$(DIST)/arm64/bin/loft-service.exe: $(SERVICE_SRC) service/network.h service/hold.h src/tunnel.h $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/arm64/service.res
+$(DIST)/arm64/bin/loft-service.exe: $(SERVICE_SRC) service/network.h service/readiness.h service/hold.h src/tunnel.h $(INSTALL_HDR) src/win/update.h $(DIST)/obj/version $(DIST)/obj/arm64/service.res
 	mkdir -p $(@D)
 	$(CCARM) $(CFLAGS) -o $@ $(SERVICE_SRC) $(DIST)/obj/arm64/service.res $(SERVICE_LIBS)
 

@@ -309,6 +309,13 @@ static int shutdown_tunnel(int keep_hold) {
     return 1;
 }
 
+static DWORD network_wait(DWORD ms) {
+    HANDLE stop[] = {SvcStop, T.stop, T.owner};
+    DWORD result = WaitForMultipleObjects(3, stop, FALSE, ms);
+    if (result == WAIT_TIMEOUT) return ERROR_SUCCESS;
+    return result == WAIT_FAILED ? GetLastError() : ERROR_OPERATION_ABORTED;
+}
+
 static int start_adapter(void) {
     SECURITY_ATTRIBUTES sa;
     PSECURITY_DESCRIPTOR sd = NULL;
@@ -333,7 +340,7 @@ static int start_adapter(void) {
         index = 0;
         Sleep(100);
     }
-    if (!index || !network_init(luid, index)) return 0;
+    if (!index || !network_init(luid, index, network_wait, slog)) return 0;
     T.luid = luid.Value;
     T.network = 1;
     if (!pipe_sd(&sa, &sd)) return 0;
@@ -437,8 +444,10 @@ static const char *on_cmd(DWORD pid, TunnelRequest *req) {
     int result = network_apply(&req->config);
     if (result == 0) return network_report();
     if (result < 0 || !workers_alive()) {
+        DWORD e = result < 0 ? GetLastError() : ERROR_BROKEN_PIPE;
         shutdown_tunnel(T.hold);
-        return "tunnel configuration failed";
+        SetLastError(e);
+        return result < 0 ? network_report() : "tunnel configuration failed";
     }
     if (!hold_online(req->hold, &req->config, T.luid)) {
         DWORD e = GetLastError();
@@ -469,7 +478,10 @@ static void control(HANDLE pipe, TunnelRequest *req) {
     if (err) {
         reply.error = GetLastError();
         if (!reply.error) reply.error = ERROR_INVALID_DATA;
-        snprintf(reply.message, sizeof reply.message, "%s (%lu)", err, (unsigned long)reply.error);
+        if (err == network_report()) {
+            snprintf(reply.message, sizeof reply.message, "%s", err);
+            network_report_clear();
+        } else snprintf(reply.message, sizeof reply.message, "%s (%lu)", err, (unsigned long)reply.error);
         slog(reply.message);
     } else if (req->op == TC_APPLY || req->op == TC_CHECK) {
         snprintf(reply.message, sizeof reply.message, "%s", network_report());

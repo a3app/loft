@@ -233,6 +233,7 @@ int tc_apply(TunnelState *s, const TunnelConfig *cfg, const RouteKey *gw, const 
             if (!ops->exists(&s->owned[i])) s->owned[i] = s->owned[--s->count];
     }
     if (address(s, cfg->ip, ops) && mtu(s, cfg->mtu, ops) &&
+        (!ops->address_ready || ops->address_ready(cfg->ip)) &&
         reconcile(s, rows, n, ops) && (!ops->verify_paths || ops->verify_paths(cfg)) &&
         dns(s, cfg->dns, ops)) return 1;
     int ok = dns(s, before.dns, ops);
