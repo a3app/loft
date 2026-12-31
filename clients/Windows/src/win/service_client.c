@@ -305,6 +305,10 @@ static void perform(SvcJob *job) {
     }
     if (!exchange(pid, req, out)) {
         failure(out, "Loft service unavailable or incompatible. Update the service and client together.");
+    } else if (req->op == TC_OPEN && out->error == ERROR_RETRY) {
+        /* The previous attempt is still releasing its Wintun lease. Use
+           the normal bounded retry policy, never steal a live session. */
+        job->retryable = 1;
     } else if (!out->error && req->op == TC_OPEN) {
         TunnelRequest servers = {.magic = TC_MAGIC, .op = TC_ENDPOINTS, .id = req->id, .hold = req->hold};
         if (!svc_endpoints(&servers.config, job)) {

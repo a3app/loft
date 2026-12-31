@@ -322,13 +322,13 @@ OTHER = "198.18.7.2"
 SERVER = "198.18.8.1"
 
 
-def group_request(op, attempt, rank, *, reject=False, duplicate=False, label=None):
+def group_request(op, attempt, rank, *, reject=False, duplicate=False, label=None, shared=False):
     # Never install a default route or enable live machine-wide blocking here.
     second = rank == 2
     routes, dns, local = [], "", 0
     if op == APPLY:
-        local = SECOND if second and not duplicate else LOCAL
-        dns = PEER + "," + OTHER if second else PEER
+        local = (LOCAL + 14 if shared else SECOND) if second and not duplicate else LOCAL
+        dns = PEER + "," + OTHER if second and not shared else PEER
         routes = [(addr, 1) for addr in dns.split(",")]
     elif op == ENDPOINTS:
         routes = [(SERVER, 2)]
@@ -441,6 +441,39 @@ def check_multi():
     group_request(FORGET, 0, 2)
     assert not any(peer_interfaces(p) for p in (PEER, OTHER, SERVER))
     assert not group_adapters()
+    # Like the two Win7 profiles: different leases in one subnet, identical
+    # server and resolver. A standby may have no private peer routes at all.
+    # Exercise both creation orders with fresh adapters, not just a warm cache.
+    for first, second in ((1, 2), (2, 1)):
+        with group_pipe(60, first) as survivor:
+            assert group_request(APPLY, 60, first, shared=True) == 60
+            original = group_adapters()
+            owner = LOCAL if first == 1 else LOCAL + 14
+            receive_probe(survivor, local=owner)
+            with group_pipe(61, second):
+                assert group_request(CHECK, 60, first) == 60
+                receive_probe(survivor, local=owner)
+                assert group_request(APPLY, 61, second, shared=True) == (60 if first == 1 else 61)
+                active = group_adapters()
+                assert active[one][1] == PEER and active[two][1] == "", active
+                assert peer_source() == str(ipaddress.IPv4Address(LOCAL))
+                assert len(peer_interfaces(SERVER)) == 1
+            assert group_request(CHECK, 60, first) == 60
+            assert peer_source() == str(ipaddress.IPv4Address(owner))
+            receive_probe(survivor, local=owner)
+            idle = group_adapters()
+            assert idle[f"Loft - ci-profile-{first}"] == original[f"Loft - ci-profile-{first}"]
+            with group_pipe(62, second):
+                assert group_request(APPLY, 62, second, shared=True) == (60 if first == 1 else 62)
+                assert group_adapters() == active
+        wait_idle()
+        group_request(FORGET, 0, first)
+        group_request(FORGET, 0, second)
+        assert not group_adapters() and not peer_interfaces(SERVER) and not peer_interfaces()
+        print(f"Shared subnet TUN order {first} then {second}: survivor packet, "
+              "DNS handoff, GUID reuse and deletion passed")
+    events = log.read_bytes()[offset:]
+    assert b"cleanup pending" not in events and b"stage=profile-busy" not in events, events[-2000:]
     print("Two Wintun adapters, independent packet pipes, DNS promotion, GUID reuse and cleanup passed")
 
 

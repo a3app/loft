@@ -68,8 +68,9 @@ static struct {
 } W;
 
 /* Only the controller and watchdog modify lease state, under tunnel_lock.
-   Once started, packet workers share immutable handles until they join. */
+   The packet pipe stays open if the driver invalidates its rings. */
 static SRWLOCK tunnel_lock = SRWLOCK_INIT;
+enum { RING_CAPACITY = 0x400000 };
 /* An idle adapter is not a live lease. It has no packet pipe, address,
    DNS or routes. It belongs to an account/profile pair until deletion. */
 typedef struct {
@@ -82,7 +83,11 @@ typedef struct {
 
 typedef struct {
     unsigned slot;
-    DWORD pid, id, started, checked;
+    DWORD pid, id, started, checked, cleanup_tick, cleanup_attempts, last_attempt;
+    volatile LONG worker_failed, rebound;
+    SRWLOCK rings;
+    GUID interface_guid;
+    NET_IFINDEX interface_index;
     int active, closing, network, legacy, prepared, primary;
     uint32_t priority;
     Adapter *adapter;
@@ -201,7 +206,7 @@ static int load_wintun(void) {
 }
 
 /* The packet handle belongs to the lease. Both directions use independent
-   overlapped events. No worker ever closes the pipe or the Wintun session. */
+   overlapped events. No worker ever closes the pipe. */
 static int finish_io(Tunnel *t, OVERLAPPED *ov, DWORD *size) {
     HANDLE waits[] = {t->stop, ov->hEvent};
     if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0 + 1)
@@ -226,18 +231,88 @@ static int transfer(Tunnel *t, HANDLE event, BYTE *buf, DWORD n, int write) {
     return !n;
 }
 
+/* Report the first failing direction, not the other worker's cancellation.
+   The controller joins both threads before reusing this slot. */
+static void worker_stopped(Tunnel *t, const char *stage, DWORD error) {
+    if (WaitForSingleObject(t->stop, 0) != WAIT_TIMEOUT ||
+        InterlockedCompareExchange(&t->worker_failed, 1, 0)) return;
+    SetEvent(t->stop);
+    char detail[150];
+    snprintf(detail, sizeof detail, "packet stop id=%lu slot=%u stage=%s win32=%lu",
+             t->id, t->slot, stage, error);
+    slog(detail);
+}
+
+/* Windows 7 can invalidate the rings of a live adapter during installation
+   of a second one. Only RX waits on the session event and can replace it.
+   Exclude TX from Allocate through Send. Never hold this lock for pipe I/O
+   or acquire tunnel_lock here (shutdown joins the workers under it). */
+static int reopen_rings(Tunnel *t, HANDLE *event) {
+    DWORD start = GetTickCount(), error = ERROR_NOT_READY;
+    unsigned attempts = 0;
+    HANDLE cancel[] = {t->stop, SvcStop, t->owner};
+    AcquireSRWLockExclusive(&t->rings);
+    InterlockedExchange(&t->rebound, 1);
+    W.end(t->ses);
+    t->ses = NULL;
+    for (DWORD delay = 0; GetTickCount() - start < 3000; delay = 100) {
+        if (WaitForMultipleObjects(ARRAYSIZE(cancel), cancel, FALSE, delay) != WAIT_TIMEOUT) {
+            error = ERROR_OPERATION_ABORTED;
+            break;
+        }
+        attempts++;
+        MIB_IF_ROW2 row = {0};
+        row.InterfaceLuid = t->adapter->luid;
+        error = GetIfEntry2(&row);
+        if (error) continue;
+        if (row.InterfaceIndex != t->interface_index || !IsEqualGUID(&row.InterfaceGuid, &t->interface_guid)) {
+            error = ERROR_DEVICE_REMOVED;
+            break;
+        }
+        t->ses = W.start(t->adapter->handle, RING_CAPACITY);
+        if (t->ses) {
+            *event = W.event(t->ses);
+            if (*event) break;
+            W.end(t->ses);
+            t->ses = NULL;
+            error = ERROR_INVALID_HANDLE;
+            break;
+        }
+        error = GetLastError();
+    }
+    int ok = t->ses != NULL;
+    ReleaseSRWLockExclusive(&t->rings);
+    char detail[160];
+    snprintf(detail, sizeof detail, "wintun rebind id=%lu slot=%u tun=%lu trigger=%lu win32=%lu attempts=%u elapsed=%lums",
+             t->id, t->slot, t->interface_index, (DWORD)ERROR_HANDLE_EOF, ok ? 0UL : error, attempts, GetTickCount() - start);
+    slog(detail);
+    SetLastError(error);
+    return ok;
+}
+
 static DWORD WINAPI rx_thread(LPVOID data) {
     Tunnel *t = data;
     BYTE buf[65535 + 4];
     HANDLE start[] = {t->stop, t->connected};
     HANDLE wait[] = {t->stop, W.event(t->ses)};
+    DWORD last_rebind = GetTickCount() - 5000;
+    const char *stage = "pipe-wait";
     if (!wait[1] || WaitForMultipleObjects(2, start, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) goto done;
     while (WaitForSingleObject(t->stop, 0) == WAIT_TIMEOUT) {
         DWORD n = 0;
+        stage = "wintun-receive";
         BYTE *pkt = W.recv(t->ses, &n);
         if (!pkt) {
-            if (GetLastError() != ERROR_NO_MORE_ITEMS ||
-                WaitForMultipleObjects(2, wait, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) break;
+            DWORD error = GetLastError();
+            if (error == ERROR_HANDLE_EOF && GetTickCount() - last_rebind >= 5000) {
+                stage = "wintun-rebind";
+                if (!reopen_rings(t, &wait[1])) break;
+                last_rebind = GetTickCount();
+                continue;
+            }
+            if (error != ERROR_NO_MORE_ITEMS) { SetLastError(error); break; }
+            stage = "wintun-wait";
+            if (WaitForMultipleObjects(2, wait, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) break;
             continue;
         }
         if (n >= 20 && n <= 65535) {
@@ -245,10 +320,11 @@ static DWORD WINAPI rx_thread(LPVOID data) {
             memcpy(buf + 4, pkt, n);
         }
         W.rel(t->ses, pkt);
+        stage = "pipe-write";
         if (n >= 20 && n <= 65535 && !transfer(t, t->written, buf, n + 4, 1)) break;
     }
 done:
-    SetEvent(t->stop);
+    worker_stopped(t, stage, GetLastError());
     return 0;
 }
 
@@ -257,6 +333,7 @@ static DWORD WINAPI tx_thread(LPVOID data) {
     BYTE buf[65535];
     OVERLAPPED ov = {0};
     DWORD done = 0;
+    const char *stage = "pipe-connect";
     ov.hEvent = t->read;
     if (!ConnectNamedPipe(t->pipe, &ov)) {
         DWORD e = GetLastError();
@@ -265,18 +342,28 @@ static DWORD WINAPI tx_thread(LPVOID data) {
     SetEvent(t->connected);
     for (;;) {
         DWORD n;
-        if (!transfer(t, t->read, (BYTE *)&n, sizeof n, 0) || n < 20 || n > sizeof buf ||
-            !transfer(t, t->read, buf, n, 0)) break;
-        BYTE *pkt = W.alloc(t->ses, n);
-        if (!pkt) {
-            if (GetLastError() == ERROR_BUFFER_OVERFLOW) continue;
+        stage = "pipe-read";
+        if (!transfer(t, t->read, (BYTE *)&n, sizeof n, 0)) break;
+        if (n < 20 || n > sizeof buf) { SetLastError(ERROR_INVALID_DATA); break; }
+        if (!transfer(t, t->read, buf, n, 0)) break;
+        stage = "wintun-allocate";
+        AcquireSRWLockShared(&t->rings);
+        BYTE *pkt = t->ses ? W.alloc(t->ses, n) : NULL;
+        DWORD error = pkt ? 0 : t->ses ? GetLastError() : ERROR_INVALID_HANDLE;
+        if (pkt) {
+            memcpy(pkt, buf, n);
+            W.send(t->ses, pkt);
+        }
+        ReleaseSRWLockShared(&t->rings);
+        /* A disconnected ring also signals the RX event. Do not kill
+           the pipe if TX observes the disconnect first. */
+        if (!pkt && error != ERROR_BUFFER_OVERFLOW && error != ERROR_HANDLE_EOF) {
+            SetLastError(error);
             break;
         }
-        memcpy(pkt, buf, n);
-        W.send(t->ses, pkt);
     }
 done:
-    SetEvent(t->stop);
+    worker_stopped(t, stage, GetLastError());
     return 0;
 }
 
@@ -302,8 +389,6 @@ static int stop_threads(Tunnel *t) {
     release(&t->connected);
     release(&t->read);
     release(&t->written);
-    if (t->ses) W.end(t->ses);
-    t->ses = NULL;
     return 1;
 }
 
@@ -380,7 +465,12 @@ static int acquire_adapter(Tunnel *t, const TunnelProfile *profile) {
         wcscpy(id.alias, L"Loft");
     } else if (!adapter_identity(t->owner, profile, &id)) return adapter_failure("identity", GetLastError());
     Adapter *a = adapter_lookup(&id, 1);
-    if (!a || a->busy) return adapter_failure("profile-busy", ERROR_BUSY);
+    if (!a || a->busy) {
+        for (unsigned i = 0; a && i < TC_SLOTS; i++)
+            if (tunnels[i].adapter == a && tunnels[i].closing)
+                return adapter_failure("profile-cleanup", ERROR_RETRY);
+        return adapter_failure("profile-busy", ERROR_BUSY);
+    }
     t->adapter = a;
     a->busy = 1;
     a->forget = t->legacy;
@@ -394,12 +484,12 @@ static int acquire_adapter(Tunnel *t, const TunnelProfile *profile) {
             if (!a->handle) return adapter_failure("create", GetLastError());
             W.luid(a->handle, &a->luid);
         }
-        t->ses = W.start(a->handle, 0x400000);
+        t->ses = W.start(a->handle, RING_CAPACITY);
         if (t->ses) {
-            GUID actual;
             WCHAR guid[39];
             char detail[180];
-            if (!ConvertInterfaceLuidToGuid(&a->luid, &actual) && StringFromGUID2(&actual, guid, ARRAYSIZE(guid))) {
+            if (!ConvertInterfaceLuidToGuid(&a->luid, &t->interface_guid) &&
+                StringFromGUID2(&t->interface_guid, guid, ARRAYSIZE(guid))) {
                 snprintf(detail, sizeof detail, "adapter %s id=%lu priority=%u guid=%.38ls",
                          reused ? "reused" : "created", t->id, t->priority, guid);
                 slog(detail);
@@ -433,6 +523,8 @@ static int start_adapter(Tunnel *t, const TunnelProfile *profile) {
         return adapter_failure(index ? "network" : "interface-index", index ? GetLastError() : ERROR_TIMEOUT);
     }
     t->luid = luid.Value;
+    t->interface_index = index;
+    InitializeSRWLock(&t->rings);
     t->network = 1;
     if (!pipe_sd(&sa, &sd)) return adapter_failure("pipe-security", GetLastError());
     swprintf(path, 96, L"\\\\.\\pipe\\loft-tun-%lu-%lu", (unsigned long)t->pid, (unsigned long)t->id);
@@ -597,6 +689,23 @@ rollback: {
     }
 }
 
+static int cleanup_pending(Tunnel *t, const char *detail) {
+    DWORD error = GetLastError(), now = GetTickCount();
+    /* Always record the first failure. The watchdog also runs before
+       every client request, so don't let a stuck item fill svc.log. */
+    if (!t->cleanup_attempts || now - t->cleanup_tick >= 30000) {
+        char line[256];
+        snprintf(line, sizeof line, "cleanup pending id=%lu slot=%u attempt=%lu %.160s",
+                 t->id, t->slot, t->cleanup_attempts + 1, detail);
+        slog(line);
+        t->cleanup_tick = now;
+    }
+    t->cleanup_attempts++;
+    t->last_attempt = now;
+    SetLastError(error);
+    return 0;
+}
+
 static int shutdown_tunnel(Tunnel *t, int keep_hold) {
     t->closing = 1;
     /* Guard the last disconnect before teardown, including split mode.
@@ -607,17 +716,33 @@ static int shutdown_tunnel(Tunnel *t, int keep_hold) {
         if (tunnels[i].active && !tunnels[i].closing) live++;
     if (keep_hold && !live && !hold_set(1, NULL)) slog("disconnect guard pending");
     holding = keep_hold;
-    if (!stop_threads(t)) return 0;
-    if (t->network && !network_clear(t->slot)) return 0;
+    if (!stop_threads(t)) return cleanup_pending(t, "stage=worker-join");
+    /* EndSession disconnects the link. Restore DNS, MTU and addresses
+       while IP Helper still sees the interface. Always release the rings
+       after the first attempt, even if a network operation needs retry. */
+    int cleared = !t->network || network_clear(t->slot);
+    DWORD error = GetLastError();
+    if (t->ses) W.end(t->ses);
+    t->ses = NULL;
+    if (!cleared) {
+        SetLastError(error);
+        return cleanup_pending(t, network_report(t->slot));
+    }
     t->network = t->active = t->primary = 0;
     if (SvcRun) {
         const char *err = sync_group(NULL, NULL, keep_hold);
-        if (err) { slog(err); return 0; }
+        if (err) return cleanup_pending(t, err);
     }
     if (t->adapter) {
         t->adapter->busy = 0;
         t->adapter->last_use = GetTickCount64();
         if (t->adapter->forget) drop_adapter(t->adapter);
+    }
+    if (t->cleanup_attempts) {
+        char line[96];
+        snprintf(line, sizeof line, "cleanup complete id=%lu slot=%u retries=%lu",
+                 t->id, t->slot, t->cleanup_attempts);
+        slog(line);
     }
     release(&t->owner);
     memset(t, 0, sizeof *t);
@@ -632,21 +757,44 @@ static int shutdown_all(void) {
     return ok && hold_set(0, NULL);
 }
 
+/* OPEN is also the client's DNS barrier: it resolves the new node as soon
+   as we reply. Wait for any displaced session and its routes first, rather
+   than letting a lookup race DAD and the next watchdog tick. */
+static int refresh_lease(Tunnel *t, int periodic) {
+    if (t->closing || !t->active) return 1;
+    int rebound = InterlockedExchange(&t->rebound, 0);
+    if (rebound) {
+        AcquireSRWLockShared(&t->rings);
+        int live = t->ses != NULL;
+        ReleaseSRWLockShared(&t->rings);
+        if (!live) return 0;
+    } else if (!periodic || GetTickCount() - t->checked < 3000) return 1;
+    t->checked = GetTickCount();
+    if (network_refresh(t->slot, rebound)) return 1;
+    slog(network_report(t->slot));
+    slog("network refresh failed, reconnect required");
+    return 0;
+}
+
 static void watchdog(void) {
     for (unsigned i = 0; i < TC_SLOTS; i++) {
         Tunnel *t = &tunnels[i];
         if (!t->owner) continue;
-        if (WaitForSingleObject(t->owner, 0) != WAIT_TIMEOUT || !workers_alive(t) ||
-            (!t->active && GetTickCount() - t->started > 90000)) t->closing = 1;
-        if (!t->closing && t->active && GetTickCount() - t->checked >= 3000) {
-            t->checked = GetTickCount();
-            if (!network_refresh(i)) {
-                slog(network_report(i));
-                slog("network refresh failed, reconnect required");
+        if (t->cleanup_attempts && GetTickCount() - t->last_attempt <
+            (t->cleanup_attempts < 4 ? 250U : 3000U)) continue;
+        if (!t->closing) {
+            const char *why = WaitForSingleObject(t->owner, 0) != WAIT_TIMEOUT ? "owner-exit" :
+                              !workers_alive(t) ? "workers-stopped" :
+                              !t->active && GetTickCount() - t->started > 90000 ? "setup-timeout" : NULL;
+            if (why) {
+                char detail[128];
+                snprintf(detail, sizeof detail, "watchdog id=%lu slot=%u reason=%s", t->id, i, why);
+                slog(detail);
                 t->closing = 1;
             }
         }
-        if (t->closing && !shutdown_tunnel(t, holding)) slog("cleanup pending");
+        if (!refresh_lease(t, 1)) t->closing = 1;
+        if (t->closing) shutdown_tunnel(t, holding);
     }
 }
 
@@ -676,7 +824,13 @@ static const char *on_cmd(DWORD pid, TunnelRequest *req) {
         if (!other->owner) { if (!empty) empty = other; continue; }
         count++;
         if (other->pid != pid || other->legacy != legacy) return "tunnel busy";
-        if (req->op == TC_OPEN && (legacy || other->priority == req->profile.priority)) return "tunnel busy";
+        if (req->op == TC_OPEN && (legacy || other->priority == req->profile.priority)) {
+            if (other->closing) {
+                SetLastError(ERROR_RETRY);
+                return "tunnel cleanup pending";
+            }
+            return "tunnel busy";
+        }
     }
     if (!legacy && (req->op == TC_RENAME || req->op == TC_FORGET)) return profile_change(pid, req);
     if (req->op == TC_CLOSE && !count) return NULL;
@@ -707,6 +861,14 @@ static const char *on_cmd(DWORD pid, TunnelRequest *req) {
             shutdown_tunnel(t, holding);
             SetLastError(error);
             return "cannot start Wintun";
+        }
+        for (unsigned i = 0; i < TC_SLOTS; i++) {
+            if (!refresh_lease(&tunnels[i], 0)) {
+                tunnels[i].closing = 1;
+                shutdown_tunnel(t, holding);
+                SetLastError(ERROR_RETRY);
+                return "existing tunnel interrupted during adapter creation";
+            }
         }
         /* Manual reconnect gets a fresh attempt ID. Restore the preferred
            profile's rank while other profiles are still online. */

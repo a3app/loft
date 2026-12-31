@@ -243,6 +243,12 @@ int tc_apply(TunnelState *s, const TunnelConfig *cfg, const RouteKey *gw, const 
     return ok ? 0 : -1;
 }
 
+void tc_interface_removed(TunnelState *s) {
+    s->ip = s->mtu = 0;
+    for (unsigned i = s->count; i-- > 0;)
+        if (s->owned[i].route.via == TC_VIA) s->owned[i] = s->owned[--s->count];
+}
+
 int tc_clear(TunnelState *s, const TunnelOps *ops) {
     int ok = reconcile(s, NULL, 0, ops);
     ok &= dns(s, "", ops);

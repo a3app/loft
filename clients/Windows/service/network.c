@@ -76,7 +76,7 @@ static int same_row(const MIB_IPFORWARD_ROW2 *r, const RouteKey *k) {
     return r->DestinationPrefix.PrefixLength == k->route.prefix &&
            ntohl(r->DestinationPrefix.Prefix.Ipv4.sin_addr.s_addr) == k->route.ip &&
            ntohl(r->NextHop.Ipv4.sin_addr.s_addr) == k->hop &&
-           r->InterfaceIndex == (k->route.via == TC_VIA ? net.index : k->index);
+           (k->route.via == TC_VIA ? r->InterfaceLuid.Value == net.luid.Value : r->InterfaceIndex == k->index);
 }
 
 static int exists(const RouteKey *key) {
@@ -207,7 +207,14 @@ static int address(uint32_t old_ip, uint32_t ip) {
     if (old_ip) {
         unicast(&before, old_ip);
         DWORD e = DeleteUnicastIpAddressEntry(&before);
-        if (e && e != ERROR_NOT_FOUND) {
+        if (e && e != ERROR_NOT_FOUND && e != ERROR_FILE_NOT_FOUND) {
+            /* A PnP rebind can remove the row between the snapshot and
+               deletion. Only accept a confirmed absence, never an access
+               error or a failed query. */
+            if (!ip) {
+                DWORD status = GetUnicastIpAddressEntry(&before);
+                if (status == ERROR_NOT_FOUND || status == ERROR_FILE_NOT_FOUND) return 1;
+            }
             if (ip) DeleteUnicastIpAddressEntry(&next);
             return fail("address-delete", e);
         }
@@ -284,6 +291,7 @@ static int mtu(uint32_t value) {
     ir.Family = AF_INET;
     ir.InterfaceLuid = net.luid;
     DWORD e = GetIpInterfaceEntry(&ir);
+    if (!value && (e == ERROR_NOT_FOUND || e == ERROR_FILE_NOT_FOUND)) return 1;
     if (!e) {
         if (!net.initial_mtu) {
             net.initial_mtu = ir.NlMtu;
@@ -349,6 +357,11 @@ static int dns(const char *servers) {
     WCHAR value[TC_DNS] = {0};
     if (!*servers && !net.saved) return 1;
     LONG e = RegOpenKeyExW(HKEY_LOCAL_MACHINE, net.key, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &key);
+    if (!*servers && (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND)) {
+        /* Windows already removed this interface's entire registry key. */
+        net.saved = 0;
+        return 1;
+    }
     if (e) return fail("dns-open", e);
     if (!net.saved) {
         net.old_size = sizeof net.old_dns;
@@ -549,30 +562,68 @@ int network_apply(unsigned slot, const TunnelConfig *cfg, int primary) {
     return result;
 }
 
-int network_refresh(unsigned slot) {
+int network_refresh(unsigned slot, int rebound) {
     selected = &networks[slot];
-    if (!InterlockedCompareExchange(&net.changed, 0, 0) &&
+    if (rebound) {
+        /* A PnP restart can discard the IP, routes or MTU independently.
+           Reconcile the old lease without dropping the physical bypass. */
+        MIB_UNICASTIPADDRESS_ROW row;
+        unicast(&row, net.state.ip);
+        DWORD e = GetUnicastIpAddressEntry(&row);
+        if (e == ERROR_NOT_FOUND || e == ERROR_FILE_NOT_FOUND) net.state.ip = 0;
+        if (!mtu(net.applied.mtu)) {
+            snprintf(net.report, sizeof net.report, "network rebind stage=mtu win32=%lu tun=%lu",
+                     net.error, (unsigned long)net.index);
+            return 0;
+        }
+    } else if (!InterlockedCompareExchange(&net.changed, 0, 0) &&
         GetTickCount() - net.checked < (net.route_watch && net.interface_watch ? 15000U : 3000U)) return 1;
     return configure(&net.applied, 1) == 1;
 }
 
 int network_clear(unsigned slot) {
     selected = &networks[slot];
+    net.error = 0;
+    net.stage = "cleanup";
+    net.report[0] = 0;
     if (net.route_watch) CancelMibChangeNotify2(net.route_watch);
     if (net.interface_watch) CancelMibChangeNotify2(net.interface_watch);
     net.route_watch = net.interface_watch = NULL;
+    /* A driver rebind may retire the old LUID or give its index to a
+       different adapter. Never delete the replacement's routes/addresses.
+       A disconnected but still present Wintun must be cleaned normally. */
+    MIB_IF_ROW2 row = {0};
+    row.InterfaceLuid = net.luid;
+    DWORD status = GetIfEntry2(&row);
+    if (status == ERROR_NOT_FOUND || status == ERROR_FILE_NOT_FOUND ||
+        (!status && !IsEqualGUID(&row.InterfaceGuid, &net.guid))) {
+        tc_interface_removed(&net.state);
+    } else if (status) {
+        fail("cleanup-interface", status);
+        goto failed;
+    }
     /* Do not remove a route that another application has replaced. */
     if (net.state.count) {
         DWORD e = GetIpForwardTable2(AF_INET, &net.table);
-        if (e) return fail("cleanup-snapshot", e);
+        if (e) {
+            fail("cleanup-snapshot", e);
+            goto failed;
+        }
         for (unsigned i = net.state.count; i-- > 0;)
             if (!exists(&net.state.owned[i])) net.state.owned[i] = net.state.owned[--net.state.count];
         FreeMibTable(net.table);
         net.table = NULL;
     }
     int cleared = tc_clear(&net.state, &ops);
-    if (!flush_paths() || !cleared) return 0;
-    if (net.saved && !dns("")) return 0;
+    if (!flush_paths() || !cleared) goto failed;
+    if (net.saved && !dns("")) goto failed;
     net.index = 0;
     return 1;
+failed:
+    snprintf(net.report, sizeof net.report,
+             "stage=%s win32=%lu tun=%lu routes=%u dns=%d mtu=%u address=%d",
+             net.stage, net.error, (unsigned long)net.index, net.state.count,
+             net.saved, net.state.mtu, !!net.state.ip);
+    SetLastError(net.error ? net.error : ERROR_GEN_FAILURE);
+    return 0;
 }

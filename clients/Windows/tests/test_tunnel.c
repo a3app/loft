@@ -126,6 +126,31 @@ static void rollback(void) {
     }
 }
 
+static void cleanup_rebind(void) {
+    TunnelConfig full = config(1);
+    TunnelState state = {0};
+    memset(&sys, 0, sizeof sys);
+    assert(tc_apply(&state, &full, &gateway, &ops) == 1);
+    /* The old Wintun has disappeared. Windows can reuse its interface
+       index for a new adapter with the same prefixes and a different IP. */
+    sys.ip = 0x0a01020f;
+    sys.mtu = 1280;
+    unsigned remaining = sys.count, calls = sys.addr_calls;
+    tc_interface_removed(&state);
+    tc_interface_removed(&state);
+    assert(state.count == 1 && state.owned[0].route.via == TC_DIRECT);
+    assert(!state.mtu && !state.ip && *state.dns);
+    /* A failed physical route deletion is still a real error. Keep it
+       for retry, but restore DNS and never touch the replacement. */
+    sys.fail = sys.calls + 1;
+    assert(!tc_clear(&state, &ops) && state.count == 1 && !*sys.dns);
+    assert(tc_clear(&state, &ops) && tc_clear(&state, &ops));
+    assert(sys.count == remaining - 1 && sys.addr_calls == calls);
+    assert(sys.ip == 0x0a01020f && sys.mtu == 1280);
+    for (unsigned i = 0; i < sys.count; i++) assert(sys.rows[i].route.via == TC_VIA);
+    memset(&sys, 0, sizeof sys);
+}
+
 static int wrong_dns_path(const TunnelConfig *cfg) { return !*cfg->dns; }
 
 static void verify_rollback(void) {
@@ -243,6 +268,33 @@ static int uplink(RouteKey *key) {
     return 1;
 }
 
+static void shared_subnet(void) {
+    LoftPrefs node = {0};
+    TunnelConfig a, b, server = {0};
+    assert(tunnel_config(&a, "10.10.0.16/24", "10.10.0.1", "10.10.0.0/24",
+                         "10.10.0.1", 1280, &node, &split));
+    assert(tunnel_config(&b, "10.10.0.15/24", "10.10.0.1", "10.10.0.0/24",
+                         "10.10.0.1", 1280, &node, &split));
+    assert(tc_route(&server, "192.0.2.44", TC_SERVER));
+    TunnelPolicy policy = {.defroute = 1, .failover = 1};
+    for (int i = 0; i < 2; i++) {
+        TunnelGroup g = {0};
+        g.member[i] = (TunnelMember){.node = &a, .endpoints = &server, .priority = 1};
+        g.member[1-i] = (TunnelMember){.node = &b, .endpoints = &server, .priority = 2};
+        TunnelConfig *primary = &g.member[i].effective, *standby = &g.member[1-i].effective;
+        assert(!tc_group(&g, &policy, 1) && g.primary == i);
+        assert(primary->ip == a.ip && standby->ip == b.ip && !*standby->dns);
+        assert(includes(primary, 0xc000022c, 32, TC_SERVER));
+        assert(standby->count == 1 && includes(standby, 0xc000022c, 32, TC_SERVER));
+        assert(includes(primary, 0, 0, TC_VIA) && includes(primary, 0x0a0a0000, 24, TC_VIA));
+        assert(includes(primary, 0x0a0a0001, 32, TC_VIA) && !strcmp(primary->dns, a.dns));
+        g.member[i].node = NULL;
+        assert(!tc_group(&g, &policy, 1) && g.primary == 1-i);
+        assert(includes(standby, 0, 0, TC_VIA) && includes(standby, 0x0a0a0000, 24, TC_VIA));
+        assert(includes(standby, 0x0a0a0001, 32, TC_VIA) && !strcmp(standby->dns, b.dns));
+    }
+}
+
 static void group_routes(void) {
     LoftPrefs node = {0};
     TunnelConfig a, b, endpoints = {0};
@@ -329,9 +381,11 @@ static void group_routes(void) {
 int main(void) {
     repeated();
     rollback();
+    cleanup_rebind();
     verify_rollback();
     readiness();
     ownership();
+    shared_subnet();
     group_routes();
     TunnelConfig c = {0};
     assert(!tc_route(&c, "10.0.0.0/xyz", TC_VIA));

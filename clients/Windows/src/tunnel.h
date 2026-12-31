@@ -117,4 +117,7 @@ int tc_owner(uint32_t pid, uint32_t id, uint32_t caller, uint32_t request);
 int tc_apply(TunnelState *state, const TunnelConfig *cfg, const RouteKey *gateway,
              const TunnelOps *ops);
 int tc_clear(TunnelState *state, const TunnelOps *ops);
+/* The tunnel interface was removed by the OS. Direct exceptions and the
+   DNS backup still need explicit cleanup. */
+void tc_interface_removed(TunnelState *state);
 #endif
