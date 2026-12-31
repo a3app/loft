@@ -187,20 +187,39 @@ static void test_profiles(void) {
     local = file_read(file);
     assert(local && !strstr(local, "demo") && !g.profiles_invalid && g.nprof == 4);
     free(local);
+    wchar_t legacy[MAX_PATH];
+    path_join(legacy, MAX_PATH, test_store, L"active");
+    assert(file_write(legacy, "beta\r\n"));
     path_join(file, MAX_PATH, test_store, L"keys\\beta.bin");
     lock = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     assert(lock != INVALID_HANDLE_VALUE);
     for (int j = 0; j < g.nprof; j++)
         if (!strcmp(g.prof[j].id, "beta")) assert(!store_delete_profile(j));
     CloseHandle(lock);
+    assert(GetFileAttributesW(legacy) != INVALID_FILE_ATTRIBUTES);
     store_load();
     assert(g.nprof == 4 && !g.store_failed);
     path_join(file, MAX_PATH, test_store, L"sessions");
     assert(CreateDirectoryW(file, NULL));
     path_join(file, MAX_PATH, test_store, L"sessions\\beta");
     assert(file_write(file, "old instance"));
-    while (g.nprof) assert(store_delete_profile(0));
+    /* Delete one inactive profile and leave the chosen profile usable. */
+    int beta = -1;
+    for (int j = 0; j < g.nprof; j++)
+        if (!strcmp(g.prof[j].id, "beta")) beta = j;
+    assert(beta >= 0 && beta != g.active && key_matches(beta, "demo"));
+    assert(store_delete_profile(beta));
+    assert(GetFileAttributesW(legacy) == INVALID_FILE_ATTRIBUTES);
     assert(GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES);
+    path_join(file, MAX_PATH, test_store, L"keys\\beta.bin");
+    assert(GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES);
+    path_join(file, MAX_PATH, test_store, L"profiles\\beta.yaml");
+    assert(GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES);
+    store_load();
+    assert(!g.store_failed && g.nprof == 3 && !g.profiles_invalid && g.active >= 0);
+    assert(!strcmp(g.prof[g.active].name, "Office") && key_matches(g.active, "test-two"));
+    while (g.nprof) assert(store_delete_profile(0));
+    puts("Profile deletion: locked key rollback, YAML, DPAPI, session and legacy selection cleanup, survivor reload OK");
     path_join(file, MAX_PATH, test_store, L"sessions");
     assert(RemoveDirectoryW(file));
     open_settings();
@@ -296,6 +315,69 @@ static void check_about_credit(HDC canvas, Win *w, int width, int height) {
     for (int j = 0; j < 6; j++)
         for (int i = 0; i < 7; i++)
             assert(GetPixel(canvas, x + i * u, y + j * u) == (grid[j][i] == '1' ? fg : bg));
+}
+
+/* Compare actual rate rows after changing one session at a time. Positions
+   come from the controls adjacent to each row at the current DPI. */
+static void check_rates(HDC screen, HDC canvas, int kind) {
+    int fly = kind == WK_FLY, width = sc(fly ? 340 : 440);
+    int multi = g.prefs.multi, bits = g.prefs.rate_bits;
+    assert(g.nprof == 1 && !session_count());
+    g.nprof = 2;
+    g.prefs.multi = 1;
+    g.prefs.rate_bits = 1;
+    strcpy(g.prof[1].name, "Studio");
+    for (int i = 0; i < 2; i++)
+        g.sess[i] = (Sess){.used = 1, .profile = i, .id = i + 1, .phase = PH_ON,
+                           .owns_tun = 1, .primary = !i, .routed = 1};
+    Win w = {.kind = kind};
+    int height = ui_measure(&w, width);
+    BITMAPINFO info = {0};
+    info.bmiHeader = (BITMAPINFOHEADER){.biSize = sizeof(BITMAPINFOHEADER), .biWidth = width,
+        .biHeight = -height, .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB};
+    void *pixels = NULL;
+    HBITMAP bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &pixels, NULL, 0);
+    assert(bitmap && pixels);
+    HGDIOBJ prev = SelectObject(canvas, bitmap);
+    size_t size = (size_t)width * sc(16) * 4;
+    unsigned char *rows = malloc(size * 2);
+    assert(rows);
+    for (int pass = 0; pass < 4; pass++) {
+        if (pass == 1) { g.sess[0].up = 20; g.sess[0].down = 242750; }
+        if (pass == 2) { g.sess[1].up = 65536; g.sess[1].down = 1; }
+        if (pass == 3) g.prefs.rate_bits = 0;
+        RECT bounds = {0, 0, width, height};
+        FillRect(canvas, &bounds, background(kind));
+        paint_begin(NULL, canvas);
+        ui_layout(NULL, &w, width, height);
+        GdiFlush();
+        int y[] = {item_y(&w, ID_CONNECT) - sc(8) - sc(18),
+                   item_y(&w, (fly ? ID_SESSION : ID_PROF) + 1) + sc(fly ? 26 : 36)};
+        for (int i = 0; i < 2; i++) {
+            assert(y[i] > 0 && y[i] + sc(16) <= height);
+            unsigned char *row = (unsigned char *)pixels + (size_t)y[i] * width * 4;
+            if (pass) assert(!!memcmp(rows + i * size, row, size) == (pass == 3 || pass == i + 1));
+            memcpy(rows + i * size, row, size);
+            char label[144];
+            loft_format_rates(label, sizeof label, g.sess[i].up, g.sess[i].down, g.prefs.rate_bits);
+            assert(ui_text_width(label, g.f_small) <= width - 2 * sc(fly ? 18 : 22));
+        }
+        if (pass == 2) {
+            SelectObject(canvas, prev);
+            save_render(bitmap, fly ? L"rates-flyout" : L"rates-main");
+            SelectObject(canvas, bitmap);
+        }
+    }
+    SelectObject(canvas, prev);
+    DeleteObject(bitmap);
+    free(rows);
+    memset(g.sess, 0, sizeof g.sess);
+    memset(&g.prof[1], 0, sizeof g.prof[1]);
+    g.nprof = 1;
+    g.prefs.multi = multi;
+    g.prefs.rate_bits = bits;
+    printf("Rates %u-bit %s %d DPI %s: independent TUN rows, sub-kilobit values and unit switching OK\n",
+           (unsigned)sizeof(void *) * 8, g.prefs.native_ui ? "System" : "Loft", g.dpi, fly ? "tray" : "main");
 }
 
 /* Hit-test the centre of every rendered action, including the tray's
@@ -576,6 +658,8 @@ static void test_preferences_dpi(int full) {
         DeleteObject(image);
         if (full) {
             check_views(screen, canvas);
+            check_rates(screen, canvas, WK_MAIN);
+            check_rates(screen, canvas, WK_FLY);
             check_window_dpi(scales[k]);
             check_journal(scales[k]);
             printf("Win32 %u-bit %s %d DPI (%d%%): settings, switches, tray/menu, keyboard, WM_DPICHANGED, views and hit tests OK\n",

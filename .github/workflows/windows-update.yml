@@ -81,7 +81,7 @@ jobs:
   upgrade:
     needs: package
     runs-on: windows-2025
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v7
         with:
@@ -97,7 +97,7 @@ jobs:
             & ".\packages\test-uplink-$arch.exe" '-test.v' '-test.run=^TestWindows'
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-      - name: Check split rules, DNS policies, rollback and overlay prefixes on Windows
+      - name: Check TUN priorities, DNS, rollback, traffic counters and localized rates
         working-directory: clients/Windows
         run: |
           foreach ($suite in 'routes', 'tunnel', 'session') {
@@ -108,7 +108,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & ..\..\packages\test-transport.exe '-test.v' '-test.run=^Test(DesktopLease|DesktopFreshStreams|OverlayPeersReportsBulkFront)$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & ..\..\packages\test-core.exe '-test.v' '-test.run=^Test(SocksIP|DesktopToken|DesktopTokenFraming)$'
+          & ..\..\packages\test-core.exe '-test.v' '-test.run=^Test(StatusByteRates|SocksIP|DesktopToken|DesktopTokenFraming)$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Test gateway DNS, upstream fallback and explicit resolvers
         run: |
@@ -135,7 +135,7 @@ jobs:
           $env:LOFT_TEST_PREVIOUS = (Get-Item .\packages\test-tray-x86.exe).FullName
           & .\packages\test-core.exe '-test.v' '-test.timeout=130s' '-test.run=^TestWindowsUpdateResume$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Render Loft and System at 100, 125, 150 and 200 percent on x64 and x86
+      - name: Render per-profile rates in Loft and System at 100, 125, 150 and 200 percent on x64 and x86
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
         run: |
           Copy-Item -Recurse .\clients\macOS\lang .\packages\lang
@@ -152,7 +152,7 @@ jobs:
           path: ui-shots/*.png
           if-no-files-found: error
           retention-days: 7
-      - name: Test tray pages, checkmarks, service prompt and window lifetime
+      - name: Test profile deletion, DPAPI keys, rollback, tray pages and window lifetime
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
         run: .\packages\test-tray.exe
       - name: Validate WFP rules in aborted transactions
