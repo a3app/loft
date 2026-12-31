@@ -3976,6 +3976,48 @@ paths:
           $ref: "#/components/responses/Error"
         "503":
           $ref: "#/components/responses/AdmDown"
+  /api/settings/qr:
+    post:
+      operationId: settingsQR
+      tags: [settings]
+      summary: "Preview or save the logo for Loft connection QR codes."
+      x-loft-perm: "settings:change"
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [logo]
+              properties:
+                logo:
+                  type: string
+                  enum: [loft, brass, custom, none]
+                png:
+                  type: string
+                  format: byte
+                  description: "Required only for custom. Transparent PNG up to 256 by 256 pixels in base64."
+                preview:
+                  type: boolean
+                  default: false
+                  description: "Render a dummy link without changing settings."
+      responses:
+        "200":
+          description: "Selected qr_logo and qr_preview SVG for a dummy link."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Object"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
   /api/settings/panel:
     post:
       operationId: settingsPanel

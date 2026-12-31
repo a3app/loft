@@ -251,6 +251,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("POST /api/qr", s.need(area("members", store.Change), s.qrGet))
 	mux.HandleFunc("GET /api/presence", s.need(area("members,segments,main", store.View), s.presenceGet))
 	mux.HandleFunc("GET /api/settings", s.need(area("settings", store.View), s.settingsGet))
+	mux.HandleFunc("POST /api/settings/qr", s.need(area("settings", store.Change), s.settingsQR))
 	mux.HandleFunc("POST /api/settings/panel", s.need(area("settings", store.Change), s.settingsPanel))
 	mux.HandleFunc("GET /api/settings/timezone", s.need(area("settings", store.View), s.timezoneGet))
 	mux.HandleFunc("POST /api/settings/timezone", s.need(area("settings", store.Change), s.timezoneSet))
@@ -872,7 +873,7 @@ func (s *Server) wrapIssued(ctx context.Context, a Adm, k admproto.IssuedKey, pr
 	var info admproto.NodeInfo
 	if err := a.Call(ctx, admproto.OpNodeInfo, nil, &info); err == nil && info.Host != "" {
 		out.Link, out.File = s.memberLink(info, k.Key, k.ID, k.ID)
-		out.QR, _ = qrSVG(out.Link)
+		out.QR, _ = s.profileQR(out.Link)
 	}
 	s.attachVLESS(ctx, a, &out, proto)
 	return out

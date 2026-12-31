@@ -50,7 +50,7 @@ func (s *Server) qrGet(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, 4<<10, &in) {
 		return
 	}
-	svg, err := qrSVG(in.Text)
+	svg, err := s.profileQR(in.Text)
 	if err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
 		return

@@ -333,7 +333,7 @@ func (s *Server) memberCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		link, file := s.memberLink(info, k.Key, firstNonEmpty(in.Name, in.ID), in.ID)
 		s.logf("member %s created by %s", in.ID, by)
-		svg, _ := qrSVG(link)
+		svg, _ := s.profileQR(link)
 		return memberJSON{ID: in.ID, Key: k.Key, Link: link, File: file, QR: svg}, nil
 	})
 }

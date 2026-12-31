@@ -79,6 +79,8 @@ type notifyJSON struct {
 // settingsJSON is the Settings screen's data. Node and Panel are the domain
 // names of the node and the panel (read-only here; the wizard sets them).
 type settingsJSON struct {
+	QRLogo       string             `json:"qr_logo"`
+	QRPreview    string             `json:"qr_preview"`
 	Node         string             `json:"node"`
 	Panel        string             `json:"panel"`
 	SessionIdle  string             `json:"session_idle"`
@@ -100,7 +102,9 @@ func settingsView(st store.Settings) settingsJSON {
 			on = append(on, e)
 		}
 	}
-	return settingsJSON{Node: st.Domain, Panel: firstOf(st.PanelDomain, st.Domain),
+	logo := storedLogo(st)
+	preview, _ := logo.render(qrSample)
+	return settingsJSON{QRLogo: logo.name, QRPreview: preview, Node: st.Domain, Panel: firstOf(st.PanelDomain, st.Domain),
 		SessionIdle: firstOf(st.SessionIdle, "30m"), SessionMax: firstOf(st.SessionMax, "7d"), Lang: firstOf(st.Lang, "ru"),
 		LoftOutbound: st.LoftOutboundView(), PortActivity: st.PortActivity,
 		Notify: notifyJSON{To: n.To, Host: n.Host, Port: n.Port, Security: firstOf(n.Security, "starttls"), User: n.User,

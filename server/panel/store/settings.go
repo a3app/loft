@@ -42,6 +42,9 @@ type Settings struct {
 	// LoftOutbound is which parts go into outbounds[].name in issued .loft
 	// files. Nil is the default: member id and front (bob-get).
 	LoftOutbound *LoftOutbound `json:"loft_outbound,omitempty"`
+	// QRPNG holds a normalized transparent PNG, never the uploaded document.
+	QRLogo string `json:"qr_logo,omitempty"`
+	QRPNG  string `json:"qr_png,omitempty"`
 	// PortActivity is two LEDs on the switch faceplate (link + activity).
 	// Off (default) is one link LED.
 	PortActivity bool `json:"port_activity,omitempty"`

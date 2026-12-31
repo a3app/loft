@@ -215,6 +215,7 @@
     [/^SMTP login: (.*)$/, m => `SMTP-сервер не принял логин или пароль: ${m[1]}`],
     [/^SMTP (STARTTLS|sender|recipient)?:? ?(.*)$/, m => `Ошибка SMTP${m[1] ? ' (' + ({ STARTTLS: 'STARTTLS', sender: 'отправитель', recipient: 'получатель' }[m[1]]) + ')' : ''}: ${m[2]}`],
     [/^unknown time zone/, () => 'Такого часового пояса сервер не знает'],
+    [/^invalid transparent logo$/, () => 'Нужен логотип с прозрачным фоном.'],
     [/^bad settings$/, () => 'Недопустимое значение'],
     [/^sign in$/, () => 'Войдите снова'],
     [/^the provider refused the token$/, () => 'Провайдер не принял токен'],
@@ -757,7 +758,7 @@
   // vless:// is a second block when the member's proto includes vless.
   function showKey(id, k, note) {
     L.kf = { id, file: k.file };
-    const loft = k.link ? `<div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr))">${k.qr ? `<div class="qr" style="align-self:start">${k.qr}</div>` : ''}
+    const loft = k.link ? `<div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr))">${qrButton(k.qr)}
         <div style="display:flex;flex-direction:column;gap:12px;min-width:0"><div class="dlg-sec" style="margin:0">Ссылка для приложения loft</div>${uriBox(esc(k.link), 'klink')}
         <p class="hint" style="margin:0">Откройте приложение loft на устройстве и отсканируйте код или вставьте ссылку.</p></div></div>` : '';
     const vless = k.vless ? `<div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr));margin-top:16px">${k.vless_qr ? `<div class="qr" style="align-self:start">${k.vless_qr}</div>` : ''}
@@ -1158,6 +1159,114 @@
     if (st.status === 'fulfilled') { L.st = st.value; L.portActivity = !!L.st.port_activity; } else throw new Error('Настройки не прочитаны: ' + st.reason.message);
     L.tz = tz.status === 'fulfilled' && Array.isArray(tz.value?.zones) && tz.value.zones.length ? tz.value : null;
   }
+  function qrButton(svg) {
+    if (!svg) return '';
+    // Integer module widths keep small codes sharp on standard and Retina screens.
+    const modules = Number(svg.match(/viewBox="0 0 (\d+) /)?.[1]);
+    const dpr = window.devicePixelRatio || 1;
+    const side = modules * Math.max(2, Math.floor(218 * dpr / modules)) / dpr;
+    return `<button type="button" class="qr qr-zoom" style="--qr-size:${side}px" title="Увеличить QR-код" aria-label="Увеличить QR-код" onclick="LIVE.enlargeQR(this)">${svg}</button>`;
+  }
+  L.enlargeQR = button => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'qr-large';
+    dlg.innerHTML = `<button type="button" aria-label="Закрыть"></button>`;
+    const svg = button.querySelector('svg').cloneNode(true);
+    // Keep an integer number of physical pixels per module when possible.
+    const unit = svg.viewBox.baseVal.width, dpr = window.devicePixelRatio || 1;
+    const limit = Math.min(innerWidth - 32, innerHeight - 32, 420);
+    const step = Math.max(1, Math.min(Math.round(8 * dpr), Math.floor(limit * dpr / unit)));
+    svg.style.width = Math.min(limit, step * unit / dpr) + 'px';
+    dlg.firstChild.append(svg);
+    dlg.onkeydown = e => { if (e.key === 'Escape') e.stopPropagation(); };
+    dlg.onclick = () => dlg.close();
+    dlg.onclose = () => dlg.remove();
+    button.parentElement.append(dlg);
+    if (window.I18N) I18N.apply(dlg);
+    dlg.showModal();
+  };
+
+  const QR_STYLES = [['loft', 'Loft'], ['brass', 'Loft · Латунь'], ['custom', 'Свой логотип'], ['none', 'Без логотипа']];
+  function logoSettings(st) {
+    const edit = L.can('settings'), saved = st.qr_logo || 'loft';
+    return blk('QR-коды Loft', 'Пример с тестовой ссылкой. Нажмите на код, чтобы увеличить.', `
+      <div class="qr-settings">
+        <div id="qrSample">${qrButton(st.qr_preview)}</div>
+        <div class="qr-controls">
+          <div class="fld"><label for="stQRLogo">Логотип в центре</label>
+            <select id="stQRLogo" onchange="LIVE.qrChoose()" ${edit ? '' : 'disabled'}>${opts(QR_STYLES, saved)}</select>
+          </div>
+          <div id="qrUpload" ${edit && saved === 'custom' ? '' : 'hidden'}>
+            <input id="qrFile" type="file" hidden accept="image/png,image/webp,image/svg+xml" onchange="LIVE.qrChoose()">
+            <button class="btn sm" type="button" onclick="document.getElementById('qrFile').click()">Выбрать файл</button>
+            <div class="hint">PNG, WebP или SVG с прозрачным фоном, до 2 МБ. Отступ повторяет форму знака.</div>
+          </div>
+          <div id="qrError" class="bad" role="alert" hidden></div>
+          ${edit ? '<button type="button" class="btn pri sm" id="qrSave" disabled onclick="LIVE.qrSave()">Сохранить</button>' : ''}
+        </div>
+      </div>`);
+  }
+  // Rasterize locally as an image. No untrusted markup or file names enter the DOM.
+  async function logoPNG(file) {
+    if (!['image/png','image/webp','image/svg+xml'].includes(file.type) || file.size > 2 * 1024 * 1024)
+      throw new Error('Выберите PNG, WebP или SVG до 2 МБ.');
+    const img = new Image();
+    img.src = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('Не удалось прочитать логотип.'));
+      reader.readAsDataURL(file);
+    });
+    try { await img.decode(); } catch { throw new Error('Не удалось прочитать логотип.'); }
+    const scale = 192 / Math.max(img.naturalWidth, img.naturalHeight);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/png').split(',')[1];
+  }
+  L.qrChoose = async () => {
+    const select = $('#stQRLogo'), save = $('#qrSave'), box = $('#qrSample'), error = $('#qrError');
+    const logo = select.value, custom = logo === 'custom', file = $('#qrFile').files[0];
+    $('#qrUpload').hidden = !custom;
+    const ticket = select.ticket = {};
+    save.disabled = true;
+    error.hidden = true;
+    const show = svg => { box.innerHTML = qrButton(svg); if (window.I18N) I18N.apply(box); };
+    if (logo === L.st.qr_logo && (!custom || !file)) { show(L.st.qr_preview); return; }
+    if (custom && !file) {
+      box.innerHTML = `<button type="button" class="qr-pick" onclick="document.getElementById('qrFile').click()">Выбрать файл</button>`;
+      if (window.I18N) I18N.apply(box);
+      return;
+    }
+    try {
+      const req = { logo, png: custom ? await logoPNG(file) : '' };
+      const preview = await api('POST', '/api/settings/qr', { ...req, preview: true });
+      if (!select.isConnected || select.ticket !== ticket) return;
+      show(preview.qr_preview);
+      select.pendingQR = req;
+      save.disabled = false;
+    } catch (e) {
+      if (select.ticket !== ticket) return;
+      error.textContent = e.message; error.hidden = false;
+      if (window.I18N) I18N.apply(error);
+    }
+  };
+  L.qrSave = once(async () => {
+    const select = $('#stQRLogo'), save = $('#qrSave'), file = $('#qrFile');
+    if (save.disabled || !select.pendingQR) return;
+    select.disabled = file.disabled = save.disabled = true;
+    try {
+      const result = await api('POST', '/api/settings/qr', select.pendingQR);
+      if (L.st) Object.assign(L.st, result);
+      select.pendingQR = null;
+      file.value = '';
+      toast('Сохранено');
+    } catch (e) { save.disabled = false; toast(e.message); }
+    finally { select.disabled = file.disabled = false; }
+  });
+
+
   function settingsView() {
     if (!L.can('settings', 1)) return pageHead('Настройки', '') + `<div class="empty"><div class="empty-ic">${ic('i-gear', 28)}</div><b>Нет доступа</b><p>Вашей роли этот раздел не виден.</p></div>`;
     if (!L.st || readErrors.has('settings')) return pendingPage('settings', 'Настройки', loadSettings);
@@ -1170,6 +1279,7 @@
         <div><div class="fld"><label for="st3">Часовой пояс сервера</label><select id="st3" ${tz ? '' : 'disabled'} onchange="LIVE.stTz(this)">${zones}</select></div><div class="hint">По нему считается окно установки обновлений.</div></div>`)+
       `<label class="sw" style="margin-top:16px"><input id="stPortAct" type="checkbox" ${st.port_activity ? 'checked' : ''} aria-label="Линк и активность на портах" onchange="LIVE.stPanel()"><i></i><span>Линк и активность на портах</span></label>
       <div class="hint">Как на классическом свитче: слева линк, справа мигает при трафике. Выкл — один огонёк «в сети».</div>`) +
+      logoSettings(st) +
       blk('Файлы .loft', 'Какие части входят в имя исходящего в профиле участника. Ссылка loft:// не меняется.', loftOutboundBlock(st)) +
       blk('Вход', 'Блокировка адресов после неудачных входов — в <a href="#system">Системе</a>.', grid(`<div class="fld"><label for="st4">Выходить при бездействии</label><select id="st4" onchange="LIVE.stPanel()">${opts(IDLE, st.session_idle)}</select></div>
         <div class="fld"><label for="st5">Срок сессии</label><select id="st5" onchange="LIVE.stPanel()">${opts(SMAX, st.session_max)}</select></div>`)) +
@@ -1992,7 +2102,7 @@
     'POST /api/packages/apply': 'Запустил задание с пакетами', 'POST /api/packages/unit': 'Включил или выключил пакет', 'POST /api/update/settings': 'Изменил настройки обновлений', 'POST /api/update/check': 'Проверил обновления', 'POST /api/update/apply': 'Запустил обновление',
     'POST /api/net/change': 'Изменил адрес или маршрут', 'POST /api/net/confirm': 'Подтвердил изменение сети', 'POST /api/net/revert': 'Откатил изменение сети',
     'POST /api/channels/save': 'Сохранил канал', 'POST /api/channels/delete': 'Удалил канал', 'POST /api/channels/switch': 'Включил или выключил канал', 'POST /api/channels/rules': 'Изменил правила выхода', 'POST /api/channels/wgkey': 'Создал пару ключей WireGuard',
-    'POST /api/settings/panel': 'Изменил настройки панели', 'POST /api/settings/timezone': 'Сменил часовой пояс сервера', 'POST /api/settings/notify': 'Изменил уведомления', 'POST /api/settings/notify/test': 'Отправил пробное письмо',
+    'POST /api/settings/panel': 'Изменил настройки панели', 'POST /api/settings/qr': 'Изменил логотип QR-кодов Loft', 'POST /api/settings/timezone': 'Сменил часовой пояс сервера', 'POST /api/settings/notify': 'Изменил уведомления', 'POST /api/settings/notify/test': 'Отправил пробное письмо',
     'POST /api/channels/prio': 'Сохранил список приоритетов', 'POST /api/channels/prio/delete': 'Удалил список приоритетов', 'POST /api/channels/direct-check': 'Изменил проверку доступности интернета',
     'POST /api/domains/zone': 'Изменил зону', 'POST /api/domains/record': 'Изменил DNS-запись', 'POST /api/domains/provider': 'Изменил DNS-провайдера', 'POST /api/domains/cert': 'Выпустил сертификат', 'POST /api/domains/cert/upload': 'Загрузил сертификат', 'POST /api/domains/cert/delete': 'Удалил сертификат',
     'POST /api/mail/domain': 'Изменил почтовый домен', 'POST /api/mail/box': 'Изменил ящик', 'POST /api/mail/alias': 'Изменил псевдоним', 'POST /api/mail/helo': 'Изменил имя HELO', 'POST /api/mail/webmail': 'Открыл веб-почту', 'POST /api/mail/apply': 'Применил настройки почты', 'POST /api/mail/dns': 'Создал записи почты в DNS', 'POST /api/mail/cert': 'Выпустил сертификат почты',
@@ -3404,7 +3514,7 @@
       const m = W.member;
       body = `<h1>Первый участник сети</h1><p class="fs-d">Устройство, которое подключится к серверу первым. Остальных — потом в «Участниках сети».</p>` + (m ? `
         <p class="note-s">${pill('создан', 'ok')} Ключ показан один раз — сохраните ссылку или файл.</p>
-        <div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr))">${m.qr ? `<div class="qr" style="align-self:start">${m.qr}</div>` : ''}
+        <div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr))">${qrButton(m.qr)}
         <div style="display:flex;flex-direction:column;gap:12px;min-width:0"><div class="dlg-sec" style="margin:0">Ссылка для приложения loft</div>${uriBox(esc(m.link), 'w4link')}
         <p class="hint" style="margin:0">Откройте приложение loft на устройстве и отсканируйте код или вставьте ссылку.</p></div></div>
         <div class="acts" style="margin:0"><button class="btn sm pri" type="button" onclick="LIVE.copy('#w4link')">Копировать ссылку</button><button class="btn sm" type="button" onclick="LIVE.download(LIVE.W.member.id + '.loft', LIVE.W.member.file)">${ic('i-down', 16)}Скачать .loft</button><button class="btn sm" type="button" onclick="LIVE.copy('#w4file')">Копировать файл</button></div>
