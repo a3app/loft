@@ -107,20 +107,12 @@ static const char *action_name(void) {
     return loft_t("connect");
 }
 
-/* fmt_rate formats the session's up and down traffic counters as
-   "up  down unit", in kilobytes or kilobits per the user's preference. */
-static void fmt_rate(char *d, int n, Sess *s) {
-    long long up = s ? s->up : 0;
-    long long down = s ? s->down : 0;
-    const char *unit = loft_t(g.prefs.rate_bits ? "u_kbit" : "u_kb");
-    if (g.prefs.rate_bits) {
-        up = up * 8 / 1000;
-        down = down * 8 / 1000;
-    } else {
-        up /= 1000;
-        down /= 1000;
-    }
-    snprintf(d, (size_t)n, "%lld  %lld %s", up, down, unit);
+static void rate_row(int x, int *y, int width, const Sess *s) {
+    char rate[144];
+    loft_format_rates(rate, sizeof rate, s->up, s->down, g.prefs.rate_bits);
+    ui_text(x, *y, width, sc(16), rate, C_STONE, g.f_small,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    *y += sc(18);
 }
 
 /* fmt_up formats how long the session has been up as m:ss. Empty unless the
@@ -195,7 +187,7 @@ static void paragraph(int x, int *y, int width, const char *text, COLORREF ink, 
    mode, one row per other session. Moves *y down past the block. */
 static void layout_status(int x, int *y, int w, int compact) {
     Sess *s = session_primary();
-    char line[180], rate[80], up[32];
+    char line[180], up[32];
     int ph = session_phase();
     int i;
     snprintf(line, sizeof line, "%s", (s && s->profile >= 0) ? pname(s->profile) : (g.active >= 0 ? pname(g.active) : loft_t("pop_off")));
@@ -205,11 +197,7 @@ static void layout_status(int x, int *y, int w, int compact) {
     snprintf(line, sizeof line, "%s%s%s", phase_name(ph), up[0] ? "  " : "", up);
     ui_text(x, *y, w, sc(18), line, (ph == PH_ERR || ph == PH_HELD) ? C_ERR : (ph == PH_ON ? C_OK : C_STONE), g.f_small, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     *y += sc(22);
-    if (s && (s->phase == PH_ON || s->phase == PH_CONNECTING)) {
-        fmt_rate(rate, (int)sizeof rate, s);
-        ui_text(x, *y, w, sc(16), rate, C_STONE, g.f_small, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        *y += sc(18);
-    }
+    if (s && (s->phase == PH_ON || s->phase == PH_CONNECTING)) rate_row(x, y, w, s);
     *y += sc(8);
     Sess *install = session_needs_service();
     if (install && install == s)
@@ -275,6 +263,7 @@ static void layout_status(int x, int *y, int w, int compact) {
                      g.sess[i].owns_tun || g.sess[i].want_tun ? "TUN" : "SOCKS", pname(g.sess[i].profile));
             ui_button(ID_SESSION + i, x, *y, w, sc(24), line, 3);
             *y += sc(26);
+            if (g.sess[i].phase == PH_ON) rate_row(x, y, w, &g.sess[i]);
         }
     }
 }
@@ -348,7 +337,7 @@ static void layout_menu(int ww) {
 
 /* Selection never launches a process. Each profile has its own explicit
    start/stop action and editor, independently of the primary session. */
-static void profile_rows(int x, int *y, int width) {
+static void profile_rows(int x, int *y, int width, const Sess *primary) {
     int edit = min(sc(78), width / 4), action = min(sc(112), width / 3);
     for (int i = 0; i < g.nprof; i++) {
         Sess *s = session_for(i);
@@ -364,12 +353,15 @@ static void profile_rows(int x, int *y, int width) {
         ui_button(ID_RUN + i, x + name, *y, action, sc(32), loft_t(key), s ? 0 : 2);
         ui_button(ID_EDIT_ROW + i, x + name + action, *y, edit, sc(32), loft_t("edit"), 2);
         *y += sc(36);
+        /* The main window already shows the primary rate above the list.
+           Keep the standalone profile picker compact. */
+        if (primary && s && s != primary && s->phase == PH_ON) rate_row(x, y, width, s);
     }
 }
 
 static void layout_list(int ww) {
     int x = sc(8), y = sc(8) - draw_offset(), w = ww - sc(16);
-    profile_rows(x, &y, w);
+    profile_rows(x, &y, w, NULL);
     if (g.nprof == 0) {
         paragraph(x, &y, w, loft_t("import.body"), C_MUTE, g.f_small, DT_LEFT);
     }
@@ -394,7 +386,7 @@ static void layout_main(HWND hwnd, Win *w, int ww, int hh) {
         y += sc(8);
         ui_line(x, y, bw);
         y += sc(8);
-        profile_rows(x, &y, bw);
+        profile_rows(x, &y, bw, session_primary());
         y = draw_footer(y, sc(84));
         ui_button(ID_IMPORT, x, y, bw / 2 - sc(4), sc(26), loft_t("import"), 2);
         ui_button(ID_ADD, x + bw / 2 + sc(4), y, bw / 2 - sc(4), sc(26), loft_t("conn.add"), 2);

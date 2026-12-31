@@ -65,7 +65,8 @@ static void journal_add(const char *msg) {
 #define tray_update() ((void)0)
 #define redraw_all() ((void)0)
 #define redraw_status() ((void)0)
-#define redraw_rates() ((void)0)
+static int rate_redraws;
+#define redraw_rates() ((void)rate_redraws++)
 #define net_extip(i) ((void)0)
 #define loft_t(k) (k)
 #include "../src/win/session.c"
@@ -394,7 +395,31 @@ static void test_update_resume(void) {
     puts("update: snapshot, TUN and shared SOCKS ownership, listener slots and manual startup OK");
 }
 
+static void test_session_rates(void) {
+    init();
+    g.prefs.multi = 1;
+    uint32_t first = open_tun(0);
+    session_on_status(first, UP);
+    reply_to(TC_APPLY, first, 0, 1, 0);
+    g.prof[1].tun = 0;
+    session_connect(1);
+    Sess *other = session_for(1);
+    session_on_status(other->id, "STATUS state=on tun=0 msg=");
+    assert(other->phase == PH_ON && session_primary()->id == first);
+    rate_redraws = 0;
+    session_on_status(other->id, "STATUS state=on tun=0 up=1 down=65536 msg=");
+    assert(rate_redraws == 1 && other->up == 1 && other->down == 65536);
+    assert(!session_primary()->up && !session_primary()->down);
+    session_on_status(other->id, "STATUS state=on tun=0 up=1 down=65536 msg=");
+    assert(rate_redraws == 1);
+    session_on_status(other->id, "STATUS state=on tun=0 up=0 down=0 msg=");
+    assert(rate_redraws == 2 && !other->up && !other->down);
+    session_on_status(first, UP);
+    assert(rate_redraws == 3); /* Uptime still advances at idle. */
+}
+
 int main(void) {
+    test_session_rates();
     test_update_resume();
     routing_edits();
     test_service_settings();

@@ -515,6 +515,7 @@ void session_on_status(int id, char *line) {
         loft_strlcpy(s->msg, sizeof s->msg, st.msg);
     }
     if (st.front[0]) loft_strlcpy(s->front, sizeof s->front, st.front);
+    int rate_changed = (st.has_up && s->up != st.up) || (st.has_down && s->down != st.down);
     if (st.has_up) s->up = st.up;
     if (st.has_down) s->down = st.down;
     if (loft_streq(st.state, "on")) {
@@ -544,7 +545,9 @@ void session_on_status(int id, char *line) {
         s->phase = PH_CONNECTING;
     }
     if (s->phase != previous) refresh();
-    else if (s == session_primary()) redraw_rates();
+    /* The primary tick also advances uptime. Secondary rows only need
+       repainting when their rates change, including the return to idle. */
+    else if ((rate_changed && s->phase == PH_ON) || s == session_primary()) redraw_rates();
 }
 
 static void schedule_retry(Sess *s) {

@@ -951,10 +951,9 @@ func runVLESS(ctx context.Context, rawURL, uuid, socks, tunSock, tunPipe string,
 	}
 	on := func() { statusN("on", "", ip, tunLive.Load(), 0, 0) }
 	on()
+	rates := newByteRates(cli.Bytes())
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
-	var prevUp, prevDown uint64
-	primed := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -963,7 +962,7 @@ func runVLESS(ctx context.Context, rawURL, uuid, socks, tunSock, tunPipe string,
 			return
 		case <-t.C:
 			up, down := cli.Bytes()
-			ru, rd := byteRates(up, down, &prevUp, &prevDown, &primed)
+			ru, rd := rates.sample(time.Now(), up, down)
 			statusN("on", "", ip, tunLive.Load(), ru, rd)
 		}
 	}
@@ -1041,10 +1040,9 @@ func runTrojan(ctx context.Context, rawURL, password, socks, tunSock, tunPipe st
 	}
 	on := func() { statusN("on", "", ip, tunLive.Load(), 0, 0) }
 	on()
+	rates := newByteRates(cli.Bytes())
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
-	var prevUp, prevDown uint64
-	primed := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -1053,7 +1051,7 @@ func runTrojan(ctx context.Context, rawURL, password, socks, tunSock, tunPipe st
 			return
 		case <-t.C:
 			up, down := cli.Bytes()
-			ru, rd := byteRates(up, down, &prevUp, &prevDown, &primed)
+			ru, rd := rates.sample(time.Now(), up, down)
 			statusN("on", "", ip, tunLive.Load(), ru, rd)
 		}
 	}
@@ -1144,10 +1142,9 @@ func runSSTP(ctx context.Context, rawURL, user, pass, socks, tunSock, tunPipe st
 		}
 	}
 	on(tunLive.Load(), 0, 0)
+	rates := newByteRates(sn.Bytes())
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
-	var prevUp, prevDown uint64
-	primed := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -1156,7 +1153,7 @@ func runSSTP(ctx context.Context, rawURL, user, pass, socks, tunSock, tunPipe st
 			return
 		case <-t.C:
 			up, down := sn.Bytes()
-			ru, rd := byteRates(up, down, &prevUp, &prevDown, &primed)
+			ru, rd := rates.sample(time.Now(), up, down)
 			on(tunLive.Load(), ru, rd)
 		}
 	}
@@ -1164,35 +1161,47 @@ func runSSTP(ctx context.Context, rawURL, user, pass, socks, tunSock, tunPipe st
 
 // spark emits STATUS lines once a second with byte-rate deltas for the GUI.
 func spark(ctx context.Context, h *transport.Holder, tun *atomic.Bool) {
+	rates := newByteRates(h.Bytes())
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
-	var prevUp, prevDown uint64
-	var primed bool
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 			up, down := h.Bytes()
-			ru, rd := byteRates(up, down, &prevUp, &prevDown, &primed)
+			ru, rd := rates.sample(time.Now(), up, down)
 			statusN("on", "", transport.OverlayIP(), tun.Load(), ru, rd)
 		}
 	}
 }
 
-// byteRates is the per-second delta for STATUS up/down (popover spark).
-func byteRates(up, down uint64, prevUp, prevDown *uint64, primed *bool) (ru, rd uint64) {
-	if *primed {
-		if up >= *prevUp {
-			ru = up - *prevUp
-		}
-		if down >= *prevDown {
-			rd = down - *prevDown
-		}
+// Take the baseline before the first tick so the first second is visible.
+type byteRates struct {
+	at       time.Time
+	up, down uint64
+}
+
+func newByteRates(up, down uint64) byteRates {
+	return byteRates{at: time.Now(), up: up, down: down}
+}
+
+// STATUS carries bytes per second. A busy client may miss a tick, and a
+// replacement transport can reset either cumulative counter.
+func (r *byteRates) sample(now time.Time, up, down uint64) (uint64, uint64) {
+	seconds := now.Sub(r.at).Seconds()
+	if seconds <= 0 {
+		return 0, 0
 	}
-	*primed = true
-	*prevUp, *prevDown = up, down
-	return
+	rate := func(current, previous uint64) uint64 {
+		if current < previous {
+			return 0
+		}
+		return uint64(float64(current-previous)/seconds + 0.5)
+	}
+	sent, received := rate(up, r.up), rate(down, r.down)
+	r.at, r.up, r.down = now, up, down
+	return sent, received
 }
 
 // status writes a STATUS line with zero byte rates.

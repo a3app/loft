@@ -22,5 +22,7 @@ const char *loft_l10n_lang(void);
 const char *loft_t(const char *key);
 /* Substitutes the first %d or %@. */
 void loft_tf(char *dst, size_t n, const char *key, const char *arg);
+/* STATUS reports bytes per second in each direction. */
+void loft_format_rates(char *dst, size_t n, long long up, long long down, int bits);
 
 #endif

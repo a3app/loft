@@ -10,6 +10,7 @@
 #include "util.h"
 #include "update_view.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -107,6 +108,26 @@ static void test_update_view(void) {
     expect(!update_result(&v, UV_AVAILABLE, "v2", 1) && v.phase == UV_AVAILABLE, "About takes over check");
 }
 
+static void test_rates(void) {
+    char line[144];
+    loft_l10n_set("en");
+    loft_format_rates(line, sizeof line, 0, 1, 1);
+    expect(loft_streq(line, "↑ 0 bit/s    ↓ 8 bit/s"), "idle vs small download");
+    loft_format_rates(line, sizeof line, 124, 125, 1);
+    expect(loft_streq(line, "↑ 992 bit/s    ↓ 1.0 kbps"), "decimal bit threshold");
+    loft_format_rates(line, sizeof line, 65536, 125000, 1);
+    expect(loft_streq(line, "↑ 524 kbps    ↓ 1.0 Mbit/s"), "independent bit units");
+    loft_format_rates(line, sizeof line, 1023, 1024, 0);
+    expect(loft_streq(line, "↑ 1023 B/s    ↓ 1.0 kB/s"), "binary byte threshold");
+    loft_format_rates(line, sizeof line, 1536, 1048576, 0);
+    expect(loft_streq(line, "↑ 1.5 kB/s    ↓ 1.0 MB/s"), "independent byte units");
+    loft_format_rates(line, sizeof line, LLONG_MAX, -1, 1);
+    expect(!strchr(line, '-') && strstr(line, "Mbit/s    ↓ 0 bit/s"), "rate bounds");
+    loft_l10n_set("ru");
+    loft_format_rates(line, sizeof line, 20, 242750, 1);
+    expect(loft_streq(line, "↑ 160 бит/с    ↓ 1.9 Мбит/с"), "localized Win7 rates");
+}
+
 /* Exercise the actual resource inputs with no external language installed,
    then verify every language shipped alongside the executable. */
 static void test_packs(void) {
@@ -139,6 +160,7 @@ static void test_packs(void) {
             expect(loft_streq(loft_t("login"), "Start with Windows"), "built-in Windows string");
         }
     }
+    test_rates();
     loft_l10n_set("ru");
     expect(loft_streq(loft_t("settings"), "Настройки"), "restored external translation");
     expect(loft_streq(loft_t("appearance.system"), "Системное"), "appearance menu");

@@ -7,6 +7,7 @@
 #include "json.h"
 #include "util.h"
 
+#include <stdio.h>
 #include <string.h>
 
 /* Supported languages: ISO code and the name written in that language, as
@@ -113,6 +114,30 @@ const char *loft_t(const char *key) {
         s = lookup(dotted);
     }
     return s ? s : key;
+}
+
+/* Match the Mac client's decimal bit rates and binary byte rates. Scale
+   each direction separately so a small reply stays visible during upload. */
+static void format_rate(char *dst, size_t n, long long bytes, int bits) {
+    double base = bits ? 1000.0 : 1024.0;
+    double rate = bytes > 0 ? (double)bytes : 0.0;
+    if (bits) rate *= 8.0;
+    if (rate < base) {
+        snprintf(dst, n, "%.0f %s", rate, loft_t(bits ? "u_bit" : "u_b"));
+    } else {
+        rate /= base;
+        if (rate < base - 0.5)
+            snprintf(dst, n, "%.*f %s", rate < 10, rate, loft_t(bits ? "u_kbit" : "u_kb"));
+        else
+            snprintf(dst, n, "%.1f %s", rate / base, loft_t(bits ? "u_mbit" : "u_mb"));
+    }
+}
+
+void loft_format_rates(char *dst, size_t n, long long up, long long down, int bits) {
+    char sent[64], received[64];
+    format_rate(sent, sizeof sent, up, bits);
+    format_rate(received, sizeof received, down, bits);
+    snprintf(dst, n, "↑ %s    ↓ %s", sent, received);
 }
 
 /* loft_tf translates key and puts arg in place of the first %d or %@ in the
