@@ -240,17 +240,28 @@ func TestDNSNoPublicOverride(t *testing.T) {
 }
 
 func TestDNSUDPTruncatedRetriesTCP(t *testing.T) {
-	tcp, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	// Windows can exclude different port ranges for TCP and UDP. Reserve
+	// both sockets before testing the retry on the same resolver address.
+	var tcp net.Listener
+	var udp net.PacketConn
+	var err error
+	for range 32 {
+		udp, err = net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tcp, err = net.Listen("tcp4", udp.LocalAddr().String())
+		if err == nil {
+			break
+		}
+		udp.Close()
 	}
-	defer tcp.Close()
-	addr := tcp.Addr().String()
-	udp, err := net.ListenPacket("udp4", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer udp.Close()
+	defer tcp.Close()
+	addr := tcp.Addr().String()
 	go func() {
 		var b [512]byte
 		n, peer, err := udp.ReadFrom(b[:])

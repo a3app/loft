@@ -1,13 +1,11 @@
 /* The profile id is local to a Windows account. The account is derived
    from the pipe client's process, never from a field supplied by the GUI. */
 #define WIN32_LEAN_AND_MEAN
-#define COBJMACROS
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <iphlpapi.h>
 #include <bcrypt.h>
-#include <netcon.h>
 #include <wchar.h>
 #include "adapter.h"
 
@@ -50,43 +48,27 @@ int adapter_identity(HANDLE caller, const TunnelProfile *profile, AdapterIdentit
     return swprintf(id->alias, ARRAYSIZE(id->alias), L"Loft - %ls [%08lx]", label, id->guid.Data1) > 0;
 }
 
-/* Rename the exact live interface. In particular, Win7 can assign a
-   different GUID from the one requested at adapter creation. */
+/* Use the same name setter as Wintun (api/nci.h). The desktop Network
+   Connections COM shell is not always available to a service. Win7 may
+   assign a different GUID, so target the LUID of the held adapter. */
 int adapter_rename(NET_LUID luid, const WCHAR *alias) {
-    static const GUID manager = {0xba126ad1,0x2166,0x11d1,{0xb1,0xd0,0,0x80,0x5f,0xc1,0x27,0x0e}};
-    static const GUID iid = {0xc08956a2,0x1cd3,0x11d1,{0xb1,0xc5,0,0x80,0x5f,0xc1,0x27,0x0e}};
+    typedef DWORD (WINAPI *SetName)(const GUID *, LPCWSTR);
     GUID actual;
-    if (ConvertInterfaceLuidToGuid(&luid, &actual) || FAILED(CoInitializeEx(NULL, COINIT_MULTITHREADED))) return 0;
+    DWORD e = ConvertInterfaceLuidToGuid(&luid, &actual);
+    if (e) { SetLastError(e); return 0; }
     WCHAR path[MAX_PATH];
     UINT len = GetSystemDirectoryW(path, ARRAYSIZE(path));
-    HMODULE dll = NULL;
-    if (len && len < ARRAYSIZE(path) - ARRAYSIZE(L"\\netshell.dll")) {
-        wcscpy(path + len, L"\\netshell.dll");
-        dll = LoadLibraryW(path);
+    if (!len) return 0;
+    if (len > ARRAYSIZE(path) - ARRAYSIZE(L"\\nci.dll")) {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
     }
-    typedef void (WINAPI *FreeProps)(NETCON_PROPERTIES *);
-    FreeProps release = dll ? (FreeProps)(void *)GetProcAddress(dll, "NcFreeNetconProperties") : NULL;
-    INetConnectionManager *m = NULL;
-    IEnumNetConnection *list = NULL;
-    int renamed = 0;
-    if (release && SUCCEEDED(CoCreateInstance(&manager, NULL, CLSCTX_ALL, &iid, (void **)&m)) &&
-        SUCCEEDED(INetConnectionManager_EnumConnections(m, NCME_DEFAULT, &list))) {
-        INetConnection *item;
-        ULONG got;
-        while (IEnumNetConnection_Next(list, 1, &item, &got) == S_OK) {
-            NETCON_PROPERTIES *props = NULL;
-            if (SUCCEEDED(INetConnection_GetProperties(item, &props))) {
-                if (IsEqualGUID(&actual, &props->guidId))
-                    renamed = SUCCEEDED(INetConnection_Rename(item, alias));
-                release(props);
-            }
-            INetConnection_Release(item);
-            if (renamed) break;
-        }
-        IEnumNetConnection_Release(list);
-    }
-    if (m) INetConnectionManager_Release(m);
-    if (dll) FreeLibrary(dll);
-    CoUninitialize();
-    return renamed;
+    wcscpy(path + len, L"\\nci.dll");
+    HMODULE dll = LoadLibraryW(path);
+    if (!dll) return 0;
+    SetName set_name = (SetName)(void *)GetProcAddress(dll, "NciSetConnectionName");
+    e = set_name ? set_name(&actual, alias) : ERROR_PROC_NOT_FOUND;
+    FreeLibrary(dll);
+    if (e) SetLastError(e);
+    return e == NO_ERROR;
 }
