@@ -133,6 +133,7 @@ components:
       required: [login, role, role_name, perms, csrf, version]
       properties:
         version: {type: string, description: "Panel build version returned with the signed-in user."}
+        port_activity: {type: boolean, description: "Show link and activity LEDs. Included when creating a session."}
         login: {type: string}
         name: {type: string}
         role: {type: string}

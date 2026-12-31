@@ -503,6 +503,7 @@
   async function signedIn(me, st) {
     L.me = me; L.csrf = me.csrf; L.pk = null;
     S.ver = me.version || st?.version || '';
+    L.portActivity = !!(st?.port_activity ?? me.port_activity);
     const packages = loadPackages(); // the menu shows Mail only with the mail server
     $('#userBtn').textContent = me.login + ' · ' + ({ owner: 'владелец', operator: 'оператор', viewer: 'наблюдатель' }[me.role] || me.role_name || me.role);
     await Promise.all([loadData(), packages]);
@@ -1167,17 +1168,33 @@
     const side = modules * Math.max(2, Math.floor(218 * dpr / modules)) / dpr;
     return `<button type="button" class="qr qr-zoom" style="--qr-size:${side}px" title="Увеличить QR-код" aria-label="Увеличить QR-код" onclick="LIVE.enlargeQR(this)">${svg}</button>`;
   }
+  function fitLargeQR(dlg) {
+    const svg = dlg.querySelector('svg');
+    const dpr = window.devicePixelRatio || 1;
+    const limit = Math.max(1, Math.min(innerWidth - 32, innerHeight - 32, 420));
+    const modules = svg.viewBox.baseVal.width;
+    // At large scales prefer an odd pitch so each module center falls on a
+    // pixel center. Keep all available pixels when modules are small.
+    let pitch = Math.floor(Math.min(8, limit / modules) * dpr);
+    if (pitch >= 8 && pitch % 2 === 0) pitch--;
+    const side = pitch ? modules * pitch / dpr : limit;
+    svg.style.width = side + 'px';
+    // Native dialog centering can shift the entire grid by half a pixel.
+    const center = span => Math.round((span - side) * dpr / 2) / dpr + 'px';
+    dlg.style.left = center(innerWidth);
+    dlg.style.top = center(innerHeight);
+  }
+  window.addEventListener('resize', () => {
+    const dlg = $('.qr-large[open]');
+    if (dlg) fitLargeQR(dlg);
+  });
   L.enlargeQR = button => {
     const dlg = document.createElement('dialog');
     dlg.className = 'qr-large';
     dlg.innerHTML = `<button type="button" aria-label="Закрыть"></button>`;
     const svg = button.querySelector('svg').cloneNode(true);
-    // Keep an integer number of physical pixels per module when possible.
-    const unit = svg.viewBox.baseVal.width, dpr = window.devicePixelRatio || 1;
-    const limit = Math.min(innerWidth - 32, innerHeight - 32, 420);
-    const step = Math.max(1, Math.min(Math.round(8 * dpr), Math.floor(limit * dpr / unit)));
-    svg.style.width = Math.min(limit, step * unit / dpr) + 'px';
     dlg.firstChild.append(svg);
+    fitLargeQR(dlg);
     dlg.onkeydown = e => { if (e.key === 'Escape') e.stopPropagation(); };
     dlg.onclick = () => dlg.close();
     dlg.onclose = () => dlg.remove();
@@ -3630,6 +3647,7 @@
       return work('Создаю владельца…', async () => {
         const me = await api('POST', '/api/setup', owner);
         L.me = me; L.csrf = me.csrf; S.ver = me.version || '';
+        L.portActivity = !!me.port_activity;
         $('#userBtn').textContent = me.login + ' · владелец';
         try { await api('POST', '/api/settings/panel', { session_idle: '30m', session_max: '7d', lang }); } catch (e) { /* language stays in this browser */ }
         await loadData();
@@ -3743,7 +3761,6 @@
     }
     wrapViews();
     S.ver = st.version || '';
-    L.portActivity = !!st.port_activity;
     if (window.I18N) await I18N.def(st.lang); // the panel's language until this browser picks one
     showHost();
     if (st.setup) { S.wz.step = 1; settle('setup'); render(); return; }

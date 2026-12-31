@@ -282,7 +282,7 @@ button.m-chip{color:inherit;font-family:inherit;max-width:100%;overflow-wrap:any
 .qr-zoom{width:max(220px,calc(var(--qr-size) + 2px));height:auto;aspect-ratio:1;cursor:zoom-in;align-self:start;padding:0;max-width:100%;border-radius:10px}
 .qr-zoom:hover{border-color:var(--text-2)}
 .qr-zoom svg{width:var(--qr-size);height:auto;aspect-ratio:1;max-width:100%}
-.qr-large{padding:0;border:0;border-radius:12px;background:white;max-width:95vw;max-height:95vh}
+.qr-large{margin:0;inset:auto;padding:0;border:0;border-radius:12px;background:white;max-width:95vw;max-height:95vh}
 .qr-large::backdrop{background:rgba(26,23,20,.7)}
 .qr-large button{display:block;background:white;border:0;cursor:zoom-out;padding:0}
 .qr-large svg{display:block;max-width:95vw;max-height:95vh;height:auto;aspect-ratio:1}
@@ -429,7 +429,8 @@ button.m-chip{color:inherit;font-family:inherit;max-width:100%;overflow-wrap:any
 .sg-lab b,.sg-lab .sub{max-width:100%}
 .sg-lab b{font-size:14px;font-weight:600;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sg-lab .sub{font-size:12px;line-height:16px;color:var(--menu-mute)}
-.sg-wrap{min-width:0;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory}
+/* Leave room inside the scroll clip for the top edge of the port highlight. */
+.sg-wrap{min-width:0;margin-top:-2px;padding-top:2px;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory}
 .sg-wrap.moving{scroll-snap-type:none}
 .sg-wrap.ready{scrollbar-width:none}
 .sg-wrap.ready::-webkit-scrollbar{display:none}

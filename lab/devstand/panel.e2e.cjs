@@ -441,15 +441,38 @@ test('live panel against the real helper with simulated services', { timeout: 12
   assert.match(await p.$eval('.dlg-body', el => el.innerText), /loft-node/);
   assert.equal(await p.evaluate(() => sessionStorage.getItem('restoreJob')), null);
 
-  // An empty browser profile starts with anonymous state, without a build version.
+  // Anonymous state has neither version nor LED mode. A password login
+  // must restore both before the very first render of a bookmarked switch.
+  await route(p, 'settings', '#stQRLogo');
+  await click(p, '#stPortAct');
+  await p.waitForFunction(() => LIVE.st.port_activity === true);
+  await p.setViewport({ width: 375, height: 825 });
+  await click(p, '#qrSample button');
+  const checkGrid = () => p.waitForFunction(() => {
+    const svg = document.querySelector('.qr-large[open] svg');
+    if (!svg) return false;
+    const { x, y, width, height } = svg.getBoundingClientRect();
+    const px = n => Math.abs(n * devicePixelRatio - Math.round(n * devicePixelRatio)) < 0.05;
+    return width === height && px(x) && px(y) && px(width / svg.viewBox.baseVal.width) &&
+      Math.abs(x * 2 + width - innerWidth) <= 1 && Math.abs(y * 2 + height - innerHeight) <= 1;
+  });
+  await checkGrid();
+  await p.setViewport({ width: 826, height: 320 });
+  await checkGrid();
+  await p.keyboard.press('Escape');
+  await p.waitForSelector('.qr-large', { hidden: true });
   const profile = await browser.createBrowserContext();
   const fresh = await profile.newPage();
   fresh.on('pageerror', e => errors.push(e.message));
-  await fresh.goto(url);
+  await fresh.goto(url + '#segments/0');
   await fresh.waitForSelector('#lg2', { visible: true });
   await fill(fresh, '#lg2', fields['#w1b']);
   await click(fresh, 'form[onsubmit*=submitLogin] button[type=submit]');
-  await fresh.waitForSelector('#page .cards', { visible: true });
+  await fresh.waitForSelector('#sg-port-0', { visible: true });
+  await fresh.hover('#sg-port-0');
+  assert.equal(await fresh.$$eval('#sg-port-0 .led', lights => lights.length), 2);
+  assert(await fresh.$eval('#sg-port-0 .jack', jack =>
+    jack.getBoundingClientRect().top - jack.closest('.sg-wrap').getBoundingClientRect().top >= 1));
   assert.match(await fresh.$eval('#foot .foot-about', el => el.textContent), /1\.0\.52-test/);
 
   // Use only the disposable stand's key and test files.

@@ -573,13 +573,14 @@ func userOf(r *http.Request) store.User {
 // meJSON describes the signed-in user to the UI: who they are, what each
 // area allows them, and the CSRF token to send with changes.
 type meJSON struct {
-	Version  string         `json:"version"`
-	Login    string         `json:"login"`
-	Name     string         `json:"name,omitempty"`
-	Role     string         `json:"role"`
-	RoleName string         `json:"role_name"`
-	Perms    map[string]int `json:"perms"` // area → 0 none, 1 view, 2 change
-	CSRF     string         `json:"csrf"`
+	Version      string         `json:"version"`
+	Login        string         `json:"login"`
+	Name         string         `json:"name,omitempty"`
+	Role         string         `json:"role"`
+	RoleName     string         `json:"role_name"`
+	Perms        map[string]int `json:"perms"` // area → 0 none, 1 view, 2 change
+	CSRF         string         `json:"csrf"`
+	PortActivity *bool          `json:"port_activity,omitempty"` // on session creation; /api/state has its own field
 }
 
 // me builds meJSON for u, listing a permission for every known area.
@@ -759,7 +760,15 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, login stri
 		c.MaxAge = int(max / time.Second)
 	}
 	http.SetCookie(w, c)
-	ok(w, s.me(u, ss.CSRF))
+	// The pre-login /api/state intentionally omits the switch setting.
+	// Include it in the authenticated reply before the first switch render.
+	me := s.me(u, ss.CSRF)
+	if s.Settings != nil {
+		if st, err := s.Settings.Get(); err == nil {
+			me.PortActivity = &st.PortActivity
+		}
+	}
+	ok(w, me)
 }
 
 // logout ends the current session and clears the cookie.

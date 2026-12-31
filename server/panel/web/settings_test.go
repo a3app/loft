@@ -58,6 +58,14 @@ func TestSettingsAPI(t *testing.T) {
 	if r := e.do("GET", "/api/state", nil, nil, ""); r.body["port_activity"] != nil || r.body["wizard"] != nil {
 		t.Fatalf("unauth state leak %v", r.body)
 	}
+	checkLogin := func(want bool) {
+		t.Helper()
+		r := e.do("POST", "/api/login", map[string]string{"login": "admin", "password": "correct horse battery"}, nil, "")
+		if r.code != 200 || r.body["port_activity"] != want {
+			t.Fatalf("login status %d, port_activity %v, want %t", r.code, r.body["port_activity"], want)
+		}
+	}
+	checkLogin(true)
 	if r := e.do("GET", "/api/state", nil, c, ""); r.body["port_activity"] != true {
 		t.Fatalf("state port_activity %v", r.body)
 	}
@@ -67,6 +75,7 @@ func TestSettingsAPI(t *testing.T) {
 	if r := e.do("POST", "/api/settings/panel", map[string]any{"session_idle": "30m", "session_max": "7d", "lang": "zh", "port_activity": false}, c, csrf); r.code != 200 || r.body["port_activity"] != false {
 		t.Fatalf("port_activity off %d %v", r.code, r.body)
 	}
+	checkLogin(false)
 
 	n := map[string]any{"to": "alice@example.net", "from": "panel@example.net", "host": "smtp.example.net", "port": 587, "security": "starttls", "user": "u", "password": "secret-1", "events": []string{"cert", "node"}}
 	if r := e.do("POST", "/api/settings/notify", n, c, csrf); r.code != 200 || r.body["notify"].(map[string]any)["has_password"] != true {
