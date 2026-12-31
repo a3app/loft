@@ -121,24 +121,33 @@ func (o *Overlay) Peers() []Peer {
 	if o == nil {
 		return nil
 	}
+	// GET dispatches ICMP/UDP under serverSess.mu and takes o.mu to route
+	// the packet. Never look up a session's bulk front while holding o.mu.
+	// Copy the overlay state and retain the corresponding session pointers.
 	o.mu.Lock()
-	defer o.mu.Unlock()
 	out := make([]Peer, 0, len(o.tab))
+	sessions := make([]*mux.Session, 0, len(o.tab))
 	for _, p := range o.tab {
 		if p.root != nil {
 			continue
 		}
-		front := ""
+		peer := Peer{
+			Member: p.member, IP: p.ip, Inst: p.inst, From: p.seen, Since: p.at,
+			Tagged: append([]wire.VLANAddress(nil), p.tagged...), Key: keyState(p.pin),
+		}
 		if p.l3 != nil {
-			front = wire.FrontL3
-		} else {
-			front = sessionBulkFront(p.sess)
+			peer.Front = wire.FrontL3
 		}
-		var rx, tx uint64
-		if p.sess != nil {
-			tx, rx = p.sess.Bytes()
+		out = append(out, peer)
+		sessions = append(sessions, p.sess)
+	}
+	o.mu.Unlock()
+
+	for i, sess := range sessions {
+		if sess != nil {
+			out[i].Front = sessionBulkFront(sess)
+			out[i].Tx, out[i].Rx = sess.Bytes()
 		}
-		out = append(out, Peer{Tagged: append([]wire.VLANAddress(nil), p.tagged...), Member: p.member, IP: p.ip, Inst: p.inst, From: p.seen, Front: front, Since: p.at, Rx: rx, Tx: tx, Key: keyState(p.pin)})
 	}
 	return out
 }
