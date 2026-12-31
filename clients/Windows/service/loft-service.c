@@ -332,14 +332,55 @@ static int rename_adapter(Adapter *a, const AdapterIdentity *id) {
     return 1;
 }
 
+static int adapter_failure(const char *step, DWORD error) {
+    char detail[128];
+    if (!error) error = ERROR_GEN_FAILURE;
+    snprintf(detail, sizeof detail, "adapter failed stage=%s win32=%lu", step, error);
+    slog(detail);
+    SetLastError(error);
+    return 0;
+}
+
+/* WintunCloseAdapter can return before IP Helper releases the alias.
+   Wait for a present interface to leave, but do not confuse a cached
+   alias for an already removed LUID with a live adapter. Never rename
+   another network connection to make room. */
+static int alias_available(const WCHAR *alias, HANDLE owner) {
+    HANDLE waits[] = {SvcStop, owner};
+    DWORD start = GetTickCount();
+    for (;;) {
+        NET_LUID other;
+        if (ConvertInterfaceAliasToLuid(alias, &other) != NO_ERROR) return 1;
+        PMIB_IF_TABLE2 table = NULL;
+        DWORD e = GetIfTable2(&table);
+        if (e) return adapter_failure("alias-query", e);
+        int present = 0;
+        for (ULONG i = 0; i < table->NumEntries; i++) {
+            const MIB_IF_ROW2 *row = &table->Table[i];
+            if (!wcsicmp(row->Alias, alias) && row->OperStatus != IfOperStatusNotPresent) {
+                present = 1;
+                break;
+            }
+        }
+        FreeMibTable(table);
+        if (!present) {
+            slog("adapter alias cached after interface removal");
+            return 1;
+        }
+        if (GetTickCount() - start >= 3000) return adapter_failure("alias-busy", ERROR_DUP_NAME);
+        if (WaitForMultipleObjects(ARRAYSIZE(waits), waits, FALSE, 100) != WAIT_TIMEOUT)
+            return adapter_failure("alias-cancel", ERROR_OPERATION_ABORTED);
+    }
+}
+
 static int acquire_adapter(Tunnel *t, const TunnelProfile *profile) {
     AdapterIdentity id = {0};
     if (t->legacy) {
         loft_guid(&id.guid);
         wcscpy(id.alias, L"Loft");
-    } else if (!adapter_identity(t->owner, profile, &id)) return 0;
+    } else if (!adapter_identity(t->owner, profile, &id)) return adapter_failure("identity", GetLastError());
     Adapter *a = adapter_lookup(&id, 1);
-    if (!a || a->busy) return 0;
+    if (!a || a->busy) return adapter_failure("profile-busy", ERROR_BUSY);
     t->adapter = a;
     a->busy = 1;
     a->forget = t->legacy;
@@ -347,12 +388,10 @@ static int acquire_adapter(Tunnel *t, const TunnelProfile *profile) {
     for (int attempt = 0; attempt < 2; attempt++) {
         int reused = a->handle != NULL;
         if (!a->handle) {
-            NET_LUID other;
-            /* Never let Wintun rename an unrelated interface to make room. */
-            if (!ConvertInterfaceAliasToLuid(id.alias, &other)) return 0;
+            if (!alias_available(id.alias, t->owner)) return 0;
             a->identity = id;
             a->handle = W.create(id.alias, L"Loft", &id.guid);
-            if (!a->handle) return 0;
+            if (!a->handle) return adapter_failure("create", GetLastError());
             W.luid(a->handle, &a->luid);
         }
         t->ses = W.start(a->handle, 0x400000);
@@ -367,8 +406,10 @@ static int acquire_adapter(Tunnel *t, const TunnelProfile *profile) {
             }
             return 1;
         }
+        DWORD error = GetLastError();
         W.close_ad(a->handle);
         a->handle = NULL;
+        if (attempt) return adapter_failure("session", error);
     }
     return 0;
 }
@@ -378,7 +419,8 @@ static int start_adapter(Tunnel *t, const TunnelProfile *profile) {
     PSECURITY_DESCRIPTOR sd = NULL;
     NET_IFINDEX index = 0;
     wchar_t path[96];
-    if (!load_wintun() || !acquire_adapter(t, profile)) return 0;
+    if (!load_wintun()) return adapter_failure("load", GetLastError());
+    if (!acquire_adapter(t, profile)) return 0;
     NET_LUID luid = t->adapter->luid;
     for (int i = 0; i < 30 && SvcRun; i++) {
         if (!ConvertInterfaceLuidToIndex(&luid, &index) && index) break;
@@ -388,25 +430,26 @@ static int start_adapter(Tunnel *t, const TunnelProfile *profile) {
     t->stop = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!index || !t->stop || !network_init(t->slot, luid, index, SvcStop, t->stop, t->owner, slog)) {
         t->adapter->forget = 1;
-        return 0;
+        return adapter_failure(index ? "network" : "interface-index", index ? GetLastError() : ERROR_TIMEOUT);
     }
     t->luid = luid.Value;
     t->network = 1;
-    if (!pipe_sd(&sa, &sd)) return 0;
+    if (!pipe_sd(&sa, &sd)) return adapter_failure("pipe-security", GetLastError());
     swprintf(path, 96, L"\\\\.\\pipe\\loft-tun-%lu-%lu", (unsigned long)t->pid, (unsigned long)t->id);
     t->pipe = CreateNamedPipeW(path, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
                               PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                               1, 1 << 20, 1 << 20, 0, &sa);
+    DWORD pipe_error = GetLastError();
     LocalFree(sd);
-    if (t->pipe == INVALID_HANDLE_VALUE) return 0;
+    if (t->pipe == INVALID_HANDLE_VALUE) return adapter_failure("pipe", pipe_error);
     t->connected = CreateEventW(NULL, TRUE, FALSE, NULL);
     t->read = CreateEventW(NULL, TRUE, FALSE, NULL);
     t->written = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!t->stop || !t->connected || !t->read || !t->written) return 0;
+    if (!t->stop || !t->connected || !t->read || !t->written) return adapter_failure("events", GetLastError());
     t->rx = CreateThread(NULL, 0, rx_thread, t, 0, NULL);
     t->tx = CreateThread(NULL, 0, tx_thread, t, 0, NULL);
     t->started = GetTickCount();
-    return workers_alive(t);
+    return workers_alive(t) || adapter_failure("workers", GetLastError());
 }
 
 static Tunnel *lookup(DWORD pid, DWORD id) {

@@ -446,6 +446,16 @@ def check_multi():
 
 def test_tunnel(*, backend):
     require_runner()
+    log = Path(os.environ["ProgramData"]) / "loft" / "svc.log"
+    offset = log.stat().st_size if log.is_file() else 0
+    try:
+        run_tunnel(backend)
+    finally:
+        if log.is_file():
+            print(log.read_bytes()[offset:][-6000:].decode("utf-8", "replace"))
+
+
+def run_tunnel(backend):
     print(f"Testing Wintun with DNS backend {backend}")
     assert request(STATUS) == (0, 0) and not has_route()
     # The control connection is short-lived. The monitored GUI owns the
