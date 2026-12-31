@@ -89,7 +89,7 @@ static DWORD dns_rule(HANDLE h, GUID sub, const SOCKADDR *addr) {
     return FwpmFilterAdd0(h, &filter, NULL, NULL);
 }
 
-static DWORD system_dns(HANDLE h, GUID sub, UINT64 exclude) {
+static DWORD system_dns(HANDLE h, GUID sub, const HoldMember *members, unsigned count) {
     ULONG bytes = 16384;
     DWORD e = ERROR_BUFFER_OVERFLOW;
     IP_ADAPTER_ADDRESSES *all = NULL;
@@ -101,7 +101,10 @@ static DWORD system_dns(HANDLE h, GUID sub, UINT64 exclude) {
                                  GAA_FLAG_SKIP_UNICAST, NULL, all, &bytes);
     }
     if (!e) for (IP_ADAPTER_ADDRESSES *a = all; a && !e; a = a->Next) {
-        if (a->OperStatus != IfOperStatusUp || a->Luid.Value == exclude) continue;
+        if (a->OperStatus != IfOperStatusUp) continue;
+        unsigned i = 0;
+        while (i < count && members[i].luid != a->Luid.Value) i++;
+        if (i != count) continue;
         for (IP_ADAPTER_DNS_SERVER_ADDRESS *d = a->FirstDnsServerAddress; d && !e; d = d->Next) {
             SOCKADDR *ip = d->Address.lpSockaddr;
             if (ip && (ip->sa_family == AF_INET || ip->sa_family == AF_INET6))
@@ -112,7 +115,19 @@ static DWORD system_dns(HANDLE h, GUID sub, UINT64 exclude) {
     return e == ERROR_NO_DATA ? ERROR_SUCCESS : e;
 }
 
-static int replace_filters(int enabled, const TunnelConfig *endpoints, UINT64 luid, int hold) {
+/* Replace all interfaces in a single WFP transaction. An independent
+   blocking sublayer per tunnel would also block the other tunnels. */
+int hold_group(int hold, const HoldMember *members, unsigned count, int protect_default) {
+    int full = 0, dns = 0, live = 0, bootstrap = 0;
+    for (unsigned i = 0; i < count; i++) {
+        const TunnelConfig *cfg = members[i].routes;
+        if (!cfg) { bootstrap |= members[i].endpoints != NULL; continue; }
+        live++;
+        dns |= !!cfg->dns[0];
+        for (unsigned j = 0; j < cfg->count; j++)
+            if (!cfg->routes[j].prefix && cfg->routes[j].via == TC_VIA) full = 1;
+    }
+    int enabled = full || (hold && (!live || protect_default));
     HANDLE next = NULL;
     DWORD e = 0;
     if (enabled) {
@@ -130,12 +145,16 @@ static int replace_filters(int enabled, const TunnelConfig *endpoints, UINT64 lu
            independently of the disconnect policy. Split mode stays open. */
         for (int i = hold ? 0 : 1; !e && i < 2; i++)
             e = rule(next, sub.subLayerKey, i, &flags, FWP_CONDITION_FLAG_IS_LOOPBACK, 0);
-        if (!e && endpoints && (!luid || !endpoints->dns[0])) e = system_dns(next, sub.subLayerKey, luid);
-        if (!e && endpoints && luid && endpoints->dns[0]) e = dns_rule(next, sub.subLayerKey, NULL);
-        if (!e && luid) e = rule(next, sub.subLayerKey, 0, &local_if, luid, 0);
-        if (hold && endpoints) {
-            for (unsigned i = 0; !e && i < endpoints->count; i++) {
-                const TunnelRoute *r = &endpoints->routes[i];
+        if (!e && !dns && (live || bootstrap)) e = system_dns(next, sub.subLayerKey, members, count);
+        if (!e && dns) e = dns_rule(next, sub.subLayerKey, NULL);
+        for (unsigned i = 0; !e && i < count; i++) {
+            const TunnelConfig *cfg = members[i].routes;
+            if (cfg && members[i].luid)
+                e = rule(next, sub.subLayerKey, 0, &local_if, members[i].luid, 0);
+            if (!cfg) cfg = members[i].endpoints;
+            if (!hold || !cfg) continue;
+            for (unsigned j = 0; !e && j < cfg->count; j++) {
+                const TunnelRoute *r = &cfg->routes[j];
                 if (r->via != TC_VIA && r->prefix)
                     e = rule(next, sub.subLayerKey, 0, &remote_ip, r->ip, r->prefix);
             }
@@ -151,19 +170,16 @@ static int replace_filters(int enabled, const TunnelConfig *endpoints, UINT64 lu
         return 0;
     }
     engine = next;
-    blocking = enabled && !luid;
+    blocking = enabled && !full;
     return 1;
 }
 
 int hold_set(int enabled, const TunnelConfig *endpoints) {
-    return replace_filters(enabled, endpoints, 0, enabled);
+    HoldMember member = {0, NULL, endpoints};
+    return hold_group(enabled, &member, 1, 0);
 }
 
-/* While connected in full-tunnel mode allow the adapter, server addresses
-   and explicit direct routes. In split-only mode direct traffic is intended. */
 int hold_online(int enabled, const TunnelConfig *cfg, uint64_t luid) {
-    for (unsigned i = 0; i < cfg->count; i++)
-        if (!cfg->routes[i].prefix && cfg->routes[i].via == TC_VIA)
-            return replace_filters(1, cfg, luid, enabled);
-    return hold_set(0, NULL);
+    HoldMember member = {luid, cfg, NULL};
+    return hold_group(enabled, &member, 1, 0);
 }

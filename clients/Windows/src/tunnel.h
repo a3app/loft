@@ -6,11 +6,14 @@
 #include "profile.h"
 #include "routes.h"
 
-#define TC_MAGIC 0x3254464cU
+#define TC_MAGIC_V2 0x3254464cU
+#define TC_MAGIC 0x3354464cU
+#define TC_SLOTS 8
 #define TC_ROUTES 512
 #define TC_EXCLUDES 64
 #define TC_DNS 256
-enum { TC_STATUS = 1, TC_OPEN, TC_ENDPOINTS, TC_APPLY, TC_CLOSE, TC_RESET, TC_HOLD, TC_CHECK };
+enum { TC_STATUS = 1, TC_OPEN, TC_ENDPOINTS, TC_APPLY, TC_CLOSE, TC_RESET, TC_HOLD, TC_CHECK,
+       TC_RENAME, TC_FORGET };
 enum { TC_DIRECT, TC_VIA, TC_SERVER };
 
 typedef struct {
@@ -23,15 +26,44 @@ typedef struct {
     TunnelRoute routes[TC_ROUTES];
 } TunnelConfig;
 
+/* Shared split rules are distinct from each node's advertised networks.
+   An edit updates the group in one operation, including future failover. */
+typedef struct {
+    uint32_t defroute, failover, edit, count;
+    TunnelRoute routes[TC_ROUTES];
+} TunnelPolicy;
+
+typedef struct {
+    char id[LOFT_ID], name[LOFT_NAME];
+    uint32_t priority;
+} TunnelProfile;
+
 typedef struct {
     uint32_t magic, op, id, hold, core_pid;
     TunnelConfig config;
+    TunnelProfile profile;
+    TunnelPolicy policy;
 } TunnelRequest;
 
 typedef struct {
     uint32_t magic, error, id, held, active;
     char message[128];
+    uint32_t primary, priority;
 } TunnelReply;
+#define TC_V2_REQUEST offsetof(TunnelRequest, profile)
+#define TC_V2_REPLY offsetof(TunnelReply, primary)
+
+typedef struct {
+    const TunnelConfig *node, *endpoints;
+    uint32_t priority;
+    TunnelConfig effective;
+    unsigned shadowed;
+} TunnelMember;
+
+typedef struct {
+    TunnelMember member[TC_SLOTS];
+    int primary; /* slot, or -1 when there is no eligible default */
+} TunnelGroup;
 
 typedef struct {
     TunnelRoute route;
@@ -66,6 +98,10 @@ int tc_dns(char *out, size_t cap, const char *input);
 int tc_user_route(TunnelRoute *out, const char *cidr);
 int tc_dns_contains(const char *servers, uint32_t ip);
 typedef void (*RouteTrace)(void *, const TunnelRoute *, const char *);
+int tc_policy(TunnelPolicy *policy, const LoftPrefs *prefs, const LoftRoutes *split, RouteTrace trace, void *ctx);
+const char *tc_group(TunnelGroup *group, const TunnelPolicy *policy, uint32_t preferred);
+int tc_withdraw_dns(TunnelConfig *stage, const TunnelConfig *previous, const TunnelGroup *next, unsigned slot);
+int tc_prepare(TunnelState *state, const TunnelConfig *endpoints, const TunnelOps *ops);
 int tunnel_plan(TunnelConfig *cfg, const char *ip, const char *gw, const char *routes,
                 const char *dns, int mtu, const LoftPrefs *prefs, const LoftRoutes *split,
                 RouteTrace trace, void *ctx);

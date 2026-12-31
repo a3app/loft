@@ -66,11 +66,13 @@ int resume_take(SessionSnapshot *out) {
             const Restart *state = (const Restart *)plain.pbData;
             wchar_t exe[MAX_PATH];
             DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
-            if (plain.cbData == sizeof *state && n && n < MAX_PATH &&
+            size_t legacy = offsetof(Restart, sessions) + offsetof(SessionSnapshot, priority);
+            if ((plain.cbData == sizeof *state || plain.cbData == legacy) && n && n < MAX_PATH &&
                 !state->exe[MAX_PATH - 1] && !wcsicmp(state->exe, exe) &&
                 GetTickCount() - state->saved < 180000 &&
                 InterlockedCompareExchange(&view->armed, 0, 1) == 1) {
-                *out = state->sessions;
+                memset(out, 0, sizeof *out);
+                memcpy(out, &state->sessions, plain.cbData - offsetof(Restart, sessions));
                 ok = 1;
             }
             LocalFree(plain.pbData);

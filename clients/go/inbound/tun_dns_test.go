@@ -148,9 +148,8 @@ func TestGatewayDNSFallback(t *testing.T) {
 // service_tunnel.py supplies a real Wintun frame and writes the resulting
 // packet back to the service. Only the two upstreams are simulated here.
 func TestWintunDNSFallback(t *testing.T) {
-	const local, gateway = "198.18.6.1", "198.18.6.2"
+	local, gateway := "198.18.6.1", "198.18.6.2"
 	st, s := dnsStack(t)
-	transport.RememberVis(wire.Status{IP: local, Gateway: gateway})
 	frame := encodeUDP(net.ParseIP(local), 12345, net.ParseIP(gateway), 53, dnsQuestion("test.invalid", 1))
 	input := os.Getenv("LOFT_TEST_DNS_FRAME")
 	if input != "" {
@@ -160,6 +159,10 @@ func TestWintunDNSFallback(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if len(frame) >= 20 && net.IP(frame[12:16]).String() == "198.18.7.1" {
+		local, gateway = "198.18.7.1", "198.18.7.2"
+	}
+	transport.RememberVis(wire.Status{IP: local, Gateway: gateway})
 	if len(frame) < 40 || !st.handleUDP(frame) {
 		t.Fatal("expected a UDP query for the gateway")
 	}

@@ -228,12 +228,111 @@ static void ownership(void) {
     assert(!tc_owner(0, 0, 0, 0));
 }
 
+static int includes(const TunnelConfig *cfg, uint32_t ip, unsigned prefix, unsigned via) {
+    for (unsigned i = 0; i < cfg->count; i++) {
+        TunnelRoute r = cfg->routes[i];
+        if (r.ip == ip && r.prefix == prefix && r.via == via) return 1;
+    }
+    return 0;
+}
+
+static int uplink(RouteKey *key) {
+    assert(key->route.via == TC_SERVER);
+    key->index = gateway.index;
+    key->hop = gateway.hop;
+    return 1;
+}
+
+static void group_routes(void) {
+    LoftPrefs node = {0};
+    TunnelConfig a, b, endpoints = {0};
+    assert(tunnel_config(&a, "10.1.0.2/24", "10.1.0.1", "172.16.0.0/16",
+                         "10.1.0.1,8.8.8.8", 1280, &node, &split));
+    assert(tunnel_config(&b, "10.2.0.2/24", "10.2.0.1", "172.16.0.0/16,172.16.1.0/24",
+                         "8.8.8.8,10.2.0.1", 1400, &node, &split));
+    assert(tc_route(&endpoints, "192.0.2.44", TC_SERVER));
+    TunnelPolicy policy = {.defroute = 1, .failover = 1, .count = 3, .routes = {
+        {0xc6336400, 24, TC_DIRECT}, {0xac100000, 16, TC_DIRECT}, {0xc000022c, 32, TC_VIA}}};
+    /* Deliberately reverse priority and slot order. */
+    TunnelGroup g = {0};
+    g.member[7] = (TunnelMember){.node = &a, .endpoints = &endpoints, .priority = 5};
+    g.member[0] = (TunnelMember){.node = &b, .endpoints = &endpoints, .priority = 8};
+    const TunnelConfig *first = &g.member[7].effective, *second = &g.member[0].effective;
+    assert(!tc_group(&g, &policy, 5) && g.primary == 7);
+    assert(includes(first, 0, 0, TC_VIA) && !includes(second, 0, 0, TC_VIA));
+    assert(includes(first, 0xc6336400, 24, TC_DIRECT) && !includes(second, 0xc6336400, 24, TC_DIRECT));
+    assert(includes(first, 0xac100000, 16, TC_VIA) && !includes(second, 0xac100000, 16, TC_VIA));
+    assert(includes(second, 0xac100100, 24, TC_VIA) && g.member[0].shadowed == 2);
+    assert(includes(first, 0xc000022c, 32, TC_SERVER) && includes(second, 0xc000022c, 32, TC_SERVER));
+    assert(!strcmp(first->dns, a.dns) && !strcmp(second->dns, "10.2.0.1"));
+    assert(first->mtu == 1280 && second->mtu == 1400);
+    TunnelConfig staged;
+    assert(tc_withdraw_dns(&staged, &b, &g, 0));
+    assert(!includes(&staged, 0x08080808, 32, TC_VIA) && !*staged.dns);
+    assert(includes(&staged, 0x0a020001, 32, TC_VIA) && tc_valid(&staged));
+    assert(!tc_withdraw_dns(&staged, second, &g, 0));
+    assert(!tc_withdraw_dns(&staged, first, &g, 7));
+    g.member[7].node = NULL;
+    assert(!tc_group(&g, &policy, 5) && g.primary == 0 && !first->count);
+    assert(includes(second, 0, 0, TC_VIA) && includes(second, 0xac100000, 16, TC_VIA));
+    assert(!strcmp(second->dns, b.dns) && includes(second, 0x08080808, 32, TC_VIA));
+    policy.failover = 0;
+    assert(!tc_group(&g, &policy, 5) && g.primary == -1 && !includes(second, 0, 0, TC_VIA));
+    assert(includes(second, 0xac100100, 24, TC_VIA));
+    g.member[7].node = &a;
+    policy.defroute = 0;
+    assert(!tc_group(&g, &policy, 5) && g.primary == 7 && !includes(first, 0, 0, TC_VIA));
+    assert(!strcmp(second->dns, "10.2.0.1"));
+    uint32_t old_ip = b.ip;
+    b.ip = a.ip;
+    assert(tc_group(&g, &policy, 5));
+    b.ip = 0x08080808;
+    assert(tc_group(&g, &policy, 5));
+    b.ip = old_ip;
+    g.member[0].priority = 5;
+    assert(tc_group(&g, &policy, 5));
+    g.member[0].priority = 8;
+    assert(tc_route(&endpoints, "10.1.0.1", TC_SERVER));
+    assert(tc_group(&g, &policy, 5)); /* including a pending server against another adapter's DNS */
+    endpoints.count--;
+    assert(tc_route(&b, "0.0.0.0/0", TC_VIA) && tc_group(&g, &policy, 5));
+    b.count--;
+    assert(tc_route(&b, "172.31.0.0/16", TC_DIRECT) && tc_group(&g, &policy, 5));
+    memset(&sys, 0, sizeof sys);
+    TunnelOps backend = ops;
+    backend.select_path = uplink;
+    TunnelState state = {0};
+    assert(tc_prepare(&state, &endpoints, &backend));
+    assert(sys.count == 1 && !state.ip && !state.mtu && !*state.dns);
+    assert(tc_route(&a, "192.0.2.44", TC_SERVER));
+    assert(tc_apply(&state, &a, &gateway, &backend) == 1 && !sys.deleted);
+    assert(tc_clear(&state, &backend) && !sys.count);
+    TunnelConfig nodes[TC_SLOTS];
+    memset(&g, 0, sizeof g);
+    policy = (TunnelPolicy){.failover = 1, .defroute = 1};
+    for (int i = 0; i < TC_SLOTS; i++) {
+        nodes[i] = (TunnelConfig){.ip = 0x0a020001u + i, .mtu = 1280};
+        assert(tc_route(&nodes[i], "10.2.0.0/24", TC_VIA));
+        g.member[i].node = &nodes[i];
+        g.member[i].priority = TC_SLOTS - i;
+    }
+    for (int i = TC_SLOTS - 1; i >= 0; i--) {
+        assert(!tc_group(&g, &policy, 1) && g.primary == i);
+        for (int j = 0; j < TC_SLOTS; j++)
+            assert(g.member[j].effective.count == (unsigned)(j == i ? 2 : 0));
+        g.member[i].node = NULL;
+    }
+    assert(!tc_group(&g, &policy, 1) && g.primary == -1);
+    puts("multi-TUN: eight slots, priorities, failover, shared endpoints and DNS, conflicts, split policy OK");
+}
+
 int main(void) {
     repeated();
     rollback();
     verify_rollback();
     readiness();
     ownership();
+    group_routes();
     TunnelConfig c = {0};
     assert(!tc_route(&c, "10.0.0.0/xyz", TC_VIA));
     assert(!tc_route(&c, "10.0.0.0/33", TC_VIA));

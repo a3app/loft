@@ -283,6 +283,7 @@ void app_shutdown(void) {
     for (i = 0; i < LOFT_SESS; i++) {
         g.sess[i].user_stop = 1;
         if (g.sess[i].proc) TerminateProcess(g.sess[i].proc, 0);
+        if (g.sess[i].control) CloseHandle(g.sess[i].control);
         if (g.sess[i].job) CloseHandle(g.sess[i].job);
     }
     /* TerminateProcess returns before Windows releases the executable. */

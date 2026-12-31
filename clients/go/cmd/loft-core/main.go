@@ -54,7 +54,22 @@ var statusFront string
 // frontH2MaxAgeMS is -h2-max-age in milliseconds (0 = keep HTTP/2 until error).
 var frontH2MaxAgeMS int
 
-// The GUI writes at most LOFT_KEY-1 bytes then closes its end of stdin.
+// Older GUIs close stdin after the key. A framed key leaves the same
+// private pipe available to the existing SOCKS control reader.
+func desktopHandshake(r io.Reader, size int) (string, error) {
+	if size == 0 {
+		return readDesktopToken(r)
+	}
+	if size < 1 || size >= 512 {
+		return "", errors.New("invalid desktop key size")
+	}
+	key, err := readDesktopToken(io.LimitReader(r, int64(size)))
+	if err != nil || len(key) != size {
+		return "", errors.New("incomplete desktop key")
+	}
+	return key, nil
+}
+
 func readDesktopToken(r io.Reader) (string, error) {
 	b, err := io.ReadAll(io.LimitReader(r, 512))
 	defer clear(b)
@@ -112,14 +127,18 @@ func main() {
 	nodeIPs := flag.String("node-ipv4", "", "IPv4 addresses confirmed by the tunnel service")
 	edgeIPs := flag.String("edge-ipv4", "", "edge IPv4 addresses confirmed by the tunnel service")
 	var tokenStdin bool
+	var tokenSize int
 	if runtime.GOOS == "windows" {
+		flag.IntVar(&tokenSize, "token-size", 0, "desktop pipe key length before SOCKS commands")
 		flag.BoolVar(&tokenStdin, "token-stdin", false, "read the member key from the Windows desktop pipe")
 		flag.StringVar(&socksIPURL, "socks-ip-url", "", "look up egress IP through local SOCKS5")
 	}
 	flag.Parse()
 	if tokenStdin {
-		key, err := readDesktopToken(os.Stdin)
-		_ = os.Stdin.Close()
+		key, err := desktopHandshake(os.Stdin, tokenSize)
+		if tokenSize == 0 {
+			_ = os.Stdin.Close()
+		}
 		if err != nil || *token != "" || !*managed {
 			fmt.Fprintln(os.Stderr, prefix, "invalid desktop key input")
 			os.Exit(2)

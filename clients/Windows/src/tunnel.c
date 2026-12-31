@@ -281,19 +281,12 @@ static int ignored(const LoftRoutes *split, const LoftSet *set, TunnelRoute rout
     return 0;
 }
 
-int tunnel_plan(TunnelConfig *cfg, const char *ip, const char *gw, const char *routes,
-                const char *servers, int mtu_value, const LoftPrefs *prefs, const LoftRoutes *split,
-                RouteTrace trace, void *ctx) {
-    memset(cfg, 0, sizeof *cfg);
-    cfg->mtu = mtu_value ? (uint32_t)mtu_value : 1280;
-    const char *p = ip;
-    uint32_t prefix = 0;
-    if (!read_ip(&p, &cfg->ip)) return 0;
-    if (*p == '/') {
-        p++;
-        if (!decimal(&p, 32, &prefix) || !prefix) return 0;
-    }
-    if (*p || tc_dns(cfg->dns, sizeof cfg->dns, servers) != 1) return 0;
+int tc_policy(TunnelPolicy *policy, const LoftPrefs *prefs, const LoftRoutes *split, RouteTrace trace, void *ctx) {
+    TunnelConfig tmp = {0};
+    TunnelConfig *cfg = &tmp;
+    memset(policy, 0, sizeof *policy);
+    policy->defroute = !!prefs->defroute;
+    policy->failover = !!prefs->failover;
     if (prefs->split) {
         /* Order is independent of file order for imported vs manual CIDRs. */
         for (int manual = 0; manual <= 1; manual++) {
@@ -315,6 +308,28 @@ int tunnel_plan(TunnelConfig *cfg, const char *ip, const char *gw, const char *r
             }
         }
     }
+    policy->count = cfg->count;
+    memcpy(policy->routes, cfg->routes, cfg->count * sizeof *cfg->routes);
+    return 1;
+}
+
+int tunnel_plan(TunnelConfig *cfg, const char *ip, const char *gw, const char *routes,
+                const char *servers, int mtu_value, const LoftPrefs *prefs, const LoftRoutes *split,
+                RouteTrace trace, void *ctx) {
+    memset(cfg, 0, sizeof *cfg);
+    cfg->mtu = mtu_value ? (uint32_t)mtu_value : 1280;
+    const char *p = ip;
+    uint32_t prefix = 0;
+    if (!read_ip(&p, &cfg->ip)) return 0;
+    if (*p == '/') {
+        p++;
+        if (!decimal(&p, 32, &prefix) || !prefix) return 0;
+    }
+    if (*p || tc_dns(cfg->dns, sizeof cfg->dns, servers) != 1) return 0;
+    TunnelPolicy policy;
+    if (!tc_policy(&policy, prefs, split, trace, ctx)) return 0;
+    cfg->count = policy.count;
+    memcpy(cfg->routes, policy.routes, cfg->count * sizeof *cfg->routes);
     /* Routes managed by the node (including legacy peer /32s) win exact
        ties. More specific prefixes still follow normal Windows routing. */
     if (!overlay_routes(cfg, routes, trace, ctx)) return 0;
@@ -350,4 +365,155 @@ int tunnel_plan(TunnelConfig *cfg, const char *ip, const char *gw, const char *r
 int tunnel_config(TunnelConfig *cfg, const char *ip, const char *gw, const char *routes,
                   const char *servers, int mtu_value, const LoftPrefs *prefs, const LoftRoutes *split) {
     return tunnel_plan(cfg, ip, gw, routes, servers, mtu_value, prefs, split, NULL, NULL);
+}
+
+/* A second node must be reachable over the physical uplink before its
+   handshake, even while another tunnel owns the default route. */
+int tc_prepare(TunnelState *s, const TunnelConfig *endpoints, const TunnelOps *ops) {
+    RouteKey keys[TC_EXCLUDES] = {0};
+    if (s->count || s->ip || endpoints->count > TC_EXCLUDES || !ops->select_path) return 0;
+    for (unsigned i = 0; i < endpoints->count; i++) {
+        keys[i].route = endpoints->routes[i];
+        if (keys[i].route.via != TC_SERVER || keys[i].route.prefix != 32 || !keys[i].route.ip ||
+            !ops->select_path(&keys[i]) || !keys[i].index) return 0;
+        keys[i].route.via = TC_DIRECT;
+    }
+    if (reconcile(s, keys, endpoints->count, ops)) return 1;
+    reconcile(s, NULL, 0, ops);
+    return 0;
+}
+
+static int matches(const TunnelConfig *cfg, TunnelRoute r) {
+    for (unsigned i = 0; cfg && i < cfg->count; i++)
+        if (cfg->routes[i].prefix == r.prefix && cfg->routes[i].ip == r.ip) return 1;
+    return 0;
+}
+
+/* One owner per exact prefix. Different prefix lengths are left to Windows.
+   Keep every original advertisement so a shadowed route can be promoted
+   without reconnecting the surviving core. */
+const char *tc_group(TunnelGroup *g, const TunnelPolicy *p, uint32_t preferred) {
+    int order[TC_SLOTS], count = 0;
+    g->primary = -1;
+    if (p->count > TC_ROUTES || p->defroute > 1 || p->failover > 1 || p->edit > 1)
+        return "invalid routing policy";
+    TunnelConfig rules = {0};
+    for (unsigned i = 0; i < p->count; i++) {
+        TunnelRoute r = p->routes[i];
+        if (!r.prefix || r.via > TC_VIA || !tc_insert(&rules, r) ||
+            rules.count != i + 1 || rules.routes[i].ip != r.ip) return "invalid split rule";
+    }
+    for (int i = 0; i < TC_SLOTS; i++) {
+        TunnelMember *m = &g->member[i];
+        memset(&m->effective, 0, sizeof m->effective);
+        m->shadowed = 0;
+        if (m->endpoints && m->endpoints->count > TC_EXCLUDES) return "too many endpoints";
+        if (!m->node) continue;
+        if (!m->priority || !tc_valid(m->node)) return "invalid tunnel configuration";
+        int pos = count++;
+        while (pos && g->member[order[pos-1]].priority > m->priority) {
+            order[pos] = order[pos-1];
+            pos--;
+        }
+        order[pos] = i;
+    }
+    if (count && (p->failover || !preferred || g->member[order[0]].priority == preferred))
+        g->primary = order[0];
+    for (int pos = 0; pos < count; pos++) {
+        TunnelMember *m = &g->member[order[pos]];
+        const TunnelConfig *c = m->node;
+        TunnelConfig *out = &m->effective;
+        out->ip = c->ip;
+        out->mtu = c->mtu;
+        for (int j = 0; j < pos; j++) {
+            const TunnelMember *old = &g->member[order[j]];
+            if (old->node->ip == c->ip) return "duplicate local IPv4 address across tunnels";
+            if (old->priority == m->priority) return "duplicate tunnel priority";
+            if (tc_dns_contains(c->dns, old->node->ip) || tc_dns_contains(old->node->dns, c->ip))
+                return "DNS conflicts with another tunnel's local IPv4 address";
+        }
+        /* A shared DNS address belongs to the first eligible profile.
+           Never point an adapter's DNS at a route through another tunnel. */
+        const char *dns = c->dns;
+        while (*dns) {
+            const char *begin = dns;
+            uint32_t ip;
+            if (!read_ip(&dns, &ip)) return "invalid resolver";
+            TunnelRoute host = {ip, 32, TC_VIA};
+            int taken = 0;
+            for (int j = 0; j < pos; j++)
+                if (matches(&g->member[order[j]].effective, host)) taken = 1;
+            if (!taken) {
+                size_t n = strlen(out->dns);
+                if (n) out->dns[n++] = ',';
+                memcpy(out->dns + n, begin, (size_t)(dns - begin));
+            }
+            if (*dns) dns++;
+        }
+        for (unsigned i = 0; i < c->count; i++) {
+            TunnelRoute r = c->routes[i];
+            if (r.via != TC_VIA || !r.prefix) return "invalid node route";
+            int taken = 0;
+            for (int j = 0; j < pos; j++)
+                if (matches(&g->member[order[j]].effective, r)) taken = 1;
+            if (taken) m->shadowed++;
+            else if (!tc_insert(out, r)) return "route table full";
+        }
+        for (const char *q = out->dns; *q;) {
+            uint32_t ip;
+            if (!read_ip(&q, &ip) || !matches(out, (TunnelRoute){ip, 32, TC_VIA}))
+                return "missing DNS host route";
+            if (*q) q++;
+        }
+        if (m->endpoints) for (unsigned i = 0; i < m->endpoints->count; i++)
+            if (!tc_insert(out, m->endpoints->routes[i])) return "route table full";
+    }
+    for (int i = 0; i < TC_SLOTS; i++) {
+        const TunnelConfig *ep = g->member[i].endpoints;
+        for (unsigned k = 0; ep && k < ep->count; k++) {
+            TunnelRoute host = ep->routes[k];
+            if (!host.ip || host.prefix != 32 || host.via != TC_SERVER) return "invalid server endpoint";
+            for (int j = 0; j < count; j++) {
+                const TunnelConfig *c = g->member[order[j]].node;
+                if (c->ip == host.ip || matches(c, host)) return "server conflicts with tunnel host";
+            }
+        }
+    }
+    if (g->primary >= 0) {
+        TunnelConfig *out = &g->member[g->primary].effective;
+        for (unsigned i = 0; i < p->count; i++) {
+            TunnelRoute r = p->routes[i];
+            int taken = 0;
+            for (int j = 0; j < TC_SLOTS; j++)
+                if (matches(g->member[j].node, r) || matches(g->member[j].endpoints, r)) taken = 1;
+            if (!taken && !tc_insert(out, r)) return "split route table full";
+        }
+        if (p->defroute && !tc_insert(out, (TunnelRoute){0, 0, TC_VIA})) return "default route table full";
+    }
+    return NULL;
+}
+
+/* A changing advertisement can move a DNS /32 from one live interface
+   to another, even in both directions at once. Remove transferred host
+   routes before GetBestRoute verifies the new owners. The previous
+   configuration stays intact for rollback. */
+int tc_withdraw_dns(TunnelConfig *stage, const TunnelConfig *previous, const TunnelGroup *next, unsigned slot) {
+    int changed = 0;
+    for (unsigned i = 0; i < previous->count; i++) {
+        TunnelRoute r = previous->routes[i];
+        if (r.via != TC_VIA || r.prefix != 32) continue;
+        for (unsigned j = 0; j < TC_SLOTS; j++) {
+            if (j == slot || !tc_dns_contains(next->member[j].effective.dns, r.ip)) continue;
+            if (!changed) *stage = *previous;
+            changed = 1;
+            if (tc_dns_contains(stage->dns, r.ip)) stage->dns[0] = 0;
+            for (unsigned k = 0; k < stage->count; k++) {
+                if (stage->routes[k].ip != r.ip || stage->routes[k].prefix != 32) continue;
+                stage->routes[k] = stage->routes[--stage->count];
+                break;
+            }
+            break;
+        }
+    }
+    return changed;
 }

@@ -82,15 +82,19 @@ static DWORD WINAPI reader_thread(LPVOID arg) {
 /* Write the key before launch. The pipe holds the entire bounded secret.
    Only this child inherits its read end and the output writer. */
 static int start_child(wchar_t *exe, wchar_t *cmd, wchar_t *dir, HANDLE output,
-                       PROCESS_INFORMATION *pi, const char *key) {
+                       PROCESS_INFORMATION *pi, const char *key, HANDLE *control) {
     HANDLE input = NULL, writer = NULL;
     SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
     STARTUPINFOEXW si = {0};
     SIZE_T size = 0;
     DWORD sent = 0, len = (DWORD)strlen(key);
     if (!len || !CreatePipe(&input, &writer, &sa, 4096)) return 0;
-    int ok = WriteFile(writer, key, len, &sent, NULL) && sent == len;
-    CloseHandle(writer);
+    wchar_t arg[32];
+    int used = (int)wcslen(cmd);
+    swprintf(arg, ARRAYSIZE(arg), L"-token-size=%lu", len);
+    cmd_put(cmd, &used, 32768, arg);
+    int ok = used < 32767 && SetHandleInformation(writer, HANDLE_FLAG_INHERIT, 0) &&
+             WriteFile(writer, key, len, &sent, NULL) && sent == len;
     HANDLE keep[] = {input, output};
     InitializeProcThreadAttributeList(NULL, 1, 0, &size);
     si.lpAttributeList = malloc(size);
@@ -108,6 +112,8 @@ static int start_child(wchar_t *exe, wchar_t *cmd, wchar_t *dir, HANDLE output,
     } else ok = 0;
     free(si.lpAttributeList);
     CloseHandle(input);
+    if (ok) *control = writer;
+    else CloseHandle(writer);
     return ok;
 }
 
@@ -199,7 +205,7 @@ int core_start(Sess *s, const char *socks, int with_tun) {
     }
     ra = calloc(1, sizeof *ra);
     if (!ra || !key_load(g.prof[s->profile].id, ra->secret, sizeof ra->secret) ||
-        !start_child(exe, cmd, dir, wr, &pi, ra->secret)) {
+        !start_child(exe, cmd, dir, wr, &pi, ra->secret, &s->control)) {
         journal_add("Cannot read the profile key or start loft-core");
         if (ra) loft_wipe(ra, sizeof *ra);
         free(ra);
@@ -236,6 +242,8 @@ int core_start(Sess *s, const char *socks, int with_tun) {
     redraw_all();
     return 1;
 failed:
+    CloseHandle(s->control);
+    s->control = NULL;
     loft_wipe(ra, sizeof *ra);
     free(ra);
     TerminateProcess(pi.hProcess, 1);
@@ -244,4 +252,14 @@ failed:
     CloseHandle(rd);
     if (job) CloseHandle(job);
     return 0;
+}
+
+/* Each surviving core receives at most one handoff, well within the
+   capacity of its private stdin pipe, even before it reads the key. */
+int core_socks(Sess *s, const char *address) {
+    char line[96];
+    DWORD sent;
+    int n = snprintf(line, sizeof line, "socks %s\n", address);
+    return s->control && n > 0 && n < (int)sizeof line &&
+           WriteFile(s->control, line, (DWORD)n, &sent, NULL) && sent == (DWORD)n;
 }

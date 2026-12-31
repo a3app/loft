@@ -260,6 +260,7 @@ static void layout_status(int x, int *y, int w, int compact) {
                                              : (g.prefs.split ? "route.selected" : "route.overlay");
         if (!s || s->phase == PH_OFF || s->phase == PH_ERR) mode = "off";
         else if (!s->owns_tun && !s->want_tun) mode = "socks";
+        else if (s->routed && !s->primary) mode = "route.overlay";
         if (session_edit_pending()) mode = "route.pending";
         row_kv(x, y, w, "route", loft_t(mode));
     }
@@ -269,8 +270,9 @@ static void layout_status(int x, int *y, int w, int compact) {
     if (compact) {
         for (i = 0; i < LOFT_SESS; i++) {
             if (!g.sess[i].used || g.sess[i].profile < 0 || !g.sess[i].phase || &g.sess[i] == s) continue;
-            snprintf(line, sizeof line, "%s   %s", loft_t(g.sess[i].phase == PH_ERR ? "retry" :
-                     g.sess[i].phase == PH_CONNECTING ? "cancel" : "disconnect"), pname(g.sess[i].profile));
+            snprintf(line, sizeof line, "%s   %s   %s", loft_t(g.sess[i].phase == PH_ERR ? "retry" :
+                     g.sess[i].phase == PH_CONNECTING ? "cancel" : "disconnect"),
+                     g.sess[i].owns_tun || g.sess[i].want_tun ? "TUN" : "SOCKS", pname(g.sess[i].profile));
             ui_button(ID_SESSION + i, x, *y, w, sc(24), line, 3);
             *y += sc(26);
         }
@@ -345,7 +347,7 @@ static void layout_menu(int ww) {
 }
 
 /* Selection never launches a process. Each profile has its own explicit
-   start/stop action and editor, even when another session owns the TUN. */
+   start/stop action and editor, independently of the primary session. */
 static void profile_rows(int x, int *y, int width) {
     int edit = min(sc(78), width / 4), action = min(sc(112), width / 3);
     for (int i = 0; i < g.nprof; i++) {
@@ -353,7 +355,12 @@ static void profile_rows(int x, int *y, int width) {
         const char *key = !s ? "connect" : s->phase == PH_ON ? "disconnect" :
                           s->phase == PH_CONNECTING ? "cancel" : "retry";
         int name = width - edit - action;
-        ui_button(ID_PROF + i, x, *y, name, sc(32), pname(i), g.active == i ? 7 : 3);
+        char label[256];
+        if (g.prefs.multi && s && (s->phase == PH_ON || s->phase == PH_CONNECTING))
+            snprintf(label, sizeof label, "%s · %s",
+                     s->primary ? "TUN ★" : s->owns_tun || s->want_tun ? "TUN" : "SOCKS", pname(i));
+        else loft_strlcpy(label, sizeof label, pname(i));
+        ui_button(ID_PROF + i, x, *y, name, sc(32), label, g.active == i ? 7 : 3);
         ui_button(ID_RUN + i, x + name, *y, action, sc(32), loft_t(key), s ? 0 : 2);
         ui_button(ID_EDIT_ROW + i, x + name + action, *y, edit, sc(32), loft_t("edit"), 2);
         *y += sc(36);
@@ -970,6 +977,7 @@ static void drop_profile(HWND owner, int i) {
     widen(loft_t("delete"), title, 64);
     widen(pname(i), msg, 256);
     if (MessageBoxW(owner, msg, title, MB_OKCANCEL | MB_ICONWARNING) != IDOK) return;
+    LoftProfile removed = g.prof[i];
     if (!store_delete_profile(i)) { ui_error(owner, "save.error"); return; }
     for (s = 0; s < LOFT_SESS; s++) {
         if (!g.sess[s].used) continue;
@@ -978,6 +986,7 @@ static void drop_profile(HWND owner, int i) {
             g.sess[s].profile = -1;
         } else if (g.sess[s].profile > i) g.sess[s].profile--;
     }
+    session_profile_changed(&removed, TC_FORGET);
     SetWindowTextW(g.wins[WK_EDIT].ed[3], L"");
     ShowWindow(owner, SW_HIDE);
 }
@@ -1030,6 +1039,7 @@ static int save_edit(Win *w) {
         if (!loft_normalize(&ps)) error = "profile.invalid";
         else if (!ps.key[0] && (idx < 0 || !g.prof[idx].has_key)) error = "need_key";
     }
+    int renamed = idx >= 0 && !loft_streq(g.prof[idx].name, ps.p.name);
     if (!error) {
         if (idx < 0) idx = store_add_parsed(&ps);
         else if (!store_update_profile(idx, &ps)) idx = -1;
@@ -1039,6 +1049,7 @@ static int save_edit(Win *w) {
     if (error) { ui_error(w->hwnd, error); return 0; }
     ed_set(w->ed[key_field], "");
     w->extra[0] = idx;
+    if (renamed) session_profile_changed(&g.prof[idx], TC_RENAME);
     tray_update();
     return 1;
 }
@@ -1139,6 +1150,7 @@ static void defaults_apply(Win *w) {
     loft_prefs_default(&g.prefs);
     LoftPrefs route_defaults = g.prefs;
     g.prefs.defroute = prev.defroute;
+    g.prefs.failover = prev.failover;
     g.prefs.split = prev.split;
     loft_strlcpy(g.prefs.lang, sizeof g.prefs.lang, prev.lang[0] ? prev.lang : "en");
     loft_strlcpy(g.prefs.active, sizeof g.prefs.active, prev.active);
@@ -1153,7 +1165,8 @@ static void defaults_apply(Win *w) {
     if (!login_apply(ID_DEFAULTS) || !assoc_ok) ui_error(w->hwnd, "store.registry");
     if (prev.hold != g.prefs.hold || g.held) session_hold_changed();
 #endif
-    if (prev.split != route_defaults.split || prev.defroute != route_defaults.defroute) {
+    if (prev.split != route_defaults.split || prev.defroute != route_defaults.defroute ||
+        prev.failover != route_defaults.failover) {
         const char *error = session_edit_routing(&route_defaults, NULL);
         if (error) ui_error(w->hwnd, error);
     }
@@ -1165,6 +1178,7 @@ static void defaults_apply(Win *w) {
 static void toggle_routes(HWND hwnd, int *setting) {
     LoftPrefs next = g.prefs;
     if (setting == &g.prefs.split) next.split = !next.split;
+    else if (setting == &g.prefs.failover) next.failover = !next.failover;
     else next.defroute = !next.defroute;
     const char *error = session_edit_routing(&next, NULL);
     if (error) ui_error(hwnd, error);
@@ -1399,7 +1413,7 @@ void ui_command(HWND hwnd, Win *w, int id) {
         }
         break;
     case ID_DEFROUTE: toggle_routes(hwnd, &g.prefs.defroute); break;
-    case ID_FAILOVER: g.prefs.failover = !g.prefs.failover; commit_prefs(hwnd, prev); break;
+    case ID_FAILOVER: toggle_routes(hwnd, &g.prefs.failover); break;
     case ID_HOLD:
         g.prefs.hold = !g.prefs.hold;
         if (commit_prefs(hwnd, prev)) session_hold_changed();

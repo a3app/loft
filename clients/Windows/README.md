@@ -11,7 +11,7 @@ Operator overlay for a stable admin channel. Not a bypass product.
 | File | Runs as | Role |
 |------|---------|------|
 | `loft.exe` | the user | tray, windows, DPAPI keys, starts `loft-core` |
-| `bin/loft-service.exe` | LocalSystem | Wintun adapter `Loft`, address, routes, packet pipe |
+| `bin/loft-service.exe` | LocalSystem | per-profile Wintun adapters, addresses, routes, DNS, WFP and packet pipes |
 | `bin/loft-core.exe` | the user | session. Separate Go binary. Not linked into the UI |
 | `bin/wintun.dll` | loaded by the service | Wintun 0.14.1, same directory as `loft-service.exe`. Not in git |
 
@@ -61,7 +61,7 @@ In About, select **Check for updates** to check manually. The same button shows 
 
 When this copy owns the Loft service, updates use it without UAC. The service verifies the signed Windows SHA-256 list and the ZIP in memory. It accepts only a newer version for its own architecture, in a protected installation folder. A separate worker replaces the files and restarts the service. An observer in the original session restarts the desktop app. A failed check or an unavailable service stops the update. Without a service, the original ZIP updater requests elevation only when needed.
 
-When you update from About, Loft reconnects the profiles that were connected or connecting before the restart. It keeps the same TUN owner and SOCKS port assignments. If you disconnected all profiles, they stay disconnected. The auto-connect setting still applies to ordinary launches and stays unchanged. Both versions must support passing the list in memory.
+When you update from About, Loft reconnects the profiles that were connected or connecting before the restart. It preserves TUN modes, priorities and SOCKS port assignments. If you disconnected all profiles, they stay disconnected. The auto-connect setting still applies to ordinary launches and stays unchanged. Both versions must support passing the list in memory.
 
 For a writable portable copy, enabling TUN installs only the service and Wintun in `%ProgramFiles%\Loft Tunnel\bin` with one UAC prompt. An `owner.dat` file records the original folder. Before moving or deleting that folder, disconnect, disable Hold and choose **Remove tunnel service** in the routing settings.
 
@@ -123,7 +123,7 @@ Click the tray icon once for the status panel, double-click for the main window,
 
 Use Tab or the arrow keys to navigate, Enter or Space to activate a button, and the wheel or Page Up and Page Down to scroll. Arrow keys edit text when a text field has focus.
 
-Selecting a profile changes the selection. Use the separate Connect, Disconnect and Edit controls on its row. The main status action targets the named session, with the tunnel owner taking priority. Disconnect all appears when several sessions are connected or connecting. Renaming a profile keeps its existing filename, key and instance ID.
+Selecting a profile changes the selection. Use the separate Connect, Disconnect and Edit controls on its row. The main status action targets the named session, with the primary tunnel taking priority. Disconnect all appears when several sessions are connected or connecting. Renaming a profile keeps its existing filename, key and instance ID.
 
 On Windows 7 and other taskbars without a theme preference, the tray uses an outlined copper mark. Its small window is dark when disconnected, yellow when connected, and red on error or hold. The icon blinks during connection. Loft registers it again when Explorer recreates the taskbar.
 
@@ -135,13 +135,21 @@ For a desktop check, restart Explorer with Loft running in the tray, then verify
 
 ## Tunnel lifecycle
 
-Update `loft.exe`, `bin/loft-core.exe` and the installed service together. The tunnel requires control protocol v2. SOCKS can run without the service.
+Update `loft.exe`, `bin/loft-core.exe` and the installed service together. Multiple tunnels require control protocol v3. The service also supports a single tunnel for v2 clients. SOCKS can run without the service.
 
 For automatic interface selection, `loft-core` prefers the usable physical IPv4 default route with the lowest Windows metric. If no such route is available it falls back to enumerating active adapters. The `if` line in the journal shows the selected interface and source address.
 
-One connection owns the tunnel at a time. The UI shows Connected after the service confirms the packet pipe and network configuration. If the pipe breaks or the desktop exits, the service removes its own routes and restores adapter DNS. With multiple connections and failover enabled, another connected tunnel-capable profile can take over.
+Multiple connections allow one desktop process to run up to eight sessions, including concurrent TUNs. The first TUN connection creates a Wintun adapter keyed by Windows account and stable profile ID. Renaming a profile keeps its adapter. SOCKS-only connections need no adapter.
 
-Hold takes effect when a connection starts. While disconnected, the service blocks outbound IPv4 and IPv6 except loopback. During setup, only configured resolvers receive port 53 exceptions. Server IPv4 addresses are also allowed. A full tunnel allows the Loft adapter, server addresses and explicit direct routes. In split mode without a default route, other traffic goes directly while connected. Reset routes disables hold and removes the filters. Stopping the service, including during updates and reboots, removes these temporary filters.
+Disconnecting removes the address and owned routes and restores adapter DNS. The idle adapter stays available for reconnects until profile deletion or service shutdown. The service can keep 32 adapters and evicts the least recently used idle adapter when full. Windows 7 may identify a new network after a service restart or reboot.
+
+The star marks the primary TUN. Connection order determines priority. The primary receives the shared split rules and the optional IPv4 default route. With failover enabled, the next live TUN takes over without restarting its core. With failover disabled, surviving tunnels keep their own networks and DNS. The service recalculates ownership when the preferred profile returns.
+
+Each profile retains its node routes. More specific prefixes win. For identical prefixes or shared DNS addresses the earlier profile wins, and the next profile can reclaim them when the owner leaves. Duplicate local IPv4 addresses and conflicts between server endpoints and tunnel host routes are rejected. A shared server bypass remains until its last user disconnects.
+
+The service logs the actual adapter GUID on creation and reuse, the primary flag and the number of shadowed routes. The desktop reports Connected after the service confirms the packet pipe and network configuration.
+
+Hold takes effect when a connection starts. While disconnected, the service blocks outbound IPv4 and IPv6 except loopback. During setup, only configured resolvers receive port 53 exceptions. Server IPv4 addresses are also allowed. A full tunnel allows all active Loft adapters, server addresses and explicit direct routes. In split mode without a default route, other traffic goes directly while connected. Reset routes disables hold and removes the filters. Stopping the service, including during updates and reboots, removes these temporary filters.
 
 ## Split routing and DNS
 

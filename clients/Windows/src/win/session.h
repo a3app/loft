@@ -1,7 +1,7 @@
 #ifndef LOFT_SESSION_H
 #define LOFT_SESSION_H
 #include "tunnel.h"
-#define LOFT_SESS 8
+#define LOFT_SESS TC_SLOTS
 #define T_RETRY 10
 #define T_STATUS 4
 /* Session phase. PH_HELD means disconnected while "hold" keeps traffic
@@ -18,20 +18,21 @@ typedef struct Sess {
     int used, profile, phase, owns_tun;
     int routed, user_stop, want_spawn, want_tun, tun_wait;
     int configuring, dirty, checking, shared, failed;
-    uint32_t id;
+    uint32_t id, priority;
+    int primary;
     int socks_slot;
     int retry_n;
     int ext_busy, ext_again;
     DWORD started, up_since;
     char socks[80];
-    HANDLE proc;
+    HANDLE proc, control;
     HANDLE job;
     HANDLE rd_thread;
     HANDLE out_r;
     char overlay[64];
     char dns[TC_DNS]; /* advertised, before profile policy */
     char custom_dns[128];
-    int use_dns, restoring;
+    int use_dns, restoring, restore_group;
     DWORD retry_routes;
     unsigned route_failures;
     char front[24];
@@ -75,11 +76,13 @@ void session_boot(void);
    transient network state) or LoftProfile into the restart handoff. */
 typedef struct {
     char id[LOFT_SESS][LOFT_ID];
-    uint8_t tun, shared; /* one-based owner slots, zero for none */
+    uint8_t tun, shared; /* legacy primary and shared listener slots, one-based */
+    uint32_t priority[LOFT_SESS]; /* zero for SOCKS-only */
 } SessionSnapshot;
 void session_snapshot(SessionSnapshot *out);
 void session_startup(const SessionSnapshot *saved);
 
+void session_profile_changed(const LoftProfile *profile, unsigned op);
 void session_connect(int profile);
 void session_disconnect_slot(int slot);
 void session_disconnect_active(void);
@@ -94,9 +97,10 @@ void session_retry(int id);
 void session_extip(int id, const char *ip);
 int session_phase(void);
 Sess *session_primary(void);
-/* Stage a single edit for the TUN owner. NULL on success, otherwise a UI key. */
+/* Stage one policy edit for all TUN sessions. NULL on success, otherwise a UI key. */
 const char *session_edit_routing(const LoftPrefs *prefs, const LoftRoutes *routes);
 int session_edit_pending(void);
 
+int core_socks(Sess *s, const char *address);
 int core_start(Sess *s, const char *socks, int with_tun);
 #endif

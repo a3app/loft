@@ -1,4 +1,4 @@
-/* loft-service: Wintun adapter, IP Helper address and routes, packet pipe for loft-core.
+/* loft-service: per-profile Wintun adapters, IP Helper routes and loft-core packet pipes.
    Windows 7 and later. The GUI is asInvoker; this process is LocalSystem.
    WintunDeleteDriver runs only on --uninstall-driver.
 
@@ -29,6 +29,7 @@
 #include "service_control.h"
 #include "update.h"
 
+#include "adapter.h"
 #include "network.h"
 #include "hold.h"
 
@@ -69,15 +70,33 @@ static struct {
 /* Only the controller and watchdog modify lease state, under tunnel_lock.
    Once started, packet workers share immutable handles until they join. */
 static SRWLOCK tunnel_lock = SRWLOCK_INIT;
-static struct {
+/* An idle adapter is not a live lease. It has no packet pipe, address,
+   DNS or routes. It belongs to an account/profile pair until deletion. */
+typedef struct {
+    AdapterIdentity identity;
+    WAdapter handle;
+    NET_LUID luid;
+    int busy, forget;
+    ULONGLONG last_use;
+} Adapter;
+
+typedef struct {
+    unsigned slot;
     DWORD pid, id, started, checked;
-    int active, closing, hold, network;
-    WAdapter ad;
+    int active, closing, network, legacy, prepared, primary;
+    uint32_t priority;
+    Adapter *adapter;
     WSession ses;
     HANDLE owner, rx, tx, pipe, connected, stop, read, written;
-    TunnelConfig endpoints, applied;
+    TunnelConfig endpoints, node, applied;
     uint64_t luid;
-} T;
+} Tunnel;
+static Tunnel tunnels[TC_SLOTS];
+static Adapter adapters[LOFT_PROFILES];
+static TunnelPolicy policy;
+static uint32_t preferred;
+static GUID preferred_adapter;
+static int holding, have_policy;
 
 /* Service bookkeeping: SCM status handle and record, the stop event,
    the control-pipe thread and the flag that keeps it looping. */
@@ -141,9 +160,7 @@ static int pipe_sd(SECURITY_ATTRIBUTES *sa, PSECURITY_DESCRIPTOR *sd) {
     return 1;
 }
 
-/* loft_guid fills the fixed GUID of the Loft adapter (its bytes spell
-   "loft-wintun-chk"). A fixed GUID makes Windows see the same adapter on every
-   start instead of a new network each time. */
+/* Keep the old single-adapter identity for v2 desktops only. */
 static void loft_guid(GUID *g) {
     static const unsigned char b[16] = {0x6c, 0x6f, 0x66, 0x74, 0x2d, 0x77, 0x69, 0x6e,
                                          0x74, 0x75, 0x6e, 0x2d, 0x63, 0x68, 0x6b, 0x01};
@@ -185,23 +202,23 @@ static int load_wintun(void) {
 
 /* The packet handle belongs to the lease. Both directions use independent
    overlapped events. No worker ever closes the pipe or the Wintun session. */
-static int finish_io(OVERLAPPED *ov, DWORD *size) {
-    HANDLE waits[] = {T.stop, ov->hEvent};
+static int finish_io(Tunnel *t, OVERLAPPED *ov, DWORD *size) {
+    HANDLE waits[] = {t->stop, ov->hEvent};
     if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0 + 1)
-        return GetOverlappedResult(T.pipe, ov, size, FALSE);
-    CancelIoEx(T.pipe, ov);
-    GetOverlappedResult(T.pipe, ov, size, TRUE);
+        return GetOverlappedResult(t->pipe, ov, size, FALSE);
+    CancelIoEx(t->pipe, ov);
+    GetOverlappedResult(t->pipe, ov, size, TRUE);
     return 0;
 }
 
-static int transfer(HANDLE event, BYTE *buf, DWORD n, int write) {
-    while (n && WaitForSingleObject(T.stop, 0) == WAIT_TIMEOUT) {
+static int transfer(Tunnel *t, HANDLE event, BYTE *buf, DWORD n, int write) {
+    while (n && WaitForSingleObject(t->stop, 0) == WAIT_TIMEOUT) {
         OVERLAPPED ov = {0};
         DWORD done = 0;
         ov.hEvent = event;
         ResetEvent(event);
-        BOOL ok = write ? WriteFile(T.pipe, buf, n, &done, &ov) : ReadFile(T.pipe, buf, n, &done, &ov);
-        if (!ok && (GetLastError() != ERROR_IO_PENDING || !finish_io(&ov, &done))) return 0;
+        BOOL ok = write ? WriteFile(t->pipe, buf, n, &done, &ov) : ReadFile(t->pipe, buf, n, &done, &ov);
+        if (!ok && (GetLastError() != ERROR_IO_PENDING || !finish_io(t, &ov, &done))) return 0;
         if (!done) return 0;
         buf += done;
         n -= done;
@@ -209,15 +226,15 @@ static int transfer(HANDLE event, BYTE *buf, DWORD n, int write) {
     return !n;
 }
 
-static DWORD WINAPI rx_thread(LPVOID unused) {
-    (void)unused;
+static DWORD WINAPI rx_thread(LPVOID data) {
+    Tunnel *t = data;
     BYTE buf[65535 + 4];
-    HANDLE start[] = {T.stop, T.connected};
-    HANDLE wait[] = {T.stop, W.event(T.ses)};
+    HANDLE start[] = {t->stop, t->connected};
+    HANDLE wait[] = {t->stop, W.event(t->ses)};
     if (!wait[1] || WaitForMultipleObjects(2, start, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) goto done;
-    while (WaitForSingleObject(T.stop, 0) == WAIT_TIMEOUT) {
+    while (WaitForSingleObject(t->stop, 0) == WAIT_TIMEOUT) {
         DWORD n = 0;
-        BYTE *pkt = W.recv(T.ses, &n);
+        BYTE *pkt = W.recv(t->ses, &n);
         if (!pkt) {
             if (GetLastError() != ERROR_NO_MORE_ITEMS ||
                 WaitForMultipleObjects(2, wait, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) break;
@@ -227,39 +244,39 @@ static DWORD WINAPI rx_thread(LPVOID unused) {
             memcpy(buf, &n, 4);
             memcpy(buf + 4, pkt, n);
         }
-        W.rel(T.ses, pkt);
-        if (n >= 20 && n <= 65535 && !transfer(T.written, buf, n + 4, 1)) break;
+        W.rel(t->ses, pkt);
+        if (n >= 20 && n <= 65535 && !transfer(t, t->written, buf, n + 4, 1)) break;
     }
 done:
-    SetEvent(T.stop);
+    SetEvent(t->stop);
     return 0;
 }
 
-static DWORD WINAPI tx_thread(LPVOID unused) {
-    (void)unused;
+static DWORD WINAPI tx_thread(LPVOID data) {
+    Tunnel *t = data;
     BYTE buf[65535];
     OVERLAPPED ov = {0};
     DWORD done = 0;
-    ov.hEvent = T.read;
-    if (!ConnectNamedPipe(T.pipe, &ov)) {
+    ov.hEvent = t->read;
+    if (!ConnectNamedPipe(t->pipe, &ov)) {
         DWORD e = GetLastError();
-        if (e != ERROR_PIPE_CONNECTED && (e != ERROR_IO_PENDING || !finish_io(&ov, &done))) goto done;
+        if (e != ERROR_PIPE_CONNECTED && (e != ERROR_IO_PENDING || !finish_io(t, &ov, &done))) goto done;
     }
-    SetEvent(T.connected);
+    SetEvent(t->connected);
     for (;;) {
         DWORD n;
-        if (!transfer(T.read, (BYTE *)&n, sizeof n, 0) || n < 20 || n > sizeof buf ||
-            !transfer(T.read, buf, n, 0)) break;
-        BYTE *pkt = W.alloc(T.ses, n);
+        if (!transfer(t, t->read, (BYTE *)&n, sizeof n, 0) || n < 20 || n > sizeof buf ||
+            !transfer(t, t->read, buf, n, 0)) break;
+        BYTE *pkt = W.alloc(t->ses, n);
         if (!pkt) {
             if (GetLastError() == ERROR_BUFFER_OVERFLOW) continue;
             break;
         }
         memcpy(pkt, buf, n);
-        W.send(T.ses, pkt);
+        W.send(t->ses, pkt);
     }
 done:
-    SetEvent(T.stop);
+    SetEvent(t->stop);
     return 0;
 }
 
@@ -268,203 +285,422 @@ static void release(HANDLE *handle) {
     *handle = NULL;
 }
 
-static int workers_alive(void) {
-    return T.stop && WaitForSingleObject(T.stop, 0) == WAIT_TIMEOUT && T.rx && T.tx &&
-           WaitForSingleObject(T.rx, 0) == WAIT_TIMEOUT && WaitForSingleObject(T.tx, 0) == WAIT_TIMEOUT;
+static int workers_alive(const Tunnel *t) {
+    return t->stop && WaitForSingleObject(t->stop, 0) == WAIT_TIMEOUT && t->rx && t->tx &&
+           WaitForSingleObject(t->rx, 0) == WAIT_TIMEOUT && WaitForSingleObject(t->tx, 0) == WAIT_TIMEOUT;
 }
 
-static int stop_threads(void) {
-    if (T.stop) SetEvent(T.stop);
-    if (T.pipe && T.pipe != INVALID_HANDLE_VALUE) CancelIoEx(T.pipe, NULL);
-    if ((T.rx && WaitForSingleObject(T.rx, 3000) != WAIT_OBJECT_0) ||
-        (T.tx && WaitForSingleObject(T.tx, 3000) != WAIT_OBJECT_0)) return 0;
-    release(&T.rx);
-    release(&T.tx);
-    release(&T.pipe);
-    release(&T.stop);
-    release(&T.connected);
-    release(&T.read);
-    release(&T.written);
-    if (T.ses) W.end(T.ses);
-    T.ses = NULL;
+static int stop_threads(Tunnel *t) {
+    if (t->stop) SetEvent(t->stop);
+    if (t->pipe && t->pipe != INVALID_HANDLE_VALUE) CancelIoEx(t->pipe, NULL);
+    if ((t->rx && WaitForSingleObject(t->rx, 3000) != WAIT_OBJECT_0) ||
+        (t->tx && WaitForSingleObject(t->tx, 3000) != WAIT_OBJECT_0)) return 0;
+    release(&t->rx);
+    release(&t->tx);
+    release(&t->pipe);
+    release(&t->stop);
+    release(&t->connected);
+    release(&t->read);
+    release(&t->written);
+    if (t->ses) W.end(t->ses);
+    t->ses = NULL;
     return 1;
 }
 
-/* Disable forwarding before removing any routes. Keep the ledger and
-   adapter on failed cleanup so the watchdog can retry safely. */
-static int shutdown_tunnel(int keep_hold) {
-    T.closing = 1;
-    T.active = 0;
-    T.hold = keep_hold;
-    /* A filter error must never strand a running packet pump. */
-    int guarded = !keep_hold || hold_set(1, NULL);
-    if (!stop_threads()) return 0;
-    if (T.network && !network_clear()) return 0;
-    T.network = 0;
-    if (T.ad) W.close_ad(T.ad);
-    T.ad = NULL;
-    if (!guarded || (!keep_hold && !hold_set(0, NULL))) return 0;
-    release(&T.owner);
-    memset(&T, 0, sizeof T);
+static void drop_adapter(Adapter *a) {
+    if (a->handle) W.close_ad(a->handle);
+    memset(a, 0, sizeof *a);
+}
+
+static Adapter *adapter_lookup(const AdapterIdentity *id, int allocate) {
+    Adapter *free_slot = NULL;
+    for (unsigned i = 0; i < LOFT_PROFILES; i++) {
+        Adapter *a = &adapters[i];
+        if (a->handle && IsEqualGUID(&id->guid, &a->identity.guid)) return a;
+        if (!a->busy && (!free_slot || a->last_use < free_slot->last_use)) free_slot = a;
+    }
+    if (!allocate || !free_slot) return NULL;
+    if (free_slot->handle) drop_adapter(free_slot);
+    free_slot->identity = *id;
+    return free_slot;
+}
+
+static int rename_adapter(Adapter *a, const AdapterIdentity *id) {
+    if (!wcscmp(a->identity.alias, id->alias)) return 1;
+    if (!adapter_rename(a->luid, id->alias)) return 0;
+    a->identity = *id;
     return 1;
 }
 
-static DWORD network_wait(DWORD ms) {
-    HANDLE stop[] = {SvcStop, T.stop, T.owner};
-    DWORD result = WaitForMultipleObjects(3, stop, FALSE, ms);
-    if (result == WAIT_TIMEOUT) return ERROR_SUCCESS;
-    return result == WAIT_FAILED ? GetLastError() : ERROR_OPERATION_ABORTED;
+static int acquire_adapter(Tunnel *t, const TunnelProfile *profile) {
+    AdapterIdentity id = {0};
+    if (t->legacy) {
+        loft_guid(&id.guid);
+        wcscpy(id.alias, L"Loft");
+    } else if (!adapter_identity(t->owner, profile, &id)) return 0;
+    Adapter *a = adapter_lookup(&id, 1);
+    if (!a || a->busy) return 0;
+    t->adapter = a;
+    a->busy = 1;
+    a->forget = t->legacy;
+    if (a->handle && !rename_adapter(a, &id)) slog("adapter rename deferred");
+    for (int attempt = 0; attempt < 2; attempt++) {
+        int reused = a->handle != NULL;
+        if (!a->handle) {
+            NET_LUID other;
+            /* Never let Wintun rename an unrelated interface to make room. */
+            if (!ConvertInterfaceAliasToLuid(id.alias, &other)) return 0;
+            a->identity = id;
+            a->handle = W.create(id.alias, L"Loft", &id.guid);
+            if (!a->handle) return 0;
+            W.luid(a->handle, &a->luid);
+        }
+        t->ses = W.start(a->handle, 0x400000);
+        if (t->ses) {
+            GUID actual;
+            WCHAR guid[39];
+            char detail[180];
+            if (!ConvertInterfaceLuidToGuid(&a->luid, &actual) && StringFromGUID2(&actual, guid, ARRAYSIZE(guid))) {
+                snprintf(detail, sizeof detail, "adapter %s id=%lu priority=%u guid=%.38ls",
+                         reused ? "reused" : "created", t->id, t->priority, guid);
+                slog(detail);
+            }
+            return 1;
+        }
+        W.close_ad(a->handle);
+        a->handle = NULL;
+    }
+    return 0;
 }
 
-static int start_adapter(void) {
+static int start_adapter(Tunnel *t, const TunnelProfile *profile) {
     SECURITY_ATTRIBUTES sa;
     PSECURITY_DESCRIPTOR sd = NULL;
-    GUID id;
-    NET_LUID luid;
     NET_IFINDEX index = 0;
     wchar_t path[96];
-    if (!load_wintun()) return 0;
-    loft_guid(&id);
-    for (int attempt = 0; attempt < 2; attempt++) {
-        T.ad = W.create(L"Loft", L"Loft", &id);
-        if (!T.ad) return 0;
-        W.luid(T.ad, &luid);
-        T.ses = W.start(T.ad, 0x400000);
-        if (T.ses) break;
-        W.close_ad(T.ad);
-        T.ad = NULL;
-    }
-    if (!T.ses) return 0;
+    if (!load_wintun() || !acquire_adapter(t, profile)) return 0;
+    NET_LUID luid = t->adapter->luid;
     for (int i = 0; i < 30 && SvcRun; i++) {
         if (!ConvertInterfaceLuidToIndex(&luid, &index) && index) break;
         index = 0;
         Sleep(100);
     }
-    if (!index || !network_init(luid, index, network_wait, slog)) return 0;
-    T.luid = luid.Value;
-    T.network = 1;
+    t->stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!index || !t->stop || !network_init(t->slot, luid, index, SvcStop, t->stop, t->owner, slog)) {
+        t->adapter->forget = 1;
+        return 0;
+    }
+    t->luid = luid.Value;
+    t->network = 1;
     if (!pipe_sd(&sa, &sd)) return 0;
-    swprintf(path, 96, L"\\\\.\\pipe\\loft-tun-%lu-%lu", (unsigned long)T.pid, (unsigned long)T.id);
-    T.pipe = CreateNamedPipeW(path, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+    swprintf(path, 96, L"\\\\.\\pipe\\loft-tun-%lu-%lu", (unsigned long)t->pid, (unsigned long)t->id);
+    t->pipe = CreateNamedPipeW(path, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
                               PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                               1, 1 << 20, 1 << 20, 0, &sa);
     LocalFree(sd);
-    if (T.pipe == INVALID_HANDLE_VALUE) return 0;
-    T.stop = CreateEventW(NULL, TRUE, FALSE, NULL);
-    T.connected = CreateEventW(NULL, TRUE, FALSE, NULL);
-    T.read = CreateEventW(NULL, TRUE, FALSE, NULL);
-    T.written = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!T.stop || !T.connected || !T.read || !T.written) return 0;
-    T.rx = CreateThread(NULL, 0, rx_thread, NULL, 0, NULL);
-    T.tx = CreateThread(NULL, 0, tx_thread, NULL, 0, NULL);
-    T.started = GetTickCount();
-    return workers_alive();
+    if (t->pipe == INVALID_HANDLE_VALUE) return 0;
+    t->connected = CreateEventW(NULL, TRUE, FALSE, NULL);
+    t->read = CreateEventW(NULL, TRUE, FALSE, NULL);
+    t->written = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!t->stop || !t->connected || !t->read || !t->written) return 0;
+    t->rx = CreateThread(NULL, 0, rx_thread, t, 0, NULL);
+    t->tx = CreateThread(NULL, 0, tx_thread, t, 0, NULL);
+    t->started = GetTickCount();
+    return workers_alive(t);
+}
+
+static Tunnel *lookup(DWORD pid, DWORD id) {
+    for (unsigned i = 0; i < TC_SLOTS; i++)
+        if (tc_owner(tunnels[i].pid, tunnels[i].id, pid, id)) return &tunnels[i];
+    return NULL;
+}
+
+/* Keep v2 clients working during an in-place upgrade. They already send
+   their final route list and can own only one tunnel. */
+static const char *legacy_plan(TunnelGroup *g, Tunnel *t, const TunnelConfig *node) {
+    if (!node) return NULL;
+    TunnelConfig *cfg = &g->member[t->slot].effective;
+    *cfg = *node;
+    for (unsigned i = 0; i < t->endpoints.count; i++) {
+        TunnelRoute r = t->endpoints.routes[i];
+        if (tc_dns_contains(cfg->dns, r.ip)) return "DNS conflicts with server endpoint";
+        for (unsigned j = 0; j < cfg->count; j++) {
+            TunnelRoute row = cfg->routes[j];
+            if (row.ip == r.ip && row.prefix == 32 && row.via == TC_VIA)
+                return "tunnel host conflicts with server endpoint";
+        }
+        if (!tc_insert(cfg, r)) return "route table full";
+    }
+    g->primary = (int)t->slot;
+    return NULL;
+}
+
+/* All control operations are serialized. Stage the new topology, keep
+   the old configuration for rollback, and publish it only after WFP
+   commits the complete set of interfaces and exceptions. */
+static const char *sync_group(Tunnel *candidate, const TunnelRequest *req, int hold) {
+    TunnelGroup g = {.primary = -1};
+    HoldMember members[TC_SLOTS];
+    unsigned n = 0, changed[TC_SLOTS], done = 0;
+    TunnelConfig stage[TC_SLOTS];
+    int staged[TC_SLOTS] = {0};
+    Tunnel *legacy = NULL;
+    const TunnelPolicy *next = req && (!have_policy || req->policy.edit) ? &req->policy : &policy;
+    uint32_t first = preferred;
+    if (candidate && (!first || candidate->priority < first)) first = candidate->priority;
+    for (unsigned i = 0; i < TC_SLOTS; i++) {
+        Tunnel *t = &tunnels[i];
+        if (!t->owner || t->closing) continue;
+        if (t->legacy) legacy = t;
+        TunnelMember *m = &g.member[i];
+        m->node = t == candidate ? &req->config : t->active ? &t->node : NULL;
+        m->endpoints = &t->endpoints;
+        m->priority = t->priority;
+    }
+    const char *err = legacy ? legacy_plan(&g, legacy, g.member[legacy->slot].node)
+                             : tc_group(&g, next, first);
+    if (err) return err;
+    for (unsigned i = 0; i < TC_SLOTS; i++) {
+        TunnelMember *m = &g.member[i];
+        if (m->endpoints)
+            members[n++] = (HoldMember){tunnels[i].luid, m->node ? &m->effective : NULL, m->endpoints};
+    }
+    /* Keep the old WFP guard until every participating adapter is ready. */
+    for (unsigned i = 0; i < TC_SLOTS; i++) {
+        Tunnel *t = &tunnels[i];
+        if (!t->active || !g.member[i].node || !tc_withdraw_dns(&stage[i], &t->applied, &g, i)) continue;
+        int result = network_apply(i, &stage[i], t->primary);
+        if (result != 1) {
+            if (result < 0) t->closing = 1;
+            err = "cannot release previous DNS route";
+            goto rollback;
+        }
+        staged[i] = 1;
+    }
+    for (int pass = 0; pass < 2; pass++) for (unsigned i = 0; i < TC_SLOTS; i++) {
+        Tunnel *t = &tunnels[i];
+        TunnelMember *m = &g.member[i];
+        if (!m->node || (t == candidate) != pass) continue;
+        int primary = g.primary == (int)i;
+        if (t != candidate && t->primary == primary && !memcmp(&t->applied, &m->effective, sizeof t->applied))
+            continue;
+        int result = network_apply(i, &m->effective, primary);
+        if (result != 1) {
+            if (result < 0) {
+                t->closing = 1;
+                if (!t->active && network_clear(i)) t->network = 0;
+            }
+            err = *network_report(i) ? network_report(i) : "network apply failed";
+            goto rollback;
+        }
+        changed[done++] = i;
+        if (!workers_alive(t)) {
+            t->closing = 1;
+            err = "packet pipe down";
+            goto rollback;
+        }
+    }
+    if (!hold_group(hold, members, n, next->defroute && g.primary < 0)) {
+        err = "WFP policy change failed";
+        goto rollback;
+    }
+    for (unsigned j = 0; j < done; j++) {
+        unsigned i = changed[j];
+        Tunnel *t = &tunnels[i];
+        t->primary = g.primary == (int)i;
+        t->applied = g.member[i].effective;
+        t->active = 1;
+        t->checked = GetTickCount();
+        char detail[160];
+        snprintf(detail, sizeof detail, "id=%lu priority=%u primary=%d routes=%u shadowed=%u",
+                 t->id, t->priority, t->primary, t->applied.count, g.member[i].shadowed);
+        slog(detail);
+    }
+    if (candidate) {
+        candidate->node = req->config;
+        preferred = first;
+        if (first == candidate->priority) preferred_adapter = candidate->adapter->identity.guid;
+        if (next != &policy) policy = *next;
+        have_policy = 1;
+    }
+    if (!n) { preferred = 0; have_policy = 0; memset(&policy, 0, sizeof policy); }
+    holding = hold;
+    return NULL;
+rollback: {
+        DWORD error = GetLastError();
+        while (done) {
+            unsigned i = changed[--done];
+            Tunnel *t = &tunnels[i];
+            if (!t->active) {
+                /* The new adapter must release its /32s before the old
+                   owners can verify their DNS routes again. */
+                t->closing = 1;
+                if (network_clear(i)) t->network = 0;
+                else slog("new adapter rollback requires cleanup");
+            } else if (network_apply(i, staged[i] ? &stage[i] : &t->applied, t->primary) != 1) {
+                t->closing = 1;
+                slog("tunnel rollback requires cleanup");
+            }
+        }
+        for (unsigned i = 0; i < TC_SLOTS; i++) {
+            Tunnel *t = &tunnels[i];
+            if (staged[i] && network_apply(i, &t->applied, t->primary) != 1) {
+                t->closing = 1;
+                slog("DNS rollback requires cleanup");
+            }
+        }
+        SetLastError(error);
+        return err;
+    }
+}
+
+static int shutdown_tunnel(Tunnel *t, int keep_hold) {
+    t->closing = 1;
+    /* Guard the last disconnect before teardown, including split mode.
+       A WFP failure must never strand a packet pump. sync_group retries
+       the replacement while the previous WFP session remains installed. */
+    int live = 0;
+    for (unsigned i = 0; i < TC_SLOTS; i++)
+        if (tunnels[i].active && !tunnels[i].closing) live++;
+    if (keep_hold && !live && !hold_set(1, NULL)) slog("disconnect guard pending");
+    holding = keep_hold;
+    if (!stop_threads(t)) return 0;
+    if (t->network && !network_clear(t->slot)) return 0;
+    t->network = t->active = t->primary = 0;
+    if (SvcRun) {
+        const char *err = sync_group(NULL, NULL, keep_hold);
+        if (err) { slog(err); return 0; }
+    }
+    if (t->adapter) {
+        t->adapter->busy = 0;
+        t->adapter->last_use = GetTickCount64();
+        if (t->adapter->forget) drop_adapter(t->adapter);
+    }
+    release(&t->owner);
+    memset(t, 0, sizeof *t);
+    return 1;
+}
+
+static int shutdown_all(void) {
+    int ok = 1;
+    for (unsigned i = 0; i < TC_SLOTS; i++) if (tunnels[i].owner) tunnels[i].closing = 1;
+    for (unsigned i = 0; i < TC_SLOTS; i++)
+        if (tunnels[i].owner && !shutdown_tunnel(&tunnels[i], 0)) ok = 0;
+    return ok && hold_set(0, NULL);
 }
 
 static void watchdog(void) {
-    if (!T.owner) return;
-    if (T.closing || WaitForSingleObject(T.owner, 0) != WAIT_TIMEOUT || !workers_alive() ||
-        (!T.active && GetTickCount() - T.started > 90000)) {
-        if (!shutdown_tunnel(T.hold)) slog("cleanup pending");
-    } else if (T.active && GetTickCount() - T.checked >= 3000) {
-        T.checked = GetTickCount();
-        if (!network_refresh()) {
-            slog(network_report());
-            slog("network refresh failed, reconnect required");
-            shutdown_tunnel(T.hold);
+    for (unsigned i = 0; i < TC_SLOTS; i++) {
+        Tunnel *t = &tunnels[i];
+        if (!t->owner) continue;
+        if (WaitForSingleObject(t->owner, 0) != WAIT_TIMEOUT || !workers_alive(t) ||
+            (!t->active && GetTickCount() - t->started > 90000)) t->closing = 1;
+        if (!t->closing && t->active && GetTickCount() - t->checked >= 3000) {
+            t->checked = GetTickCount();
+            if (!network_refresh(i)) {
+                slog(network_report(i));
+                slog("network refresh failed, reconnect required");
+                t->closing = 1;
+            }
         }
+        if (t->closing && !shutdown_tunnel(t, holding)) slog("cleanup pending");
     }
 }
 
+static const char *profile_change(DWORD pid, const TunnelRequest *req) {
+    HANDLE caller = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!caller) return "owner unavailable";
+    AdapterIdentity id;
+    int valid = adapter_identity(caller, &req->profile, &id);
+    CloseHandle(caller);
+    if (!valid) return "invalid profile";
+    Adapter *a = adapter_lookup(&id, 0);
+    if (!a) return NULL;
+    if (req->op == TC_RENAME) return rename_adapter(a, &id) ? NULL : "adapter rename failed";
+    if (a->busy) a->forget = 1;
+    else drop_adapter(a);
+    return NULL;
+}
+
 static const char *on_cmd(DWORD pid, TunnelRequest *req) {
-    if (req->magic != TC_MAGIC || req->hold > 1 || !pid) return "invalid control message";
+    if (req->hold > 1 || !pid) return "invalid control message";
     if (req->op == TC_STATUS) return NULL;
-    if (req->op == TC_CLOSE && !T.owner) return NULL; /* already cleaned up on EOF */
+    int legacy = req->magic == TC_MAGIC_V2;
+    Tunnel *t = lookup(pid, req->id), *empty = NULL;
+    unsigned count = 0;
+    for (unsigned i = 0; i < TC_SLOTS; i++) {
+        Tunnel *other = &tunnels[i];
+        if (!other->owner) { if (!empty) empty = other; continue; }
+        count++;
+        if (other->pid != pid || other->legacy != legacy) return "tunnel busy";
+        if (req->op == TC_OPEN && (legacy || other->priority == req->profile.priority)) return "tunnel busy";
+    }
+    if (!legacy && (req->op == TC_RENAME || req->op == TC_FORGET)) return profile_change(pid, req);
+    if (req->op == TC_CLOSE && !count) return NULL;
     if (req->op == TC_RESET) {
-        if (T.owner && !T.closing && !tc_owner(T.pid, T.id, pid, req->id)) return "tunnel busy";
-        return shutdown_tunnel(0) ? NULL : "reset pending";
+        if (count && !t) return "tunnel busy";
+        holding = 0;
+        return shutdown_all() ? NULL : "reset pending";
     }
     if (!req->id) return "missing tunnel id";
     if (req->op == TC_OPEN) {
-        if (T.owner) return "tunnel busy";
-        T.owner = OpenProcess(SYNCHRONIZE, FALSE, pid);
-        if (!T.owner) return "owner unavailable";
-        T.pid = pid;
-        T.id = req->id;
-        T.hold = req->hold || hold_active();
-        if (T.hold && !hold_set(1, &T.endpoints)) {
-            /* No adapter or network changes yet. Keep any existing filters. */
-            release(&T.owner);
-            memset(&T, 0, sizeof T);
-            return "cannot enable hold";
+        if (t || !empty || (!legacy && !req->profile.priority)) return "invalid or busy tunnel slot";
+        t = empty;
+        t->owner = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!t->owner) return "owner unavailable";
+        t->slot = (unsigned)(t - tunnels);
+        t->pid = pid;
+        t->id = req->id;
+        t->priority = legacy ? 1 : req->profile.priority;
+        t->legacy = legacy;
+        const char *err = sync_group(NULL, NULL, req->hold || holding);
+        if (err) {
+            release(&t->owner);
+            memset(t, 0, sizeof *t);
+            return err;
         }
-        if (!start_adapter()) {
-            shutdown_tunnel(T.hold);
+        if (!start_adapter(t, &req->profile)) {
+            DWORD error = GetLastError();
+            shutdown_tunnel(t, holding);
+            SetLastError(error);
             return "cannot start Wintun";
         }
+        /* Manual reconnect gets a fresh attempt ID. Restore the preferred
+           profile's rank while other profiles are still online. */
+        if (preferred && IsEqualGUID(&preferred_adapter, &t->adapter->identity.guid))
+            t->priority = preferred;
         return NULL;
     }
-    if (!tc_owner(T.pid, T.id, pid, req->id) || T.closing) return "stale tunnel";
-    if (req->op == TC_CLOSE) return shutdown_tunnel(req->hold) ? NULL : "cleanup pending";
-    if (req->op == TC_CHECK) return T.active && workers_alive() ? NULL : "packet pipe down";
-    if (req->op == TC_HOLD) {
-        if (T.active ? !hold_online(req->hold, &T.applied, T.luid)
-                     : !hold_set(req->hold, &T.endpoints)) return "hold failed";
-        T.hold = req->hold;
-        return NULL;
-    }
+    if (!t || t->closing) return "stale tunnel";
+    if (req->op == TC_CLOSE) return shutdown_tunnel(t, req->hold) ? NULL : "cleanup pending";
+    if (req->op == TC_CHECK) return t->active && workers_alive(t) ? NULL : "packet pipe down";
+    if (req->op == TC_HOLD) return sync_group(NULL, NULL, req->hold);
     if (req->op == TC_ENDPOINTS) {
-        if (T.active || req->config.count > TC_EXCLUDES) return "invalid endpoints";
+        if (t->active || t->prepared || req->config.count > TC_EXCLUDES) return "invalid endpoints";
         TunnelConfig endpoints = {0};
         for (unsigned i = 0; i < req->config.count; i++) {
             TunnelRoute r = req->config.routes[i];
             if (r.via != TC_SERVER || !tc_insert(&endpoints, r)) return "invalid server address";
         }
-        if (T.hold && !hold_set(1, &endpoints)) return "hold exceptions failed";
-        T.endpoints = endpoints;
+        t->endpoints = endpoints;
+        const char *err = sync_group(NULL, NULL, holding);
+        if (err) { memset(&t->endpoints, 0, sizeof t->endpoints); return err; }
+        t->prepared = 1;
+        if (!legacy && !network_prepare(t->slot, &endpoints)) {
+            t->closing = 1;
+            return "cannot prepare server routes";
+        }
         return NULL;
     }
-    if (req->op != TC_APPLY || !tc_valid(&req->config)) return "invalid tunnel configuration";
-    HANDLE waits[] = {T.stop, T.connected};
+    if (req->op != TC_APPLY || (!legacy && !t->prepared) || !tc_valid(&req->config))
+        return "invalid tunnel configuration";
+    HANDLE waits[] = {t->stop, t->connected};
     if (WaitForMultipleObjects(2, waits, FALSE, 3000) != WAIT_OBJECT_0 + 1 ||
-        !workers_alive()) return "packet pipe not ready";
+        !workers_alive(t)) return "packet pipe not ready";
     ULONG peer = 0;
-    if (!req->core_pid || !GetNamedPipeClientProcessId(T.pipe, &peer) || peer != req->core_pid)
+    if (!req->core_pid || !GetNamedPipeClientProcessId(t->pipe, &peer) || peer != req->core_pid)
         return "unexpected packet pipe client";
-    for (unsigned i = 0; i < T.endpoints.count; i++) {
-        TunnelRoute endpoint = T.endpoints.routes[i];
-        if (tc_dns_contains(req->config.dns, endpoint.ip)) return "DNS conflicts with server endpoint";
-        for (unsigned j = 0; j < req->config.count; j++) {
-            TunnelRoute row = req->config.routes[j];
-            if (row.ip == endpoint.ip && row.prefix == 32 && row.via == TC_VIA)
-                return "tunnel host conflicts with server endpoint";
-        }
-        if (!tc_insert(&req->config, endpoint)) return "route table full";
-    }
-    int result = network_apply(&req->config);
-    if (result == 0) return network_report();
-    if (result < 0 || !workers_alive()) {
-        DWORD e = result < 0 ? GetLastError() : ERROR_BROKEN_PIPE;
-        shutdown_tunnel(T.hold);
-        SetLastError(e);
-        return result < 0 ? network_report() : "tunnel configuration failed";
-    }
-    if (!hold_online(req->hold, &req->config, T.luid)) {
-        DWORD e = GetLastError();
-        /* replace_filters retains the original WFP session on failure. */
-        if (T.active && network_apply(&T.applied) == 1) {
-            SetLastError(e);
-            return "WFP change failed, network rolled back";
-        }
-        shutdown_tunnel(T.hold);
-        SetLastError(e);
-        return "cannot apply WFP policy";
-    }
-    T.hold = req->hold;
-    T.applied = req->config;
-    T.active = 1;
-    T.checked = GetTickCount();
-    return NULL;
+    return sync_group(t, req, req->hold);
 }
 
 static void control(HANDLE pipe, TunnelRequest *req) {
@@ -475,25 +711,32 @@ static void control(HANDLE pipe, TunnelRequest *req) {
     watchdog();
     SetLastError(0);
     const char *err = on_cmd(pid, req);
+    Tunnel *t = lookup(pid, req->id);
     if (err) {
         reply.error = GetLastError();
         if (!reply.error) reply.error = ERROR_INVALID_DATA;
-        if (err == network_report()) {
-            snprintf(reply.message, sizeof reply.message, "%s", err);
-            network_report_clear();
-        } else snprintf(reply.message, sizeof reply.message, "%s (%lu)", err, (unsigned long)reply.error);
+        snprintf(reply.message, sizeof reply.message, "%s (%lu)", err, (unsigned long)reply.error);
         slog(reply.message);
-    } else if (req->op == TC_APPLY || req->op == TC_CHECK) {
-        snprintf(reply.message, sizeof reply.message, "%s", network_report());
-        network_report_clear();
+    } else if (t && (req->op == TC_APPLY || req->op == TC_CHECK)) {
+        snprintf(reply.message, sizeof reply.message, "%s", network_report(t->slot));
+        network_report_clear(t->slot);
     }
-    reply.magic = TC_MAGIC;
-    reply.id = T.id;
+    reply.magic = req->magic;
+    for (unsigned i = 0; i < TC_SLOTS; i++) {
+        Tunnel *other = &tunnels[i];
+        if (!other->owner) continue;
+        if (!t) t = other;
+        if (other->primary && !other->closing) reply.primary = other->id;
+    }
+    if (t) {
+        reply.id = t->id;
+        reply.active = t->active && !t->closing;
+        reply.priority = t->priority;
+    }
     reply.held = hold_active();
-    reply.active = T.active;
     ReleaseSRWLockExclusive(&tunnel_lock);
     DWORD written;
-    WriteFile(pipe, &reply, sizeof reply, &written, NULL);
+    WriteFile(pipe, &reply, req->magic == TC_MAGIC_V2 ? TC_V2_REPLY : sizeof reply, &written, NULL);
 }
 
 /* ctl_pipe creates one instance of the loft-ctl control pipe (message mode,
@@ -531,7 +774,7 @@ static DWORD WINAPI ctrl_thread(LPVOID ready) {
     SetEvent((HANDLE)ready);
     while (SvcRun) {
         HANDLE p = next;
-        TunnelRequest req;
+        TunnelRequest req = {0};
         DWORD got = 0;
         next = INVALID_HANDLE_VALUE;
         if (p == INVALID_HANDLE_VALUE) p = ctl_pipe(name, &sa, 0);
@@ -558,7 +801,8 @@ static DWORD WINAPI ctrl_thread(LPVOID ready) {
                 }
                 continue;
             }
-            if (got == sizeof req) control(p, &req);
+            if ((got == sizeof req && req.magic == TC_MAGIC) ||
+                (got == TC_V2_REQUEST && req.magic == TC_MAGIC_V2)) control(p, &req);
             else {
                 const char *response = "err update the Windows client";
                 if (got == 4 && !memcmp(&req, "ping", 4)) response = "ok";
@@ -566,7 +810,7 @@ static DWORD WINAPI ctrl_thread(LPVOID ready) {
 #ifdef LOFT_PREVIOUS_FIXTURE
                     response = legacy_status;
 #else
-                    response = "status protocol=2";
+                    response = "status protocol=3";
 #endif
                 }
                 WriteFile(p, response, (DWORD)strlen(response), &got, NULL);
@@ -662,11 +906,13 @@ static void WINAPI ServiceMain(DWORD argc, LPWSTR *argv) {
         if (WaitForSingleObject(CtrlThread, 200) == WAIT_TIMEOUT) report(SERVICE_STOP_PENDING);
     }
     release(&CtrlThread);
-    for (int attempt = 0; !shutdown_tunnel(0); attempt++) {
+    for (int attempt = 0; !shutdown_all(); attempt++) {
         report(SERVICE_STOP_PENDING);
         if (attempt >= 4) { slog("incomplete cleanup at stop"); break; }
         Sleep(200);
     }
+    for (unsigned i = 0; i < LOFT_PROFILES; i++)
+        if (!adapters[i].busy) drop_adapter(&adapters[i]);
     if (SvcStop) CloseHandle(SvcStop);
     slog("service down");
     report(SERVICE_STOPPED);

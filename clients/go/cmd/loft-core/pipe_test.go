@@ -57,3 +57,16 @@ func TestHealthyPacketPipeKeepsCore(t *testing.T) {
 		t.Fatal(n, err, b)
 	}
 }
+
+func TestDesktopTokenFraming(t *testing.T) {
+	const cmd = "socks 127.0.0.1:1080\n"
+	r := strings.NewReader("secret" + cmd)
+	if got, err := desktopHandshake(r, 6); err != nil || got != "secret" || r.Len() != len(cmd) {
+		t.Fatalf("framed handshake failed or consumed a command: %v", err)
+	}
+	for _, n := range []int{-1, 7, 512} {
+		if _, err := desktopHandshake(strings.NewReader("secret"), n); err == nil {
+			t.Fatalf("accepted invalid length %d", n)
+		}
+	}
+}

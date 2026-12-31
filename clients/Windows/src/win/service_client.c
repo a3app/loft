@@ -276,8 +276,11 @@ static void perform(SvcJob *job) {
             failure(out, "Legacy service migration cancelled or failed. Check active tunnels, traffic hold and service permissions.");
         return;
     }
-    if (req->op == TC_STATUS || req->op == TC_OPEN || req->op == TC_RESET) {
+    if (req->op == TC_STATUS || req->op == TC_OPEN || req->op == TC_RESET ||
+        req->op == TC_RENAME || req->op == TC_FORGET) {
         job->service_state = service_state();
+        if ((req->op == TC_RENAME || req->op == TC_FORGET) &&
+            job->service_state != SVC_LOCAL && job->service_state != SVC_PORTABLE) return;
         if (job->service_state == SVC_LEGACY || job->service_state == SVC_OTHER) {
             failure(out, job->service_state == SVC_LEGACY ? "Update the old service in Settings before connecting" :
                     "Service belongs to another Loft installation");
@@ -295,6 +298,7 @@ static void perform(SvcJob *job) {
     }
     DWORD pid = service_pid(job);
     if (!pid) {
+        if (job->stopped && (req->op == TC_RENAME || req->op == TC_FORGET)) return;
         job->retryable = !job->missing;
         failure(out, job->missing ? "Loft service is not installed" : "Loft service is not running or inaccessible");
         return;
@@ -302,7 +306,7 @@ static void perform(SvcJob *job) {
     if (!exchange(pid, req, out)) {
         failure(out, "Loft service unavailable or incompatible. Update the service and client together.");
     } else if (!out->error && req->op == TC_OPEN) {
-        TunnelRequest servers = {TC_MAGIC, TC_ENDPOINTS, req->id, req->hold, 0, {0}};
+        TunnelRequest servers = {.magic = TC_MAGIC, .op = TC_ENDPOINTS, .id = req->id, .hold = req->hold};
         if (!svc_endpoints(&servers.config, job)) {
             failure(out, "Cannot resolve IPv4 tunnel endpoints");
         } else if (!exchange(pid, &servers, out)) {
@@ -312,11 +316,12 @@ static void perform(SvcJob *job) {
     }
     /* Even a timed-out open can have succeeded on the service side. */
     if (out->error && req->op == TC_OPEN && (!out->magic || out->id == req->id)) {
-        TunnelRequest close = {TC_MAGIC, TC_CLOSE, req->id, req->hold, 0, {0}};
+        TunnelRequest close = {.magic = TC_MAGIC, .op = TC_CLOSE, .id = req->id, .hold = req->hold};
         TunnelReply result = {0};
         if (exchange(pid, &close, &result)) {
             out->magic = result.magic;
             out->held = result.held;
+            out->primary = result.primary;
         }
     }
 }
@@ -341,7 +346,7 @@ int svc_submit(const TunnelRequest *req, const LoftProfile *profile) {
     if (!job) return 0;
     job->target = g.msg;
     job->request = *req;
-    if (profile) {
+    if (profile && req->op == TC_OPEN) {
         loft_strlcpy(job->url, sizeof job->url, profile->url);
         loft_strlcpy(job->edge, sizeof job->edge, profile->edge);
     }

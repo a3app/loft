@@ -38,6 +38,12 @@ int core_start(Sess *s, const char *socks, int tun) {
     s->proc = s;
     return 1;
 }
+int core_socks(Sess *s, const char *address) {
+    assert(s->proc && !s->shared);
+    strcpy(listener, address);
+    return 1;
+}
+
 static DWORD ticks;
 #define GetProcessId(h) 1234
 #define GetTickCount() ticks
@@ -284,6 +290,7 @@ static void routing_edits(void) {
     p.defroute = 0;
     int before = saves;
     assert(!session_edit_routing(&p, NULL));
+    assert(last.policy.edit && !last.policy.defroute);
     assert(session_edit_routing(&p, NULL) && saves == before && g.prefs.defroute);
     reply_to(TC_APPLY, id, 1, 1, 0);
     assert(warnings && saves == before && g.prefs.defroute && session_count() == 1);
@@ -292,6 +299,7 @@ static void routing_edits(void) {
     save_error = 1;
     reply_to(TC_APPLY, id, 0, 1, 0);
     assert(g.prefs.defroute && lookup(id)->restoring && last.op == TC_APPLY);
+    assert(last.policy.edit && last.policy.defroute);
     reply_to(TC_APPLY, id, 0, 1, 0);
     save_error = 0;
     assert(!session_edit_routing(&p, NULL));
@@ -460,16 +468,47 @@ int main(void) {
     id = open_tun(0);
     session_on_status(id, UP);
     reply_to(TC_APPLY, id, 0, 1, 0);
-    session_connect(1);
+    assert(lookup(id)->shared && lookup(id)->routed);
+    uint32_t rank = lookup(id)->priority;
+    next = open_tun(1);
+    assert(starts == 2 && lookup(id)->proc && lookup(id)->owns_tun && !lookup(id)->want_spawn);
+    assert(last.profile.priority > rank && !strcmp(last.profile.id, "profile-1"));
+    assert(!strcmp(listener, "off"));
+    session_on_status(next, "STATUS state=on ip=10.5.0.2 gw=10.5.0.1 tun=1 dns=10.5.0.1 msg=");
+    assert(last.op == TC_APPLY && last.policy.defroute && last.policy.failover);
+    reply_to(TC_APPLY, next, 0, 1, 0);
+    assert(session_count() == 2 && lookup(next)->routed && session_primary()->id == id);
+    SessionSnapshot both;
+    session_snapshot(&both);
+    assert(both.tun == 1 && both.priority[0] == rank && both.priority[1] > rank);
     session_on_exit(id);
-    assert(last.op == TC_OPEN);
-    next = last.id;
-    uint32_t standby = g.sess[0].id;
-    session_on_status(standby, "STATUS state=on tun=0 msg=");
-    reply_to(TC_OPEN, next, 0, 0, 0);
-    session_on_exit(next);
-    session_on_exit(standby);
-    assert(last.op == TC_OPEN && last.id != next && g.sess[0].owns_tun && g.active == 0);
+    assert(last.op == TC_CLOSE && last.id == id && lookup(next)->shared && lookup(next)->routed);
+    assert(starts == 2 && lookup(next)->id == next && !lookup(next)->want_spawn);
+    assert(!strcmp(listener, lookup(next)->socks) && session_primary()->id == next && g.active == 1);
+    session_retry(id);
+    assert(last.op == TC_OPEN && last.profile.priority == rank && lookup(next)->proc);
+    init();
+    g.prefs.first_done = g.prefs.multi = 1;
+    session_startup(&both);
+    assert(jobs == 2 && last.op == TC_OPEN && g.sess[0].owns_tun && g.sess[1].owns_tun);
+    assert(g.sess[0].priority == rank && g.sess[1].priority == both.priority[1]);
+    reply_to(TC_OPEN, g.sess[0].id, 0, 0, 0);
+    reply_to(TC_OPEN, g.sess[1].id, 0, 0, 0);
+    assert(starts == 2 && g.sess[0].shared && !g.sess[1].shared);
+    id = g.sess[0].id;
+    next = g.sess[1].id;
+    session_on_status(id, UP);
+    reply_to(TC_APPLY, id, 0, 1, 0);
+    session_on_status(next, "STATUS state=on ip=10.5.0.2 gw=10.5.0.1 tun=1 dns=10.5.0.1 msg=");
+    reply_to(TC_APPLY, next, 0, 1, 0);
+    LoftPrefs edited = g.prefs;
+    edited.failover = 0;
+    assert(!session_edit_routing(&edited, NULL) && last.policy.edit && !last.policy.failover);
+    session_disconnect_slot(0);
+    assert(!session_edit_pending() && last.id == next && last.op == TC_APPLY);
+    assert(last.policy.edit && last.policy.failover && lookup(next)->restoring);
+    reply_to(TC_APPLY, next, 0, 1, 0);
+    assert(!lookup(next)->restoring && starts == 2);
     reply_to(TC_STATUS, 0, 0, 0, 1);
     assert(g.held);
     init();

@@ -1,7 +1,7 @@
 """Exercise the installed service on a disposable Windows Actions runner.
 
-Use only a host route in the benchmark range. The live WFP rule is
-restricted to that peer. Exercise DNS only on the temporary adapter.
+Use only host routes in the benchmark range. The live WFP rule is
+restricted to the test peer. Exercise DNS only on temporary adapters.
 Never change DNS on physical interfaces or replace the default route.
 """
 from contextlib import contextmanager
@@ -91,10 +91,10 @@ def wait_idle():
     raise RuntimeError("service failed to release the tunnel")
 
 
-def peer_interfaces():
-    output = subprocess.check_output(["route.exe", "print", "-4", PEER], text=True)
+def peer_interfaces(peer=PEER):
+    output = subprocess.check_output(["route.exe", "print", "-4", peer], text=True)
     return [cols[-2] for line in output.splitlines()
-            if (cols := line.split())[:2] == [PEER, "255.255.255.255"] and len(cols) >= 5]
+            if (cols := line.split())[:2] == [peer, "255.255.255.255"] and len(cols) >= 5]
 
 
 def has_route():
@@ -208,7 +208,7 @@ def check_network_repair(attempt, pipe, backend):
     print(f"Wintun route repair, invalid DNS, DNS repair and restoration passed ({backend})")
 
 
-def check_dns_fallback(pipe, sock, frame, query):
+def check_dns_fallback(pipe, sock, frame, query, local, gateway):
     # Give the actual query to the TUN handler. Keep the service pipe in
     # this process since the service checks its owner against the lease.
     output = subprocess.check_output(
@@ -220,7 +220,7 @@ def check_dns_fallback(pipe, sock, frame, query):
     match = re.search(r"^DNS_FRAME=([0-9a-f]+)$", output, re.MULTILINE)
     assert match, output
     reply = bytes.fromhex(match[1])
-    assert reply[12:20] == socket.inet_aton(PEER) + struct.pack("!I", LOCAL)
+    assert reply[12:20] == socket.inet_aton(gateway) + struct.pack("!I", local)
     assert struct.unpack_from("!HH", reply, 20) == (53, sock.getsockname()[1])
     expected = (query[:2] + struct.pack("!5H", 0x8100, 1, 1, 0, 0) + query[12:] +
                 struct.pack("!HHHIH4s", 0xc00c, 1, 1, 0, 4, socket.inet_aton("192.0.2.42")))
@@ -230,11 +230,11 @@ def check_dns_fallback(pipe, sock, frame, query):
         raise RuntimeError("short Wintun DNS reply write")
     sock.settimeout(5)
     answer, peer = sock.recvfrom(4096)
-    assert peer == (PEER, 53) and answer == expected, (peer, answer)
+    assert peer == (gateway, 53) and answer == expected, (peer, answer)
     print("Wintun DNS round trip passed: simulated 1.1.1.1 timeout, 8.8.8.8 answer delivered to Windows")
 
 
-def receive_probe(pipe, *, blocked=False, dns=False):
+def receive_probe(pipe, *, blocked=False, dns=False, local=LOCAL, peer=PEER):
     # The only destination is a directly attached /32 on this Wintun.
     # Wait for the new address to become usable and for a complete frame.
     import msvcrt
@@ -251,14 +251,14 @@ def receive_probe(pipe, *, blocked=False, dns=False):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         while True:
             try:
-                sock.bind((str(ipaddress.IPv4Address(LOCAL)), 0))
+                sock.bind((str(ipaddress.IPv4Address(local)), 0))
                 break
             except OSError:
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(0.1)
         try:
-            sock.sendto(marker, (PEER, port))
+            sock.sendto(marker, (peer, port))
         except OSError as exc:
             if blocked and exc.winerror == 10013:  # WSAEACCES
                 return
@@ -281,14 +281,14 @@ def receive_probe(pipe, *, blocked=False, dns=False):
                     break
                 frame = pending[4:size + 4]
                 del pending[:size + 4]
-                if (frame[9] == socket.IPPROTO_UDP and frame[16:20] == socket.inet_aton(PEER)
-                        and frame[12:16] == struct.pack("!I", LOCAL)
+                if (frame[9] == socket.IPPROTO_UDP and frame[16:20] == socket.inet_aton(peer)
+                        and frame[12:16] == struct.pack("!I", local)
                         and struct.unpack_from("!H", frame, 4 * (frame[0] & 15) + 2)[0] == port
                         and frame.endswith(marker)):
                     if blocked:
                         raise RuntimeError("UDP probe reached Wintun while WFP block was active")
                     if dns:
-                        check_dns_fallback(pipe, sock, frame, marker)
+                        check_dns_fallback(pipe, sock, frame, marker, local, peer)
                     return
     if not blocked:
         raise RuntimeError("no local probe on Wintun packet pipe")
@@ -312,6 +312,136 @@ def check_wfp(pipe):
                 guard.kill()
     receive_probe(pipe)
     print("WFP live UDP check passed: delivered, blocked, delivered after release")
+
+
+RENAME, FORGET = 9, 10
+GROUP_MAGIC = 0x3354464C
+GROUP_REPLY = struct.Struct("<5I128s2I")
+SECOND = int(ipaddress.IPv4Address("198.18.7.1"))
+OTHER = "198.18.7.2"
+SERVER = "198.18.8.1"
+
+
+def group_request(op, attempt, rank, *, reject=False, duplicate=False, label=None):
+    # Never install a default route or enable live machine-wide blocking here.
+    second = rank == 2
+    routes, dns, local = [], "", 0
+    if op == APPLY:
+        local = SECOND if second and not duplicate else LOCAL
+        dns = PEER + "," + OTHER if second else PEER
+        routes = [(addr, 1) for addr in dns.split(",")]
+    elif op == ENDPOINTS:
+        routes = [(SERVER, 2)]
+    data = struct.pack("<8I256s", GROUP_MAGIC, op, attempt, 0, os.getpid(), local, 1280,
+                       len(routes), dns.encode("ascii"))
+    for addr, via in routes:
+        data += struct.pack("<3I", int(ipaddress.IPv4Address(addr)), 32, via)
+    data = data.ljust(8 * 4 + 256 + 512 * 12, b"\0")
+    key = f"ci-profile-{rank}".encode()
+    data += struct.pack("<40s128sI", key, label or key, rank)
+    data += struct.pack("<4I", 0, 1, 0, 0) + bytes(512 * 12)
+    with control_pipe() as pipe:
+        assert pipe.write(data) == len(data)
+        magic, error, owner, held, active, message, primary, priority = GROUP_REPLY.unpack(pipe.read(GROUP_REPLY.size))
+    detail = message.rstrip(b"\0")
+    if magic != GROUP_MAGIC or held or bool(error) != reject:
+        raise RuntimeError(f"group op={op} attempt={attempt} error={error} owner={owner} {detail!r}")
+    if duplicate:
+        assert b"duplicate local IPv4" in detail, detail
+    if not error and op in (CHECK, APPLY):
+        assert active and owner == attempt and rank == priority
+    return primary
+
+
+def group_adapters():
+    script = (
+        "$ErrorActionPreference='Stop'; "
+        "Get-NetAdapter -IncludeHidden | Where-Object {$_.Name -like 'Loft - ci-*' "
+        "-and $_.DriverFileName -like '*wintun.sys'} | ForEach-Object {"
+        "$_.Name + '|' + $_.InterfaceGuid + '|' + "
+        "((Get-DnsClientServerAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4).ServerAddresses -join ',')}"
+    )
+    lines = subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive",
+                                     "-Command", script], text=True, timeout=30)
+    return {name.rsplit(" [", 1)[0]: (guid, dns) for name, guid, dns in
+            (line.split("|") for line in lines.splitlines() if line)}
+
+
+@contextmanager
+def group_pipe(attempt, rank, **options):
+    group_request(OPEN, attempt, rank, **options)
+    try:
+        group_request(ENDPOINTS, attempt, rank)
+        pipe = open(rf"\\.\pipe\loft-tun-{os.getpid()}-{attempt}", "r+b", buffering=0)
+    except Exception:
+        group_request(CLOSE, attempt, rank)
+        raise
+    with pipe:
+        try:
+            yield pipe
+        finally:
+            group_request(CLOSE, attempt, rank)
+
+
+def check_group_wfp(first, second):
+    with subprocess.Popen(["packages/test-hold.exe", "--multi"], text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as guard:
+        try:
+            for a, b in ((True, False), (True, True), (False, True)):
+                assert guard.stdout.readline().strip() == "READY", guard.poll()
+                receive_probe(first, blocked=not a, dns=a and b)
+                receive_probe(second, blocked=not b, dns=a and b, local=SECOND, peer=OTHER)
+                assert guard.poll() is None
+                guard.stdin.write("\n")
+                guard.stdin.flush()
+            assert guard.wait(timeout=10) == 0
+        finally:
+            if guard.poll() is None:
+                guard.kill()
+    receive_probe(first)
+    print("WFP scoped permits passed: A only, both with UDP/53 round trips, B only, released")
+
+
+def check_multi():
+    require_runner()
+    assert not group_adapters() and not any(peer_interfaces(p) for p in (PEER, OTHER, SERVER))
+    one, two = "Loft - ci-profile-1", "Loft - ci-profile-2"
+    log = Path(os.environ["ProgramData"]) / "loft" / "svc.log"
+    offset = log.stat().st_size
+    # Start in reverse priority order. Hand off a shared DNS host route
+    # twice, without touching the surviving Wintun session or its pipe.
+    with group_pipe(52, 2) as second:
+        assert group_request(APPLY, 52, 2) == 52
+        with group_pipe(51, 1) as first:
+            assert group_request(APPLY, 51, 1) == 51
+            assert group_request(APPLY, 52, 2, duplicate=True, reject=True) == 51
+            assert group_request(CHECK, 52, 2) == 51
+            assert peer_interfaces() == ["198.18.6.1"] and peer_interfaces(OTHER) == ["198.18.7.1"]
+            assert len(peer_interfaces(SERVER)) == 1
+            check_group_wfp(first, second)
+            active = group_adapters()
+            print("Active TUN adapters and DNS:", active)
+            assert active[one][0] != active[two][0] and active[one][1] == PEER and active[two][1] == OTHER, active
+        assert group_request(CHECK, 52, 2) == 52
+        assert peer_interfaces() == ["198.18.7.1"] and len(peer_interfaces(SERVER)) == 1
+        receive_probe(second, local=SECOND)
+        idle = group_adapters()
+        assert idle[one] == (active[one][0], "") and idle[two] == (active[two][0], PEER + "," + OTHER), idle
+        group_request(RENAME, 0, 1, label=b"ci-renamed")
+        with group_pipe(53, 1, label=b"ci-renamed") as reopened:
+            assert group_request(APPLY, 53, 1) == 53
+            group_request(CLOSE, 51, 1, reject=True)
+            assert group_adapters()["Loft - ci-renamed"] == active[one]
+            assert b"adapter reused id=53 " in log.read_bytes()[offset:]
+            print("Reused adapter after disconnect and rename:", active[one][0])
+            receive_probe(reopened)
+        group_request(FORGET, 0, 1)
+        assert group_request(CHECK, 52, 2) == 52
+        receive_probe(second, local=SECOND, peer=OTHER)
+    group_request(FORGET, 0, 2)
+    assert not any(peer_interfaces(p) for p in (PEER, OTHER, SERVER))
+    assert not group_adapters()
+    print("Two Wintun adapters, independent packet pipes, DNS promotion, GUID reuse and cleanup passed")
 
 
 def test_tunnel(*, backend):
@@ -346,6 +476,7 @@ def test_tunnel(*, backend):
     assert request(OPEN, 43) == (43, 0)
     assert request(CLOSE, attempt, reject=True) == (43, 0)
     assert request(CLOSE, 43) == (0, 0)
+    check_multi()
     print("Wintun readiness, local UDP packet, host route, stale commands, owner exit and broken pipe passed")
 
 

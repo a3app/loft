@@ -108,7 +108,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & ..\..\packages\test-transport.exe '-test.v' '-test.run=^Test(DesktopLease|DesktopFreshStreams|OverlayPeersReportsBulkFront)$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & ..\..\packages\test-core.exe '-test.v' '-test.run=^Test(SocksIP|DesktopToken)$'
+          & ..\..\packages\test-core.exe '-test.v' '-test.run=^Test(SocksIP|DesktopToken|DesktopTokenFraming)$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Test gateway DNS, upstream fallback and explicit resolvers
         run: |
@@ -158,7 +158,7 @@ jobs:
       - name: Validate WFP rules in aborted transactions
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
         run: .\packages\test-hold.exe
-      - name: Test signed service updates, Wintun, registry and API DNS, repair and WFP
+      - name: Test signed service updates, concurrent Wintun sessions, DNS failover, repair and WFP
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
         env:
           LOFT_TEST_TUNNEL: "1"

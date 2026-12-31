@@ -1,4 +1,4 @@
-/* IPv4 settings for one Wintun adapter, serialized by the service. */
+/* Per-adapter IPv4 state. All entry points run under the service tunnel lock. */
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -20,7 +20,7 @@ typedef struct {
 
 static const WCHAR interfaces_key[] = L"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\";
 
-static struct {
+typedef struct {
     NET_LUID luid;
     NET_IFINDEX index;
     TunnelState state;
@@ -36,25 +36,31 @@ static struct {
     const char *stage;
     char report[128];
     PathChecks checks;
-    DWORD (*wait)(DWORD);
+    HANDLE waits[3];
+    volatile LONG changed;
+    DWORD metric;
     void (*log)(const char *);
     DWORD initial_mtu, initial_metric, old_type, old_size;
     BOOLEAN initial_auto;
     WCHAR old_dns[1024];
     int saved, had_dns;
     WCHAR adapter[39], key[ARRAYSIZE(interfaces_key) + 38];
-} net;
+} Network;
+static Network networks[TC_SLOTS];
+/* The portable TunnelOps callbacks run synchronously. Never use this
+   selection in packet workers or in IP Helper notification callbacks. */
+static Network *selected;
+#define net (*selected)
 
 /* Never enter the service lock from an IP Helper callback. Notifications
    only invalidate the snapshot. The serialized watchdog reconciles it. */
-static volatile LONG changed;
 static void CALLBACK route_changed(PVOID ctx, PMIB_IPFORWARD_ROW2 row, MIB_NOTIFICATION_TYPE type) {
-    (void)ctx; (void)row; (void)type;
-    InterlockedExchange(&changed, 1);
+    (void)row; (void)type;
+    InterlockedExchange(&((Network *)ctx)->changed, 1);
 }
 static void CALLBACK interface_changed(PVOID ctx, PMIB_IPINTERFACE_ROW row, MIB_NOTIFICATION_TYPE type) {
-    (void)ctx; (void)row; (void)type;
-    InterlockedExchange(&changed, 1);
+    (void)row; (void)type;
+    InterlockedExchange(&((Network *)ctx)->changed, 1);
 }
 
 static int fail(const char *stage, DWORD e) {
@@ -83,8 +89,17 @@ static int exists(const RouteKey *key) {
 
 static int owned(const MIB_IPFORWARD_ROW2 *r) {
     if (r->Metric || r->Protocol != MIB_IPPROTO_NETMGMT) return 0;
-    for (unsigned i = 0; i < net.state.count; i++)
-        if (same_row(r, &net.state.owned[i])) return 1;
+    for (unsigned j = 0; j < TC_SLOTS; j++) {
+        const TunnelState *s = &networks[j].state;
+        for (unsigned i = 0; i < s->count; i++)
+            if (s->owned[i].route.via != TC_VIA && same_row(r, &s->owned[i])) return 1;
+    }
+    return 0;
+}
+
+static int loft_interface(NET_LUID luid) {
+    for (unsigned i = 0; i < TC_SLOTS; i++)
+        if (networks[i].index && networks[i].luid.Value == luid.Value) return 1;
     return 0;
 }
 
@@ -97,7 +112,7 @@ static int select_path(RouteKey *path) {
     for (ULONG i = 0; i < net.table->NumEntries; i++) {
         const MIB_IPFORWARD_ROW2 *r = &net.table->Table[i];
         int bits = r->DestinationPrefix.PrefixLength;
-        if (bits < longest || bits > (int)path->route.prefix || r->InterfaceLuid.Value == net.luid.Value ||
+        if (bits < longest || bits > (int)path->route.prefix || loft_interface(r->InterfaceLuid) ||
             r->Loopback || !r->ValidLifetime) continue;
         ULONG type = r->InterfaceLuid.Info.IfType;
         if (type == IF_TYPE_SOFTWARE_LOOPBACK || (type == IF_TYPE_TUNNEL && path->route.via == TC_SERVER)) continue;
@@ -132,7 +147,20 @@ static int route_change(const RouteKey *key, int add) {
     row.Metric = 0;
     row.Protocol = MIB_IPPROTO_NETMGMT;
     row.ValidLifetime = row.PreferredLifetime = 0xffffffff;
+    /* A direct exception (especially a common server) is a physical
+       row shared by multiple ledgers. Borrowed OS rows never enter them. */
+    int shared = 0;
+    if (key->route.via != TC_VIA) {
+        for (unsigned j = 0; j < TC_SLOTS && !shared; j++) {
+            const TunnelState *s = &networks[j].state;
+            if (selected == &networks[j]) continue;
+            for (unsigned i = 0; i < s->count; i++)
+                if (!memcmp(key, &s->owned[i], sizeof *key)) { shared = 1; break; }
+        }
+    }
+    if (shared && !add) return 1;
     DWORD e = add ? CreateIpForwardEntry2(&row) : DeleteIpForwardEntry2(&row);
+    if (shared && e == ERROR_OBJECT_ALREADY_EXISTS && exists(key)) return 1;
     if (add && e == ERROR_OBJECT_ALREADY_EXISTS) { net.borrowed++; return 2; }
     if (!add && (e == ERROR_NOT_FOUND || e == ERROR_FILE_NOT_FOUND)) return 1;
     if (e) return fail(add ? "route-add" : "route-delete", e);
@@ -190,8 +218,8 @@ static int address(uint32_t old_ip, uint32_t ip) {
 static uint32_t clock_ms(void) { return GetTickCount(); }
 
 static int wait_ms(uint32_t ms) {
-    DWORD e = net.wait(ms);
-    return !e || fail("cancel", e);
+    DWORD result = WaitForMultipleObjects(3, net.waits, FALSE, ms);
+    return result == WAIT_TIMEOUT || fail("cancel", result == WAIT_FAILED ? GetLastError() : ERROR_OPERATION_ABORTED);
 }
 
 static int pending(DWORD e) {
@@ -265,7 +293,7 @@ static int mtu(uint32_t value) {
         ir.NlMtu = value ? value : net.initial_mtu;
         ir.SitePrefixLength = 0;
         ir.UseAutomaticMetric = value ? FALSE : net.initial_auto;
-        ir.Metric = value ? 1 : net.initial_metric;
+        ir.Metric = value ? net.metric : net.initial_metric;
         e = SetIpInterfaceEntry(&ir);
     }
     return !e || fail("mtu", e);
@@ -410,27 +438,45 @@ static int verify_paths(const TunnelConfig *cfg) {
 static const TunnelOps ops = {add, remove_route, address, mtu, dns, exists, dns_matches, select_path,
                               verify_paths, address_ready};
 
-int network_init(NET_LUID luid, NET_IFINDEX index, DWORD (*wait)(DWORD), void (*log)(const char *)) {
+int network_init(unsigned slot, NET_LUID luid, NET_IFINDEX index, HANDLE service_stop,
+                 HANDLE stop, HANDLE owner, void (*log)(const char *)) {
+    selected = &networks[slot];
     memset(&net, 0, sizeof net);
     if (ConvertInterfaceLuidToGuid(&luid, &net.guid)) return 0;
     net.luid = luid;
     net.index = index;
-    net.wait = wait;
+    net.waits[0] = service_stop;
+    net.waits[1] = stop;
+    net.waits[2] = owner;
+    net.metric = 1;
     net.log = log;
     if (!StringFromGUID2(&net.guid, net.adapter, ARRAYSIZE(net.adapter))) return 0;
     wcscpy(net.key, interfaces_key);
     wcscat(net.key, net.adapter);
     /* Notification support is an optimization. Poll as a fallback. */
-    NotifyRouteChange2(AF_INET, route_changed, NULL, FALSE, &net.route_watch);
-    NotifyIpInterfaceChange(AF_INET, interface_changed, NULL, FALSE, &net.interface_watch);
+    NotifyRouteChange2(AF_INET, route_changed, selected, FALSE, &net.route_watch);
+    NotifyIpInterfaceChange(AF_INET, interface_changed, selected, FALSE, &net.interface_watch);
     return 1;
 }
 
-const char *network_report(void) { return net.report; }
-void network_report_clear(void) { net.report[0] = 0; }
+const char *network_report(unsigned slot) { return networks[slot].report; }
+void network_report_clear(unsigned slot) { networks[slot].report[0] = 0; }
+
+int network_prepare(unsigned slot, const TunnelConfig *endpoints) {
+    selected = &networks[slot];
+    if (!endpoints->count) return 1;
+    DWORD e = GetIpForwardTable2(AF_INET, &net.table);
+    if (!e) e = GetIpInterfaceTable(AF_INET, &net.interfaces);
+    int ok = !e && tc_prepare(&net.state, endpoints, &ops);
+    if (net.table) FreeMibTable(net.table);
+    if (net.interfaces) FreeMibTable(net.interfaces);
+    net.table = NULL;
+    net.interfaces = NULL;
+    return flush_paths() && ok;
+}
 
 static int configure(const TunnelConfig *cfg, int refresh) {
-    InterlockedExchange(&changed, 0);
+    InterlockedExchange(&net.changed, 0);
     net.checked = GetTickCount();
     net.added = net.removed = net.borrowed = net.dns_writes = 0;
     net.error = net.notify_error = net.flush_error = 0;
@@ -489,15 +535,29 @@ static int configure(const TunnelConfig *cfg, int refresh) {
     return 1;
 }
 
-int network_apply(const TunnelConfig *cfg) { return configure(cfg, 0); }
+int network_apply(unsigned slot, const TunnelConfig *cfg, int primary) {
+    selected = &networks[slot];
+    DWORD old = net.metric;
+    net.metric = primary ? 1 : 2 + slot;
+    int change = net.state.mtu && net.metric != old;
+    if (change && !mtu(net.state.mtu)) { net.metric = old; return 0; }
+    int result = configure(cfg, 0);
+    if (result != 1) {
+        net.metric = old;
+        if (change && !mtu(net.state.mtu)) return -1;
+    }
+    return result;
+}
 
-int network_refresh(void) {
-    if (!InterlockedCompareExchange(&changed, 0, 0) &&
+int network_refresh(unsigned slot) {
+    selected = &networks[slot];
+    if (!InterlockedCompareExchange(&net.changed, 0, 0) &&
         GetTickCount() - net.checked < (net.route_watch && net.interface_watch ? 15000U : 3000U)) return 1;
     return configure(&net.applied, 1) == 1;
 }
 
-int network_clear(void) {
+int network_clear(unsigned slot) {
+    selected = &networks[slot];
     if (net.route_watch) CancelMibChangeNotify2(net.route_watch);
     if (net.interface_watch) CancelMibChangeNotify2(net.interface_watch);
     net.route_watch = net.interface_watch = NULL;
@@ -512,5 +572,7 @@ int network_clear(void) {
     }
     int cleared = tc_clear(&net.state, &ops);
     if (!flush_paths() || !cleared) return 0;
-    return !net.saved || dns("");
+    if (net.saved && !dns("")) return 0;
+    net.index = 0;
+    return 1;
 }

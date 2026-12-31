@@ -5,11 +5,11 @@
 static uint32_t sequence;
 static int polling;
 
-/* There is at most one TUN owner. Keep its unconfirmed edit out of the
+/* One request updates the entire group. Keep unconfirmed edits out of the
    public settings, including unrelated saves while the request is in flight. */
 static struct {
     uint32_t owner;
-    int list, split, defroute;
+    int list, split, defroute, failover;
     LoftRoutes routes;
 } edit;
 
@@ -33,24 +33,44 @@ static void refresh(void) {
 }
 
 static int command(unsigned op, uint32_t id, const LoftProfile *profile) {
-    TunnelRequest req = {TC_MAGIC, op, id, !!g.prefs.hold, 0, {0}};
+    TunnelRequest req = {.magic = TC_MAGIC, .op = op, .id = id, .hold = !!g.prefs.hold};
+    if (profile) {
+        loft_strlcpy(req.profile.id, LOFT_ID, profile->id);
+        loft_strlcpy(req.profile.name, LOFT_NAME, profile->name);
+    }
+    if (op == TC_OPEN) req.profile.priority = lookup(id)->priority;
     if (svc_submit(&req, profile)) return 1;
     journal_add("Cannot queue service command");
     return 0;
+}
+
+void session_profile_changed(const LoftProfile *profile, unsigned op) {
+#ifndef LOFT_STORE
+    if (g.service_state == SVC_UNKNOWN || g.service_state == SVC_LOCAL || g.service_state == SVC_PORTABLE)
+        command(op, 0, profile);
+#else
+    (void)profile;
+    (void)op;
+#endif
 }
 
 static int auto_socks(const Sess *s) {
     return s->profile >= 0 && s->profile < g.nprof && loft_streq(g.prof[s->profile].socks, "auto");
 }
 
-static int socks_owner_slot(void) {
-    int first = -1;
+static int socks_owner_slot(const Sess *starting) {
+    int first = -1, score = 0;
     for (int i = 0; i < LOFT_SESS; i++) {
         Sess *s = &g.sess[i];
         if (!s->used || s->user_stop || !auto_socks(s) ||
             (s->phase != PH_ON && s->phase != PH_CONNECTING)) continue;
-        if (s->owns_tun || s->want_tun) return i;
-        if (s->shared || first < 0) first = i;
+        if (s->shared) return i;
+        if (s != starting && !s->proc && !s->tun_wait && !s->want_spawn) continue;
+        int rank = 1 + 4 * (s->phase == PH_ON) + 2 * (s->owns_tun || s->want_tun) + !!s->proc;
+        if (rank > score || (rank == score && s->priority && s->priority < g.sess[first].priority)) {
+            first = i;
+            score = rank;
+        }
     }
     return first;
 }
@@ -79,7 +99,7 @@ static void socks_arg(Sess *s, char *dst, int n) {
         snprintf(dst, (size_t)n, "127.0.0.1:%d", port);
         return;
     }
-    if (socks_owner_slot() == (int)(s - g.sess)) snprintf(dst, (size_t)n, "127.0.0.1:%d", g.prefs.socks_port);
+    if (socks_owner_slot(s) == (int)(s - g.sess)) snprintf(dst, (size_t)n, "127.0.0.1:%d", g.prefs.socks_port);
     else loft_strlcpy(dst, (size_t)n, "off");
 }
 
@@ -95,20 +115,33 @@ static void connected(Sess *s) {
     s->retry_n = 0;
     s->failed = 0;
     if (!s->up_since) s->up_since = GetTickCount();
-    if (g.prefs.ext_ip && s->owns_tun) {
+    if (g.prefs.ext_ip && s->owns_tun && s->primary) {
         s->ext_ip[0] = 0;
         if (s->ext_busy) s->ext_again = 1;
         else net_extip((int)(s - g.sess));
     }
 }
 
+static void apply_routes(Sess *s);
+
 static void release_tun(Sess *s) {
+    int restore = (edit.owner && edit.owner == s->id) || s->restoring || s->restore_group;
     if (edit.owner && edit.owner == s->id) {
         edit.owner = 0;
         journal_add("Routing edit cancelled on disconnect");
     }
     if (s->owns_tun) command(TC_CLOSE, s->id, NULL);
-    s->owns_tun = s->tun_wait = s->routed = s->checking = s->configuring = s->dirty = 0;
+    s->primary = s->owns_tun = s->tun_wait = s->routed = s->checking = s->configuring = s->dirty = 0;
+    s->restoring = s->restore_group = 0;
+    /* A cancelled edit may already have committed on the service side.
+       Restore the saved policy via a surviving owner after the close. */
+    if (restore) for (int i = 0; i < LOFT_SESS; i++) {
+        Sess *other = &g.sess[i];
+        if (!other->used || !other->owns_tun || other->user_stop) continue;
+        other->restore_group = 1;
+        if (other->proc && *other->overlay) apply_routes(other);
+        break;
+    }
 }
 
 static void abort_attempt(Sess *s, const char *why) {
@@ -131,7 +164,11 @@ static void route_trace(void *ctx, const TunnelRoute *r, const char *source) {
     journal_add(line);
 }
 
-static int plan(Sess *s, TunnelConfig *cfg, const LoftPrefs *prefs, const LoftRoutes *list, int log) {
+/* Validation includes the worst-case combined table. On the wire,
+   node advertisements and the group policy travel separately. */
+static int plan(Sess *s, TunnelConfig *cfg, const LoftPrefs *prefs, const LoftRoutes *list,
+                TunnelPolicy *policy) {
+    int log = policy != NULL;
     const char *raw = !s->use_dns ? "" : *s->custom_dns ? s->custom_dns : s->dns;
     char dns[TC_DNS];
     int valid = tc_dns(dns, sizeof dns, raw);
@@ -152,7 +189,12 @@ static int plan(Sess *s, TunnelConfig *cfg, const LoftPrefs *prefs, const LoftRo
         if (log) journal_add(loft_t("routes.load_failed"));
         return 0;
     }
-    if (!tunnel_plan(cfg, s->overlay, s->gateway, s->routes, dns, s->mtu, prefs, list,
+    LoftPrefs node = *prefs;
+    if (policy) {
+        if (!tc_policy(policy, prefs, list, prefs->diag ? route_trace : NULL, s)) return 0;
+        node.split = node.defroute = 0;
+    }
+    if (!tunnel_plan(cfg, s->overlay, s->gateway, s->routes, dns, s->mtu, &node, list,
                      log && prefs->diag ? route_trace : NULL, s)) return 0;
     if (log) {
         char line[240];
@@ -174,9 +216,16 @@ static int plan(Sess *s, TunnelConfig *cfg, const LoftPrefs *prefs, const LoftRo
     return 1;
 }
 
-static int submit_plan(Sess *s, const LoftPrefs *prefs, const LoftRoutes *routes) {
-    TunnelRequest req = {TC_MAGIC, TC_APPLY, s->id, !!g.prefs.hold, GetProcessId(s->proc), {0}};
-    if (!plan(s, &req.config, prefs, routes, 1) || !svc_submit(&req, NULL)) return 0;
+static int submit_plan(Sess *s, const LoftPrefs *prefs, const LoftRoutes *routes, int editing) {
+    TunnelRequest req = {.magic = TC_MAGIC, .op = TC_APPLY, .id = s->id,
+                         .hold = !!g.prefs.hold, .core_pid = GetProcessId(s->proc)};
+    if (!plan(s, &req.config, prefs, routes, &req.policy)) return 0;
+    req.policy.edit = editing || s->restoring || s->restore_group;
+    if (!svc_submit(&req, NULL)) return 0;
+    if (s->restore_group) {
+        s->restoring = 1;
+        s->restore_group = 0;
+    }
     s->started = GetTickCount();
     s->configuring = 1;
     s->dirty = 0;
@@ -187,7 +236,7 @@ static int submit_plan(Sess *s, const LoftPrefs *prefs, const LoftRoutes *routes
 
 static void apply_routes(Sess *s) {
     if (s->configuring) { s->dirty = 1; return; }
-    if (!submit_plan(s, &g.prefs, &g.routes))
+    if (!submit_plan(s, &g.prefs, &g.routes, 0))
         abort_attempt(s, "Cannot submit tunnel configuration. Check address, DNS, MTU and routes.");
 }
 
@@ -196,7 +245,7 @@ int session_can_apply(const LoftPrefs *prefs, const LoftRoutes *routes) {
     for (int i = 0; i < LOFT_SESS; i++) {
         Sess *s = &g.sess[i];
         if (s->used && s->owns_tun && !s->user_stop && s->overlay[0] &&
-            !plan(s, &cfg, prefs, routes, 0)) return 0;
+            !plan(s, &cfg, prefs, routes, NULL)) return 0;
     }
     return 1;
 }
@@ -209,6 +258,7 @@ static int persist_edit(void) {
         LoftPrefs old = g.prefs;
         g.prefs.split = edit.split;
         g.prefs.defroute = edit.defroute;
+        g.prefs.failover = edit.failover;
         if (!store_save_prefs()) { g.prefs = old; return 0; }
     }
     return 1;
@@ -221,11 +271,13 @@ const char *session_edit_routing(const LoftPrefs *prefs, const LoftRoutes *route
     if (routes) edit.routes = *routes;
     edit.split = prefs->split;
     edit.defroute = prefs->defroute;
+    edit.failover = prefs->failover;
+    if (!session_can_apply(prefs, routes ? routes : &g.routes)) return "routes.invalid";
     for (int i = 0; i < LOFT_SESS; i++) {
         Sess *s = &g.sess[i];
         if (!s->used || !s->owns_tun || s->user_stop || !*s->overlay) continue;
-        if (s->configuring || s->restoring) return "routes.busy";
-        if (!submit_plan(s, prefs, routes ? routes : &g.routes)) return "routes.invalid";
+        if (s->configuring || s->restoring || s->restore_group) return "routes.busy";
+        if (!submit_plan(s, prefs, routes ? routes : &g.routes, 1)) return "routes.invalid";
         edit.owner = s->id;
         redraw_all();
         return NULL;
@@ -236,15 +288,10 @@ const char *session_edit_routing(const LoftPrefs *prefs, const LoftRoutes *route
 }
 
 void session_hold_changed(void) {
-    int owner = 0;
-    for (int i = 0; i < LOFT_SESS; i++) {
-        Sess *s = &g.sess[i];
-        if (s->used && s->owns_tun) {
-            owner = 1;
-            if (!command(TC_HOLD, s->id, NULL)) abort_attempt(s, "Cannot update hold");
-        }
-    }
-    if (!owner && !g.prefs.hold) command(TC_RESET, 0, NULL);
+    Sess *owner = session_primary();
+    if (owner && owner->owns_tun) {
+        if (!command(TC_HOLD, owner->id, NULL)) abort_attempt(owner, "Cannot update hold");
+    } else if (!g.prefs.hold) command(TC_RESET, 0, NULL);
 }
 
 /* No slot is reused while the previous reader can still report an exit. */
@@ -268,12 +315,15 @@ static int alloc_slot(int profile) {
 }
 
 static void start_attempt(Sess *s) {
-    int profile = s->profile, retry = s->retry_n, tun = s->want_tun;
+    int profile = s->profile, retry = s->retry_n, tun = s->want_tun, shared = s->shared;
+    uint32_t priority = s->priority;
     if (profile < 0 || profile >= g.nprof) { s->used = 0; return; }
     memset(s, 0, sizeof *s);
     s->used = 1;
     s->profile = profile;
     s->id = next_id();
+    s->priority = tun ? (priority ? priority : s->id) : 0;
+    s->shared = shared;
     s->started = GetTickCount();
     s->socks_slot = (int)(s - g.sess);
     s->phase = PH_CONNECTING;
@@ -334,14 +384,7 @@ void session_connect(int profile) {
     if (tun) journal_add(loft_t("store.tun"));
     tun = 0;
 #endif
-    if (tun && g.prefs.multi) {
-        for (int i = 0; i < LOFT_SESS; i++) {
-            Sess *old = &g.sess[i];
-            if (i == slot || !old->used || old->user_stop) continue;
-            if (old->owns_tun || old->want_tun || (old->shared && auto_socks(s)))
-                restart_as(old, 0);
-        }
-    }
+    s->priority = 0;
     restart_as(s, tun);
     start_pending();
     refresh();
@@ -354,7 +397,10 @@ void session_snapshot(SessionSnapshot *out) {
         if (!s->used || s->user_stop || s->failed || s->profile < 0 || s->profile >= g.nprof ||
             (s->phase != PH_ON && s->phase != PH_CONNECTING)) continue;
         loft_strlcpy(out->id[i], LOFT_ID, g.prof[s->profile].id);
-        if (s->owns_tun || s->want_tun) out->tun = i + 1;
+        if (s->owns_tun || s->want_tun) {
+            out->priority[i] = s->priority ? s->priority : (unsigned)i + 1;
+            if (!out->tun || out->priority[i] < out->priority[out->tun - 1]) out->tun = i + 1;
+        }
         if (s->shared) out->shared = i + 1;
     }
 }
@@ -369,6 +415,8 @@ void session_startup(const SessionSnapshot *saved) {
         return;
     }
     int started = 0, skipped = 0;
+    for (int i = 0; i < LOFT_SESS; i++)
+        if (saved->priority[i] > sequence && saved->priority[i] < 0x7ffffff0u) sequence = saved->priority[i];
     int order[LOFT_SESS], count = 0;
     if (saved->tun && saved->tun <= LOFT_SESS) order[count++] = saved->tun - 1;
     if (saved->shared && saved->shared <= LOFT_SESS && saved->shared != saved->tun)
@@ -380,7 +428,10 @@ void session_startup(const SessionSnapshot *saved) {
         if (!saved->id[i][0]) continue;
         int p = 0;
         while (p < g.nprof && strncmp(g.prof[p].id, saved->id[i], LOFT_ID)) p++;
-        int tun = i + 1 == saved->tun;
+        int tun = saved->priority[i] != 0 || i + 1 == saved->tun;
+#ifdef LOFT_STORE
+        tun = 0;
+#endif
         if (p == g.nprof || !g.prof[p].has_key || (tun && !g.prof[p].tun) ||
             session_for(p) || g.sess[i].used || (started && !g.prefs.multi)) {
             skipped++;
@@ -389,6 +440,8 @@ void session_startup(const SessionSnapshot *saved) {
         Sess *s = &g.sess[i];
         s->profile = p;
         s->want_tun = tun;
+        s->priority = saved->priority[i];
+        s->shared = g.prefs.socks_share && i + 1 == saved->shared;
         start_attempt(s);
         started++;
     }
@@ -428,7 +481,8 @@ void session_reset_routes(void) {
         Sess *s = &g.sess[i];
         if (s->used && (s->owns_tun || s->want_tun)) {
             if (s->owns_tun) id = s->id;
-            s->owns_tun = 0;
+            /* A pending open can be cancelled before the reset reaches
+               the service. Release every owned lease independently. */
             session_disconnect_slot(i);
         }
     }
@@ -493,23 +547,6 @@ void session_on_status(int id, char *line) {
     else if (s == session_primary()) redraw_rates();
 }
 
-static int failover(Sess *lost) {
-    if (!g.prefs.multi || !g.prefs.failover || !lost->want_tun) return 0;
-    for (int i = 0; i < LOFT_SESS; i++) {
-        Sess *other = &g.sess[i];
-        if (other != lost && other->used && other->proc && other->phase == PH_ON &&
-            other->profile >= 0 && g.prof[other->profile].tun) {
-            lost->want_tun = 0;
-            g.active = other->profile;
-            if (!store_save_active()) journal_add(loft_t("save.error"));
-            restart_as(other, 1);
-            journal_add("Moving the tunnel to another connected profile");
-            return 1;
-        }
-    }
-    return 0;
-}
-
 static void schedule_retry(Sess *s) {
     if (g.prefs.reconnect && s->retry_n < 8) {
         unsigned n = ++s->retry_n;
@@ -536,7 +573,8 @@ void session_on_exit(int id) {
     CloseHandle(s->out_r);
     CloseHandle(s->proc);
     if (s->job) CloseHandle(s->job);
-    s->rd_thread = s->out_r = s->proc = s->job = NULL;
+    if (s->control) CloseHandle(s->control);
+    s->rd_thread = s->out_r = s->proc = s->job = s->control = NULL;
     if (g.quit) return;
     if (!s->user_stop && !s->want_spawn) {
         char line[128];
@@ -552,14 +590,20 @@ void session_on_exit(int id) {
         if (s->user_stop) {
             if (!s->failed) s->used = 0;
         } else {
-            failover(s);
             schedule_retry(s);
         }
     }
-    if (shared && !s->want_spawn && (s->user_stop || s->phase == PH_ERR)) {
-        int owner = socks_owner_slot();
-        if (owner >= 0 && g.sess[owner].proc && !g.sess[owner].shared && !g.sess[owner].want_spawn)
-            restart_as(&g.sess[owner], g.sess[owner].want_tun);
+    if (shared && g.prefs.socks_share && !s->want_spawn) {
+        int owner = socks_owner_slot(NULL);
+        Sess *next = owner < 0 ? NULL : &g.sess[owner];
+        if (next && next->proc && !next->shared && !next->want_spawn) {
+            char address[80];
+            snprintf(address, sizeof address, "127.0.0.1:%d", g.prefs.socks_port);
+            if (core_socks(next, address)) {
+                next->shared = 1;
+                loft_strlcpy(next->socks, sizeof next->socks, address);
+            } else journal_add("Cannot move shared SOCKS listener");
+        }
     }
     start_pending();
     refresh();
@@ -582,6 +626,7 @@ void session_extip(int id, const char *ip) {
     Sess *s = lookup(id);
     if (!s || s->user_stop || s->want_spawn || !s->proc) return;
     s->ext_busy = 0;
+    if (s->owns_tun && !s->primary) return;
     if (s->ext_again && g.prefs.ext_ip && s->owns_tun) {
         s->ext_again = 0;
         net_extip((int)(s - g.sess));
@@ -688,6 +733,24 @@ void session_service_done(const SvcJob *job) {
     int current = s && !s->user_stop && !s->want_spawn && s->owns_tun;
     if (op == TC_STATUS || op == TC_RESET || op == TC_CLOSE || current) {
         if (r->magic == TC_MAGIC) {
+            if (current && r->id == s->id && r->priority) s->priority = r->priority;
+            for (int i = 0; i < LOFT_SESS; i++) {
+                Sess *other = &g.sess[i];
+                if (!other->used || !other->owns_tun) continue;
+                int primary = r->primary == other->id;
+                if (other->primary == primary) continue;
+                other->primary = primary;
+                other->ext_ip[0] = 0;
+                if (primary && other->phase == PH_ON && g.prefs.ext_ip) {
+                    if (other->ext_busy) other->ext_again = 1;
+                    else net_extip(i);
+                }
+                if (primary) {
+                    char line[80];
+                    snprintf(line, sizeof line, "Primary TUN id=%u priority=%u", other->id, other->priority);
+                    journal_add(line);
+                }
+            }
             g.held = !!r->held;
             g.service_in_use = !!(r->id || r->active);
         } else if (job->missing || job->stopped) g.held = g.service_in_use = 0;
@@ -725,7 +788,7 @@ void session_service_done(const SvcJob *job) {
     } else if (op == TC_STATUS) {
         polling = 0;
         if (g.held && !r->error && !r->id && !job->request.hold) g.prefs.hold = 1;
-    } else if (op == TC_CLOSE || op == TC_RESET) {
+    } else if (op == TC_CLOSE || op == TC_RESET || op == TC_RENAME || op == TC_FORGET) {
         if (r->error && !job->missing) journal_add(r->message);
     } else if (current) {
         if (op == TC_OPEN && s->tun_wait) {
@@ -831,10 +894,14 @@ Sess *session_primary(void) {
     for (int i = 0; i < LOFT_SESS; i++) {
         Sess *s = &g.sess[i];
         if (!s->used || s->profile < 0 || s->phase == PH_OFF) continue;
-        if (s->owns_tun || s->want_tun) return s;
+        if (s->owns_tun && s->primary) return s;
         int rank = s->phase == PH_ON ? 6 : s->phase == PH_CONNECTING ? 4 : 2;
-        if (s->profile == g.active) rank++;
-        if (rank > score) { best = s; score = rank; }
+        if (s->owns_tun || s->want_tun) rank += 8;
+        else if (s->profile == g.active) rank++;
+        if (rank > score || (rank == score && s->priority && s->priority < best->priority)) {
+            best = s;
+            score = rank;
+        }
     }
     return best;
 }
