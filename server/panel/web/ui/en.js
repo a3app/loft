@@ -2030,7 +2030,7 @@ window.LOFT_EN = {
   "нода": "node",
   "нода loft": "loft node",
   "нода loft 1.0.20 · работает": "loft node 1.0.20 · running",
-  "нода loft 1.0.67 · работает": "loft node 1.0.67 · running",
+  "нода loft 1.0.68 · работает": "loft node 1.0.68 · running",
   "нода loft :443": "loft node :443",
   "нода loft :443 · nginx :80": "loft node :443 · nginx :80",
   "нода и участники, панель": "the node and members, the panel",
