@@ -2175,7 +2175,7 @@ outbounds:
           <div class="body">
             ${MARK.replace("MARKCLASS", "on")}
             <h1>loft</h1>
-            <p class="ver">1.0.65</p>
+            <p class="ver">1.0.66</p>
             <div class="spec-cap">${t("protos")}</div>
             <div class="spec">
               <span class="k">loft/1.0</span><span class="v">get · ws · h2 · quic · h3 · l3 · mask</span>
@@ -2193,7 +2193,7 @@ outbounds:
           <div class="body">
             <h1>${t("upd.offer.title")}</h1>
             <p>${t("upd.offer.body")}</p>
-            <button class="btn connect on" data-install>${t("upd_install").replace("%@", "1.0.65")}</button>
+            <button class="btn connect on" data-install>${t("upd_install").replace("%@", "1.0.66")}</button>
             <button class="btn ghost">${t("upd.later")}</button>
             <div class="quiet" data-quiet>
               <div class="loft-check" data-check></div>
@@ -2504,7 +2504,7 @@ outbounds:
         el.onclick = (ev) => {
           ev.stopPropagation();
           if (aboutChecked) return;
-          el.textContent = t("upd_install").replace("%@", "1.0.65");
+          el.textContent = t("upd_install").replace("%@", "1.0.66");
           el.onclick = () => previewUpdate(el);
         };
       });
