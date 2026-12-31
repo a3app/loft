@@ -12,7 +12,8 @@ extension ProfileStore.Startup {
     var title: String { L10n.t(key) }
     var hint: String { L10n.t(key + ".hint") }
     static let iconSize: CGFloat = 16
-    static let iconSpace = iconSize + 5
+    var showsBadge: Bool { self != .off }
+    var badgeSpace: CGFloat { showsBadge ? Self.iconSize + 5 : 0 }
 
     // Shared 24-unit artwork, with the origin at the upper left.
     func icon(color: NSColor? = nil) -> NSImage {
@@ -94,9 +95,13 @@ final class StartupBadge: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func place(_ next: ProfileStore.Startup?, after name: NSTextField, centerY: CGFloat? = nil) {
-        isHidden = next == nil
-        toolTip = next?.hint
-        guard let next = next else { return }
+        guard let next = next, next.showsBadge else {
+            isHidden = true
+            toolTip = nil
+            return
+        }
+        isHidden = false
+        toolTip = next.hint
         if next != mode {
             mode = next
             icon = next.icon(color: Palette.mute)

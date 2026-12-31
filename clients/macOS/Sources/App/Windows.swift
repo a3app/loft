@@ -557,7 +557,7 @@ final class ConnectionsWindowController: NSWindowController {
             let tagFont = Palette.font(10)
             let tagW: CGFloat = showTag ? Palette.textWidth(tagStr, font: tagFont) : 0
             let mode = engine.store.startup(p.id)
-            let nameMax = max(24, sideX - textX - 8 - ProfileStore.Startup.iconSpace - (showTag ? tagW + 6 : 0))
+            let nameMax = max(24, sideX - textX - 8 - mode.badgeSpace - (showTag ? tagW + 6 : 0))
             let nameW = min(Palette.textWidth(p.name, font: nameFont), nameMax)
             row.name.stringValue = p.name
             row.name.frame = NSRect(x: textX, y: simple ? 12 : 8, width: nameW, height: 22)
@@ -565,7 +565,7 @@ final class ConnectionsWindowController: NSWindowController {
             row.tagLab.isHidden = !showTag
             if showTag {
                 row.tagLab.stringValue = tagStr
-                row.tagLab.frame = NSRect(x: textX + nameW + ProfileStore.Startup.iconSpace + 6, y: 10, width: tagW, height: 18)
+                row.tagLab.frame = NSRect(x: textX + nameW + mode.badgeSpace + 6, y: 10, width: tagW, height: 18)
             }
             row.host.isHidden = simple
             if !simple {

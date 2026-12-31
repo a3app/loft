@@ -330,7 +330,7 @@ Main / Status        — always mark + pill + action + OVERLAY / FRONT / SOCKS5
 Main / Connections   — list, action pill on the left, Several toggle, “+”;
                        footer Import / Export / Settings
 At Loft startup      — per connection on the Connection tab and in the context menu.
-                       Crossed-out bolt for manual (default), bolt for always, bolt with A for remember state.
+                       Show a bolt for always and a bolt with A for remember state. Manual (default) has no badge beside the name.
 Journal              — 520×480 log, Copy / Export above, Clear / Back below.
                        Vertically centered 16×16 icons on the left. A check appears for 1.5 s after copying.
                        loft-front writes English; the window shows the UI language.

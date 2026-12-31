@@ -330,6 +330,7 @@
       gap: 6px; align-items: center; padding: 3px 6px; line-height: 16px;
     }
     .connection-choice .choice-title { display: flex; align-items: center; min-width: 0; white-space: nowrap; overflow: hidden; }
+    .connection-choice .choice-title:nth-last-child(2) { grid-column: 2 / 4; }
     .connection-choice .startup-mark { color: inherit; margin: 0; }
     .connection-choice .sub-arr { text-align: center; font-size: 15px; }
     .onb.edit .body { overflow-y: auto; }
@@ -999,6 +1000,7 @@
     let startupDraft, startupMenu;
     const startupMark = p => {
       const mode = p.startup || "off";
+      if (mode === "off") return "";
       return `<span class="startup-mark" role="img" aria-label="${escAttr(t("startup." + mode))}" title="${escAttr(t("startup." + mode + ".hint"))}">${icon(mode)}</span>`;
     };
     function startupField() {

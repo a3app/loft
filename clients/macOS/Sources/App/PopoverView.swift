@@ -281,7 +281,7 @@ final class PopoverView: FlippedView {
         let dotS: CGFloat = 7
         subDot.frame = NSRect(x: textX, y: subY + (subH - dotS) / 2, width: dotS, height: dotS)
         let mode = p.map { engine.store.startup($0.id) }
-        let badgeWidth = mode == nil ? 0 : ProfileStore.Startup.iconSpace
+        let badgeWidth = mode?.badgeSpace ?? 0
         let nameWidth = min(Palette.textWidth(name, font: Palette.body(12)) + 4, max(20, textW - 11 - badgeWidth))
         subLab.frame = NSRect(x: textX + 11, y: subY, width: nameWidth, height: subH)
         startupBadge.place(mode, after: subLab, centerY: subDot.frame.midY)
@@ -668,8 +668,8 @@ final class ConnPickRow: NSView {
             let y = ((bounds.height - sz.height) / 2).rounded()
             (mark as NSString).draw(at: NSPoint(x: 6, y: y), withAttributes: attrs)
         }
-        // Reserve the status (including the IP) and both glyphs before eliding the name.
-        let end = bounds.maxX - Self.chevronW - Self.badgeW
+        // Keep the badge column aligned, but give manual profiles the full text width.
+        let end = bounds.maxX - Self.chevronW - (mode.showsBadge ? Self.badgeW : 0)
         let available = max(0, end - Self.checkW)
         let suffixW = min(Self.textWidth(suffix), max(0, available - 40))
         let height = ("Ag" as NSString).size(withAttributes: attrs).height
@@ -682,12 +682,14 @@ final class ConnPickRow: NSView {
         (title as NSString).draw(in: NSRect(x: Self.checkW, y: y, width: nameW, height: height), withAttributes: textAttrs)
         let suffixX = Self.checkW + min(nameW, Self.textWidth(title))
         (suffix as NSString).draw(in: NSRect(x: suffixX, y: y, width: suffixW, height: height), withAttributes: textAttrs)
-        let icon = mode.icon(color: ink)
-        let baseline = y + height - ceil(Self.menuFont.ascender)
-        let center = baseline + Self.menuFont.capHeight / 2
-        let origin = NSPoint(x: end + 8, y: round(center - icon.size.height / 2))
-        icon.draw(in: NSRect(origin: origin, size: icon.size), from: .zero,
-                  operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        if mode.showsBadge {
+            let icon = mode.icon(color: ink)
+            let baseline = y + height - ceil(Self.menuFont.ascender)
+            let center = baseline + Self.menuFont.capHeight / 2
+            let origin = NSPoint(x: end + 8, y: round(center - icon.size.height / 2))
+            icon.draw(in: NSRect(origin: origin, size: icon.size), from: .zero,
+                      operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
         let chev = "›"
         let csz = (chev as NSString).size(withAttributes: attrs)
         let cx = bounds.maxX - Self.chevronW + (Self.chevronW - csz.width) / 2
