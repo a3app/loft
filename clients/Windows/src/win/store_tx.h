@@ -1,7 +1,7 @@
 #ifndef LOFT_STORE_TX_H
 #define LOFT_STORE_TX_H
 /* A batch adds up to 32 profile/key pairs plus the preference file. */
-enum { ST_PROFILE = 1, ST_KEY, ST_SESSION, ST_PREFS };
+enum { ST_PROFILE = 1, ST_KEY, ST_SESSION, ST_PREFS, ST_LEGACY_ACTIVE };
 typedef struct {
     unsigned char kind, existed;
     char id[LOFT_ID];

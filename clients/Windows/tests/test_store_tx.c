@@ -64,13 +64,16 @@ int DeleteFileW(const wchar_t *p) {
 
 static void scenario(int failure, int crash, int cleanup) {
     const wchar_t *a = L"root\\profiles\\a.yaml", *b = L"root\\keys\\b.bin", *prefs = L"root\\prefs.yaml";
+    const wchar_t *legacy = L"root\\active";
     memset(files, 0, sizeof files);
     moves = deny_cleanup = g.store_failed = 0;
     fail_at = failure;
     file_write_bin(a, "old", 4);
     file_write_bin(prefs, "old", 4);
+    file_write_bin(legacy, "a\n", 3);
     StoreTxn t = {0};
     assert(store_track(&t, ST_PROFILE, "a") && store_track(&t, ST_KEY, "b") && store_track(&t, ST_PREFS, ""));
+    assert(store_track(&t, ST_LEGACY_ACTIVE, ""));
     int committed = 0;
     if (store_begin(&t)) {
         file_write_bin(a, "new", 4);
@@ -88,13 +91,15 @@ static void scenario(int failure, int crash, int cleanup) {
     assert(!memcmp(lookup(a)->data, committed ? "new" : "old", 4));
     assert(!memcmp(lookup(prefs)->data, committed ? "new" : "old", 4));
     assert(!!lookup(b) == committed);
+    if (committed) assert(!lookup(legacy));
+    else assert(lookup(legacy) && !memcmp(lookup(legacy)->data, "a\n", 3));
     unsigned count = 0;
     for (unsigned i = 0; i < ARRAYSIZE(files); i++) if (*files[i].name) count++;
-    assert(count == 2u + committed);
+    assert(count == 3);
 }
 
 int main(void) {
-    for (int step = 0; step <= 3; step++) scenario(step, 0, 0);
+    for (int step = 0; step <= 4; step++) scenario(step, 0, 0);
     scenario(0, 1, 0);
     scenario(0, 0, 1);
     StoreTxn added = {.adding = 1};

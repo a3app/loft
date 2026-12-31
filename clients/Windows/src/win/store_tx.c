@@ -8,6 +8,7 @@ static int location(const StoreEntry *e, wchar_t *path, wchar_t *backup) {
     wchar_t root[MAX_PATH], name[96], id[LOFT_ID];
     if (!store_root(root, MAX_PATH) || !memchr(e->id, 0, sizeof e->id) || e->existed > 1) return 0;
     if (e->kind == ST_PREFS) wcscpy(name, L"prefs.yaml");
+    else if (e->kind == ST_LEGACY_ACTIVE) wcscpy(name, L"active");
     else {
         static const wchar_t *const formats[] = {NULL, L"profiles\\%ls.yaml", L"keys\\%ls.bin", L"sessions\\%ls"};
         if (e->kind < ST_PROFILE || e->kind > ST_SESSION || !*e->id ||

@@ -252,6 +252,19 @@ int store_add_parsed(LoftParsed *p) {
     return ok ? g.active : -1;
 }
 
+/* Older clients kept the selected ID in a separate file. Remove that
+   fallback with its profile, preserving another profile's selection. */
+static int track_legacy_selection(StoreTxn *t, const char *id) {
+    wchar_t root[MAX_PATH], path[MAX_PATH];
+    if (!store_root(root, MAX_PATH) || !layout_join(path, root, L"active")) return 0;
+    char *text = file_read(path);
+    if (!text) return missing(path);
+    loft_trim(text);
+    int ok = !loft_streq(text, id) || store_track(t, ST_LEGACY_ACTIVE, "");
+    free(text);
+    return ok;
+}
+
 int store_delete_profile(int i) {
     if (i < 0 || i >= g.nprof || g.prefs_invalid) return 0;
     const char *id = g.prof[i].id;
@@ -259,7 +272,7 @@ int store_delete_profile(int i) {
     LoftPrefs next = g.prefs;
     if (i == g.active) next.active[0] = 0;
     if (!store_track(&t, ST_PROFILE, id) || !store_track(&t, ST_KEY, id) ||
-        !store_track(&t, ST_SESSION, id) || !store_track(&t, ST_PREFS, "") ||
+        !store_track(&t, ST_SESSION, id) || !store_track(&t, ST_PREFS, "") || !track_legacy_selection(&t, id) ||
         !store_begin(&t) || !store_finish(&t, write_prefs(&next))) return 0;
     g.prefs = next;
     if (g.active == i) g.active = -1;
