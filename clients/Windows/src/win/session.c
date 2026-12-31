@@ -103,6 +103,13 @@ static void socks_arg(Sess *s, char *dst, int n) {
     else loft_strlcpy(dst, (size_t)n, "off");
 }
 
+/* A live TUN can have no listener, for example when another slot owns
+   the shared port. The generic "off" label describes the entire app. */
+const char *session_socks_label(const Sess *s) {
+    if (!s || !s->proc || !*s->socks || loft_streq(s->socks, "off")) return loft_t("pref.off");
+    return s->socks;
+}
+
 static int spawn_core(Sess *s, int with_tun) {
     socks_arg(s, s->socks, sizeof s->socks);
     s->shared = g.prefs.socks_share && auto_socks(s) && strcmp(s->socks, "off");

@@ -330,6 +330,9 @@ static void check_rates(HDC screen, HDC canvas, int kind) {
     for (int i = 0; i < 2; i++)
         g.sess[i] = (Sess){.used = 1, .profile = i, .id = i + 1, .phase = PH_ON,
                            .owns_tun = 1, .primary = !i, .routed = 1};
+    g.sess[0].proc = GetCurrentProcess();
+    strcpy(g.sess[0].socks, "off");
+    assert(!strcmp(session_socks_label(session_primary()), "выкл"));
     Win w = {.kind = kind};
     int height = ui_measure(&w, width);
     BITMAPINFO info = {0};

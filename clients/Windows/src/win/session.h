@@ -88,6 +88,7 @@ void session_disconnect_slot(int slot);
 void session_disconnect_active(void);
 void session_disconnect_all(void);
 int session_count(void);
+const char *session_socks_label(const Sess *s);
 Sess *session_for(int profile);
 int session_can_apply(const LoftPrefs *prefs, const LoftRoutes *routes);
 void session_reset_routes(void);

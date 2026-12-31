@@ -246,14 +246,13 @@ static void layout_status(int x, int *y, int w, int compact) {
         row_kv(x, y, w, "front", (s && s->front[0]) ? s->front : "");
         const char *mode = g.prefs.defroute ? (g.prefs.split ? "route.except" : "route.full")
                                              : (g.prefs.split ? "route.selected" : "route.overlay");
-        if (!s || s->phase == PH_OFF || s->phase == PH_ERR) mode = "off";
+        if (!s || s->phase == PH_OFF || s->phase == PH_ERR) mode = "pref.off";
         else if (!s->owns_tun && !s->want_tun) mode = "socks";
         else if (s->routed && !s->primary) mode = "route.overlay";
         if (session_edit_pending()) mode = "route.pending";
         row_kv(x, y, w, "route", loft_t(mode));
     }
-    row_kv(x, y, w, "socks", s && s->proc && s->socks[0] && strcmp(s->socks, "off")
-                                  ? s->socks : loft_t("off"));
+    row_kv(x, y, w, "socks", session_socks_label(s));
     /* Other sessions get clickable rows with ids ID_SESSION + slot (see ui_command). */
     if (compact) {
         for (i = 0; i < LOFT_SESS; i++) {

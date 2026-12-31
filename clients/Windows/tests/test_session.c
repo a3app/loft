@@ -503,6 +503,9 @@ int main(void) {
     assert(last.op == TC_APPLY && last.policy.defroute && last.policy.failover);
     reply_to(TC_APPLY, next, 0, 1, 0);
     assert(session_count() == 2 && lookup(next)->routed && session_primary()->id == id);
+    assert(!strcmp(session_socks_label(NULL), "pref.off"));
+    assert(!strcmp(session_socks_label(lookup(id)), "127.0.0.1:1080"));
+    assert(!strcmp(session_socks_label(lookup(next)), "pref.off"));
     SessionSnapshot both;
     session_snapshot(&both);
     assert(both.tun == 1 && both.priority[0] == rank && both.priority[1] > rank);
@@ -510,6 +513,9 @@ int main(void) {
     assert(last.op == TC_CLOSE && last.id == id && lookup(next)->shared && lookup(next)->routed);
     assert(starts == 2 && lookup(next)->id == next && !lookup(next)->want_spawn);
     assert(!strcmp(listener, lookup(next)->socks) && session_primary()->id == next && g.active == 1);
+    assert(!strcmp(session_socks_label(session_primary()), "127.0.0.1:1080"));
+    assert(!strcmp(session_socks_label(lookup(id)), "pref.off"));
+    puts("SOCKS5 label: disabled TUN listener and shared port handoff OK");
     session_retry(id);
     assert(last.op == TC_OPEN && last.profile.priority == rank && lookup(next)->proc);
     init();
