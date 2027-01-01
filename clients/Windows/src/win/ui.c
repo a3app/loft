@@ -679,7 +679,7 @@ static void layout_edit(HWND hwnd, Win *w, int ww, int hh) {
     ui_text(x, y, bw, message, loft_t("store.tun"), C_STONE, g.f_small, DT_LEFT | DT_WORDBREAK);
     y += message;
 #else
-    y += ui_toggle(ID_TUN, x, y, bw, w->extra[2] ? 1 : 0, loft_t("edit.tun"), loft_t("tun"));
+    y += ui_toggle(ID_TUN, x, y, bw, w->extra[2] ? 1 : 0, loft_t("edit.tun"), loft_t("edit.tun.d"));
 #endif
     y += sc(8);
     field(w->ed[4], x, &y, bw, loft_t("socks"));

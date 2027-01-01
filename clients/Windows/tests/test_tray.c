@@ -727,6 +727,23 @@ static int has_label(HWND parent, const char *label) {
     return 0;
 }
 
+/* A visible child can still lie outside a scrolled window. Check its
+   actual bounds at the bottom of the viewport, then restore the top. */
+static void check_bottom(Win *w, int id, const wchar_t *shot) {
+    HWND h = w->hwnd;
+    SendMessageW(h, WM_VSCROLL, SB_BOTTOM, 0);
+    assert(w->scroll == w->limit);
+    if (w->limit) assert(GetScrollPos(h, SB_VERT) == w->limit);
+    RECT client, button;
+    GetClientRect(h, &client);
+    GetWindowRect(child_class(h, id, WC_BUTTONW), &button);
+    MapWindowPoints(NULL, h, (POINT *)&button, 2);
+    assert(button.left >= 0 && button.top >= 0 && button.right <= client.right && button.bottom <= client.bottom);
+    if (shot) render_native(w, shot);
+    SendMessageW(h, WM_VSCROLL, SB_TOP, 0);
+    assert(!w->scroll);
+}
+
 static void check_native_rates(int dpi) {
     int multi = g.prefs.multi, bits = g.prefs.rate_bits;
     g.nprof = 2;
@@ -763,6 +780,8 @@ static void check_native_rates(int dpi) {
     }
     render_native(main, L"rates-main");
     render_native(fly, L"rates-flyout");
+    check_bottom(main, ID_SETTINGS, L"rates-main-bottom");
+    check_bottom(fly, ID_QUIT, L"rates-flyout-bottom");
     DestroyWindow(fly->hwnd);
     DestroyWindow(main->hwnd);
     memset(g.sess, 0, sizeof g.sess);
@@ -789,20 +808,21 @@ static void check_native_windows(int dpi) {
     SendMessageW(h, WM_SIZING, WMSZ_BOTTOM, (LPARAM)&sizing);
     SetWindowPos(h, NULL, 0, 0, sc(480), sc(340), SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE);
     assert(settings->limit > 0 && (GetWindowLongW(h, GWL_STYLE) & WS_VSCROLL));
-    SendMessageW(h, WM_VSCROLL, SB_BOTTOM, 0);
-    assert(settings->scroll == settings->limit && GetScrollPos(h, SB_VERT) == settings->limit);
-    SendMessageW(h, WM_VSCROLL, SB_TOP, 0);
-    assert(!settings->scroll);
+    check_bottom(settings, ID_ABOUT, L"settings-bottom");
+    SetWindowPos(h, NULL, 0, 0, sizing.right - sizing.left, sizing.bottom - sizing.top,
+                 SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE);
     settings->tab = 1;
     chrome_fit(settings);
     assert(!GetDlgItem(h, ID_LOGIN) && TabCtrl_GetCurSel(tabs) == 1);
     child_class(h, ID_DEFROUTE, WC_BUTTONW);
     render_native(settings, L"routing");
+    check_bottom(settings, ID_JOURNAL, L"routing-bottom");
     TabCtrl_SetCurSel(tabs, 2);
     NMHDR note = {tabs, NATIVE_TABS, TCN_SELCHANGE};
     SendMessageW(h, WM_NOTIFY, NATIVE_TABS, (LPARAM)&note);
     assert(settings->tab == 2 && child_class(h, 710, WC_EDITW) == settings->ed[0]);
     render_native(settings, L"client");
+    check_bottom(settings, ID_ABOUT, L"client-bottom");
     MSG key = {.hwnd = tabs, .message = WM_KEYDOWN, .wParam = VK_TAB};
     assert(chrome_key(&key));
     DestroyWindow(h);
@@ -816,7 +836,9 @@ static void check_native_windows(int dpi) {
     assert(editor->extra[3] == 2 && IsWindowVisible(editor->ed[5]));
     SendMessageW(child_class(h, ID_TUN, WC_BUTTONW), BM_CLICK, 0, 0);
     assert(editor->extra[2] == 1);
+    assert(strcmp(loft_t("edit.tun"), loft_t("edit.tun.d")) && has_label(h, loft_t("edit.tun.d")));
     render_native(editor, L"editor");
+    check_bottom(editor, ID_SAVE, L"editor-bottom");
     SetWindowTextW(editor->ed[0], L"draft");
     SendMessageW(editor->ed[0], EM_SETSEL, 1, 4);
     HWND edit = editor->ed[0];
@@ -843,18 +865,26 @@ static void check_native_windows(int dpi) {
     ListView_SetItemState(sets, 0, 0, LVIS_SELECTED);
     assert(routes->extra[1] == -1);
     render_native(routes, L"routes");
+    check_bottom(routes, ID_BAT, L"routes-bottom");
     DestroyWindow(routes->hwnd);
     loft_routes_default(&g.routes);
     Win *first = native_window(WK_FIRST, 440, 552, dpi);
     child_class(first->hwnd, ID_CONT, WC_BUTTONW);
     render_native(first, L"welcome");
+    check_bottom(first, ID_CONT, NULL);
     DestroyWindow(first->hwnd);
     Win *about = native_window(WK_ABOUT, ABOUT_WIDTH, 0, dpi);
     child_class(about->hwnd, ID_CHECK_UPDATE, WC_BUTTONW);
     assert(has_label(about->hwnd, "Made with love ♥ by A³"));
     render_native(about, L"about");
+    check_bottom(about, ID_CHECK_UPDATE, NULL);
     DestroyWindow(about->hwnd);
     Win *offer = native_window(WK_UPDATE, 380, 308, dpi);
+    wchar_t offer_title[256], expected[256];
+    GetWindowTextW(offer->hwnd, offer_title, ARRAYSIZE(offer_title));
+    widen(loft_t("upd_offer_title"), expected, ARRAYSIZE(expected));
+    assert(!wcscmp(offer_title, expected));
+    check_bottom(offer, ID_QUIET, NULL);
     child_class(offer->hwnd, ID_LATER, WC_BUTTONW);
     g.update.phase = UV_DOWNLOADING;
     ui_update_progress(42);

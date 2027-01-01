@@ -281,7 +281,10 @@ static void window_caption(Win *w) {
     case WK_ROUTES: key = "nav.split"; break;
     case WK_EDIT: key = w->extra[0] < 0 ? "conn.add" : "edit"; break;
     case WK_ABOUT: key = "about"; break;
-    case WK_UPDATE: key = "upd_offer_title"; break;
+    case WK_UPDATE:
+        /* This localized title already includes the application name. */
+        caption(w->hwnd, loft_t("upd_offer_title"), 0);
+        return;
     case WK_FIRST: key = "key.title"; break;
     default: return;
     }
