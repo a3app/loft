@@ -192,6 +192,7 @@ typedef struct Win {
     HWND hwnd;
     int kind;
     HWND ed[8];
+    struct NativeView *native;
     int tab;
     int extra[8];
     int dpi, width, height, scroll, limit, wheel, top, bottom, footer;
@@ -237,7 +238,7 @@ typedef struct App {
     Win wins[WK_COUNT];
     HICON icon[4];
     NOTIFYICONDATAW nid;
-    HFONT f_ui, f_med, f_semi, f_mono, f_small, f_title;
+    HFONT f_ui, f_med, f_semi, f_mono, f_small, f_title, f_system;
     HBRUSH br_ink, br_ink2, br_field, br_fly, br_copper, br_lamp, br_err, br_slate, br_edge, br_close;
     HPEN pen_edge, pen_menu, pen_check;
     LoftPrefs prefs;

@@ -1,8 +1,8 @@
-/* Windows client GUI: the borderless custom windows (main window, flyout,
+/* Windows client GUI: Loft and system windows (main window, flyout,
    popups, settings and so on). Registers the window class, places windows,
    handles painting, hit tests and the custom close button, and hands layout
    and clicks to ui.c. Drawing primitives live in draw.c. */
-#include "common.h"
+#include "native.h"
 
 /* hot_hw/hot_on remember which window has the mouse over its close button,
    so it is drawn highlighted. cls_ok says the window class is registered. */
@@ -42,17 +42,46 @@ static void round_hwnd(HWND hwnd) {
     if (region && !SetWindowRgn(hwnd, region, TRUE)) DeleteObject(region);
 }
 
+static void free_buffer(Win *w);
+
 /* Keep handles, input buffers and selection intact across a style switch. */
 void chrome_theme(void) {
     draw_init();
+    int previous = g.dpi;
+    pop_close();
     for (int kind = WK_MAIN; kind < WK_COUNT; kind++) {
         Win *w = &g.wins[kind];
         if (!w->hwnd) continue;
+        dpi_select(w->dpi);
         draw_stop_motion(w);
+        if (kind == WK_MENU || kind == WK_LIST || kind == WK_LANG) {
+            if (g.prefs.native_ui) free_buffer(w);
+            continue;
+        }
+        w->fitting = 1;
+        if (IsZoomed(w->hwnd)) ShowWindow(w->hwnd, SW_RESTORE);
+        if (GetCapture() == w->hwnd) ReleaseCapture();
+        if (g.prefs.native_ui) {
+            free_buffer(w);
+            native_attach(w);
+            SetWindowRgn(w->hwnd, NULL, FALSE);
+        } else {
+            native_detach(w);
+            SetWindowTextW(w->hwnd, L"Loft");
+        }
+        w->scroll = w->wheel = w->focus = w->limit = 0;
+        LONG_PTR state = GetWindowLongPtrW(w->hwnd, GWL_STYLE) & (WS_VISIBLE | WS_DISABLED | WS_MINIMIZE);
+        DWORD style = g.prefs.native_ui ? native_style(kind) : WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
+        SetWindowLongPtrW(w->hwnd, GWL_STYLE, state | style);
+        SetWindowPos(w->hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                     SWP_NOACTIVATE | SWP_FRAMECHANGED);
         if (kind == WK_JOURNAL) journal_theme(w);
+        w->fitting = 0;
+        if (IsWindowVisible(w->hwnd)) chrome_fit(w);
         if (!IsIconic(w->hwnd)) round_hwnd(w->hwnd);
-        RedrawWindow(w->hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN);
+        RedrawWindow(w->hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME);
     }
+    dpi_select(previous);
 }
 
 void chrome_work(HMONITOR monitor, RECT *work) {
@@ -80,6 +109,12 @@ void chrome_fit(Win *w) {
     }
     chrome_work(mon, &work);
     dpi_select(w->dpi);
+    if (w->native) {
+        native_fit(w, work);
+        dpi_select(prev);
+        w->fitting = 0;
+        return;
+    }
     int width = min(sc(w->width), work.right - work.left - 8);
     int full = w->kind == WK_JOURNAL ? sc(w->height) : ui_measure(w, width);
     int desired = full;
@@ -116,7 +151,9 @@ static void refresh_window(int kind) {
 void redraw_rates(void) {
     for (int kind = WK_MAIN; kind <= WK_FLY; kind++) {
         HWND h = chrome_find(kind);
-        if (h && IsWindowVisible(h) && !IsIconic(h)) InvalidateRect(h, NULL, FALSE);
+        if (!h || !IsWindowVisible(h) || IsIconic(h)) continue;
+        if (g.wins[kind].native) native_sync(&g.wins[kind]);
+        else InvalidateRect(h, NULL, FALSE);
     }
 }
 
@@ -137,6 +174,10 @@ void chrome_scroll(Win *w, int delta) {
     if (pos == w->scroll) return;
     w->scroll = pos;
     w->hot = 0;
+    if (w->native) {
+        SetScrollPos(w->hwnd, SB_VERT, pos, TRUE);
+        native_sync(w);
+    }
     InvalidateRect(w->hwnd, NULL, FALSE);
 }
 
@@ -166,6 +207,7 @@ int chrome_key(MSG *msg) {
     int child = !w;
     if (child) w = chrome_win(GetParent(msg->hwnd));
     if (!w) return 0;
+    if (w->native) return native_key(w, msg);
     int key = (int)msg->wParam;
     if (popup_key(w, key)) return 1;
     if (w->kind == WK_JOURNAL && key == VK_ESCAPE) { chrome_hide(w->hwnd); return 1; }
@@ -293,7 +335,8 @@ void chrome_taskbar(void) {
     for (i = WK_MAIN; i < WK_COUNT; i++) {
         HWND hwnd = g.wins[i].hwnd;
         if (!hwnd || is_pop(i)) continue;
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+        LONG_PTR current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (current & ~(WS_EX_APPWINDOW | WS_EX_TOOLWINDOW)) | ex);
         SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
 }
@@ -321,7 +364,7 @@ static HDC back_buffer(Win *w, HDC dc, int width, int height) {
 }
 
 /* Cancel a click if the same rectangle now represents a different action. */
-static int same_target(Win *w, int id, int remember) {
+int chrome_same_target(Win *w, int id, int remember) {
     Sess *s = NULL;
     if (id == ID_CONNECT || id == ID_RESET) s = session_primary();
     else if (id >= ID_SESSION && id < ID_SESSION + LOFT_SESS) s = &g.sess[id - ID_SESSION];
@@ -337,12 +380,8 @@ static int same_target(Win *w, int id, int remember) {
     return w->press_id == attempt && w->press_phase == phase && w->press_profile == profile;
 }
 
-/* wnd_proc is the window procedure shared by all our borderless windows. The
-   window has no system frame, so this code does the frame's work: paints
-   the whole window off-screen and copies it in one go (no flicker), drags
-   the window by its top 32 px, tracks the close button highlight, turns
-   clicks into commands through ui.c, closes popups on Esc or loss of focus,
-   and imports .loft files dropped on the main, welcome and edit windows. */
+/* Keep shared lifecycle, DPI, drop handling and commands in one procedure.
+   System windows delegate their non-client area and input to Windows. */
 static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     Win *w = chrome_win(hwnd);
     switch (msg) {
@@ -354,6 +393,10 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         w->dpi = dpi_window(hwnd);
         dpi_select(w->dpi);
         ui_create(hwnd, w);
+        if (g.prefs.native_ui) {
+            native_attach(w);
+            if (!w->native) return -1;
+        }
         if (w->kind == WK_MAIN || w->kind == WK_FIRST || w->kind == WK_EDIT) DragAcceptFiles(hwnd, TRUE);
         return 0;
     }
@@ -362,21 +405,45 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             RECT *rc = (RECT *)lp;
             w->dpi = HIWORD(wp);
             dpi_select(w->dpi);
+            HFONT font = w->kind == WK_JOURNAL ? g.f_mono : w->native ? native_font(NULL) : g.f_ui;
             for (int i = 0; i < 8; i++) if (w->ed[i])
-                SendMessageW(w->ed[i], WM_SETFONT, (WPARAM)(w->kind == WK_JOURNAL ? g.f_mono : g.f_ui), TRUE);
+                SendMessageW(w->ed[i], WM_SETFONT, (WPARAM)font, TRUE);
             SetWindowPos(hwnd, NULL, rc->left, rc->top, rc->right - rc->left, rc->bottom - rc->top,
                          SWP_NOZORDER | SWP_NOACTIVATE);
             PostMessageW(hwnd, WM_LOFT_SHOW, 0, 0);
         }
         return 0;
+    case WM_LOFT_CHOICE:
+        if (w && w->native && wp == ID_APPEARANCE) native_select(w, (int)wp, (int)lp);
+        return 0;
     case WM_LOFT_SHOW:
         if (IsWindowVisible(hwnd)) chrome_fit(w);
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
+    case WM_GETMINMAXINFO:
+        if (w && w->native && !is_pop(w->kind)) {
+            MINMAXINFO *limits = (MINMAXINFO *)lp;
+            RECT work;
+            chrome_work(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &work);
+            limits->ptMinTrackSize.x = min(sc(min(400, w->width)), work.right - work.left);
+            limits->ptMinTrackSize.y = min(sc(240), work.bottom - work.top);
+            return 0;
+        }
+        break;
+    case WM_SIZING:
+        if (w) native_sizing(w);
+        break;
+    case WM_VSCROLL:
+        if (w && w->native && !lp) { native_scroll(w, LOWORD(wp)); return 0; }
+        break;
     case WM_EXITSIZEMOVE:
         chrome_fit(w);
         return 0;
     case WM_SIZE:
+        if (w && w->native) {
+            if (wp != SIZE_MINIMIZED && !w->fitting) native_resize(w);
+            break;
+        }
         if (wp != SIZE_MINIMIZED) {
             round_hwnd(hwnd);
             if (w && wp == SIZE_RESTORED && !w->fitting && IsWindowVisible(hwnd))
@@ -384,6 +451,11 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_ERASEBKGND:
+        if (w && w->native) {
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+            FillRect((HDC)wp, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        }
         return 1;
     /* Paint into a memory bitmap: background, the window's content (ui_layout
        draws and lays out in one pass), a 1 px edge, then copy to the screen. */
@@ -394,6 +466,12 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         int ww, hh;
         HBRUSH bg;
         HPEN pen;
+        if (w && w->native) {
+            dc = BeginPaint(hwnd, &ps);
+            FillRect(dc, &ps.rcPaint, GetSysColorBrush(COLOR_BTNFACE));
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
         dc = BeginPaint(hwnd, &ps);
         GetClientRect(hwnd, &rc);
         ww = rc.right;
@@ -403,17 +481,13 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         int save = mem != dc ? SaveDC(mem) : 0;
         if (save) IntersectClipRect(mem, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right, ps.rcPaint.bottom);
         bg = (w && is_pop(w->kind)) ? g.br_fly : g.br_ink;
-        if (g.prefs.native_ui) bg = GetSysColorBrush(COLOR_WINDOW);
         FillRect(mem, &rc, bg ? bg : g.br_ink);
         paint_begin(hwnd, mem);
         if (w) ui_layout(hwnd, w, ww, hh);
-        if (g.prefs.native_ui) FrameRect(mem, &rc, GetSysColorBrush(COLOR_WINDOWFRAME));
-        else {
-            pen = SelectObject(mem, g.pen_edge);
-            SelectObject(mem, GetStockObject(NULL_BRUSH));
-            RoundRect(mem, 0, 0, ww, hh, sc(16), sc(16));
-            SelectObject(mem, pen);
-        }
+        pen = SelectObject(mem, g.pen_edge);
+        SelectObject(mem, GetStockObject(NULL_BRUSH));
+        RoundRect(mem, 0, 0, ww, hh, sc(16), sc(16));
+        SelectObject(mem, pen);
         if (save) RestoreDC(mem, save);
         if (mem != dc) {
             RECT paint = ps.rcPaint;
@@ -426,20 +500,18 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORSTATIC: {
         HDC dc = (HDC)wp;
-        if (g.prefs.native_ui) {
-            SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
-            SetBkColor(dc, GetSysColor(COLOR_WINDOW));
-            return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
-        }
+        if (w && w->native) return DefWindowProcW(hwnd, msg, wp, lp);
         SetTextColor(dc, C_SNOW);
         SetBkColor(dc, C_FIELD);
         return (LRESULT)g.br_field;
     }
     case WM_SYSCOLORCHANGE:
+    case WM_THEMECHANGED:
     case WM_SETTINGCHANGE:
         if (w) {
             draw_init();
             draw_stop_motion(w);
+            if (w->native) PostMessageW(hwnd, WM_LOFT_SHOW, 0, 0);
             RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN);
         }
         break;
@@ -468,6 +540,7 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     case WM_MOUSEMOVE: {
+        if (w && w->native) break;
         int x = GET_X_LPARAM(lp);
         int y = GET_Y_LPARAM(lp);
         RECT rc;
@@ -501,6 +574,7 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_MOUSELEAVE:
+        if (w && w->native) break;
         if (w && w->hot) { w->hot = 0; InvalidateRect(hwnd, NULL, FALSE); }
         if (hot_hw == hwnd) {
             hot_hw = NULL;
@@ -510,6 +584,7 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_CAPTURECHANGED:
     case WM_CANCELMODE:
+        if (w && w->native) break;
         if (w && (w->pressed || w->dragging)) {
             w->pressed = w->dragging = 0;
             InvalidateRect(hwnd, NULL, FALSE);
@@ -517,6 +592,7 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_LBUTTONDBLCLK:
     case WM_LBUTTONDOWN:
+        if (w && w->native) break;
         if (w) {
             int x = GET_X_LPARAM(lp);
             int y = GET_Y_LPARAM(lp);
@@ -537,18 +613,19 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 scroll_to(w, y);
             } else {
                 w->hot = w->pressed = ui_click(hwnd, w, x, y, rc.right, rc.bottom);
-                same_target(w, w->pressed, 1);
+                chrome_same_target(w, w->pressed, 1);
             }
             InvalidateRect(hwnd, NULL, FALSE);
         }
         return 0;
     case WM_LBUTTONUP:
+        if (w && w->native) break;
         if (w) {
             RECT rc;
             int id;
             GetClientRect(hwnd, &rc);
             id = ui_click(hwnd, w, GET_X_LPARAM(lp), GET_Y_LPARAM(lp), rc.right, rc.bottom);
-            int accepted = id && id == w->pressed && !w->dragging && same_target(w, id, 0);
+            int accepted = id && id == w->pressed && !w->dragging && chrome_same_target(w, id, 0);
             w->pressed = w->dragging = 0;
             if (GetCapture() == hwnd) ReleaseCapture();
             InvalidateRect(hwnd, NULL, FALSE);
@@ -565,14 +642,21 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
        the T_FOCUS timer in main.c, so moving between our popups does not close
        them. */
     case WM_ACTIVATE:
-        if (w && g.prefs.native_ui) InvalidateRect(hwnd, NULL, FALSE);
         if (LOWORD(wp) == WA_INACTIVE && w && is_pop(w->kind)) {
             HWND other = (HWND)lp;
             Win *o = chrome_win(other);
             if (!o || !is_pop(o->kind)) SetTimer(g.msg, T_FOCUS, 80, NULL);
         }
+        if (w && w->native) break;
         return 0;
+    case WM_NOTIFY:
+        if (w && w->native) native_notify(w, (NMHDR *)lp);
+        break;
     case WM_COMMAND:
+        if (w && w->native) {
+            native_command(w, (HWND)lp, HIWORD(wp));
+            return 0;
+        }
         if (w && (HIWORD(wp) == EN_SETFOCUS || HIWORD(wp) == EN_KILLFOCUS)) {
             if (HIWORD(wp) == EN_SETFOCUS) w->focus = 0;
             InvalidateRect(hwnd, NULL, FALSE);
@@ -595,7 +679,7 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         DragAcceptFiles(hwnd, FALSE);
         return 0;
     case WM_NCDESTROY:
-        if (w) draw_stop_motion(w);
+        if (w) { draw_stop_motion(w); native_detach(w); }
         free_buffer(w);
         if (w) w->hwnd = NULL;
         break;
@@ -618,6 +702,9 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 static void register_cls(void) {
     WNDCLASSW wc;
     if (cls_ok) return;
+    INITCOMMONCONTROLSEX cc = {sizeof cc, ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES |
+                                         ICC_TAB_CLASSES | ICC_PROGRESS_CLASS};
+    InitCommonControlsEx(&cc);
     memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = wnd_proc;
     wc.hInstance = g.inst;
@@ -657,7 +744,7 @@ HWND chrome_open(int kind, int w, int h) {
     if (is_pop(kind)) ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
     else if (loft_streq(g.prefs.taskbar, "never")) ex = WS_EX_TOOLWINDOW;
     else ex = WS_EX_APPWINDOW;
-    style = WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
+    style = g.prefs.native_ui ? native_style(kind) : WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
     hwnd = CreateWindowExW(ex, L"LoftWnd", L"Loft", style, 0, 0, ww, hh, NULL, NULL, g.inst, wp);
     if (hwnd && !is_pop(kind)) place_center(hwnd, ww, hh);
     return hwnd;

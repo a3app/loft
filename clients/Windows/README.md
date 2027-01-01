@@ -17,7 +17,7 @@ Operator overlay for a stable admin channel. Not a bypass product.
 
 The [Go session process](../go/cmd/loft-core/) builds as `loft-core.exe` on Windows and `loft-front` elsewhere. The [Windows service](service/loft-service.c) keeps the system name `loft`.
 
-In **Settings → General → Appearance**, choose **Loft** (default) or **System**. System uses Windows colours, buttons and checkboxes without switch animations. The choice applies immediately to windows and tray menus. Simplified interface is a separate option.
+In **Settings → General → Appearance**, choose **Loft** (default) or **System**. System uses resizable Windows frames, standard controls and native tray menus. The status panel still opens with a single click. The choice applies immediately to windows and tray menus. Simplified interface is a separate option.
 
 In **Settings → Route → Tunnel service**, you can install the service without a profile, move an older portable service, or remove this copy’s service. Disconnect and release Hold before removal. Installing from Settings leaves connections unchanged.
 
@@ -119,17 +119,17 @@ The selection is saved in prefs.yaml. An interrupted batch rolls back on the nex
 
 ### Tray and profile controls
 
-Click the tray icon once for the status panel, double-click for the main window, or right-click for the menu. Language opens in the same menu. Choose **← Back**, press Left or press Escape to return. Escape at the top level closes the menu. Checkmarks have a dedicated column so toggling split routing keeps the text aligned. Settings retains its separate language picker.
+Click the tray icon once for the status panel, double-click for the main window, or right-click for the menu. System uses standard profile and language submenus. In Loft, Language opens in the same menu. Choose **← Back**, press Left or press Escape to return. Escape at the top level closes the menu. Checkmarks have a dedicated column so toggling split routing keeps the text aligned. Settings retains its separate language picker.
 
 Use Tab or the arrow keys to navigate, Enter or Space to activate a button, and the wheel or Page Up and Page Down to scroll. Arrow keys edit text when a text field has focus.
 
-Selecting a profile changes the selection. Use the separate Connect, Disconnect and Edit controls on its row. The main status action targets the named session, with the primary tunnel taking priority. Disconnect all appears when several sessions are connected or connecting. Renaming a profile keeps its existing filename, key and instance ID.
+Selecting a profile changes the selection. In System, select a row and use the Connect, Disconnect or Edit action below the list. Loft keeps these actions on each row. The main status action targets the named session, with the primary tunnel taking priority. Disconnect all appears when several sessions are connected or connecting. Renaming a profile keeps its existing filename, key and instance ID.
 
 On Windows 7 and other taskbars without a theme preference, the tray uses an outlined copper mark. Its small window is dark when disconnected, yellow when connected, and red on error or hold. The icon blinks during connection. Loft registers it again when Explorer recreates the taskbar.
 
 ### Desktop checks
 
-Run `make test` for the portable checks. Build `make test-tray` and run `dist/clients/Windows/obj/x64/test-tray.exe` on Windows for the window, icon, scrolling and profile checks. The test uses a temporary profile folder, simulated release responses and a simulated notification area. It checks the About window and also exercises the live tray when Explorer is available. The Windows service update workflow runs it on the Windows runner.
+Run `make test` for the portable checks. Build `make test-tray` and run `dist/clients/Windows/obj/x64/test-tray.exe` on Windows for the window, icon, scrolling and profile checks. The test uses a temporary profile folder, simulated release responses and a simulated notification area. It checks the About window and also exercises the live tray when Explorer is available. Run the same executable with `--appearance` and the language packs in `lang/` to exercise both styles at 96, 120, 144 and 192 DPI. The Windows service update workflow runs both checks on Windows.
 
 For a desktop check, restart Explorer with Loft running in the tray, then verify the restored icon and its single and double click actions. Check the classic icon against both light and dark wallpapers on Windows 7. On a system with multiple displays, move the window between monitors with different scales and open the language and profile lists on each.
 

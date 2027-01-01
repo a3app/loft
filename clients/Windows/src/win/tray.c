@@ -2,7 +2,7 @@
    Loads embedded PNG icons or draws a fallback, follows the light
    or dark taskbar, sets the tooltip, and opens the flyout, menu, connection
    list and language list. */
-#include "common.h"
+#include "native.h"
 
 #ifdef LOFT_UI_TEST
 BOOL test_notify(DWORD op, NOTIFYICONDATAW *data);
@@ -303,9 +303,58 @@ void fly_toggle(void) {
     if (!visible) popup(WK_FLY, 340, NULL, 0);
 }
 
+/* TrackPopupMenuEx pumps messages. Revalidate the profile and connection
+   before executing an action whose meaning could have changed meanwhile. */
+void native_popup(HWND anchor, int profiles) {
+    static int tracking;
+    HWND owner = anchor ? anchor : g.msg;
+    if (tracking || !owner) return;
+    HMENU menu = native_menu(profiles);
+    if (!menu) return;
+    tracking = 1;
+    Win *context = &g.wins[WK_MENU];
+    context->kind = WK_MENU;
+    chrome_same_target(context, ID_CONNECT, 1);
+    struct { char profile[LOFT_ID]; uint32_t attempt; int phase; } before[LOFT_PROFILES];
+    int count = g.nprof;
+    for (int i = 0; i < count; i++) {
+        Sess *s = session_for(i);
+        loft_strlcpy(before[i].profile, sizeof before[i].profile, g.prof[i].id);
+        before[i].attempt = s ? s->id : 0;
+        before[i].phase = s ? s->phase : PH_OFF;
+    }
+    POINT pt = {0};
+    HWND button = anchor ? GetDlgItem(anchor, ID_CONN_ROW) : NULL;
+    if (button) {
+        RECT r;
+        GetWindowRect(button, &r);
+        pt.x = r.left;
+        pt.y = r.bottom;
+    } else GetCursorPos(&pt);
+    SetForegroundWindow(owner);
+    int command = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+                                   pt.x, pt.y, owner, NULL);
+    PostMessageW(owner, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+    tracking = 0;
+    if (!command || g.quit || !g.prefs.native_ui) return;
+    if (command == ID_CONNECT && !chrome_same_target(context, ID_CONNECT, 0)) return;
+    int index = command >= ID_EDIT_ROW ? command - ID_EDIT_ROW :
+                command >= ID_RUN ? command - ID_RUN :
+                command >= ID_PROF && command < ID_PROF + LOFT_PROFILES ? command - ID_PROF : -1;
+    if (index >= 0) {
+        if (index >= count || index >= g.nprof || strcmp(before[index].profile, g.prof[index].id)) return;
+        Sess *s = session_for(index);
+        if (command == ID_RUN + index && (before[index].attempt != (s ? s->id : 0) ||
+            before[index].phase != (s ? s->phase : PH_OFF))) return;
+    }
+    ui_command(owner, context, command);
+}
+
 void menu_popup(void) {
     pop_close();
-    popup(WK_MENU, 300, NULL, 0);
+    if (g.prefs.native_ui) native_popup(NULL, 0);
+    else popup(WK_MENU, 300, NULL, 0);
 }
 
 void menu_languages(Win *menu, int show) {
@@ -320,5 +369,13 @@ void menu_languages(Win *menu, int show) {
     InvalidateRect(menu->hwnd, NULL, FALSE);
 }
 
-void list_popup(HWND anchor) { popup(WK_LIST, 380, anchor, 0); }
-void choice_popup(HWND anchor, int id) { popup(WK_LANG, id == ID_DOCK ? 220 : 190, anchor, id); }
+void list_popup(HWND anchor) {
+    if (g.prefs.native_ui) native_popup(anchor, 1);
+    else popup(WK_LIST, 380, anchor, 0);
+}
+void choice_popup(HWND anchor, int id) {
+    if (g.prefs.native_ui) {
+        HWND combo = GetDlgItem(anchor, id);
+        if (combo) ComboBox_ShowDropdown(combo, TRUE);
+    } else popup(WK_LANG, id == ID_DOCK ? 220 : 190, anchor, id);
+}

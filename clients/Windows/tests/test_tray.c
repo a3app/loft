@@ -1,5 +1,5 @@
 /* Exercise real Win32 popups without loading user settings or starting Loft. */
-#include "common.h"
+#include "native.h"
 #include "install.h"
 #include "service_control.h"
 #include <gdiplus.h>
@@ -91,6 +91,28 @@ static void test_icons(void) {
     tray_restore();
     assert(g.tray_on && adds == 3 && g.nid.hIcon == g.icon[0]);
     tray_remove();
+}
+
+/* Native mode must own real HWNDs. Check styles and notifications instead
+   of expecting any particular colours from the current Windows theme. */
+static HWND child_class(HWND parent, int id, const wchar_t *cls) {
+    HWND h = GetDlgItem(parent, id);
+    wchar_t actual[80];
+    assert(h && GetClassNameW(h, actual, ARRAYSIZE(actual)));
+    assert(!lstrcmpiW(actual, cls) && (GetWindowLongW(h, GWL_STYLE) & WS_VISIBLE));
+    return h;
+}
+
+static void select_combo(HWND parent, int id, int row) {
+    HWND combo = child_class(parent, id, WC_COMBOBOXW);
+    assert((GetWindowLongW(combo, GWL_STYLE) & 3) == CBS_DROPDOWNLIST);
+    assert(ComboBox_SetCurSel(combo, row) == row);
+    SendMessageW(parent, WM_COMMAND, MAKEWPARAM(id, CBN_SELCHANGE), (LPARAM)combo);
+    MSG msg;
+    if (id == ID_APPEARANCE) {
+        assert(PeekMessageW(&msg, parent, WM_LOFT_CHOICE, WM_LOFT_CHOICE, PM_REMOVE));
+        DispatchMessageW(&msg);
+    }
 }
 
 static void test_menu(void);
@@ -236,12 +258,17 @@ static void test_profiles(void) {
     UpdateWindow(original);
     assert(settings->hwnd == original && settings->ed[0] == port && !settings->switch_timer);
     assert(g.prefs.simple == simple && g.prefs.native_ui);
-    assert(GetPixel(settings->buffer, sc(8), sc(40)) == GetSysColor(COLOR_WINDOW));
+    assert(!settings->buffer && settings->native && GetMenu(original) == NULL);
+    assert((GetWindowLongW(original, GWL_STYLE) & WS_OVERLAPPEDWINDOW) == WS_OVERLAPPEDWINDOW);
     store_load();
     assert(g.prefs.native_ui && g.prefs.simple == simple);
-    ui_command(original, settings, ID_RATE);
-    ui_command(choices->hwnd, choices, ID_OPTION);
+    select_combo(original, ID_RATE, 0);
     assert(!g.prefs.rate_bits && g.prefs.native_ui);
+    select_combo(original, ID_APPEARANCE, 0);
+    assert(!g.prefs.native_ui && !settings->native && !GetDlgItem(original, ID_RATE));
+    ui_command(original, settings, ID_APPEARANCE);
+    ui_command(choices->hwnd, choices, ID_OPTION + 1);
+    assert(settings->native && g.prefs.native_ui);
     settings->tab = 2;
     SetWindowTextW(settings->ed[0], L"7777");
     SetWindowTextW(settings->ed[1], L"https://example.invalid");
@@ -292,7 +319,7 @@ static void save_render(HBITMAP bitmap, const wchar_t *name) {
 }
 
 static HBRUSH background(int kind) {
-    return g.prefs.native_ui ? GetSysColorBrush(COLOR_WINDOW) : pop_kind(kind) ? g.br_fly : g.br_ink;
+    return pop_kind(kind) ? g.br_fly : g.br_ink;
 }
 
 /* Verify the credit as rendered, including both lobes, the notch and the
@@ -308,10 +335,8 @@ static void check_about_credit(HDC canvas, Win *w, int width, int height) {
     assert(w->nitems == 1 && w->items[0].id == ID_CHECK_UPDATE);
     assert(w->items[0].x == sc(28) && w->items[0].w == width - 2 * sc(28));
     assert(w->items[0].y + w->items[0].h < y);
-    if (!g.prefs.native_ui)
-        assert(GetPixel(canvas, w->items[0].x + sc(12), w->items[0].y + sc(18)) == C_SLATE);
-    COLORREF fg = g.prefs.native_ui ? GetSysColor(COLOR_HIGHLIGHT) : C_LAMP;
-    COLORREF bg = g.prefs.native_ui ? GetSysColor(COLOR_WINDOW) : C_INK;
+    assert(GetPixel(canvas, w->items[0].x + sc(12), w->items[0].y + sc(18)) == C_SLATE);
+    COLORREF fg = C_LAMP, bg = C_INK;
     for (int j = 0; j < 6; j++)
         for (int i = 0; i < 7; i++)
             assert(GetPixel(canvas, x + i * u, y + j * u) == (grid[j][i] == '1' ? fg : bg));
@@ -387,16 +412,20 @@ static void check_rates(HDC screen, HDC canvas, int kind) {
    second page. Full-height DCs keep this independent of monitor size. */
 static void check_views(HDC screen, HDC canvas) {
     static const struct { int kind, width, tab; const wchar_t *name; } views[] = {
-        {WK_SET, 480, 1, L"routing"}, {WK_SET, 480, 2, NULL},
+        {WK_SET, 480, 1, L"routing"}, {WK_SET, 480, 2, L"client"},
         {WK_MAIN, 440, 0, L"main"}, {WK_ABOUT, ABOUT_WIDTH, 0, L"about"},
         {WK_FLY, 340, 0, L"flyout"}, {WK_LIST, 380, 0, L"profiles"},
         {WK_MENU, 300, 0, L"menu"}, {WK_MENU, 300, 1, L"languages"},
-        {WK_FIRST, 440, 0, NULL}, {WK_EDIT, 440, 0, NULL},
-        {WK_ROUTES, 480, 0, NULL}, {WK_UPDATE, 406, 0, NULL}
+        {WK_LANG, 190, ID_LANG, L"language-picker"}, {WK_LANG, 190, ID_KIND, L"protocol-picker"},
+        {WK_LANG, 220, ID_DOCK, L"taskbar-picker"}, {WK_LANG, 190, ID_APPEARANCE, L"theme-picker"},
+        {WK_LANG, 190, ID_RATE, L"rate-picker"},
+        {WK_FIRST, 440, 0, L"welcome"}, {WK_EDIT, 440, 0, L"editor"},
+        {WK_ROUTES, 480, 0, L"routes"}, {WK_UPDATE, 380, 0, L"update"}
     };
     for (unsigned j = 0; j < ARRAYSIZE(views); ++j) {
         Win w = {.kind = views[j].kind, .tab = views[j].tab};
         if (w.kind == WK_MENU) w.showing_languages = w.tab;
+        if (w.kind == WK_LANG) w.extra[0] = w.tab;
         int width = sc(views[j].width), height = ui_measure(&w, width);
         HBITMAP bitmap = CreateCompatibleBitmap(screen, width, height);
         assert(bitmap);
@@ -499,6 +528,42 @@ static void render_journal(Win *w) {
     DeleteDC(dc);
 }
 
+static void render_native(Win *w, const wchar_t *name) {
+    if (!shot_dir) return;
+    UpdateWindow(w->hwnd);
+    RECT r;
+    GetWindowRect(w->hwnd, &r);
+    HDC screen = GetDC(NULL);
+    HDC dc = CreateCompatibleDC(screen);
+    HBITMAP image = CreateCompatibleBitmap(screen, r.right - r.left, r.bottom - r.top);
+    assert(dc && image);
+    HGDIOBJ old = SelectObject(dc, image);
+    SendMessageW(w->hwnd, WM_PRINT, (WPARAM)dc, PRF_CLIENT | PRF_NONCLIENT | PRF_ERASEBKGND | PRF_CHILDREN);
+    SelectObject(dc, old);
+    save_render(image, name);
+    DeleteObject(image);
+    DeleteDC(dc);
+    ReleaseDC(NULL, screen);
+}
+
+static void native_journal_buttons(Win *w) {
+    int ids[] = {ID_JOURNAL_COPY, ID_EXPORT, ID_DELETE, ID_JOURNAL_CLOSE};
+    RECT r, first = {0}, client;
+    GetClientRect(w->hwnd, &client);
+    int cols = client.right - 2 * sc(12) < sc(500) ? 2 : 4;
+    for (int i = 0; i < 4; i++) {
+        HWND button = child_class(w->hwnd, ids[i], WC_BUTTONW);
+        GetWindowRect(button, &r);
+        MapWindowPoints(NULL, w->hwnd, (POINT *)&r, 2);
+        if (!i) first = r;
+        assert(r.right - r.left == first.right - first.left && r.bottom - r.top == sc(32));
+        assert(r.left == first.left + i % cols * (first.right - first.left + sc(8)));
+        assert(r.top == first.top + i / cols * (sc(32) + sc(8)));
+        assert(r.bottom <= client.bottom && r.right <= client.right);
+    }
+    render_native(w, L"journal");
+}
+
 static void check_journal(int dpi) {
     const char *details = "21:14:08  DNS  Ответ получен, адрес добавлен в таблицу маршрутизации. "
                           "The active resolver has returned two IPv4 addresses for the selected profile.";
@@ -531,23 +596,24 @@ static void check_journal(int dpi) {
     int bottom = (int)SendMessageW(ed, EM_GETFIRSTVISIBLELINE, 0, 0);
     assert(bottom > LOFT_JOURNAL / 2);
     assert(journal_thumb(w, &thumb) == !g.prefs.native_ui);
-    render_journal(w);
-    const int actions[] = {ID_JOURNAL_COPY, ID_EXPORT, ID_DELETE, ID_JOURNAL_CLOSE};
-    int first_action = 0, cols = w->bw - 2 * sc(12) < sc(500) ? 2 : 4;
-    for (unsigned j = 0; j < ARRAYSIZE(actions); j++) {
-        int i = 0;
-        while (i < w->nitems && w->items[i].id != actions[j]) i++;
-        assert(i < w->nitems && w->items[i].y + w->items[i].h <= w->bh);
-        if (!j) first_action = i;
-        int bw = w->items[first_action].w, bh = w->items[first_action].h;
-        assert(w->items[i].w == bw && w->items[i].h == bh);
-        assert(w->items[i].x == w->items[first_action].x + ((int)j % cols) * (bw + sc(8)));
-        assert(w->items[i].y == w->items[first_action].y + ((int)j / cols) * (bh + sc(8)));
-        assert(w->items[i].x >= 0 && w->items[i].x + bw <= w->bw);
-        int x = w->items[i].x + w->items[i].w / 2, y = w->items[i].y + w->items[i].h / 2;
-        assert(ui_click(w->hwnd, w, x, y, w->bw, w->bh) == actions[j]);
-    }
-    if (!g.prefs.native_ui) {
+    if (g.prefs.native_ui) native_journal_buttons(w);
+    else {
+        render_journal(w);
+        const int actions[] = {ID_JOURNAL_COPY, ID_EXPORT, ID_DELETE, ID_JOURNAL_CLOSE};
+        int first_action = 0, cols = w->bw - 2 * sc(12) < sc(500) ? 2 : 4;
+        for (unsigned j = 0; j < ARRAYSIZE(actions); j++) {
+            int i = 0;
+            while (i < w->nitems && w->items[i].id != actions[j]) i++;
+            assert(i < w->nitems && w->items[i].y + w->items[i].h <= w->bh);
+            if (!j) first_action = i;
+            int bw = w->items[first_action].w, bh = w->items[first_action].h;
+            assert(w->items[i].w == bw && w->items[i].h == bh);
+            assert(w->items[i].x == w->items[first_action].x + ((int)j % cols) * (bw + sc(8)));
+            assert(w->items[i].y == w->items[first_action].y + ((int)j / cols) * (bh + sc(8)));
+            assert(w->items[i].x >= 0 && w->items[i].x + bw <= w->bw);
+            int x = w->items[i].x + w->items[i].w / 2, y = w->items[i].y + w->items[i].h / 2;
+            assert(ui_click(w->hwnd, w, x, y, w->bw, w->bh) == actions[j]);
+        }
         int x = (thumb.left + thumb.right) / 2;
         SendMessageW(w->hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, thumb.top + 2));
         assert(w->dragging);
@@ -596,6 +662,222 @@ static void check_journal(int dpi) {
            (unsigned)sizeof(void *) * 8, g.prefs.native_ui ? "System" : "Loft", dpi);
 }
 
+static Win *native_window(int kind, int width, int height, int dpi) {
+    HWND h = chrome_open(kind, sc(width), sc(height));
+    Win *w = chrome_win(h);
+    assert(w && w->native);
+    RECT r;
+    GetWindowRect(h, &r);
+    SendMessageW(h, 0x02E0, MAKEWPARAM(dpi, dpi), (LPARAM)&r);
+    chrome_fit(w);
+    ShowWindow(h, SW_SHOWNOACTIVATE);
+    UpdateWindow(h);
+    assert(!w->buffer && !w->nitems && !w->switch_timer && w->dpi == dpi);
+    DWORD style = GetWindowLongW(h, GWL_STYLE);
+    if (kind == WK_FLY) assert(style & WS_POPUP);
+    else assert(!(style & WS_POPUP) && (style & WS_OVERLAPPEDWINDOW) == WS_OVERLAPPEDWINDOW);
+    return w;
+}
+
+static int menu_tracked;
+static void CALLBACK dismiss_menu(HWND h, UINT msg, UINT_PTR id, DWORD ticks) {
+    (void)msg;
+    (void)ticks;
+    menu_tracked = EndMenu();
+    KillTimer(h, id);
+}
+
+static void check_native_menu(HWND owner) {
+    HMENU menu = native_menu(0);
+    assert(IsMenu(menu) && GetMenuItemID(menu, 0) == ID_CONNECT);
+    UINT split = GetMenuState(menu, ID_SPLIT_GO, MF_BYCOMMAND);
+    assert(split != (UINT)-1 && (split & MF_CHECKED));
+    HMENU profiles = GetSubMenu(menu, 1);
+    HMENU actions = GetSubMenu(profiles, 0);
+    assert(actions && GetMenuItemID(actions, 0) == ID_PROF);
+    assert(GetMenuItemID(actions, 1) == ID_RUN && GetMenuItemID(actions, 2) == ID_EDIT_ROW);
+    HMENU languages = GetSubMenu(menu, GetMenuItemCount(menu) - 4);
+    int lang = ID_LANGI + loft_lang_index("ru");
+    assert(languages && GetMenuState(languages, lang, MF_BYCOMMAND) != (UINT)-1);
+    assert(GetMenuState(languages, lang, MF_BYCOMMAND) & MF_CHECKED);
+    assert(DestroyMenu(menu) && !IsMenu(actions) && !IsMenu(languages));
+    /* Use the test's own top-level window as owner. Dismiss via the menu
+       loop on this thread, without injecting mouse or keyboard input. */
+    HWND msg = g.msg;
+    g.msg = owner;
+    for (int profiles = 0; profiles < 2; profiles++) {
+        menu_tracked = 0;
+        assert(SetTimer(owner, 505, 50, dismiss_menu));
+        if (profiles) list_popup(owner);
+        else menu_popup();
+        KillTimer(owner, 505);
+        assert(menu_tracked && !chrome_find(WK_MENU) && !chrome_find(WK_LIST));
+    }
+    g.msg = msg;
+}
+
+static int has_label(HWND parent, const char *label) {
+    wchar_t expected[256], actual[256];
+    widen(label, expected, ARRAYSIZE(expected));
+    for (HWND h = GetWindow(parent, GW_CHILD); h; h = GetWindow(h, GW_HWNDNEXT)) {
+        if (GetDlgCtrlID(h) < 2000) continue;
+        GetWindowTextW(h, actual, ARRAYSIZE(actual));
+        if (!wcscmp(expected, actual)) return 1;
+    }
+    return 0;
+}
+
+static void check_native_rates(int dpi) {
+    int multi = g.prefs.multi, bits = g.prefs.rate_bits;
+    g.nprof = 2;
+    g.prefs.multi = 1;
+    strcpy(g.prof[1].name, "Studio");
+    for (int i = 0; i < 2; i++)
+        g.sess[i] = (Sess){.used = 1, .profile = i, .id = i + 1, .phase = PH_ON,
+                           .owns_tun = 1, .primary = !i, .routed = 1};
+    g.sess[0].proc = GetCurrentProcess();
+    Win *main = native_window(WK_MAIN, 440, 592, dpi);
+    Win *fly = native_window(WK_FLY, 340, 0, dpi);
+    HWND list = child_class(main->hwnd, NATIVE_PROFILES, WC_LISTVIEWW);
+    HWND button = child_class(main->hwnd, ID_CONNECT, WC_BUTTONW);
+    assert(ListView_GetItemCount(list) == 2 && ListView_GetNextItem(list, -1, LVNI_SELECTED) == 0);
+    child_class(fly->hwnd, ID_SESSION + 1, WC_BUTTONW);
+    for (int i = 0; i < 3; i++) {
+        g.prefs.rate_bits = i != 2;
+        g.sess[0].up = i == 0 ? 20 : 242750;
+        g.sess[1].down = i == 0 ? 65536 : 1;
+        redraw_rates();
+        UpdateWindow(main->hwnd);
+        UpdateWindow(fly->hwnd);
+        assert(button == GetDlgItem(main->hwnd, ID_CONNECT));
+        assert(list == GetDlgItem(main->hwnd, NATIVE_PROFILES));
+        char label[144];
+        loft_format_rates(label, sizeof label, g.sess[0].up, 0, g.prefs.rate_bits);
+        assert(has_label(main->hwnd, label) && has_label(fly->hwnd, label));
+        loft_format_rates(label, sizeof label, 0, g.sess[1].down, g.prefs.rate_bits);
+        assert(has_label(fly->hwnd, label));
+        wchar_t expected[144], actual[144];
+        widen(label, expected, ARRAYSIZE(expected));
+        ListView_GetItemText(list, 1, 1, actual, ARRAYSIZE(actual));
+        assert(!wcscmp(expected, actual));
+    }
+    render_native(main, L"rates-main");
+    render_native(fly, L"rates-flyout");
+    DestroyWindow(fly->hwnd);
+    DestroyWindow(main->hwnd);
+    memset(g.sess, 0, sizeof g.sess);
+    memset(&g.prof[1], 0, sizeof g.prof[1]);
+    g.nprof = 1;
+    g.prefs.multi = multi;
+    g.prefs.rate_bits = bits;
+}
+
+static void check_native_windows(int dpi) {
+    Win *settings = native_window(WK_SET, 480, 640, dpi);
+    HWND h = settings->hwnd;
+    check_native_menu(h);
+    HWND tabs = child_class(h, NATIVE_TABS, WC_TABCONTROLW);
+    HWND login = child_class(h, ID_LOGIN, WC_BUTTONW);
+    assert(TabCtrl_GetItemCount(tabs) == 3);
+    assert((GetWindowLongW(login, GWL_STYLE) & BS_TYPEMASK) == BS_AUTOCHECKBOX);
+    assert(Button_GetCheck(login) == g.prefs.login);
+    assert(ComboBox_GetCurSel(child_class(h, ID_APPEARANCE, WC_COMBOBOXW)) == 1);
+    child_class(h, ID_LANG, WC_COMBOBOXW);
+    render_native(settings, L"settings");
+    RECT sizing;
+    GetWindowRect(h, &sizing);
+    SendMessageW(h, WM_SIZING, WMSZ_BOTTOM, (LPARAM)&sizing);
+    SetWindowPos(h, NULL, 0, 0, sc(480), sc(340), SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE);
+    assert(settings->limit > 0 && (GetWindowLongW(h, GWL_STYLE) & WS_VSCROLL));
+    SendMessageW(h, WM_VSCROLL, SB_BOTTOM, 0);
+    assert(settings->scroll == settings->limit && GetScrollPos(h, SB_VERT) == settings->limit);
+    SendMessageW(h, WM_VSCROLL, SB_TOP, 0);
+    assert(!settings->scroll);
+    settings->tab = 1;
+    chrome_fit(settings);
+    assert(!GetDlgItem(h, ID_LOGIN) && TabCtrl_GetCurSel(tabs) == 1);
+    child_class(h, ID_DEFROUTE, WC_BUTTONW);
+    render_native(settings, L"routing");
+    TabCtrl_SetCurSel(tabs, 2);
+    NMHDR note = {tabs, NATIVE_TABS, TCN_SELCHANGE};
+    SendMessageW(h, WM_NOTIFY, NATIVE_TABS, (LPARAM)&note);
+    assert(settings->tab == 2 && child_class(h, 710, WC_EDITW) == settings->ed[0]);
+    render_native(settings, L"client");
+    MSG key = {.hwnd = tabs, .message = WM_KEYDOWN, .wParam = VK_TAB};
+    assert(chrome_key(&key));
+    DestroyWindow(h);
+
+    Win *editor = native_window(WK_EDIT, 440, 700, dpi);
+    h = editor->hwnd;
+    assert(GetWindowLongW(editor->ed[3], GWL_STYLE) & ES_PASSWORD);
+    select_combo(h, ID_KIND, 2);
+    assert(editor->extra[1] == 2);
+    select_combo(h, ID_DNS_MODE, 2);
+    assert(editor->extra[3] == 2 && IsWindowVisible(editor->ed[5]));
+    SendMessageW(child_class(h, ID_TUN, WC_BUTTONW), BM_CLICK, 0, 0);
+    assert(editor->extra[2] == 1);
+    render_native(editor, L"editor");
+    SetWindowTextW(editor->ed[0], L"draft");
+    SendMessageW(editor->ed[0], EM_SETSEL, 1, 4);
+    HWND edit = editor->ed[0];
+    for (int i = 0; i < 2; i++) {
+        g.prefs.native_ui = i;
+        chrome_theme();
+        UpdateWindow(h);
+        assert(editor->ed[0] == edit && GetWindowTextLengthW(edit) == 5);
+        assert(SendMessageW(edit, EM_GETSEL, 0, 0) == MAKELONG(1, 4));
+        assert(!!GetDlgItem(h, ID_SAVE) == i && !!(GetWindowLongW(h, GWL_STYLE) & WS_CAPTION) == i);
+    }
+    DestroyWindow(h);
+    assert(loft_routes_add(&g.routes, "global", "Office", "192.0.2.0/24", "me"));
+    assert(loft_routes_add(&g.routes, "local", "Home", "198.51.100.0/24", "me"));
+    Win *routes = native_window(WK_ROUTES, 480, 640, dpi);
+    HWND sets = child_class(routes->hwnd, NATIVE_SETS, WC_LISTVIEWW);
+    assert(ListView_GetItemCount(sets) == 1);
+    ListView_SetItemState(sets, 0, LVIS_SELECTED, LVIS_SELECTED);
+    assert(routes->extra[1] == 1); /* Row 0 points to the second stored CIDR. */
+    select_combo(routes->hwnd, NATIVE_ZONES, 1);
+    assert(routes->extra[0] == 1 && routes->extra[1] == -1);
+    ListView_SetItemState(sets, 0, LVIS_SELECTED, LVIS_SELECTED);
+    assert(routes->extra[1] == 0);
+    ListView_SetItemState(sets, 0, 0, LVIS_SELECTED);
+    assert(routes->extra[1] == -1);
+    render_native(routes, L"routes");
+    DestroyWindow(routes->hwnd);
+    loft_routes_default(&g.routes);
+    Win *first = native_window(WK_FIRST, 440, 552, dpi);
+    child_class(first->hwnd, ID_CONT, WC_BUTTONW);
+    render_native(first, L"welcome");
+    DestroyWindow(first->hwnd);
+    Win *about = native_window(WK_ABOUT, ABOUT_WIDTH, 0, dpi);
+    child_class(about->hwnd, ID_CHECK_UPDATE, WC_BUTTONW);
+    assert(has_label(about->hwnd, "Made with love ♥ by A³"));
+    render_native(about, L"about");
+    DestroyWindow(about->hwnd);
+    Win *offer = native_window(WK_UPDATE, 380, 308, dpi);
+    child_class(offer->hwnd, ID_LATER, WC_BUTTONW);
+    g.update.phase = UV_DOWNLOADING;
+    ui_update_progress(42);
+    UpdateWindow(offer->hwnd);
+    HWND progress = child_class(offer->hwnd, NATIVE_PROGRESS, PROGRESS_CLASSW);
+    assert(SendMessageW(progress, PBM_GETPOS, 0, 0) == 42);
+    render_native(offer, L"update");
+    DestroyWindow(offer->hwnd);
+    memset(&g.update, 0, sizeof g.update);
+    Win *main = native_window(WK_MAIN, 440, 592, dpi);
+    child_class(main->hwnd, ID_CONN_ROW, WC_BUTTONW);
+    render_native(main, L"main");
+    DestroyWindow(main->hwnd);
+    Win *fly = native_window(WK_FLY, 340, 0, dpi);
+    child_class(fly->hwnd, ID_SETTINGS, WC_BUTTONW);
+    render_native(fly, L"flyout");
+    DestroyWindow(fly->hwnd);
+    check_native_rates(dpi);
+    check_journal(dpi);
+    printf("Win32 %u-bit System %d DPI: native frames, child controls, menus, rates and theme changes OK\n",
+           (unsigned)sizeof(void *) * 8, dpi);
+}
+
 /* Exercise the real layout and renderer, even on single-DPI CI displays.
    No HWND means no animations, persistence or network actions. */
 static void test_preferences_dpi(int full) {
@@ -606,6 +888,10 @@ static void test_preferences_dpi(int full) {
     assert(screen && canvas);
     for (int k = 0; k < 4; k++) {
         dpi_select(scales[k]);
+        if (g.prefs.native_ui) {
+            check_native_windows(scales[k]);
+            continue;
+        }
         Win w = {.kind = WK_SET};
         int width = sc(480), height = ui_measure(&w, width);
         HBITMAP image = CreateCompatibleBitmap(screen, width, height);
@@ -628,20 +914,11 @@ static void test_preferences_dpi(int full) {
         SelectObject(canvas, prev);
         save_render(image, L"settings");
         SelectObject(canvas, image);
-        if (g.prefs.native_ui) {
-            assert(GetPixel(canvas, sc(10), a) == GetSysColor(COLOR_WINDOW));
-            int different = 0;
-            for (int x = right - sc(25); x < right - sc(11); ++x)
-                for (int y = -sc(7); y <= sc(7); ++y)
-                    different += GetPixel(canvas, x, a + y) != GetPixel(canvas, x, b + y);
-            assert(different > 0);
-        } else {
-            assert(GetPixel(canvas, right - sc(25), a) == RGB(255,255,255));
-            assert(GetPixel(canvas, right - sc(11), a) == C_SLATE);
-            assert(GetPixel(canvas, right - sc(11), b) == RGB(255,255,255));
-            assert(GetPixel(canvas, right - sc(25), b) == C_LAMP);
-            assert(GetPixel(canvas, right - 1, b - sc(10)) == C_INK);
-        }
+        assert(GetPixel(canvas, right - sc(25), a) == RGB(255,255,255));
+        assert(GetPixel(canvas, right - sc(11), a) == C_SLATE);
+        assert(GetPixel(canvas, right - sc(11), b) == RGB(255,255,255));
+        assert(GetPixel(canvas, right - sc(25), b) == C_LAMP);
+        assert(GetPixel(canvas, right - 1, b - sc(10)) == C_INK);
         assert(draw_hover(&w, right - sc(4), a) == ID_LOGIN);
         assert(draw_hover(&w, sc(26), b) == ID_UPD);
         assert(!draw_hover(&w, sc(6), b));
@@ -672,7 +949,8 @@ static void test_preferences_dpi(int full) {
     DeleteDC(canvas);
     ReleaseDC(NULL, screen);
     dpi_select(original);
-    puts("Win32: DPI 100/125/150/200, switch pixels, wrap, row targets and pinned footer OK");
+    puts(g.prefs.native_ui ? "Win32: DPI 100/125/150/200, native controls and menu tracking OK" :
+         "Win32: DPI 100/125/150/200, switch pixels, wrap, row targets and pinned footer OK");
 }
 
 static void click_row(Win *menu, int id, int x) {

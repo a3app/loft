@@ -135,21 +135,23 @@ jobs:
           $env:LOFT_TEST_PREVIOUS = (Get-Item .\packages\test-tray-x86.exe).FullName
           & .\packages\test-core.exe '-test.v' '-test.timeout=130s' '-test.run=^TestWindowsUpdateResume$'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Render per-profile rates in Loft and System at 100, 125, 150 and 200 percent on x64 and x86
+      - name: Test all Loft and System windows, tray menus and rates at 100, 125, 150 and 200 percent on x64 and x86
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
         run: |
           Copy-Item -Recurse .\clients\macOS\lang .\packages\lang
           New-Item -ItemType Directory -Path ui-shots | Out-Null
-          .\packages\test-tray.exe --appearance ui-shots
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          .\packages\test-tray-x86.exe --appearance
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($arch in 'x64', 'x86') {
+            $exe = if ($arch -eq 'x64') { '.\packages\test-tray.exe' } else { '.\packages\test-tray-x86.exe' }
+            $shots = New-Item -ItemType Directory -Path "ui-shots/$arch"
+            & $exe --appearance $shots.FullName
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - name: Save synthetic window renders for visual review
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           name: windows-ui-dpi
-          path: ui-shots/*.png
+          path: ui-shots/**/*.png
           if-no-files-found: error
           retention-days: 7
       - name: Test profile deletion, DPAPI keys, rollback, tray pages and window lifetime

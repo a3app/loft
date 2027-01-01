@@ -1,13 +1,13 @@
 /* Windows client GUI: the layout and command handling of every window kind
    (main, flyout, menu, settings, edit, routes, journal, about, update, first
-   run). Layouts are drawn with draw.c inside chrome.c windows; commands call
+   run). Layouts use Loft drawing or native Windows controls; commands call
    into session.c and store.c.
    Each layout_* function is immediate-mode: it is run again for every paint,
    every click (to find the control under the mouse) and every size
    measurement, so drawing and hit areas always agree. ui_button style codes
    used here: 1 primary (lamp), 0 plain field, 2 quiet link, 3 left-aligned
    row, 7 selected row. Per-window state lives in Win.tab and Win.extra[]. */
-#include "common.h"
+#include "native.h"
 
 /* kinds lists the protocol kinds the edit window cycles through with its
    "Protocol" button. The first six are loft transports; sstp, vless and
@@ -52,8 +52,7 @@ static void ed_set(HWND ed, const char *s) {
     SetWindowTextW(ed, w);
 }
 
-/* make_edit creates a hidden single-line edit box (the only native child
-   controls in these windows; everything else is drawn). secret masks the
+/* make_edit creates a shared single-line edit box. secret masks the
    input for keys. Text is checked again against the UTF-8 field capacity. */
 static HWND make_edit(HWND parent, int id, int secret) {
     DWORD st = WS_CHILD | ES_AUTOHSCROLL | WS_TABSTOP;
@@ -73,6 +72,10 @@ static void move_ed(HWND ed, int x, int y, int w, int h, int show) {
     RECT r;
     if (!ed || draw_mode() != 0) return;
     Win *owner = chrome_win(GetParent(ed));
+    if (owner && owner->native) {
+        if (show) native_edit(owner, ed, x, y, w, h);
+        return;
+    }
     if (show && owner) {
         draw_item(ID_NATIVE + GetDlgCtrlID(ed) - 710, x, y, w, h);
         if (y < owner->top || y + h > owner->bottom) show = 0;
@@ -142,7 +145,8 @@ static void field(HWND ed, int x, int *y, int w, const char *label) {
     ui_text(x, *y, w, caption, label, C_MUTE, g.f_small, DT_LEFT | DT_WORDBREAK);
     *y += caption + sc(2);
     ui_field(ed, x, *y, w, sc(34));
-    move_ed(ed, x + sc(10), *y + sc(7), w - 2 * sc(10), sc(20), 1);
+    if (g.prefs.native_ui) move_ed(ed, x, *y + sc(2), w, sc(26), 1);
+    else move_ed(ed, x + sc(10), *y + sc(7), w - 2 * sc(10), sc(20), 1);
     *y += sc(44);
 }
 
@@ -304,7 +308,62 @@ static void layout_lang(int ww, int in_menu) {
     }
 }
 
-static void layout_menu(int ww) {
+static const char *profile_action(const Sess *s) {
+    return loft_t(!s ? "connect" : s->phase == PH_ON ? "disconnect" :
+                  s->phase == PH_CONNECTING ? "cancel" : "retry");
+}
+
+static void append_entry(HMENU menu, int id, const char *label, int checked, HMENU sub) {
+    wchar_t text[512], escaped[1024];
+    widen(label, text, ARRAYSIZE(text));
+    int n = 0;
+    for (int i = 0; text[i]; i++) {
+        if (text[i] == '&') escaped[n++] = '&';
+        escaped[n++] = text[i] < 32 ? ' ' : text[i];
+    }
+    escaped[n] = 0;
+    if (!AppendMenuW(menu, MF_STRING | (checked ? MF_CHECKED : 0) | (sub ? MF_POPUP : 0),
+                     sub ? (UINT_PTR)sub : (UINT_PTR)id, escaped) && sub) DestroyMenu(sub);
+}
+
+static HMENU profile_menu(void) {
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return NULL;
+    for (int i = 0; i < g.nprof; i++) {
+        HMENU actions = CreatePopupMenu();
+        if (!actions) continue;
+        append_entry(actions, ID_PROF + i, loft_t("profile.pick"), g.active == i, NULL);
+        append_entry(actions, ID_RUN + i, profile_action(session_for(i)), 0, NULL);
+        append_entry(actions, ID_EDIT_ROW + i, loft_t("edit"), 0, NULL);
+        append_entry(menu, 0, pname(i), g.active == i, actions);
+    }
+    if (g.nprof) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    append_entry(menu, ID_IMPORT, loft_t("import"), 0, NULL);
+    append_entry(menu, ID_ADD, loft_t("conn.add"), 0, NULL);
+    return menu;
+}
+
+static void menu_entry(HMENU menu, int id, int ww, int *y, const char *label, MenuMark mark) {
+    if (!menu) {
+        if (id) ui_menu_row(id, ww, y, label, mark);
+        else menu_divider(ww, y);
+        return;
+    }
+    if (!id) { AppendMenuW(menu, MF_SEPARATOR, 0, NULL); return; }
+    HMENU sub = NULL;
+    if (id == ID_CONN_ROW) sub = profile_menu();
+    if (id == ID_LANG) {
+        sub = CreatePopupMenu();
+        int cur = loft_lang_index(loft_l10n_lang());
+        if (sub) for (int i = 0; i < LOFT_LANGS; i++) {
+            if (loft_lang_available(i)) append_entry(sub, ID_LANGI + i, loft_lang_native(i), i == cur, NULL);
+        }
+    }
+    if (mark != MENU_NEXT || sub) append_entry(menu, id, label, mark == MENU_CHECK, sub);
+}
+
+/* Both presentations use the same commands, ordering and service state. */
+static void layout_menu(int ww, HMENU menu) {
     int y = sc(8) - draw_offset();
     char lab[200];
     const char *nm = g.active >= 0 ? pname(g.active) : "";
@@ -313,54 +372,82 @@ static void layout_menu(int ww) {
     Sess *install = session_needs_service();
     if (!install || install != s) {
         snprintf(lab, sizeof lab, "%s   %s", action_name(), nm);
-        ui_menu_row(ID_CONNECT, ww, &y, lab, MENU_PLAIN);
+        menu_entry(menu, ID_CONNECT, ww, &y, lab, MENU_PLAIN);
     }
     if (install) {
         snprintf(lab, sizeof lab, "%s   %s", loft_t(g.service_state == SVC_MIGRATE ? "svc.move" : "svc.install"), pname(install->profile));
-        ui_menu_row(ID_INSTALL, ww, &y, lab, MENU_PLAIN);
+        menu_entry(menu, ID_INSTALL, ww, &y, lab, MENU_PLAIN);
     }
-    if (session_count() > 1) ui_menu_row(ID_STOP_ALL, ww, &y, loft_t("stop.all"), MENU_PLAIN);
-    ui_menu_row(ID_CONN_ROW, ww, &y, loft_t("conns"), MENU_NEXT);
-    menu_divider(ww, &y);
-    ui_menu_row(ID_OPEN, ww, &y, loft_t("open"), MENU_PLAIN);
-    ui_menu_row(ID_SETTINGS, ww, &y, loft_t("settings"), MENU_PLAIN);
-    ui_menu_row(ID_SPLIT_GO, ww, &y, loft_t("split"), g.prefs.split ? MENU_CHECK : MENU_PLAIN);
-    ui_menu_row(ID_ROUTES, ww, &y, loft_t("nav.split"), MENU_PLAIN);
-    ui_menu_row(ID_JOURNAL, ww, &y, loft_t("journal"), MENU_PLAIN);
-    menu_divider(ww, &y);
-    ui_menu_row(ID_LANG, ww, &y, loft_t("menu_lang"), MENU_NEXT);
-    ui_menu_row(ID_ABOUT, ww, &y, loft_t("menu_about"), MENU_PLAIN);
-    menu_divider(ww, &y);
-    ui_menu_row(ID_QUIT, ww, &y, loft_t("menu_quit"), MENU_PLAIN);
+    if (session_count() > 1) menu_entry(menu, ID_STOP_ALL, ww, &y, loft_t("stop.all"), MENU_PLAIN);
+    menu_entry(menu, ID_CONN_ROW, ww, &y, loft_t("conns"), MENU_NEXT);
+    menu_entry(menu, 0, ww, &y, NULL, MENU_PLAIN);
+    menu_entry(menu, ID_OPEN, ww, &y, loft_t("open"), MENU_PLAIN);
+    menu_entry(menu, ID_SETTINGS, ww, &y, loft_t("settings"), MENU_PLAIN);
+    menu_entry(menu, ID_SPLIT_GO, ww, &y, loft_t("split"), g.prefs.split ? MENU_CHECK : MENU_PLAIN);
+    menu_entry(menu, ID_ROUTES, ww, &y, loft_t("nav.split"), MENU_PLAIN);
+    menu_entry(menu, ID_JOURNAL, ww, &y, loft_t("journal"), MENU_PLAIN);
+    menu_entry(menu, 0, ww, &y, NULL, MENU_PLAIN);
+    menu_entry(menu, ID_LANG, ww, &y, loft_t("menu_lang"), MENU_NEXT);
+    menu_entry(menu, ID_ABOUT, ww, &y, loft_t("menu_about"), MENU_PLAIN);
+    menu_entry(menu, 0, ww, &y, NULL, MENU_PLAIN);
+    menu_entry(menu, ID_QUIT, ww, &y, loft_t("menu_quit"), MENU_PLAIN);
+}
+
+HMENU native_menu(int profiles) {
+    if (profiles) return profile_menu();
+    HMENU menu = CreatePopupMenu();
+    if (menu) layout_menu(0, menu);
+    return menu;
 }
 
 /* Selection never launches a process. Each profile has its own explicit
    start/stop action and editor, independently of the primary session. */
-static void profile_rows(int x, int *y, int width, const Sess *primary) {
+static void profile_rows(Win *w, int x, int *y, int width, const Sess *primary) {
+    HWND list = NULL;
+    if (g.prefs.native_ui && g.nprof) {
+        int h = sc(8 + 22 * min(6, max(2, g.nprof)));
+        if (!draw_mode()) list = native_list(w, NATIVE_PROFILES, x, *y, width, h);
+        *y += h + sc(6);
+    }
     int edit = min(sc(78), width / 4), action = min(sc(112), width / 3);
     for (int i = 0; i < g.nprof; i++) {
         Sess *s = session_for(i);
-        const char *key = !s ? "connect" : s->phase == PH_ON ? "disconnect" :
-                          s->phase == PH_CONNECTING ? "cancel" : "retry";
+        const char *action_label = profile_action(s);
         int name = width - edit - action;
         char label[256];
         if (g.prefs.multi && s && (s->phase == PH_ON || s->phase == PH_CONNECTING))
             snprintf(label, sizeof label, "%s · %s",
                      s->primary ? "TUN ★" : s->owns_tun || s->want_tun ? "TUN" : "SOCKS", pname(i));
         else loft_strlcpy(label, sizeof label, pname(i));
+        if (g.prefs.native_ui) {
+            char rate[144] = "";
+            if (primary && s && s != primary && s->phase == PH_ON)
+                loft_format_rates(rate, sizeof rate, s->up, s->down, g.prefs.rate_bits);
+            native_row(list, i, ID_PROF + i, label, rate);
+            continue;
+        }
         ui_button(ID_PROF + i, x, *y, name, sc(32), label, g.active == i ? 7 : 3);
-        ui_button(ID_RUN + i, x + name, *y, action, sc(32), loft_t(key), s ? 0 : 2);
+        ui_button(ID_RUN + i, x + name, *y, action, sc(32), action_label, s ? 0 : 2);
         ui_button(ID_EDIT_ROW + i, x + name + action, *y, edit, sc(32), loft_t("edit"), 2);
         *y += sc(36);
         /* The main window already shows the primary rate above the list.
            Keep the standalone profile picker compact. */
         if (primary && s && s != primary && s->phase == PH_ON) rate_row(x, y, width, s);
     }
+    if (g.prefs.native_ui && g.nprof) {
+        native_rows_end(list, g.nprof, g.active);
+        if (g.active >= 0 && g.active < g.nprof) {
+            int half = (width - sc(8)) / 2;
+            ui_button(ID_RUN + g.active, x, *y, half, sc(26), profile_action(session_for(g.active)), 0);
+            ui_button(ID_EDIT_ROW + g.active, x + width - half, *y, half, sc(26), loft_t("edit"), 0);
+            *y += sc(34);
+        }
+    }
 }
 
 static void layout_list(int ww) {
     int x = sc(8), y = sc(8) - draw_offset(), w = ww - sc(16);
-    profile_rows(x, &y, w, NULL);
+    profile_rows(NULL, x, &y, w, NULL);
     if (g.nprof == 0) {
         paragraph(x, &y, w, loft_t("import.body"), C_MUTE, g.f_small, DT_LEFT);
     }
@@ -385,7 +472,7 @@ static void layout_main(HWND hwnd, Win *w, int ww, int hh) {
         y += sc(8);
         ui_line(x, y, bw);
         y += sc(8);
-        profile_rows(x, &y, bw, session_primary());
+        profile_rows(w, x, &y, bw, session_primary());
         y = draw_footer(y, sc(84));
         ui_button(ID_IMPORT, x, y, bw / 2 - sc(4), sc(26), loft_t("import"), 2);
         ui_button(ID_ADD, x + bw / 2 + sc(4), y, bw / 2 - sc(4), sc(26), loft_t("conn.add"), 2);
@@ -413,6 +500,37 @@ static int dock_index(void) {
     return 1;
 }
 
+static const char *const modes[] = {"dns.system", "dns.server", "dns.custom"};
+
+static const char *option_label(int id, int i) {
+    if (id == ID_APPEARANCE) return i ? loft_t("appearance.system") : "Loft";
+    if (id == ID_KIND) return kinds[i];
+    if (id == ID_DOCK) return loft_t(dock_names[i]);
+    if (id == ID_LANG) return loft_lang_native(i);
+    if (id == ID_DNS_MODE) return loft_t(modes[i]);
+    return loft_t(i ? "u_kbit" : "u_kb");
+}
+
+static int selected_option(Win *owner, int id) {
+    if (id == ID_APPEARANCE) return g.prefs.native_ui;
+    if (id == ID_KIND && owner) return owner->extra[1];
+    if (id == ID_DOCK) return dock_index();
+    if (id == ID_LANG) return loft_lang_index(loft_l10n_lang());
+    if (id == ID_DNS_MODE && owner) return owner->extra[3];
+    return g.prefs.rate_bits;
+}
+
+void ui_combo(Win *w, int id, int x, int y, int width) {
+    HWND combo = native_combo(w, id, x, y, width);
+    int count = id == ID_LANG ? LOFT_LANGS : id == ID_KIND ? 9 : id == ID_DOCK || id == ID_DNS_MODE ? 3 : 2;
+    int rows = 0;
+    for (int i = 0; i < count; i++) {
+        if (id == ID_LANG && !loft_lang_available(i)) continue;
+        native_option(combo, rows++, i, option_label(id, i));
+    }
+    native_options_end(combo, rows, selected_option(w, id));
+}
+
 /* Reuse the language popup for other selectors, with the same checkmark
    column, keyboard navigation and placement beside the source field. */
 static void layout_choices(Win *w, int ww) {
@@ -420,14 +538,9 @@ static void layout_choices(Win *w, int ww) {
     if (id == ID_LANG) { layout_lang(ww, 0); return; }
     Win *owner = chrome_win(w->anchor);
     int count = id == ID_KIND ? 9 : id == ID_DOCK ? 3 : 2;
-    int selected = id == ID_KIND && owner ? owner->extra[1] : id == ID_DOCK ? dock_index() : g.prefs.rate_bits;
-    if (id == ID_APPEARANCE) selected = g.prefs.native_ui;
-    for (int i = 0; i < count; i++) {
-        const char *label = id == ID_APPEARANCE ? (i ? loft_t("appearance.system") : "Loft") :
-            id == ID_KIND ? kinds[i] :
-            id == ID_DOCK ? loft_t(dock_names[i]) : loft_t(i ? "u_kbit" : "u_kb");
-        ui_menu_row(ID_OPTION + i, ww, &y, label, selected == i ? MENU_CHECK : MENU_PLAIN);
-    }
+    int selected = selected_option(owner, id);
+    for (int i = 0; i < count; i++)
+        ui_menu_row(ID_OPTION + i, ww, &y, option_label(id, i), selected == i ? MENU_CHECK : MENU_PLAIN);
 }
 
 #ifndef LOFT_STORE
@@ -482,7 +595,9 @@ static void layout_settings(HWND hwnd, Win *w, int ww, int hh) {
     y += sc(44);
     const char *tabs[] = {"set_gen", "route", "set_client"};
     int gap = sc(6);
-    for (int i = 0; i < 3; i++) {
+    if (g.prefs.native_ui) {
+        if (!draw_mode()) native_tabs(w, x, y, bw, tabs);
+    } else for (int i = 0; i < 3; i++) {
         int left = (bw + gap) * i / 3;
         int right = (bw + gap) * (i + 1) / 3 - gap;
         ui_button(ID_TAB0 + i, x + left, y, right - left, sc(32), loft_t(tabs[i]), w->tab == i);
@@ -568,8 +683,9 @@ static void layout_edit(HWND hwnd, Win *w, int ww, int hh) {
 #endif
     y += sc(8);
     field(w->ed[4], x, &y, bw, loft_t("socks"));
-    static const char *const modes[] = {"dns.system", "dns.server", "dns.custom"};
-    ui_button(ID_DNS_MODE, x, y, bw, sc(32), loft_t(modes[w->extra[3]]), 0);
+    if (g.prefs.native_ui) {
+        if (!draw_mode()) ui_combo(w, ID_DNS_MODE, x, y, bw);
+    } else ui_button(ID_DNS_MODE, x, y, bw, sc(32), loft_t(modes[w->extra[3]]), 0);
     y += sc(38);
     if (w->extra[3] == 2) field(w->ed[5], x, &y, bw, loft_t("dns.addresses"));
     else move_ed(w->ed[5], 0, 0, 0, 0, 0);
@@ -605,17 +721,23 @@ static void layout_first(HWND hwnd, Win *w, int ww, int hh) {
 
 /* Both windows use the same operation. A busy action is a label, so it
    drops out of both hit testing and the keyboard navigation order. */
-static int update_action(int x, int y, int width) {
+static int update_action(Win *w, int x, int y, int width) {
     char label[256];
     const char *error = update_error_key(&g.update);
     update_label(&g.update, label, sizeof label);
     if (g.service_busy && g.update.version[0]) {
         ui_text(x, y, width, sc(36), loft_t("svc.busy"), C_STONE, g.f_small, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     } else if (update_busy(&g.update)) {
-        ui_field(NULL, x, y, width, sc(36));
-        ui_text(x, y, width, sc(36), label, C_PAPER, g.f_med, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        if (g.update.phase == UV_DOWNLOADING && g.update.percent >= 0)
-            ui_fill(x + sc(10), y + sc(32), MulDiv(width - sc(20), g.update.percent, 100), sc(2), g.br_lamp);
+        int progress = g.update.phase == UV_DOWNLOADING && g.update.percent >= 0;
+        if (g.prefs.native_ui && progress) {
+            ui_text(x, y, width, sc(22), label, C_PAPER, g.f_med, DT_CENTER | DT_SINGLELINE);
+            if (!draw_mode()) native_progress(w, x, y + sc(24), width, g.update.percent);
+        } else {
+            ui_field(NULL, x, y, width, sc(36));
+            ui_text(x, y, width, sc(36), label, C_PAPER, g.f_med, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            if (progress)
+                ui_fill(x + sc(10), y + sc(32), MulDiv(width - sc(20), g.update.percent, 100), sc(2), g.br_lamp);
+        }
     } else {
         int install = g.update.version[0] != 0;
         ui_button(install ? ID_DOWNLOAD : ID_CHECK_UPDATE, x, y, width, sc(36), label, install ? 1 : 0);
@@ -632,6 +754,10 @@ static int update_action(int x, int y, int width) {
 /* Match the Mac HeartView grid. Whole device pixels keep the heart crisp
    even at fractional scaling and on Windows 7 without an emoji font. */
 static void about_credit(int ww, int y) {
+    if (g.prefs.native_ui) {
+        ui_text(0, y, ww, sc(20), "Made with love ♥ by A³", C_MUTE, g.f_small, DT_CENTER | DT_SINGLELINE);
+        return;
+    }
     const char *left = "Made with love", *right = "by A³";
     int a = ui_text_width(left, g.f_small), b = ui_text_width(right, g.f_small);
     int h = sc(20), gap = sc(4), box = sc(12);
@@ -652,7 +778,8 @@ static void about_credit(int ww, int y) {
 
 /* AboutWindow.swift uses a 360 x 420 body below the title bar. Keep
    Windows' extra protocol row and let narrow windows and translations grow. */
-static void layout_about(int ww) {
+static void layout_about(Win *w, int ww) {
+    (void)w; /* The Store build omits update_action. */
     static const char *names[] = {"about.loft", "about.sstp", "about.vless", "about.trojan"};
     static const char *values[] = {"about.loft.v", "about.sstp.v", "about.vless.v", "about.trojan.v"};
     int top = ui_bar(ww, 1), x = sc(28), bw = ww - 2 * x;
@@ -680,7 +807,7 @@ static void layout_about(int ww) {
     ui_text(x, y, bw, lines, blurb, C_STONE, g.f_ui, DT_CENTER | DT_WORDBREAK);
     y += max(sc(48), lines);
 #ifndef LOFT_STORE
-    int bottom = update_action(x, y + sc(37), bw);
+    int bottom = update_action(w, x, y + sc(37), bw);
     y = max(y + sc(110), bottom + sc(4));
 #else
     y += sc(14);
@@ -689,12 +816,12 @@ static void layout_about(int ww) {
 }
 
 /* Only the automatic check at launch may present this offer. */
-static void layout_update(int ww) {
+static void layout_update(Win *w, int ww) {
     int x = sc(24), y = ui_bar(ww, 1) + sc(18), bw = ww - 2 * x;
     ui_text(x, y, bw, sc(24), loft_t("upd_offer_title"), C_SNOW, g.f_semi, DT_CENTER | DT_SINGLELINE);
     y += sc(34);
     paragraph(x, &y, bw, loft_t("upd_offer_body"), C_STONE, g.f_ui, DT_CENTER);
-    int bottom = update_action(x, y, bw);
+    int bottom = update_action(w, x, y, bw);
     y = max(y + sc(76), bottom + sc(4));
     if (update_busy(&g.update)) return;
     ui_button(ID_LATER, x, y, bw, sc(26), loft_t("upd_later"), 2);
@@ -707,8 +834,9 @@ static void repaint_update(void) {
     for (int i = 0; i < 3; i++) {
         HWND h = chrome_find(kinds[i]);
         if (!h || !IsWindowVisible(h)) continue;
-        if (kinds[i] != WK_SET && g.update.phase != UV_DOWNLOADING) chrome_fit(chrome_win(h));
-        InvalidateRect(h, NULL, FALSE);
+        Win *w = chrome_win(h);
+        if (w->native || (kinds[i] != WK_SET && g.update.phase != UV_DOWNLOADING)) chrome_fit(w);
+        if (!w->native) InvalidateRect(h, NULL, FALSE);
         if (g.update.phase == UV_RELAUNCH) UpdateWindow(h);
     }
 }
@@ -737,13 +865,15 @@ static void layout_journal(Win *w, int ww, int hh) {
     int bw = (width - (cols - 1) * gap) / cols;
     int left = (ww - cols * bw - (cols - 1) * gap) / 2;
     int eh = max(sc(40), row - y - sc(12));
-    int gutter = g.prefs.native_ui ? inset : sc(20);
+    int gutter = sc(20);
     ui_field(w->ed[0], x, y, width, eh);
-    move_ed(w->ed[0], x + inset, y + inset, width - inset - gutter, eh - 2 * inset, 1);
-    if (!draw_mode()) {
-        if (g.prefs.native_ui) SetRectEmpty(&w->journal_track);
-        else SetRect(&w->journal_track, ww - x - gutter, y + inset, ww - x - sc(2), y + eh - inset);
-        ui_journal_scroll(w);
+    if (g.prefs.native_ui) move_ed(w->ed[0], x, y, width, eh, 1);
+    else {
+        move_ed(w->ed[0], x + inset, y + inset, width - inset - gutter, eh - 2 * inset, 1);
+        if (!draw_mode()) {
+            SetRect(&w->journal_track, ww - x - gutter, y + inset, ww - x - sc(2), y + eh - inset);
+            ui_journal_scroll(w);
+        }
     }
     static const struct { int id; const char *label; } actions[] = {
         {ID_JOURNAL_COPY, "copy"}, {ID_EXPORT, "export"},
@@ -775,7 +905,15 @@ static void layout_routes(HWND hwnd, Win *w, int ww, int hh) {
     }
     if (zi < 0 || zi >= g.routes.nz) zi = 0;
     w->extra[0] = zi;
-    for (i = 0; i < g.routes.nz; i++) {
+    if (g.prefs.native_ui && g.routes.nz) {
+        if (!draw_mode()) {
+            HWND combo = native_combo(w, NATIVE_ZONES, x, y, bw);
+            for (i = 0; i < g.routes.nz; i++)
+                native_option(combo, i, i, g.routes.zones[i].name[0] ? g.routes.zones[i].name : g.routes.zones[i].id);
+            native_options_end(combo, g.routes.nz, zi);
+        }
+        y += sc(34);
+    } else for (i = 0; i < g.routes.nz; i++) {
         ui_button(ID_ZONE + i, x, y, bw, sc(32), g.routes.zones[i].name[0] ? g.routes.zones[i].name : g.routes.zones[i].id, i == zi ? 1 : 0);
         y += sc(38);
     }
@@ -789,16 +927,27 @@ static void layout_routes(HWND hwnd, Win *w, int ww, int hh) {
             y += sc(28);
         }
     }
+    HWND sets = NULL;
+    int count = 0, selected = -1;
+    if (g.prefs.native_ui) {
+        if (!draw_mode()) sets = native_list(w, NATIVE_SETS, x, y, bw, sc(190));
+        y += sc(194);
+    }
     for (i = 0; g.routes.nz > 0 && i < g.routes.ns; i++) {
         char lab[160];
         if (!loft_streq(g.routes.sets[i].zone, g.routes.zones[zi].id)) continue;
         const LoftSet *item = &g.routes.sets[i];
         snprintf(lab, sizeof lab, "%s%s  %s", !strcmp(item->src, "ignore") ? "− " :
                  !strcmp(item->src, "repo") ? "↓ " : "", item->name, item->cidr);
+        if (g.prefs.native_ui) {
+            if (w->extra[1] == i) selected = count;
+            native_row(sets, count++, ID_SET_ROW + i, lab, NULL);
+            continue;
+        }
         ui_button(ID_SET_ROW + i, x, y, bw, sc(28), lab, w->extra[1] == i ? 7 : 3);
         y += sc(30);
-
     }
+    native_rows_end(sets, count, selected);
     y += sc(6);
     field(w->ed[0], x, &y, bw, loft_t("split.add.name"));
     field(w->ed[1], x, &y, bw, loft_t("split.add.net"));
@@ -839,7 +988,7 @@ void ui_create(HWND hwnd, Win *w) {
 /* ui_layout runs the layout function for the window's kind. The same call
    paints, hit-tests or measures, depending on the mode set in draw.c. */
 void ui_layout(HWND hwnd, Win *w, int ww, int hh) {
-    if (!w || ww <= 0) return;
+    if (!w || ww <= 0 || (g.prefs.native_ui && !draw_mode() && !w->native)) return;
     draw_view(w, ww, hh);
     switch (w->kind) {
     case WK_MAIN: layout_main(hwnd, w, ww, hh); break;
@@ -847,15 +996,15 @@ void ui_layout(HWND hwnd, Win *w, int ww, int hh) {
     case WK_LIST: layout_list(ww); break;
     case WK_MENU:
         if (w->showing_languages) layout_lang(ww, 1);
-        else layout_menu(ww);
+        else layout_menu(ww, NULL);
         break;
     case WK_LANG: layout_choices(w, ww); break;
     case WK_SET: layout_settings(hwnd, w, ww, hh); break;
     case WK_EDIT: layout_edit(hwnd, w, ww, hh); break;
-    case WK_ABOUT: layout_about(ww); break;
+    case WK_ABOUT: layout_about(w, ww); break;
     case WK_JOURNAL: layout_journal(w, ww, hh); break;
     case WK_ROUTES: layout_routes(hwnd, w, ww, hh); break;
-    case WK_UPDATE: layout_update(ww); break;
+    case WK_UPDATE: layout_update(w, ww); break;
     case WK_FIRST: layout_first(hwnd, w, ww, hh); break;
     default: break;
     }
@@ -922,11 +1071,8 @@ int ui_capture(Win *w) {
     return commit_prefs(w->hwnd, prev);
 }
 
-static void choose_option(Win *picker, int index) {
-    Win *owner = chrome_win(picker->anchor);
-    int id = picker->extra[0];
-    pop_close();
-    if (!owner || index < 0) return;
+void ui_choose(Win *owner, int id, int index) {
+    if (!owner || index < 0 || selected_option(owner, id) == index) return;
     if (owner->kind == WK_EDIT && id == ID_KIND && index < 9) {
         owner->extra[1] = index;
     } else if (owner->kind == WK_SET) {
@@ -1185,7 +1331,8 @@ void ui_command(HWND hwnd, Win *w, int id) {
     if (id != ID_DEFAULTS && !ui_capture(w)) return;
     LoftPrefs prev = g.prefs;
     if (w->kind == WK_LANG && id >= ID_OPTION && id < ID_OPTION + 9) {
-        choose_option(w, id - ID_OPTION);
+        pop_close();
+        ui_choose(chrome_win(w->anchor), w->extra[0], id - ID_OPTION);
         return;
     }
     /* A session row in multi mode: retry a failed one, stop any other. */

@@ -10,11 +10,11 @@ The client follows macOS v1: [`../../macOS/design/DESIGN.md`](../../macOS/design
 
 ## 1. Platform
 
-The minimum version is **Windows 7 SP1** for x86 and x64. arm64 is **Windows 10 on ARM / Windows 11 ARM**. The default Loft style uses Ink `#1A1714`, the lamp accent and rounded controls. The System style uses the Windows colour scheme and standard Win32 drawing.
+The minimum version is **Windows 7 SP1** for x86 and x64. arm64 is **Windows 10 on ARM / Windows 11 ARM**. The default Loft style uses Ink `#1A1714`, the lamp accent and rounded controls. The System style uses standard Windows controls and menus.
 
-UI type is **Segoe UI** (in Windows since Vista). Avenir Next is not bundled. Weights follow the brand: headings Semibold 600, buttons and tabs 500, body Regular 400. About uses a light `loft` title. The centred “Made with love ♥ by A³” credit uses the same 7 × 6 pixel heart as macOS. System mode uses Windows colours. Monospace is Consolas.
+UI type is **Segoe UI** (in Windows since Vista). Avenir Next is not bundled. Weights follow the brand: headings Semibold 600, buttons and tabs 500, body Regular 400. About uses a light `loft` title. Loft uses the same 7 × 6 pixel heart as macOS. System displays “Made with love ♥ by A³” in a standard text control. Monospace is Consolas.
 
-Builds: **x86, x64, and arm64**. x86/x64: mingw-w64. arm64: llvm-mingw. The UI is **native Win32** with its own drawing (no WebView).
+Builds: **x86, x64, and arm64**. x86/x64: mingw-w64. arm64: llvm-mingw. Both styles use **Win32**. Loft draws its own controls.
 
 ---
 
@@ -97,9 +97,9 @@ The **Journal** window is 640 × 512 at 96 DPI, capped to the work area. Long me
 
 ## 6. Settings
 
-In **Settings → General → Appearance**, choose **Loft** (default) or **System**. System uses Windows colours, buttons and checkboxes without switch animations. The choice applies immediately to windows and tray menus. Simplified interface is a separate option.
+In **Settings → General → Appearance**, choose **Loft** (default) or **System**. System uses resizable Windows frames, standard controls and native tray menus. The status panel still opens with a single click. The choice applies immediately to windows and tray menus. Simplified interface is a separate option.
 
-The two styles share the same layout, keyboard navigation and native edit fields. The preference is stored as `native_ui` in `prefs.yaml`. Loft uses 36 × 22 switches and 56-pixel minimum row height at 96 DPI. Labels wrap as needed. Switches move for 180 ms unless Windows animations are off or the session is remote.
+Both styles share commands and keep the same edit controls when switching. System uses Common Controls v6, the Windows message font and standard Tab navigation. Right-clicking the tray icon opens an `HMENU` with language and profile submenus via `TrackPopupMenuEx`. The preference is stored as `native_ui` in `prefs.yaml`. Loft uses 36 × 22 switches and 56-pixel minimum row height at 96 DPI. Labels wrap as needed. Switches move for 180 ms unless Windows animations are off or the session is remote.
 
 The following options depend on the platform.
 

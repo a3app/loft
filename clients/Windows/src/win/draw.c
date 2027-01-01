@@ -2,7 +2,7 @@
    rows). The same layout code in ui.c runs in paint mode to draw and in hit
    mode to find which control is under the mouse, so the two can never
    disagree. chrome.c switches the mode. */
-#include "common.h"
+#include "native.h"
 #include <gdiplus.h>
 
 /* State of the current pass. mode: 0 = paint into pdc, 1 = hit test at
@@ -104,18 +104,8 @@ static int pressed(int id) {
     return view && view->pressed == id && view->hot == id;
 }
 
-static COLORREF item_text(int id) {
-    return GetSysColor(view && view->hot == id ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT);
-}
-
 static void highlight(int id, int x, int y, int w, int h) {
     if (!view || mode || !pdc) return;
-    if (g.prefs.native_ui) {
-        RECT r = {x, y, x + w, y + h};
-        if (view->hot == id) FillRect(pdc, &r, GetSysColorBrush(COLOR_HIGHLIGHT));
-        if (focused(id)) DrawFocusRect(pdc, &r);
-        return;
-    }
     if (focused(id) || view->hot == id)
         plate(x, y, w, h, sc(7), pressed(id) ? C_SLATE : view->hot == id ? C_EDGE : CLR_INVALID,
               focused(id) ? C_LAMP : CLR_INVALID);
@@ -136,11 +126,7 @@ void ui_field(HWND ed, int x, int y, int w, int h) {
     span(y, h);
     if (mode || !pdc) return;
     int focus = ed && GetFocus() == ed;
-    if (g.prefs.native_ui) {
-        RECT r = {x, y, x + w, y + h};
-        DrawEdge(pdc, &r, EDGE_SUNKEN, BF_RECT);
-        if (focus) FrameRect(pdc, &r, GetSysColorBrush(COLOR_HIGHLIGHT));
-    } else plate(x, y, w, h, sc(9), C_FIELD, focus ? C_LAMP : C_SLATE);
+    plate(x, y, w, h, sc(9), C_FIELD, focus ? C_LAMP : C_SLATE);
 }
 
 /* Use the very same font, wrapping and width for measure, hit and paint. */
@@ -152,7 +138,7 @@ static int measure_text(const char *text, int width, HFONT font, unsigned format
     wchar_t buf[768];
     widen(text, buf, ARRAYSIZE(buf));
     RECT r = {0, 0, max(1, width), 0};
-    HFONT old = SelectObject(dc, font);
+    HFONT old = SelectObject(dc, g.prefs.native_ui ? native_font(font) : font);
     DrawTextW(dc, buf, -1, &r, DT_CALCRECT | format | DT_NOPREFIX);
     SelectObject(dc, old);
     if (!view && measure_dc) { ReleaseDC(NULL, measure_dc); measure_dc = NULL; }
@@ -178,6 +164,11 @@ void draw_view(Win *w, int width, int hh) {
     height = hh;
     fixed = saved = 0;
     if (mode == 2) { w->footer = 0; return; }
+    if (g.prefs.native_ui) {
+        w->top = 0;
+        w->bottom = hh;
+        return;
+    }
     w->top = pop_kind(w->kind) ? 0 : sc(32);
     w->bottom = max(w->top + sc(48), hh - w->footer);
     if (mode == 0) {
@@ -188,8 +179,7 @@ void draw_view(Win *w, int width, int hh) {
             int track = w->bottom - w->top;
             int thumb = max(sc(16), MulDiv(track, track, track + w->limit));
             int y = w->top + MulDiv(w->scroll, track - thumb, w->limit);
-            if (g.prefs.native_ui) ui_fill(width - sc(6), y, sc(4), thumb, GetSysColorBrush(COLOR_SCROLLBAR));
-            else plate(width - sc(6), y, sc(4), thumb, sc(2), C_MUTE, CLR_INVALID);
+            plate(width - sc(6), y, sc(4), thumb, sc(2), C_MUTE, CLR_INVALID);
         }
     }
     if (!w->top) clip_body();
@@ -201,6 +191,7 @@ int draw_footer(int y, int space) {
         bottom = max(bottom, y + space - sc(10));
         return y;
     }
+    if (g.prefs.native_ui) return y;
     if (saved) RestoreDC(pdc, saved);
     saved = 0;
     fixed = 1;
@@ -317,7 +308,12 @@ static void text_u(int x, int y, int w, int h, const char *s, COLORREF c, HFONT 
 
 /* ui_text draws UTF-8 text s; colour c, font f (NULL = UI font). */
 void ui_text(int x, int y, int w, int h, const char *s, COLORREF c, HFONT f, unsigned fmt) {
-    text_u(x, y, w, h, s, g.prefs.native_ui ? GetSysColor(COLOR_WINDOWTEXT) : c, f, fmt);
+    if (g.prefs.native_ui) {
+        span(y, h);
+        if (!mode) native_text(view, x, y, w, h, s, fmt, f);
+        return;
+    }
+    text_u(x, y, w, h, s, c, f, fmt);
 }
 
 /* ui_text_key draws the translated text of a language-pack key. */
@@ -334,7 +330,6 @@ void ui_fill(int x, int y, int w, int h, HBRUSH b) {
     r.top = y;
     r.right = x + w;
     r.bottom = y + h;
-    if (g.prefs.native_ui && b == g.br_lamp) b = GetSysColorBrush(COLOR_HIGHLIGHT);
     FillRect(pdc, &r, b);
 }
 
@@ -342,11 +337,8 @@ void ui_fill(int x, int y, int w, int h, HBRUSH b) {
 void ui_line(int x, int y, int w) {
     HPEN old;
     span(y, 1);
+    if (!mode && g.prefs.native_ui) { native_line(view, x, y, w); return; }
     if (mode != 0 || !pdc) return;
-    if (g.prefs.native_ui) {
-        ui_fill(x, y, w, 1, GetSysColorBrush(COLOR_3DSHADOW));
-        return;
-    }
     old = (HPEN)SelectObject(pdc, g.pen_edge);
     MoveToEx(pdc, x, y, NULL);
     LineTo(pdc, x + w, y);
@@ -355,6 +347,7 @@ void ui_line(int x, int y, int w) {
 
 void ui_app_icon(int x, int y, int size) {
     span(y, size);
+    if (!mode && g.prefs.native_ui) { native_icon(view, x, y, size); return; }
     if (mode != 0 || !pdc) return;
     HICON icon = LoadImageW(g.inst, MAKEINTRESOURCEW(1), IMAGE_ICON, size, size, LR_SHARED);
     if (icon) DrawIconEx(pdc, x, y, icon, size, size, 0, NULL, DI_NORMAL);
@@ -365,6 +358,7 @@ void ui_app_icon(int x, int y, int size) {
    the mouse). In hit mode it reports HIT_MIN or HIT_CLOSE. Returns the bar
    height. */
 int ui_bar(int ww, int buttons) {
+    if (g.prefs.native_ui) return -draw_offset();
     int h = sc(32);
     int bw = sc(46);
     wchar_t title[32];
@@ -374,22 +368,6 @@ int ui_bar(int ww, int buttons) {
         else if (inside(ww - 2 * bw, 0, bw, h)) hid = HIT_MIN;
     }
     if (mode != 0 || !pdc) return h - draw_offset();
-    if (g.prefs.native_ui) {
-        int active = GetActiveWindow() == phwnd;
-        ui_fill(0, 0, ww, h, GetSysColorBrush(active ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION));
-        ui_app_icon(sc(8), sc(8), sc(16));
-        text_w(sc(32), 0, ww - sc(130), h, L"Loft", GetSysColor(active ? COLOR_CAPTIONTEXT : COLOR_INACTIVECAPTIONTEXT),
-               g.f_semi, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        if (buttons) {
-            int pad = sc(3);
-            RECT r = {ww - 2 * bw + pad, pad, ww - bw, h - pad};
-            DrawFrameControl(pdc, &r, DFC_CAPTION, DFCS_CAPTIONMIN | (pressed(HIT_MIN) ? DFCS_PUSHED : 0));
-            SetRect(&r, ww - bw, pad, ww - pad, h - pad);
-            DrawFrameControl(pdc, &r, DFC_CAPTION, DFCS_CAPTIONCLOSE | (pressed(HIT_CLOSE) ? DFCS_PUSHED : 0));
-        }
-        clip_body();
-        return h - draw_offset();
-    }
     ui_fill(0, 0, ww, h, g.br_ink2);
     ui_app_icon(sc(8), sc(8), sc(16));
     widen("Loft", title, 32);
@@ -426,16 +404,12 @@ void ui_menu_row(int id, int ww, int *y, const char *label, MenuMark mark) {
 
     highlight(id, x, top, w, h);
     int left = sc(28), right = sc(mark == MENU_NEXT ? 26 : 8);
-    text_u(x + left, top, w - left - right, h, label, g.prefs.native_ui ? item_text(id) : C_SNOW, g.f_med,
+    text_u(x + left, top, w - left - right, h, label, C_SNOW, g.f_med,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     if (mark != MENU_PLAIN) {
         int cx = mark == MENU_NEXT ? x + w - sc(14) : x + sc(14);
         int cy = top + h / 2;
         HPEN pen = mark == MENU_CHECK ? g.pen_check : g.pen_menu;
-        if (g.prefs.native_ui) {
-            pen = GetStockObject(DC_PEN);
-            SetDCPenColor(pdc, item_text(id));
-        }
         if (pen) {
             HPEN old = SelectObject(pdc, pen);
             if (mark == MENU_CHECK) {
@@ -461,18 +435,16 @@ void ui_menu_row(int id, int ww, int *y, const char *label, MenuMark mark) {
 /* 0 field, 1 primary, 2 quiet, 3 list, 4 destructive, 7 selected list.
    Use one hit target for every button, including the hover/focus border. */
 int ui_button(int id, int x, int y, int w, int h, const char *label, int style) {
+    if (g.prefs.native_ui) {
+        span(y, h);
+        if (!mode) native_button(view, id, x, y, w, h, label, -1);
+        return id;
+    }
     ui_hit_row(id, x, y, w, h);
     if (mode || !pdc) return id;
     COLORREF fg = C_SNOW;
     unsigned fmt = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
-    if (g.prefs.native_ui && (style == 0 || style == 1 || style == 4)) {
-        RECT r = {x, y, x + w, y + h};
-        int selected = style == 1 && ((id >= ID_TAB0 && id <= ID_TAB2) || (id >= ID_ZONE && id < ID_ZONE + LOFT_ZONES));
-        DrawFrameControl(pdc, &r, DFC_BUTTON, DFCS_BUTTONPUSH | (pressed(id) || selected ? DFCS_PUSHED : 0));
-        if (style == 1) FrameRect(pdc, &r, GetSysColorBrush(COLOR_HIGHLIGHT));
-        if (focused(id)) { InflateRect(&r, -sc(3), -sc(3)); DrawFocusRect(pdc, &r); }
-        fg = GetSysColor(COLOR_BTNTEXT);
-    } else if (style == 0 || style == 1 || style == 4) {
+    if (style == 0 || style == 1 || style == 4) {
         int hot = view && view->hot == id;
         COLORREF fill = pressed(id) ? C_SLATE : hot ? C_EDGE : C_FIELD;
         COLORREF edge = focused(id) ? C_LAMP : hot ? C_MUTE : C_SLATE;
@@ -497,7 +469,6 @@ int ui_button(int id, int x, int y, int w, int h, const char *label, int style) 
         }
     }
     int pad = sc(8);
-    if (g.prefs.native_ui && style != 0 && style != 1 && style != 4) fg = item_text(id);
     int profile = id >= ID_PROF && id < ID_PROF + LOFT_PROFILES;
     int left = profile ? sc(24) : pad, right = id == ID_CONN_ROW ? sc(24) : pad;
     if (profile && style == 7) {
@@ -539,13 +510,6 @@ static COLORREF track_color(int pos) {
 }
 
 static void draw_switch(int id, int x, int y, int on) {
-    if (g.prefs.native_ui) {
-        int size = sc(16);
-        RECT r = {x + sc(10), y + sc(3), x + sc(10) + size, y + sc(3) + size};
-        DrawFrameControl(pdc, &r, DFC_BUTTON, DFCS_BUTTONCHECK | (on ? DFCS_CHECKED : 0) |
-                         (pressed(id) ? DFCS_PUSHED : 0));
-        return;
-    }
     int pos = switch_position(id, on);
     int w = sc(36), h = sc(22), inset = sc(2), d = h - 2 * inset;
     int knob = d + (pressed(id) ? sc(3) : 0);
@@ -566,15 +530,6 @@ static void draw_choice(int id, int x, int y, int w, const char *value) {
         view->choices[i].id = id;
         SetRect(&view->choices[i].rect, x, y, x + w, y + h);
     }
-    if (g.prefs.native_ui) {
-        RECT r = {x, y, x + w, y + h};
-        FillRect(pdc, &r, GetSysColorBrush(COLOR_WINDOW));
-        DrawEdge(pdc, &r, EDGE_SUNKEN, BF_RECT | BF_ADJUST);
-        r.left = r.right - sc(22);
-        DrawFrameControl(pdc, &r, DFC_SCROLL, DFCS_SCROLLCOMBOBOX | (pressed(id) ? DFCS_PUSHED : 0));
-        ui_text(x + sc(6), y, w - sc(32), h, value, C_SNOW, g.f_med, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        return;
-    }
     int hot = view && view->hot == id;
     plate(x, y, w, h, sc(9), pressed(id) ? C_SLATE : hot ? C_EDGE : C_FIELD, hot ? C_MUTE : C_SLATE);
     ui_text(x + sc(10), y, w - sc(32), h, value, C_SNOW, g.f_med, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -588,6 +543,23 @@ static void draw_choice(int id, int x, int y, int w, const char *value) {
 /* Both rows grow with translated text. Drawing, scrolling, keyboard order
    and hit-testing consume exactly the same measured height. */
 static int preference(int id, int x, int y, int w, const char *title, const char *sub, const char *value, int on) {
+    if (g.prefs.native_ui) {
+        int control = value ? min(sc(172), w / 2) : 0;
+        int inset = value ? 0 : sc(22);
+        int text = max(1, w - inset - (value ? control + sc(10) : 0));
+        int name = max(sc(22), ui_wrap_height(title, text, g.f_ui));
+        int note = sub && *sub ? ui_wrap_height(sub, text, g.f_small) : 0;
+        int h = max(sc(28), name + note) + sc(10);
+        span(y, h);
+        if (!mode) {
+            if (value) {
+                native_text(view, x, y, text, name, title, DT_WORDBREAK, g.f_ui);
+                ui_combo(view, id, x + w - control, y, control);
+            } else native_button(view, id, x, y, w, name, title, on);
+            if (note) native_text(view, x + inset, y + name, text, note, sub, DT_WORDBREAK, g.f_small);
+        }
+        return h;
+    }
     int control = value ? min(sc(164), w / 2) : sc(36);
     int text = max(1, w - control - sc(12));
     int name = max(sc(20), ui_wrap_height(title, text, g.f_ui));
@@ -597,8 +569,8 @@ static int preference(int id, int x, int y, int w, const char *title, const char
     if (!mode && pdc) {
         int top = y + (h - name - note) / 2;
         highlight(id, x - sc(6), y + sc(2), w + sc(12), h - sc(4));
-        text_u(x, top, text, name, title, g.prefs.native_ui ? item_text(id) : C_SNOW, g.f_ui, DT_LEFT | DT_WORDBREAK);
-        if (note) text_u(x, top + name, text, note, sub, g.prefs.native_ui ? item_text(id) : C_MUTE, g.f_small, DT_LEFT | DT_WORDBREAK);
+        text_u(x, top, text, name, title, C_SNOW, g.f_ui, DT_LEFT | DT_WORDBREAK);
+        if (note) text_u(x, top + name, text, note, sub, C_MUTE, g.f_small, DT_LEFT | DT_WORDBREAK);
         if (value) draw_choice(id, x + w - control, y + (h - sc(32)) / 2, control, value);
         else draw_switch(id, x + w - control, y + (h - sc(22)) / 2, on);
         ui_line(x, y + h - 1, w);

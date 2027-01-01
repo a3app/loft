@@ -150,7 +150,7 @@ void journal_add(const char *line) {
 typedef struct Fonts {
     struct Fonts *next;
     int dpi;
-    HFONT ui, med, semi, mono, small, title;
+    HFONT ui, med, semi, mono, small, title, system;
     HPEN menu, check;
 } Fonts;
 static Fonts *cache;
@@ -162,6 +162,7 @@ void dpi_select(int dpi) {
         if (f->dpi != dpi) continue;
         g.f_ui = f->ui; g.f_med = f->med; g.f_semi = f->semi;
         g.f_mono = f->mono; g.f_small = f->small; g.f_title = f->title;
+        g.f_system = f->system;
         g.pen_menu = f->menu; g.pen_check = f->check;
         return;
     }
@@ -200,7 +201,15 @@ void fonts_make(void) {
     g.f_small = CreateFontIndirectW(&lf);
     g.pen_menu = CreatePen(PS_SOLID, sc(2), C_STONE);
     g.pen_check = CreatePen(PS_SOLID, sc(2), C_LAMP);
-    *f = (Fonts){cache, g.dpi, g.f_ui, g.f_med, g.f_semi, g.f_mono, g.f_small, g.f_title,
+    NONCLIENTMETRICSW metrics = {0};
+    metrics.cbSize = sizeof metrics;
+    g.f_system = NULL;
+    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof metrics, &metrics, 0)) {
+        LOGFONTW *msg = &metrics.lfMessageFont;
+        msg->lfHeight = MulDiv(msg->lfHeight, g.dpi, dpi_window(NULL));
+        g.f_system = CreateFontIndirectW(msg);
+    }
+    *f = (Fonts){cache, g.dpi, g.f_ui, g.f_med, g.f_semi, g.f_mono, g.f_small, g.f_title, g.f_system,
                  g.pen_menu, g.pen_check};
     cache = f;
 }
@@ -231,6 +240,7 @@ void fonts_free(void) {
         cache = f->next;
         DeleteObject(f->ui); DeleteObject(f->med); DeleteObject(f->semi);
         DeleteObject(f->mono); DeleteObject(f->small); DeleteObject(f->title);
+        if (f->system) DeleteObject(f->system);
         DeleteObject(f->menu); DeleteObject(f->check);
         free(f);
     }
@@ -245,7 +255,7 @@ void fonts_free(void) {
     if (g.br_edge) DeleteObject(g.br_edge);
     if (g.br_close) DeleteObject(g.br_close);
     if (g.pen_edge) DeleteObject(g.pen_edge);
-    g.f_ui = g.f_med = g.f_semi = g.f_mono = g.f_small = g.f_title = NULL;
+    g.f_ui = g.f_med = g.f_semi = g.f_mono = g.f_small = g.f_title = g.f_system = NULL;
     g.br_ink = g.br_ink2 = g.br_field = g.br_fly = g.br_copper = NULL;
     g.br_lamp = g.br_err = g.br_slate = g.br_edge = g.br_close = NULL;
     g.pen_edge = g.pen_menu = g.pen_check = NULL;
