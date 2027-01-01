@@ -6,6 +6,8 @@ typedef struct NativeView {
     int busy, manual, label, line, moved;
     HWND last;
     HWND pressed;
+    HICON mark, heart;
+    int mark_size, mark_light, heart_unit;
     int count;
     struct {
         HWND hwnd;
@@ -57,6 +59,8 @@ void native_detach(Win *w) {
         int id = GetDlgCtrlID(h);
         if (id < 710 || id >= 718) DestroyWindow(h);
     }
+    if (v->mark) DestroyIcon(v->mark);
+    if (v->heart) DestroyIcon(v->heart);
     free(v);
     if (IsWindow(w->ed[0])) edit_style(w, 0);
 }
@@ -138,11 +142,57 @@ void native_line(Win *w, int x, int y, int width) {
     control(w, 3000 + w->native->line++, WC_STATICW, SS_ETCHEDHORZ, 0, x, y, width, 2, NULL);
 }
 
+/* About uses the transparent mark, independent of the shared application
+   icon used by the title bar. Keep each image for the lifetime of its DPI. */
 void native_icon(Win *w, int x, int y, int size) {
-    HWND h = control(w, NATIVE_ICON, WC_STATICW, SS_ICON | SS_REALSIZECONTROL, 0, x, y, size, size, NULL);
-    HICON icon = LoadImageW(g.inst, MAKEINTRESOURCEW(1), IMAGE_ICON, size, size, LR_SHARED);
-    if (h && (HICON)SendMessageW(h, STM_GETICON, 0, 0) != icon)
-        SendMessageW(h, STM_SETICON, (WPARAM)icon, 0);
+    HWND h = control(w, NATIVE_ICON, WC_STATICW, SS_ICON | SS_CENTERIMAGE, 0, x, y, size, size, NULL);
+    NativeView *v = w->native;
+    COLORREF bg = GetSysColor(COLOR_BTNFACE);
+    int light = 299 * GetRValue(bg) + 587 * GetGValue(bg) + 114 * GetBValue(bg) < 128000;
+    if (!h || (v->mark && v->mark_size == size && v->mark_light == light)) return;
+    DWORD len;
+    const BYTE *png = app_resource(light ? L"IDR_MARK_ON_DARK" : L"IDR_MARK", &len);
+    HICON icon = png ? CreateIconFromResourceEx((PBYTE)png, len, TRUE, 0x00030000, size, size, LR_DEFAULTCOLOR) : NULL;
+    if (!icon) return;
+    SendMessageW(h, STM_SETICON, (WPARAM)icon, 0);
+    if (v->mark) DestroyIcon(v->mark);
+    v->mark = icon;
+    v->mark_size = size;
+    v->mark_light = light;
+}
+
+void native_heart(Win *w, int x, int y, int unit) {
+    int width = 7 * unit, height = 6 * unit;
+    HWND h = control(w, NATIVE_HEART, WC_STATICW, SS_ICON | SS_CENTERIMAGE, 0, x, y, width, height, NULL);
+    NativeView *v = w->native;
+    if (!h || (v->heart && v->heart_unit == unit)) return;
+    HDC screen = GetDC(NULL);
+    if (!screen) return;
+    HDC dc = CreateCompatibleDC(screen);
+    HBITMAP color = CreateCompatibleBitmap(screen, width, height);
+    HBITMAP mask = CreateBitmap(width, height, 1, 1, NULL);
+    ReleaseDC(NULL, screen);
+    if (dc && color && mask) {
+        /* Classic AND/XOR mask also works on low-colour RDP desktops. */
+        HGDIOBJ old = SelectObject(dc, color);
+        PatBlt(dc, 0, 0, width, height, BLACKNESS);
+        paint_heart(dc, 0, 0, unit, g.br_lamp);
+        SelectObject(dc, mask);
+        PatBlt(dc, 0, 0, width, height, WHITENESS);
+        paint_heart(dc, 0, 0, unit, GetStockObject(BLACK_BRUSH));
+        SelectObject(dc, old);
+        ICONINFO ii = {TRUE, 0, 0, mask, color};
+        HICON icon = CreateIconIndirect(&ii);
+        if (icon) {
+            SendMessageW(h, STM_SETICON, (WPARAM)icon, 0);
+            if (v->heart) DestroyIcon(v->heart);
+            v->heart = icon;
+            v->heart_unit = unit;
+        }
+    }
+    if (dc) DeleteDC(dc);
+    if (mask) DeleteObject(mask);
+    if (color) DeleteObject(color);
 }
 
 void native_progress(Win *w, int x, int y, int width, int percent) {

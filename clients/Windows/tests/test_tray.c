@@ -323,10 +323,15 @@ static HBRUSH background(int kind) {
     return pop_kind(kind) ? g.br_fly : g.br_ink;
 }
 
-/* Verify the credit as rendered, including both lobes, the notch and the
-   single-cell tip. No emoji fonts or image decoders are involved. */
-static void check_about_credit(HDC canvas, Win *w, int width, int height) {
+/* Both lobes, the notch and the single-cell tip must survive every DPI. */
+static void check_heart(HDC canvas, int x, int y, int u, COLORREF bg) {
     static const char *grid[] = {"0110110", "1111111", "1111111", "0111110", "0011100", "0001000"};
+    for (int j = 0; j < 6 * u; j++)
+        for (int i = 0; i < 7 * u; i++)
+            assert(GetPixel(canvas, x + i, y + j) == (grid[j / u][i / u] == '1' ? C_LAMP : bg));
+}
+
+static void check_about_credit(HDC canvas, Win *w, int width, int height) {
     int a = ui_text_width("Made with love", g.f_small), b = ui_text_width("by A³", g.f_small);
     int box = sc(12), gap = sc(4), u = max(1, min(box / 7, sc(10) / 6));
     int left = (width - a - b - box - 2 * gap) / 2;
@@ -337,10 +342,40 @@ static void check_about_credit(HDC canvas, Win *w, int width, int height) {
     assert(w->items[0].x == sc(28) && w->items[0].w == width - 2 * sc(28));
     assert(w->items[0].y + w->items[0].h < y);
     assert(GetPixel(canvas, w->items[0].x + sc(12), w->items[0].y + sc(18)) == C_SLATE);
-    COLORREF fg = C_LAMP, bg = C_INK;
-    for (int j = 0; j < 6; j++)
-        for (int i = 0; i < 7; i++)
-            assert(GetPixel(canvas, x + i * u, y + j * u) == (grid[j][i] == '1' ? fg : bg));
+    check_heart(canvas, x, y, u, C_INK);
+}
+
+static void check_about_image(Win *w, int id, int width, int height) {
+    HWND h = child_class(w->hwnd, id, WC_STATICW);
+    assert((GetWindowLongW(h, GWL_STYLE) & SS_TYPEMASK) == SS_ICON);
+    RECT r;
+    GetClientRect(h, &r);
+    assert(r.right == width && r.bottom == height);
+    HICON icon = (HICON)SendMessageW(h, STM_GETICON, 0, 0);
+    ICONINFO ii;
+    BITMAP bm;
+    assert(icon && GetIconInfo(icon, &ii));
+    assert(GetObjectW(ii.hbmColor, sizeof bm, &bm) && bm.bmWidth == width && bm.bmHeight == height);
+    DeleteObject(ii.hbmMask);
+    DeleteObject(ii.hbmColor);
+    HDC screen = GetDC(NULL), dc = CreateCompatibleDC(screen);
+    HBITMAP image = CreateCompatibleBitmap(screen, width, height);
+    ReleaseDC(NULL, screen);
+    assert(dc && image);
+    HGDIOBJ old = SelectObject(dc, image);
+    FillRect(dc, &r, g.br_slate);
+    assert(DrawIconEx(dc, 0, 0, icon, width, height, 0, NULL, DI_NORMAL));
+    if (id == NATIVE_HEART) check_heart(dc, 0, 0, width / 7, C_SLATE);
+    else {
+        /* Transparent to the right of the roof, with a solid lamp and body. */
+        assert(GetPixel(dc, width * 3 / 4, height / 3) == C_SLATE);
+        assert(GetPixel(dc, width * 2 / 5, height / 2) == C_LAMP);
+        COLORREF body = GetPixel(dc, width / 4, height / 2);
+        assert(body == C_INK || body == C_SNOW);
+    }
+    SelectObject(dc, old);
+    DeleteObject(image);
+    DeleteDC(dc);
 }
 
 /* Compare actual rate rows after changing one session at a time. Positions
@@ -1023,9 +1058,12 @@ static void check_native_windows(int dpi) {
     DestroyWindow(first->hwnd);
     Win *about = native_window(WK_ABOUT, ABOUT_WIDTH, 0, dpi);
     child_class(about->hwnd, ID_CHECK_UPDATE, WC_BUTTONW);
-    assert(has_label(about->hwnd, "Made with love ♥ by A³"));
+    assert(has_label(about->hwnd, "Made with love") && has_label(about->hwnd, "by A³"));
+    check_about_image(about, NATIVE_ICON, sc(72), sc(72));
+    int unit = max(1, min(sc(12) / 7, sc(10) / 6));
+    check_about_image(about, NATIVE_HEART, 7 * unit, 6 * unit);
     render_native(about, L"about");
-    check_bottom(about, ID_CHECK_UPDATE, NULL);
+    check_bottom(about, ID_CHECK_UPDATE, about->limit ? L"about-bottom" : NULL);
     DestroyWindow(about->hwnd);
     Win *offer = native_window(WK_UPDATE, 380, 308, dpi);
     wchar_t offer_title[256], expected[256];

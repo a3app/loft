@@ -12,7 +12,7 @@ The client follows macOS v1: [`../../macOS/design/DESIGN.md`](../../macOS/design
 
 The minimum version is **Windows 7 SP1** for x86 and x64. arm64 is **Windows 10 on ARM / Windows 11 ARM**. The default Loft style uses Ink `#1A1714`, the lamp accent and rounded controls. The System style uses standard Windows controls and menus.
 
-UI type is **Segoe UI** (in Windows since Vista). Avenir Next is not bundled. Weights follow the brand: headings Semibold 600, buttons and tabs 500, body Regular 400. About uses a light `loft` title. Loft uses the same 7 × 6 pixel heart as macOS. System displays “Made with love ♥ by A³” in a standard text control. Monospace is Consolas.
+UI type is **Segoe UI** (in Windows since Vista). Avenir Next is not bundled. Weights follow the brand: headings Semibold 600, buttons and tabs 500, body Regular 400. In About, both styles use the same gold 7 × 6 pixel heart as macOS between “Made with love” and “by A³”. The System style uses standard Windows labels and a transparent Loft mark that adapts to the dialog background. Monospace is Consolas.
 
 Builds: **x86, x64, and arm64**. x86/x64: mingw-w64. arm64: llvm-mingw. Both styles use **Win32**. Loft draws its own controls.
 

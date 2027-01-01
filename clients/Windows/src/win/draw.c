@@ -353,6 +353,26 @@ void ui_line(int x, int y, int w) {
     SelectObject(pdc, old);
 }
 
+/* The same six rectangles supply the visible heart and its Win32 mask. */
+void paint_heart(HDC dc, int x, int y, int u, HBRUSH brush) {
+    static const RECT cells[] = {
+        {1, 0, 3, 1}, {4, 0, 6, 1}, {0, 1, 7, 3},
+        {1, 3, 6, 4}, {2, 4, 5, 5}, {3, 5, 4, 6}
+    };
+    for (unsigned i = 0; i < ARRAYSIZE(cells); i++) {
+        RECT r = {x + cells[i].left * u, y + cells[i].top * u,
+                  x + cells[i].right * u, y + cells[i].bottom * u};
+        FillRect(dc, &r, brush);
+    }
+}
+
+void ui_heart(int x, int y, int unit) {
+    span(y, 6 * unit);
+    if (mode) return;
+    if (g.prefs.native_ui) native_heart(view, x, y, unit);
+    else if (pdc) paint_heart(pdc, x, y, unit, g.br_lamp);
+}
+
 void ui_app_icon(int x, int y, int size) {
     span(y, size);
     if (!mode && g.prefs.native_ui) { native_icon(view, x, y, size); return; }

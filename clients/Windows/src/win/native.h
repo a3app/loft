@@ -5,7 +5,7 @@
 #include <commctrl.h>
 
 /* Child IDs are separate from logical commands and the shared edit IDs. */
-enum { NATIVE_TABS = 1100, NATIVE_ZONES, NATIVE_SETS, NATIVE_PROFILES, NATIVE_PROGRESS, NATIVE_ICON };
+enum { NATIVE_TABS = 1100, NATIVE_ZONES, NATIVE_SETS, NATIVE_PROFILES, NATIVE_PROGRESS, NATIVE_ICON, NATIVE_HEART };
 #define WM_LOFT_CHOICE (WM_APP + 18)
 
 DWORD native_style(int kind);
@@ -24,6 +24,9 @@ HFONT native_font(HFONT f);
 void native_text(Win *w, int x, int y, int width, int height, const char *label, unsigned fmt, HFONT font);
 void native_line(Win *w, int x, int y, int width);
 void native_icon(Win *w, int x, int y, int size);
+void native_heart(Win *w, int x, int y, int unit);
+void paint_heart(HDC dc, int x, int y, int unit, HBRUSH brush);
+void ui_heart(int x, int y, int unit);
 void native_progress(Win *w, int x, int y, int width, int percent);
 void native_edit(Win *w, HWND ed, int x, int y, int width, int height);
 void native_button(Win *w, int id, int x, int y, int width, int height, const char *label, int check);

@@ -9,6 +9,9 @@ IDR_MAINTENANCE RCDATA "loft-setup-stub.exe"
 IDR_ENGLISH RCDATA "en.lang"
 IDR_WINDOWS RCDATA "win.lang"
 
+IDR_MARK RCDATA "loft-mark-1024.png"
+IDR_MARK_ON_DARK RCDATA "loft-mark-on-dark-1024.png"
+
 IDR_DARK_OFF_16 RCDATA "loft-tray-off-16.png"
 IDR_DARK_OFF_20 RCDATA "loft-tray-off-20.png"
 IDR_DARK_OFF_24 RCDATA "loft-tray-off-24.png"

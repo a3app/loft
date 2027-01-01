@@ -755,10 +755,6 @@ static int update_action(Win *w, int x, int y, int width) {
 /* Match the Mac HeartView grid. Whole device pixels keep the heart crisp
    even at fractional scaling and on Windows 7 without an emoji font. */
 static void about_credit(int ww, int y) {
-    if (g.prefs.native_ui) {
-        ui_text(0, y, ww, sc(20), "Made with love ♥ by A³", C_MUTE, g.f_small, DT_CENTER | DT_SINGLELINE);
-        return;
-    }
     const char *left = "Made with love", *right = "by A³";
     int a = ui_text_width(left, g.f_small), b = ui_text_width(right, g.f_small);
     int h = sc(20), gap = sc(4), box = sc(12);
@@ -770,11 +766,7 @@ static void about_credit(int ww, int y) {
     int u = max(1, min(box / 7, sc(10) / 6));
     x += (box - 7 * u) / 2;
     y += (h - 6 * u) / 2;
-    ui_fill(x + u, y, 2 * u, u, g.br_lamp);
-    ui_fill(x + 4 * u, y, 2 * u, u, g.br_lamp);
-    ui_fill(x, y + u, 7 * u, 2 * u, g.br_lamp);
-    for (int i = 1; i <= 3; i++)
-        ui_fill(x + i * u, y + (i + 2) * u, (7 - 2 * i) * u, u, g.br_lamp);
+    ui_heart(x, y, u);
 }
 
 /* AboutWindow.swift uses a 360 x 420 body below the title bar. Keep

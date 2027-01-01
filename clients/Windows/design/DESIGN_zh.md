@@ -12,7 +12,7 @@
 
 x86 和 x64 最低版本为 **Windows 7 SP1**。arm64 为 **Windows 10 on ARM / Windows 11 ARM**。默认 Loft 外观使用 Ink `#1A1714` 背景、灯光色和圆角控件。系统模式使用 Windows 标准控件和菜单。
 
-界面字体为 **Segoe UI**（Windows Vista 起自带），不内置 Avenir Next。字重沿用品牌：标题 Semibold 600，按钮和标签 500，正文 Regular 400。“关于”窗口使用浅色 `loft` 标题。Loft 模式使用与 macOS 相同的 7 × 6 像素爱心。系统模式用标准文本控件显示 “Made with love ♥ by A³”。等宽字体为 Consolas。
+界面字体为 **Segoe UI**（Windows Vista 起自带），不内置 Avenir Next。字重沿用品牌：标题 Semibold 600，按钮和标签 500，正文 Regular 400。在“关于”窗口中，两种外观都在 “Made with love” 与 “by A³” 之间显示与 macOS 相同的 7 × 6 金色像素爱心。系统外观使用 Windows 标准文本控件，透明背景的 Loft 标志会根据窗口背景调整颜色。等宽字体为 Consolas。
 
 构建：**x86、x64 和 arm64**。x86/x64：mingw-w64。arm64：llvm-mingw。两种外观都使用 **Win32**，Loft 模式自行绘制控件。
 
