@@ -4,7 +4,7 @@
 # The CA store is the same file on every architecture, so it is taken on
 # the build machine's own platform: no emulation of ARM is needed to build
 # the ARM images.
-FROM --platform=$BUILDPLATFORM alpine:3.24 AS certs
+FROM --platform=$BUILDPLATFORM alpine:3.25 AS certs
 RUN apk add --no-cache ca-certificates
 
 FROM scratch
