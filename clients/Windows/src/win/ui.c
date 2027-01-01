@@ -765,7 +765,9 @@ static void about_credit(int ww, int y) {
     ui_text(x + box + gap, y, b, h, right, C_MUTE, g.f_small, align);
     int u = max(1, min(box / 7, sc(10) / 6));
     x += (box - 7 * u) / 2;
-    y += (h - 6 * u) / 2;
+    /* Most of the gold sits above the midpoint of the six-cell box.
+       Lower the grid by one cell to centre its visual weight on the text. */
+    y += (h - 6 * u) / 2 + u;
     ui_heart(x, y, u);
 }
 

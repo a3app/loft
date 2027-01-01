@@ -336,13 +336,29 @@ static void check_about_credit(HDC canvas, Win *w, int width, int height) {
     int box = sc(12), gap = sc(4), u = max(1, min(box / 7, sc(10) / 6));
     int left = (width - a - b - box - 2 * gap) / 2;
     int x = left + a + gap + (box - 7 * u) / 2;
-    int y = height - sc(14) - sc(20) + (sc(20) - 6 * u) / 2;
+    int y = height - sc(14) - sc(20) + sc(20) / 2 - 2 * u;
     assert(a > b && b > 0 && left > 0);
     assert(w->nitems == 1 && w->items[0].id == ID_CHECK_UPDATE);
     assert(w->items[0].x == sc(28) && w->items[0].w == width - 2 * sc(28));
     assert(w->items[0].y + w->items[0].h < y);
     assert(GetPixel(canvas, w->items[0].x + sc(12), w->items[0].y + sc(18)) == C_SLATE);
     check_heart(canvas, x, y, u, C_INK);
+}
+
+static void check_heart_position(HWND heart, int unit) {
+    RECT icon;
+    GetWindowRect(heart, &icon);
+    HWND parent = GetParent(heart);
+    for (HWND h = GetWindow(parent, GW_CHILD); h; h = GetWindow(h, GW_HWNDNEXT)) {
+        wchar_t label[64];
+        if (!GetWindowTextW(h, label, ARRAYSIZE(label)) || wcscmp(label, L"Made with love")) continue;
+        RECT text;
+        GetWindowRect(h, &text);
+        assert(text.right < icon.left);
+        assert(icon.top + 2 * unit == text.top + (text.bottom - text.top) / 2);
+        return;
+    }
+    assert(0 && "Missing About credit");
 }
 
 static void check_about_image(Win *w, int id, int width, int height) {
@@ -365,13 +381,28 @@ static void check_about_image(Win *w, int id, int width, int height) {
     HGDIOBJ old = SelectObject(dc, image);
     FillRect(dc, &r, g.br_slate);
     assert(DrawIconEx(dc, 0, 0, icon, width, height, 0, NULL, DI_NORMAL));
-    if (id == NATIVE_HEART) check_heart(dc, 0, 0, width / 7, C_SLATE);
-    else {
+    if (id == NATIVE_HEART) {
+        check_heart(dc, 0, 0, width / 7, C_SLATE);
+        check_heart_position(h, width / 7);
+    } else {
         /* Transparent to the right of the roof, with a solid lamp and body. */
         assert(GetPixel(dc, width * 3 / 4, height / 3) == C_SLATE);
         assert(GetPixel(dc, width * 2 / 5, height / 2) == C_LAMP);
         COLORREF body = GetPixel(dc, width / 4, height / 2);
         assert(body == C_INK || body == C_SNOW);
+        /* Mirror the roof and the lamp about the centre of the walls. */
+        int left = 0, right = width - 1;
+        while (left < width && GetPixel(dc, left, height / 3) == C_SLATE) left++;
+        while (right > left && GetPixel(dc, right, height / 3) == C_SLATE) right--;
+        assert(right > left);
+        for (int y = 0; y < height * 5 / 8; y++) {
+            for (int x = left; x <= (left + right) / 2; x++) {
+                COLORREF a = GetPixel(dc, x, y), b = GetPixel(dc, left + right - x, y);
+                assert(abs(GetRValue(a) - GetRValue(b)) <= 1);
+                assert(abs(GetGValue(a) - GetGValue(b)) <= 1);
+                assert(abs(GetBValue(a) - GetBValue(b)) <= 1);
+            }
+        }
         /* Count roof rows with partial coverage on either slope. */
         int smooth = 0;
         for (int y = height / 10; y < height * 3 / 10; y++) {

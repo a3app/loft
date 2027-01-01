@@ -1,8 +1,7 @@
 /* Standard Windows presentation. The layout in ui.c supplies positions and
    values. Windows owns the controls, painting, input, menus and scrollbars. */
-#define COBJMACROS
 #include "native.h"
-#include <wincodec.h>
+#include <math.h>
 
 typedef struct NativeView {
     int busy, manual, label, line, moved;
@@ -144,63 +143,84 @@ void native_line(Win *w, int x, int y, int width) {
     control(w, 3000 + w->native->line++, WC_STATICW, SS_ETCHEDHORZ, 0, x, y, width, 2, NULL);
 }
 
-/* USER32 drops nearly all edge coverage when shrinking a 1024 px icon.
-   Filter the PNG in premultiplied colours with the Windows imaging codec.
-   Only the finished HICON survives the first layout at a given DPI. */
-static HICON scaled_mark(const BYTE *png, DWORD len, int size) {
+/* The 96-unit Loft mark, with the roof, walls and lamp on one axis.
+   Integrate horizontal coverage on subpixel rows so fractional DPI keeps
+   both slopes smooth and the same width. Only the About icon uses this. */
+static double arc_inset(double radius, double distance) {
+    if (distance <= 0) return 0;
+    return radius - sqrt(max(0.0, radius * radius - distance * distance));
+}
+
+static void mark_span(double *row, int size, double left, double right) {
+    for (int x = max(0, (int)left); x < size && x < right; x++)
+        row[x] += min(x + 1.0, right) - max((double)x, left);
+}
+
+static void mark_row(double *body, double *lamp, int size, double axis, double scale, double y) {
+    if (y < 6 || y >= 90) return;
+    double left = -20, right = 20;
+    if (y < 29.52) {
+        /* Round the peak with an arc tangent to the two straight slopes. */
+        const double slope = (29.52 - 6) / 20, radius = 0.96;
+        const double norm = sqrt(1 + slope * slope), cy = 6 + radius * norm;
+        if (y < cy - radius) return;
+        right = y < cy - radius / norm ? radius - arc_inset(radius, cy - y) : (y - 6) / slope;
+        left = -right;
+    } else if (y < 68.16) {
+        right += arc_inset(4.4, y - 63.76);
+    } else {
+        double bottom = arc_inset(3.84, y - 86.16);
+        left += bottom;
+        right = 50.4 - bottom - arc_inset(3.2, 71.36 - y);
+    }
+    mark_span(body, size, axis + left * scale, axis + right * scale);
+    if (y >= 36.24 && y < 58.08) {
+        double half = (8.8 - arc_inset(2.56, fabs(y - 47.16) - 8.36)) * scale;
+        mark_span(lamp, size, axis - half, axis + half);
+    }
+}
+
+static HICON scaled_mark(int size, COLORREF ink) {
     if (size <= 0 || size > 1024) return NULL;
-    HRESULT init = CoInitialize(NULL);
-    if (FAILED(init) && init != RPC_E_CHANGED_MODE) return NULL;
-    IWICImagingFactory *factory = NULL;
-    IWICStream *stream = NULL;
-    IWICBitmapDecoder *decoder = NULL;
-    IWICBitmapFrameDecode *frame = NULL;
-    IWICFormatConverter *converter = NULL;
-    IWICBitmapScaler *scaler = NULL;
-    HICON icon = NULL;
+    enum { samples = 16 };
+    double scale = size / 96.0;
+    /* Snap the shared axis to a pixel centre or boundary for mirror symmetry. */
+    double axis = floor(2 * 37.6 * scale + 0.5) / 2;
+    int stride = (size + 15) / 16 * 2;
+    BYTE *bits = calloc(size, stride);
+    double *row = calloc(2 * size, sizeof *row);
     BITMAPINFO bi = {0};
     bi.bmiHeader = (BITMAPINFOHEADER){.biSize = sizeof(BITMAPINFOHEADER), .biWidth = size,
         .biHeight = -size, .biPlanes = 1, .biBitCount = 32};
     DWORD *pixels = NULL;
     HBITMAP color = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void **)&pixels, NULL, 0);
-    if (color &&
-        SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
-                                   &IID_IWICImagingFactory, (void **)&factory)) &&
-        SUCCEEDED(IWICImagingFactory_CreateStream(factory, &stream)) &&
-        SUCCEEDED(IWICStream_InitializeFromMemory(stream, (BYTE *)png, len)) &&
-        SUCCEEDED(IWICImagingFactory_CreateDecoderFromStream(factory, (IStream *)stream, NULL,
-                                                           WICDecodeMetadataCacheOnDemand, &decoder)) &&
-        SUCCEEDED(IWICBitmapDecoder_GetFrame(decoder, 0, &frame)) &&
-        SUCCEEDED(IWICImagingFactory_CreateFormatConverter(factory, &converter)) &&
-        SUCCEEDED(IWICFormatConverter_Initialize(converter, (IWICBitmapSource *)frame,
-                  &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, NULL, 0, WICBitmapPaletteTypeCustom)) &&
-        SUCCEEDED(IWICImagingFactory_CreateBitmapScaler(factory, &scaler)) &&
-        SUCCEEDED(IWICBitmapScaler_Initialize(scaler, (IWICBitmapSource *)converter,
-                                             size, size, WICBitmapInterpolationModeFant)) &&
-        SUCCEEDED(IWICBitmapScaler_CopyPixels(scaler, NULL, size * 4, size * size * 4, (BYTE *)pixels))) {
-        int stride = (size + 15) / 16 * 2;
-        BYTE *bits = calloc(size, stride);
-        if (bits) {
-            for (int y = 0; y < size; y++)
-                for (int x = 0; x < size; x++)
-                    if (!(pixels[y * size + x] >> 24)) bits[y * stride + x / 8] |= (BYTE)(0x80 >> (x % 8));
-            HBITMAP mask = CreateBitmap(size, size, 1, 1, bits);
-            free(bits);
-            if (mask) {
-                ICONINFO ii = {TRUE, 0, 0, mask, color};
-                icon = CreateIconIndirect(&ii);
-                DeleteObject(mask);
+    HICON icon = NULL;
+    if (bits && row && color) {
+        for (int y = 0; y < size; y++) {
+            memset(row, 0, 2 * size * sizeof *row);
+            for (int j = 0; j < samples; j++)
+                mark_row(row, row + size, size, axis, scale, (y + (j + 0.5) / samples) / scale);
+            for (int x = 0; x < size; x++) {
+                /* Premultiplied BGRA, plus the classic RDP transparency mask. */
+                double lamp = row[size + x] / samples, body = row[x] / samples - lamp;
+                DWORD a = (DWORD)(255 * (lamp + body) + 0.5);
+                DWORD r = (DWORD)(GetRValue(ink) * body + GetRValue(C_LAMP) * lamp + 0.5);
+                DWORD gch = (DWORD)(GetGValue(ink) * body + GetGValue(C_LAMP) * lamp + 0.5);
+                DWORD b = (DWORD)(GetBValue(ink) * body + GetBValue(C_LAMP) * lamp + 0.5);
+                pixels[y * size + x] = (a << 24) | (r << 16) | (gch << 8) | b;
+                if (!a) bits[y * stride + x / 8] |= (BYTE)(0x80 >> (x % 8));
             }
+        }
+        HBITMAP mask = CreateBitmap(size, size, 1, 1, bits);
+        ICONINFO ii = {TRUE, 0, 0, mask, color};
+        if (mask) {
+            icon = CreateIconIndirect(&ii);
+            DeleteObject(mask);
         }
     }
     if (color) DeleteObject(color);
-    if (scaler) IWICBitmapScaler_Release(scaler);
-    if (converter) IWICFormatConverter_Release(converter);
-    if (frame) IWICBitmapFrameDecode_Release(frame);
-    if (decoder) IWICBitmapDecoder_Release(decoder);
-    if (stream) IWICStream_Release(stream);
-    if (factory) IWICImagingFactory_Release(factory);
-    if (SUCCEEDED(init)) CoUninitialize();
+    free(row);
+    free(bits);
     return icon;
 }
 
@@ -212,11 +232,7 @@ void native_icon(Win *w, int x, int y, int size) {
     COLORREF bg = GetSysColor(COLOR_BTNFACE);
     int light = 299 * GetRValue(bg) + 587 * GetGValue(bg) + 114 * GetBValue(bg) < 128000;
     if (!h || (v->mark && v->mark_size == size && v->mark_light == light)) return;
-    DWORD len;
-    const BYTE *png = app_resource(light ? L"IDR_MARK_ON_DARK" : L"IDR_MARK", &len);
-    if (!png) return;
-    HICON icon = scaled_mark(png, len, size);
-    if (!icon) icon = CreateIconFromResourceEx((PBYTE)png, len, TRUE, 0x00030000, size, size, LR_DEFAULTCOLOR);
+    HICON icon = scaled_mark(size, light ? C_SNOW : C_INK);
     if (!icon) return;
     SendMessageW(h, STM_SETICON, (WPARAM)icon, 0);
     if (v->mark) DestroyIcon(v->mark);

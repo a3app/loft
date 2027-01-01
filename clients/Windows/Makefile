@@ -73,11 +73,9 @@ all: $(DIST)/arm64/loft.exe $(DIST)/arm64/bin/loft-service.exe
 endif
 
 ICONS := $(ROOT)/docs/brand/windows
-MARKS := $(ROOT)/docs/brand/png
 APP_RES := $(DIST)/obj/loft-trust.pem res/app.rc res/app.manifest $(ICONS)/loft.ico $(ICONS)/loft-file.ico \
-    $(MARKS)/loft-mark-1024.png $(MARKS)/loft-mark-on-dark-1024.png \
     $(TRAY_FILES) ../macOS/lang/en.lang design/lang/win.lang
-APP_INCLUDES := -I $(DIST)/obj -I res -I $(ICONS) -I $(MARKS) -I $(TRAY) -I ../macOS/lang -I design/lang
+APP_INCLUDES := -I $(DIST)/obj -I res -I $(ICONS) -I $(TRAY) -I ../macOS/lang -I design/lang
 
 $(DIST)/obj/x64/app.res: $(APP_RES) $(DIST)/obj/x64/loft-setup-stub.exe
 	mkdir -p $(@D)

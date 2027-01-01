@@ -76,8 +76,6 @@ def check_zip(path: Path, setup: bool = False) -> None:
         resources = {
             "IDR_ENGLISH": LANG / "en.lang",
             "IDR_WINDOWS": CLIENT / "design/lang/win.lang",
-            "IDR_MARK": BRAND / "png/loft-mark-1024.png",
-            "IDR_MARK_ON_DARK": BRAND / "png/loft-mark-on-dark-1024.png",
         }
         for theme, variant in (("DARK", ""), ("LIGHT", "-light")):
             for state, suffix in (("OFF", "-off"), ("ON", ""), ("ERR", "-err")):
