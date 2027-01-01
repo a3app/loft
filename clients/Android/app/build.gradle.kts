@@ -147,7 +147,7 @@ dependencies {
     implementation("androidx.recyclerview:recyclerview:1.4.0")
     implementation("com.google.android.material:material:1.14.0")
     // QR codes (drawing and decoding).
-    implementation("com.google.zxing:core:3.5.4")
+    implementation("com.google.zxing:core:3.6.0")
     // Camera for scanning QR codes: phone build only.
     add("phoneImplementation", "androidx.camera:camera-core:1.7.0")
     add("phoneImplementation", "androidx.camera:camera-camera2:1.7.0")
