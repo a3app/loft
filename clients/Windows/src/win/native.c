@@ -1,6 +1,8 @@
 /* Standard Windows presentation. The layout in ui.c supplies positions and
    values. Windows owns the controls, painting, input, menus and scrollbars. */
+#define COBJMACROS
 #include "native.h"
+#include <wincodec.h>
 
 typedef struct NativeView {
     int busy, manual, label, line, moved;
@@ -142,6 +144,66 @@ void native_line(Win *w, int x, int y, int width) {
     control(w, 3000 + w->native->line++, WC_STATICW, SS_ETCHEDHORZ, 0, x, y, width, 2, NULL);
 }
 
+/* USER32 drops nearly all edge coverage when shrinking a 1024 px icon.
+   Filter the PNG in premultiplied colours with the Windows imaging codec.
+   Only the finished HICON survives the first layout at a given DPI. */
+static HICON scaled_mark(const BYTE *png, DWORD len, int size) {
+    if (size <= 0 || size > 1024) return NULL;
+    HRESULT init = CoInitialize(NULL);
+    if (FAILED(init) && init != RPC_E_CHANGED_MODE) return NULL;
+    IWICImagingFactory *factory = NULL;
+    IWICStream *stream = NULL;
+    IWICBitmapDecoder *decoder = NULL;
+    IWICBitmapFrameDecode *frame = NULL;
+    IWICFormatConverter *converter = NULL;
+    IWICBitmapScaler *scaler = NULL;
+    HICON icon = NULL;
+    BITMAPINFO bi = {0};
+    bi.bmiHeader = (BITMAPINFOHEADER){.biSize = sizeof(BITMAPINFOHEADER), .biWidth = size,
+        .biHeight = -size, .biPlanes = 1, .biBitCount = 32};
+    DWORD *pixels = NULL;
+    HBITMAP color = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void **)&pixels, NULL, 0);
+    if (color &&
+        SUCCEEDED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
+                                   &IID_IWICImagingFactory, (void **)&factory)) &&
+        SUCCEEDED(IWICImagingFactory_CreateStream(factory, &stream)) &&
+        SUCCEEDED(IWICStream_InitializeFromMemory(stream, (BYTE *)png, len)) &&
+        SUCCEEDED(IWICImagingFactory_CreateDecoderFromStream(factory, (IStream *)stream, NULL,
+                                                           WICDecodeMetadataCacheOnDemand, &decoder)) &&
+        SUCCEEDED(IWICBitmapDecoder_GetFrame(decoder, 0, &frame)) &&
+        SUCCEEDED(IWICImagingFactory_CreateFormatConverter(factory, &converter)) &&
+        SUCCEEDED(IWICFormatConverter_Initialize(converter, (IWICBitmapSource *)frame,
+                  &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, NULL, 0, WICBitmapPaletteTypeCustom)) &&
+        SUCCEEDED(IWICImagingFactory_CreateBitmapScaler(factory, &scaler)) &&
+        SUCCEEDED(IWICBitmapScaler_Initialize(scaler, (IWICBitmapSource *)converter,
+                                             size, size, WICBitmapInterpolationModeFant)) &&
+        SUCCEEDED(IWICBitmapScaler_CopyPixels(scaler, NULL, size * 4, size * size * 4, (BYTE *)pixels))) {
+        int stride = (size + 15) / 16 * 2;
+        BYTE *bits = calloc(size, stride);
+        if (bits) {
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                    if (!(pixels[y * size + x] >> 24)) bits[y * stride + x / 8] |= (BYTE)(0x80 >> (x % 8));
+            HBITMAP mask = CreateBitmap(size, size, 1, 1, bits);
+            free(bits);
+            if (mask) {
+                ICONINFO ii = {TRUE, 0, 0, mask, color};
+                icon = CreateIconIndirect(&ii);
+                DeleteObject(mask);
+            }
+        }
+    }
+    if (color) DeleteObject(color);
+    if (scaler) IWICBitmapScaler_Release(scaler);
+    if (converter) IWICFormatConverter_Release(converter);
+    if (frame) IWICBitmapFrameDecode_Release(frame);
+    if (decoder) IWICBitmapDecoder_Release(decoder);
+    if (stream) IWICStream_Release(stream);
+    if (factory) IWICImagingFactory_Release(factory);
+    if (SUCCEEDED(init)) CoUninitialize();
+    return icon;
+}
+
 /* About uses the transparent mark, independent of the shared application
    icon used by the title bar. Keep each image for the lifetime of its DPI. */
 void native_icon(Win *w, int x, int y, int size) {
@@ -152,7 +214,9 @@ void native_icon(Win *w, int x, int y, int size) {
     if (!h || (v->mark && v->mark_size == size && v->mark_light == light)) return;
     DWORD len;
     const BYTE *png = app_resource(light ? L"IDR_MARK_ON_DARK" : L"IDR_MARK", &len);
-    HICON icon = png ? CreateIconFromResourceEx((PBYTE)png, len, TRUE, 0x00030000, size, size, LR_DEFAULTCOLOR) : NULL;
+    if (!png) return;
+    HICON icon = scaled_mark(png, len, size);
+    if (!icon) icon = CreateIconFromResourceEx((PBYTE)png, len, TRUE, 0x00030000, size, size, LR_DEFAULTCOLOR);
     if (!icon) return;
     SendMessageW(h, STM_SETICON, (WPARAM)icon, 0);
     if (v->mark) DestroyIcon(v->mark);

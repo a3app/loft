@@ -372,6 +372,15 @@ static void check_about_image(Win *w, int id, int width, int height) {
         assert(GetPixel(dc, width * 2 / 5, height / 2) == C_LAMP);
         COLORREF body = GetPixel(dc, width / 4, height / 2);
         assert(body == C_INK || body == C_SNOW);
+        /* Count roof rows with partial coverage on either slope. */
+        int smooth = 0;
+        for (int y = height / 10; y < height * 3 / 10; y++) {
+            for (int x = width / 6; x < width * 2 / 3; x++) {
+                COLORREF c = GetPixel(dc, x, y);
+                if (c != C_SLATE && c != body) { smooth++; break; }
+            }
+        }
+        assert(smooth >= height / 10);
     }
     SelectObject(dc, old);
     DeleteObject(image);
