@@ -62,6 +62,7 @@ type Snapshot struct {
 	State       string
 	Err         string
 	InstanceID  string
+	DeviceID    string // public ID used in panel forwarding rules
 	ProfileJSON string
 	// ProfileTag names the ProfileJSON document ("" when there is none).
 	// ProfileJSON can be megabytes and is copied into Java on every read,
@@ -329,6 +330,7 @@ func (e *Engine) Snapshot() *Snapshot {
 		State:       e.state,
 		Err:         e.err,
 		InstanceID:  transport.ClientInstance(),
+		DeviceID:    transport.ClientDeviceID(),
 		BytesUp:     e.bytesUp.Load(),
 		BytesDown:   e.bytesDown.Load(),
 		ProfileJSON: transport.ListsProfileJSON(),

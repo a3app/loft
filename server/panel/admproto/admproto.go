@@ -68,6 +68,8 @@ const (
 	OpRelayGet   = "relay.key.get"     // RelayKeyReq → IssuedKey (the key in relays.keys)
 	OpCtlRoll    = "controller.roll"   // CtlRoll → NodeConfig (new controller key, node restarts)
 
+	OpForwardGet    = "forward.get"
+	OpForwardApply  = "forward.apply"
 	OpChannels      = "channels.get"    // → ChannelsView
 	OpChannelSave   = "channels.save"   // Channel → ChannelsView
 	OpChannelDelete = "channels.delete" // ChannelName → ChannelsView

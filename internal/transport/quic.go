@@ -168,7 +168,7 @@ func (q *QUIC) Start(ctx context.Context) error {
 		conn.CloseWithError(0, "auth")
 		return err
 	}
-	auth := append(proof, hello.Encode()...)
+	auth := clientDeviceAuth(proof, hello)
 	if err := writeMsg(st, auth); err != nil {
 		conn.CloseWithError(0, "auth")
 		return fmt.Errorf("quic mux: %w", err)

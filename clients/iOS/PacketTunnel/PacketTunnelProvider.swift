@@ -149,6 +149,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, LoftPacketSink {
             completion(Self.err("no engine"))
             return
         }
+        // Keep the private device key inside the extension, outside shared profiles.
+        let files = FileManager.default
+        do {
+            let dir = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                    appropriateFor: nil, create: true)
+            eng.setInstanceFile(dir.appendingPathComponent("loft.instance").path)
+        } catch {
+            completion(error)
+            return
+        }
         engine = eng
         LoftEngineSetSink(eng, self)
         // A single-line link is converted to YAML before the engine sees it.

@@ -60,7 +60,15 @@ func relayIDFor(token []byte) string {
 // frontAuth checks 0x02 (nonce || eph_c || HMAC) against every accepted
 // client secret. seen rejects a replayed nonce.
 func frontAuth(fallback, blob []byte, seen *ecrypto.Nonces) (ecrypto.Auth, error) {
-	return ecrypto.FinishAuth(clientTokens(fallback), blob, seen)
+	a, err := ecrypto.FinishAuth(clientTokens(fallback), blob, seen)
+	if err != nil {
+		return a, err
+	}
+	// Check before adopting any live/parked mux or admitting a lease.
+	if !validDeviceAuth(blob, a.Rest) {
+		return ecrypto.Auth{}, ecrypto.ErrAuth
+	}
+	return a, nil
 }
 
 // verifyAny reports whether hello.SessionID is loft: sid v3 under the node

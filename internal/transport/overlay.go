@@ -49,6 +49,8 @@ type Overlay struct {
 	tab  map[string]*ovPeer // overlay IP
 	byS  map[*mux.Session]*ovPeer
 	byL3 map[l3Sink]*ovPeer
+	// Set once at node startup before accepting connections.
+	GatewayReply func(*ForwardPeer, []byte) bool
 }
 
 // l3Sink is an attached L3 session that can emit an IP datagram.
@@ -61,22 +63,23 @@ type l3Sink interface {
 // seen is the client's public address as the node saw it; together with
 // listen and p2pPub it lets other members try a direct P2P connection.
 type ovPeer struct {
-	rawUDP  bool
-	tagged  []wire.VLANAddress
-	root    *ovPeer         // non-nil on additional addresses
-	aliases map[int]*ovPeer // immutable after attach
-	pin     []byte          // PinOf the controller key the member's client trusts (Hello)
-	ip      string
-	member  string
-	inst    string
-	vlan    int
-	sess    *mux.Session
-	l3      l3Sink
-	seen    string
-	listen  uint16
-	p2pPub  []byte
-	ttl     *time.Timer
-	at      time.Time
+	rawUDP   bool
+	tagged   []wire.VLANAddress
+	root     *ovPeer         // non-nil on additional addresses
+	aliases  map[int]*ovPeer // immutable after attach
+	pin      []byte          // PinOf the controller key the member's client trusts (Hello)
+	ip       string
+	member   string
+	inst     string
+	platform string // set only after a signed device handshake
+	vlan     int
+	sess     *mux.Session
+	l3       l3Sink
+	seen     string
+	listen   uint16
+	p2pPub   []byte
+	ttl      *time.Timer
+	at       time.Time
 }
 
 // NewOverlay builds a switch for n (nil network yields nil).
@@ -166,7 +169,11 @@ func (o *Overlay) bind(st *wire.Status, h wire.Hello, sess *mux.Session, sink l3
 	member := h.MemberID
 	m := n.MemberByID(member)
 	multiVLAN := h.Caps.Has(wire.CapMultiVLAN) && st.Caps.Has(wire.CapMultiVLAN)
-	lease, code := o.Reg.AdmitPort(member, h.InstanceID, multiVLAN)
+	var legacy string
+	if len(h.DeviceProof) != 0 {
+		legacy = h.InstanceID
+	}
+	lease, code := o.Reg.AdmitDevice(member, sessionInstance(h), legacy, multiVLAN)
 	if !code.OK() {
 		// Unknown identities on a shared-token network can only enter VLAN 0.
 		if m != nil || AuthKeys != nil && AuthKeys.Len() != 0 || !n.Enabled {
@@ -186,6 +193,9 @@ func (o *Overlay) bind(st *wire.Status, h wire.Hello, sess *mux.Session, sink l3
 		code = wire.OK
 	}
 	st.Code, st.IP, st.InstanceID = code, lease.IP, lease.InstanceID
+	if legacy != "" {
+		st.InstanceID = legacy
+	} // keep the local instance file and old nodes compatible
 	st.Peers = n.PeersMode()
 	vlan := 0
 	st.NoNative = false
@@ -203,7 +213,7 @@ func (o *Overlay) bind(st *wire.Status, h wire.Hello, sess *mux.Session, sink l3
 		bits, _ := subnet.Mask.Size()
 		st.ExtraVLANs = append(st.ExtraVLANs, wire.VLANAddress{VLAN: wire.U16(a.VLAN), IP: a.IP, Prefix: uint8(bits), Gateway: seg.Gateway})
 	}
-	o.attachTo(st.IP, vlan, sess, sink, remote, member, lease.InstanceID, multiVLAN, portView(*st).Tagged(), st.ExtraVLANs)
+	o.attachTo(st.IP, vlan, sess, sink, remote, member, lease.InstanceID, platform(h), multiVLAN, portView(*st).Tagged(), st.ExtraVLANs)
 	// The direct path only knows one source VLAN. Route multi-VLAN traffic
 	// through the switch so the ACL always sees the selected binding.
 	st.P2P = 0
@@ -478,7 +488,7 @@ func (o *Overlay) Routed(host string) string {
 
 // attach records sess under overlay ip (replacing any previous row for this session).
 func (o *Overlay) attach(ip string, vlan int, sess *mux.Session, remote net.Addr, member, inst string) {
-	o.attachTo(ip, vlan, sess, nil, remote, member, inst, false, nil, nil)
+	o.attachTo(ip, vlan, sess, nil, remote, member, inst, "", false, nil, nil)
 }
 
 // removeLocked removes the whole port, including aliases, once. A stale
@@ -512,7 +522,7 @@ func (o *Overlay) removeLocked(p *ovPeer) bool {
 	return true
 }
 
-func (o *Overlay) attachTo(ip string, vlan int, sess *mux.Session, sink l3Sink, remote net.Addr, member, inst string, rawUDP bool, tagged, extra []wire.VLANAddress) {
+func (o *Overlay) attachTo(ip string, vlan int, sess *mux.Session, sink l3Sink, remote net.Addr, member, inst, platform string, rawUDP bool, tagged, extra []wire.VLANAddress) {
 	if ip == "" || sess == nil && sink == nil {
 		return
 	}
@@ -524,7 +534,7 @@ func (o *Overlay) attachTo(ip string, vlan int, sess *mux.Session, sink l3Sink, 
 			host = remote.String()
 		}
 	}
-	p := &ovPeer{rawUDP: rawUDP, tagged: tagged, ip: ip, member: member, inst: inst, vlan: vlan, sess: sess, l3: sink, seen: host, at: time.Now()}
+	p := &ovPeer{platform: platform, rawUDP: rawUDP, tagged: tagged, ip: ip, member: member, inst: inst, vlan: vlan, sess: sess, l3: sink, seen: host, at: time.Now()}
 	if len(extra) > 0 {
 		p.aliases = make(map[int]*ovPeer, len(extra))
 	}

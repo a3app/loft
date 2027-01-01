@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/a3app/loft/internal/forward"
 	"github.com/a3app/loft/internal/version"
 	"github.com/a3app/loft/server/panel/admproto"
 	"github.com/a3app/loft/server/panel/catalog"
@@ -114,7 +115,7 @@ func (s *Server) serveConn(c net.Conn) {
 // on success; read-only ops would flood the log because the panel polls them.
 func mutating(op string) bool {
 	switch op {
-	case admproto.OpNetworkApply, admproto.OpMemberKey, admproto.OpNodeRestart, admproto.OpDomainSet, admproto.OpCertInstall,
+	case admproto.OpForwardApply, admproto.OpNetworkApply, admproto.OpMemberKey, admproto.OpNodeRestart, admproto.OpDomainSet, admproto.OpCertInstall,
 		admproto.OpPackagesApply, admproto.OpPackageUnit, admproto.OpMTProtoSet, admproto.OpVLESSSet, admproto.OpVLESSClient, admproto.OpUpdateApply, admproto.OpTimezoneSet,
 		admproto.OpNetChange, admproto.OpNetConfirm, admproto.OpNetRevert,
 		admproto.OpChannelSave, admproto.OpChannelDelete, admproto.OpChannelSwitch, admproto.OpChannelRules,
@@ -281,6 +282,14 @@ func (s *Server) do(ctx context.Context, req admproto.Request) (any, error) {
 			return nil, err
 		}
 		return s.Ops.RelayGet(b)
+	case admproto.OpForwardGet:
+		return s.Ops.Forwards(ctx)
+	case admproto.OpForwardApply:
+		var b forward.Apply
+		if err := strict(req.Body, &b); err != nil {
+			return nil, err
+		}
+		return nil, s.Ops.ApplyForwards(ctx, b)
 	case admproto.OpChannels: // upstream links the node sends traffic out through
 		return s.Ops.Channels(ctx)
 	case admproto.OpChannelSave:

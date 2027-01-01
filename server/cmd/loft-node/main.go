@@ -3,14 +3,19 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/hex"
 	"flag"
 	"fmt"
+	"github.com/a3app/loft/internal/forward"
+	"github.com/a3app/loft/server/ingress"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -307,6 +312,13 @@ func main() {
 	}
 	if err := loadEgress(*dir, cfg); err != nil {
 		log.Printf("%v: members leave directly until it is fixed", err)
+	}
+	if overlay := transport.NetSwitch(); overlay != nil && !cfg.IsRelay() && *cfgPath != "" {
+		_, port, _ := net.SplitHostPort(cfg.Listen)
+		nport, _ := strconv.Atoi(port)
+		publications := ingress.New(overlay, nport)
+		transport.ForwardTLS = publications.TLS
+		go publications.Watch(context.Background(), filepath.Join(filepath.Dir(*cfgPath), forward.File), filepath.Join(*dir, "forward-status.json"))
 	}
 	go writeEgressStatus(*dir)
 	go reloadOnHUP(*dir, *cfgPath, cfg)

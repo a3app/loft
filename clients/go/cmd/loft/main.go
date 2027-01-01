@@ -269,6 +269,7 @@ func liveStatus(path string, sess *session, tunMu *sync.Mutex, tunDev **inbound.
 		Version: version.Line("loft"),
 		Bind:    protect.Bound(),
 		Overlay: transport.OverlayIP(),
+		Device:  transport.ClientDeviceID(),
 	}
 	st.SOCKS = socks
 	if st.SOCKS == "" {

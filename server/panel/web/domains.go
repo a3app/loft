@@ -6,12 +6,13 @@ package web
 // registrar), their records, and TLS certificates (issued by acme.go or
 // uploaded). Certificates for the node (loft-node, the server that clients
 // connect to) and the panel are installed by the helper (loft-panel-adm, via admproto);
-// extra ones are kept here for mail. It also keeps the panel's own A/AAAA
+// extra ones are kept here for mail and forwarded services. It also keeps the panel's own A/AAAA
 // records in step when the server's addresses change.
 
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
@@ -69,7 +70,7 @@ type zoneRec struct {
 	RegChecked time.Time `json:"reg_checked,omitzero"`
 }
 
-// certRec is an extra certificate kept by the panel (today: for mail),
+// certRec is an extra certificate kept by the panel (mail or forwarded services),
 // with its PEM chain and key so it can be renewed and handed to the mail
 // server. The node's and the panel's own certificates live in the settings
 // instead.
@@ -951,7 +952,11 @@ func (s *Server) watchDomains(ctx context.Context) {
 	}
 	st, _ := s.Settings.Get()
 	for _, c := range due {
-		if _, err := s.issueCert(ctx, "renewal", c.Names, c.Method, c.Use, st.ACMEEmail, c.ID); err != nil {
+		_, err := s.issueCert(ctx, "renewal", c.Names, c.Method, c.Use, st.ACMEEmail, c.ID)
+		if err == nil && c.Use == "service" {
+			err = s.refreshPublications(ctx, c.ID)
+		}
+		if err != nil {
 			s.logf("certificate renewal for %s failed: %v", strings.Join(c.Names, ", "), err)
 			s.sysEvent("cert-failed", strings.Join(c.Names, ", "))
 		}
@@ -987,8 +992,10 @@ func (s *Server) dns01For(names []string) (DNS01, error) {
 }
 
 // issueCert gets a certificate for names and puts it to use: the node's or
-// the panel's (installed by the helper), or kept for mail.
+// the panel's (installed by the helper), or kept for mail and forwarded services.
 func (s *Server) issueCert(ctx context.Context, by string, names []string, method, use, email, id string) (time.Time, error) {
+	s.certMu.Lock()
+	defer s.certMu.Unlock()
 	if s.ACME == nil {
 		return time.Time{}, errors.New("certificates are not configured")
 	}
@@ -1037,7 +1044,7 @@ func (s *Server) useCert(ctx context.Context, by string, names []string, method,
 				x.PanelCertUntil, x.PanelCertNames, x.PanelCertMethod = until, names, method
 			}
 		})
-	case "mail":
+	case "mail", "service":
 		s.dom.mu.Lock()
 		s.dom.load()
 		if id == "" {
@@ -1046,6 +1053,10 @@ func (s *Server) useCert(ctx context.Context, by string, names []string, method,
 		i := slices.IndexFunc(s.dom.f.Certs, func(c certRec) bool { return c.ID == id })
 		c := certRec{ID: id, Names: names, Method: method, Use: use, Until: until, Fullchain: fullchain, Key: key}
 		if i >= 0 {
+			if s.dom.f.Certs[i].Use != use {
+				s.dom.mu.Unlock()
+				return errors.New("certificate purpose cannot change")
+			}
 			s.dom.f.Certs[i] = c
 		} else {
 			s.dom.f.Certs = append(s.dom.f.Certs, c)
@@ -1055,7 +1066,9 @@ func (s *Server) useCert(ctx context.Context, by string, names []string, method,
 		if err != nil {
 			return err
 		}
-		s.syncMailCerts(ctx, by, nil)
+		if use == "mail" {
+			s.syncMailCerts(ctx, by, nil)
+		}
 	default:
 		return fmt.Errorf("unknown use %q", use)
 	}
@@ -1116,8 +1129,8 @@ func (s *Server) certIssueAny(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !slices.Contains([]string{"http-01", "dns-01"}, in.Method) || !slices.Contains([]string{"node", "panel", "mail"}, in.Use) {
-		fail(w, http.StatusBadRequest, "check: http-01 or dns-01; use: node, panel or mail")
+	if !slices.Contains([]string{"http-01", "dns-01"}, in.Method) || !slices.Contains([]string{"node", "panel", "mail", "service"}, in.Use) {
+		fail(w, http.StatusBadRequest, "check: http-01 or dns-01; use: node, panel, service or mail")
 		return
 	}
 	auditTarget(r, strings.Join(names, ", "))
@@ -1125,6 +1138,9 @@ func (s *Server) certIssueAny(w http.ResponseWriter, r *http.Request) {
 	by := userOf(r).Login
 	s.startJob(w, by, func(ctx context.Context) (any, error) {
 		until, err := s.issueCert(ctx, by, names, in.Method, in.Use, st.ACMEEmail, in.ID)
+		if err == nil && in.Use == "service" && in.ID != "" {
+			err = s.refreshPublications(ctx, in.ID)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -1156,13 +1172,21 @@ func (s *Server) certUpload(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "the key is not a PEM private key")
 		return
 	}
-	if !slices.Contains([]string{"node", "panel", "mail"}, in.Use) {
-		fail(w, http.StatusBadRequest, "use: node, panel or mail")
+	if in.Use == "service" {
+		if _, err := tls.X509KeyPair([]byte(in.Fullchain), []byte(in.Key)); err != nil {
+			fail(w, http.StatusBadRequest, "certificate and private key do not match")
+			return
+		}
+	}
+	if !slices.Contains([]string{"node", "panel", "mail", "service"}, in.Use) {
+		fail(w, http.StatusBadRequest, "use: node, panel, service or mail")
 		return
 	}
 	auditTarget(r, strings.Join(names, ", "))
 	by := userOf(r).Login
 	s.startJob(w, by, func(ctx context.Context) (any, error) {
+		s.certMu.Lock()
+		defer s.certMu.Unlock()
 		return nil, s.useCert(ctx, by, names, "upload", in.Use, "", in.Fullchain, in.Key, until)
 	})
 }
@@ -1177,6 +1201,25 @@ func (s *Server) certDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	auditTarget(r, in.ID)
+	s.publications.apply.Lock()
+	defer s.publications.apply.Unlock()
+	s.dom.mu.Lock()
+	s.dom.load()
+	service := slices.ContainsFunc(s.dom.f.Certs, func(c certRec) bool { return c.ID == in.ID && c.Use == "service" })
+	s.dom.mu.Unlock()
+	if service {
+		v, err := s.forwards(r.Context(), userOf(r).Login)
+		if err != nil {
+			admFail(w, err)
+			return
+		}
+		for _, rule := range v.Rules {
+			if rule.Cert == in.ID {
+				fail(w, 409, "certificate is used by a forwarding rule")
+				return
+			}
+		}
+	}
 	s.dom.mu.Lock()
 	defer s.dom.mu.Unlock()
 	s.dom.load()

@@ -73,13 +73,15 @@ type Server struct {
 	Hosts   []string
 	hostsMu sync.RWMutex
 	// Settings is the wizard's state; ACME issues certificates.
-	Settings *store.SettingsFile
-	ACME     *ACME
-	jobs     jobs
-	pres     presence
-	dom      domains
-	mail     mailCache
-	bk       backups
+	Settings     *store.SettingsFile
+	ACME         *ACME
+	certMu       sync.Mutex
+	jobs         jobs
+	pres         presence
+	dom          domains
+	publications publicationState
+	mail         mailCache
+	bk           backups
 	// ReleasesAPI and HTTP are for following GitHub releases (tests).
 	ReleasesAPI string
 	HTTP        *http.Client
@@ -175,6 +177,10 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("POST /api/net/change", s.need(area("network", store.Change), s.netChange))
 	mux.HandleFunc("POST /api/net/confirm", s.need(area("network", store.Change), s.netHeld(admproto.OpNetConfirm)))
 	mux.HandleFunc("POST /api/net/revert", s.need(area("network", store.Change), s.netHeld(admproto.OpNetRevert)))
+	mux.HandleFunc("GET /api/forward", s.need(ownerOnly, s.forwardGet))
+	mux.HandleFunc("POST /api/forward", s.need(ownerOnly, s.forwardSave))
+	mux.HandleFunc("POST /api/forward/grant", s.need(anyone, s.forwardGrant))
+	mux.HandleFunc("POST /api/forward/check", s.forwardCheck)
 	mux.HandleFunc("GET /api/channels", s.need(area("network", store.View), s.channels))
 	mux.HandleFunc("POST /api/channels/save", s.need(area("network", store.Change), channelOp[admproto.Channel](s, admproto.OpChannelSave)))
 	mux.HandleFunc("POST /api/channels/delete", s.need(area("network", store.Change), channelOp[admproto.ChannelName](s, admproto.OpChannelDelete)))
@@ -316,6 +322,13 @@ func (s *Server) guard(h http.Handler) http.Handler {
 		hd.Set("Referrer-Policy", "same-origin")
 		hd.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		if !s.hostOK(r.Host) {
+			// A new service may need HTTP-01 before it has a virtual host.
+			// Never dispatch unknown hosts through the panel mux.
+			if token, ok := strings.CutPrefix(r.URL.Path, "/.well-known/acme-challenge/"); ok && s.ACME != nil && r.Method == http.MethodGet && token != "" && !strings.Contains(token, "/") {
+				r.SetPathValue("token", token)
+				s.ACME.challenge(w, r)
+				return
+			}
 			http.Error(w, "unknown host", http.StatusMisdirectedRequest)
 			return
 		}

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/template"
 )
@@ -109,6 +110,7 @@ server {
 // Site is what the template needs.
 type Site struct {
 	Node, Panel         string
+	PanelPort           int    // external HTTPS port, zero for the standard port
 	Listen              string // the panel's HTTP address
 	NodeCert, NodeKey   string
 	PanelCert, PanelKey string
@@ -159,6 +161,13 @@ func (o *Ops) currentSite() (Site, error) {
 			if v, ok := strings.CutPrefix(strings.TrimSpace(ln), "PANEL_LISTEN="); ok && v != "" {
 				s.Listen = v
 			}
+			if v, ok := strings.CutPrefix(strings.TrimSpace(ln), "PANEL_HTTPS_PORT="); ok && v != "" {
+				port, err := strconv.ParseUint(v, 10, 16)
+				if err != nil || port == 0 {
+					return Site{}, errors.New("invalid PANEL_HTTPS_PORT")
+				}
+				s.PanelPort = int(port)
+			}
 		}
 	}
 	s.PanelCert, s.PanelKey = s.NodeCert, s.NodeKey
@@ -179,7 +188,18 @@ func (o *Ops) WriteSite() (changed bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	body := RenderSite(s)
+	c, _, err := o.readForwards()
+	if err != nil {
+		return false, err
+	}
+	extra, err := renderForwardHTTP(c, s.Listen)
+	if err != nil {
+		return false, err
+	}
+	return o.writeSiteBody(RenderSite(s) + extra)
+}
+
+func (o *Ops) writeSiteBody(body string) (bool, error) {
 	old, oldErr := os.ReadFile(o.nginxSite())
 	if oldErr == nil && string(old) == body {
 		return false, nil

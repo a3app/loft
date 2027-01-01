@@ -26,7 +26,7 @@ async function route(p, name, selector) {
   await p.waitForSelector(selector, { visible: true });
 }
 
-async function start(t) {
+async function start(t, saveNode) {
   const tmp = mkdtempSync(join(tmpdir(), 'lp-'));
   const bin = join(tmp, 'devstand');
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -40,7 +40,10 @@ async function start(t) {
     child.stderr.on('data', chunk => {
       output += chunk;
       const match = output.match(/http:\/\/127\.0\.0\.1:\d+\//);
-      if (match) resolve(match[0]);
+      if (match) {
+        if (saveNode) saveNode(output.match(/node files in (.+?); setup code/)[1]);
+        resolve(match[0]);
+      }
     });
   });
 }
@@ -159,7 +162,8 @@ async function checkVLANs(p) {
 }
 
 test('live panel against the real helper with simulated services', { timeout: 120000 }, async t => {
-  const url = await start(t);
+  let nodeDir;
+  const url = await start(t, dir => { nodeDir = dir; });
   const browser = await puppeteer.launch({ executablePath: process.env.PUPPETEER_EXECUTABLE_PATH, headless: true });
   t.after(() => browser.close());
   const errors = [];
@@ -197,6 +201,50 @@ test('live panel against the real helper with simulated services', { timeout: 12
   await click(p, '.wz-foot .pri');
   await p.waitForSelector('#page .cards', { visible: true });
   assert.match(await p.$eval('#foot .foot-about', el => el.textContent), /1\.0\.52-test/);
+
+  // Test on the disposable helper. The stand has no live node and never opens WAN ports.
+  await route(p, 'forward', 'button[onclick*="forwardEdit(-1)"]');
+  await click(p, 'button[onclick*="forwardEdit(-1)"]');
+  assert.equal(await value(p, '#fwKind'), 'https');
+  assert.equal(await value(p, '#fwAccess'), 'login');
+  await fill(p, '#fwDomain', 'site.example.net');
+  await p.select('#fwAccess', 'selected');
+  assert(await p.$eval('#fwACLBox', el => !el.hidden));
+  await click(p, '#fwSave');
+  assert(await p.$eval('#fwErr', el => !el.hidden && !!el.textContent));
+  await click(p, '#fwACLBox .fwUser');
+  await click(p, '#fwOn');
+  await click(p, '#fwSave');
+  await p.waitForFunction(() => !LIVE.fwSaving);
+  const fwDraft = (await get(p, 'forward')).table.rules[0];
+  assert.equal(fwDraft.on, false);
+  assert.equal(fwDraft.domain, 'site.example.net');
+  assert.equal(fwDraft.users.length, 1);
+  await click(p, '#page tr[onclick*="forwardEdit(0)"]');
+  assert.equal(await value(p, '#fwAccess'), 'selected');
+  assert(await p.$eval('#fwACLBox .fwUser', el => el.checked));
+  await click(p, '#fwOn');
+  await p.select('#fwKind', 'rdp');
+  assert.equal(await value(p,'#fwTo'), '3389');
+  assert.equal(await value(p,'#fwAccess'), 'ip');
+  assert(await p.$eval('#fwDomainBox', el => el.hidden));
+  await p.select('#fwTarget', '');
+  await fill(p, '#fwIP', '10.77.20.21');
+  await fill(p, '#fwSources', '192.0.2.0/24');
+  await click(p, '#fwSave');
+  await p.waitForFunction(() => !LIVE.fwSaving);
+  assert.equal(await p.$eval('#dlgRoot', e => e.querySelector('#fwErr')?.textContent || ''), '');
+  const fw = await get(p,'forward');
+  assert.equal(fw.table.rules[0].to, 3389);
+  assert.equal(fw.table.rules[0].ip, '10.77.20.21');
+  assert.equal(fw.table.rules[0].kind, 'both');
+  await click(p, '#page tr[onclick*="forwardEdit(0)"]');
+  await click(p, '#fwRemove');
+  await click(p, '#fwDelete');
+  await p.waitForFunction(() => !LIVE.fwSaving);
+  assert.equal((await get(p,'forward')).table.rules.length, 0);
+
+  await checkDeviceTarget(p, nodeDir);
 
   // A slow overview must not keep an authenticated switch hidden.
   const slow = await browser.newPage();
@@ -551,3 +599,63 @@ test('startup retries reads, never exposes demo data, and loads only the selecte
   assert.equal(states, 6);
   assert.deepEqual(writes, []);
 });
+
+// The disposable helper reads the same live and retained records as on a node.
+// Two real GET clients and address reuse are exercised in server/ingress.
+async function checkDeviceTarget(p, nodeDir) {
+  const devices = ['Windows','Android'].map((platform,i) => ({
+    member:'guest-01', device:'dv1-' + String(i+1).repeat(40),
+    inst:'test-' + i, platform, ip:'10.77.30.' + (40+i)
+  }));
+  function report(n) {
+    writeFileSync(join(nodeDir,'node-status.json'),JSON.stringify({
+      at:new Date(), members:devices.slice(0,n), devices
+    }));
+  }
+  report(2);
+  await route(p,'segments/30','#sgName');
+  const port = '.port[data-mid="guest-01"]';
+  const count = port+' .port-count';
+  await p.evaluate(()=>LIVE.loadPresence(true));
+  assert.equal(await p.$eval(count,el=>el.innerText),'2');
+  await click(p,port);
+  assert.equal(await p.$$eval('.conn-foot [data-device]',els=>els.length),2);
+  await click(p,'.conn-foot [data-device="'+devices[1].device+'"]');
+  await p.waitForSelector('#fwDevices input:checked');
+  assert.equal(await value(p,'#fwDevices input:checked'),devices[1].device);
+  await p.evaluate(()=>closeDlg());
+  report(1);
+  await p.evaluate(()=>LIVE.loadPresence(true));
+  assert.equal(await p.$eval(count,el=>el.hidden),true);
+  await route(p,'forward','button[onclick*="forwardEdit(-1)"]');
+  await p.evaluate(()=>LIVE.forwardRefresh());
+  await click(p,'button[onclick*="forwardEdit(-1)"]');
+  await p.select('#fwKind','rdp');
+  await fill(p,'#fwSources','192.0.2.0/24');
+  await p.select('#fwTarget','guest-01');
+  assert.equal(await p.$eval('#fwSave',el=>el.disabled),true);
+  assert.equal(await p.$$eval('#fwDevices input',els=>els.length),2);
+  await click(p,'#fwDevices input[value="'+devices[1].device+'"]');
+  assert.match(await p.$eval('#fwPreview',el=>el.innerText),/Android/);
+  await p.select('#fwTarget','bob');
+  assert.equal(await p.$eval('#fwDevices',el=>el.hidden),true);
+  assert.equal(await p.$eval('#fwSave',el=>el.disabled),false);
+  await p.select('#fwTarget','guest-01');
+  assert.equal(await p.$eval('#fwSave',el=>el.disabled),true);
+  await click(p,'#fwDevices input[value="'+devices[1].device+'"]');
+  await click(p,'#fwSave');
+  await p.waitForFunction(()=>!LIVE.fwSaving);
+  const rule = (await get(p,'forward')).table.rules[0];
+  assert.equal(rule.device,devices[1].device);
+  assert.equal(rule.member,'guest-01');
+  assert(!rule.ip);
+  writeFileSync(join(nodeDir,'forward-status.json'),JSON.stringify({[rule.id]:{waiting:true,active:0,count:0,bytes:0}}));
+  await p.evaluate(()=>LIVE.forwardRefresh());
+  assert.match(await p.$eval('#page',el=>el.innerText),/Ожидает устройство/);
+  await click(p,'#page tr[onclick*="forwardEdit(0)"]');
+  assert.equal(await value(p,'#fwDevices input:checked'),devices[1].device);
+  await click(p,'#fwRemove');
+  await click(p,'#fwDelete');
+  await p.waitForFunction(()=>!LIVE.fwSaving);
+  report(0);
+}

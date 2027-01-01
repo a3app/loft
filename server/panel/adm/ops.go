@@ -43,6 +43,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/a3app/loft/internal/forward"
 	"github.com/a3app/loft/internal/identity"
 	"github.com/a3app/loft/internal/netconf"
 	"github.com/a3app/loft/server/panel/admproto"
@@ -67,6 +68,8 @@ type Ops struct {
 	Etc, NginxSite, PanelEnv string
 	// NginxTest replaces `nginx -t` (tests).
 	NginxTest func() error
+	// ForwardBinds supplies simulated inputs for a disposable panel.
+	ForwardBinds []forward.Bind
 	// NginxEnabled is the sites-enabled link to the site; PanelTLS holds the
 	// panel's own certificate when it has a name of its own.
 	NginxEnabled, PanelTLS string

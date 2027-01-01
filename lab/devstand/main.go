@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/a3app/loft/internal/forward"
 	"github.com/a3app/loft/internal/identity"
 	"github.com/a3app/loft/server/panel/adm"
 	"github.com/a3app/loft/server/panel/admproto"
@@ -61,7 +62,7 @@ func main() {
 	// 2. Root operations with a fake systemctl: a restart "fails" when
 	// network.conf contains "# crash", so the panel's rollback path can be
 	// tried.
-	ops := &adm.Ops{Dir: node, Unit: "loft-node.service", UID: -1, GID: -1, Settle: 300 * time.Millisecond,
+	ops := &adm.Ops{ForwardBinds: []forward.Bind{{IP: "192.0.2.10", Name: "WAN"}}, Dir: node, Unit: "loft-node.service", UID: -1, GID: -1, Settle: 300 * time.Millisecond,
 		Etc: etc, PanelEnv: filepath.Join(etc, "panel.env"), NginxSite: filepath.Join(etc, "nginx-site.conf"), NginxTest: func() error { return nil }, PanelTLS: filepath.Join(etc, "panel-tls"),
 		Systemctl: func(_ context.Context, args ...string) (string, error) {
 			mu.Lock()
@@ -162,6 +163,7 @@ func main() {
 		Settings: store.OpenSettings(data), ACME: &web.ACME{Dir: data},
 		Adm: func(by string) web.Adm { return admproto.Client{Path: sock, By: by} }}
 	srv.SetBackupDir(data)
+	srv.SetDomainsFile(data)
 	h, err := srv.Handler()
 	if err != nil {
 		lg.Fatal(err)
@@ -189,6 +191,7 @@ func seed(dir string) {
 		fmt.Fprintf(&b, "create member %s\nconfig member %s name %s\nconfig member %s ipaddress %s\nconfig member %s vlan %d\nconfig member %s key_sha256 %s\nenable member %s\n",
 			m.id, m.id, m.name, m.id, m.ip, m.id, m.vlan, m.id, sha, m.id)
 	}
+	b.WriteString("config member guest-01 multi enable 3\n")
 	b.WriteString("ip access-list overlay\n  permit tcp any any eq 445 3389 vlan 20 10\n  deny ip any any vlan 30\n")
 	os.WriteFile(filepath.Join(dir, "network.conf"), []byte(b.String()), 0o640)
 	os.WriteFile(filepath.Join(dir, "members.keys"), []byte(keys), 0o600)

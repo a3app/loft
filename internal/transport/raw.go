@@ -110,7 +110,7 @@ func startRaw(ctx context.Context, conn net.Conn, token []byte, offer wire.Cap, 
 		conn.Close()
 		return nil, err
 	}
-	auth := append(proof, hello.Encode()...)
+	auth := clientDeviceAuth(proof, hello)
 	if err := writeMsg(conn, auth); err != nil {
 		conn.Close()
 		return nil, err

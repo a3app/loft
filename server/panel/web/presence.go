@@ -40,16 +40,18 @@ type nodeStatus struct {
 }
 
 type nodeMember struct {
-	Tagged []wire.VLANAddress `json:"tagged,omitempty"`
-	Member string             `json:"member"`
-	IP     string             `json:"ip"`
-	Inst   string             `json:"inst"`
-	From   string             `json:"from"`
-	Front  string             `json:"front,omitempty"`
-	Since  time.Time          `json:"since"`
-	Rx     uint64             `json:"rx,omitempty"`
-	Tx     uint64             `json:"tx,omitempty"`
-	Key    string             `json:"key,omitempty"` // "current" or "old" controller key; empty when unknown
+	Device   string             `json:"device,omitempty"`
+	Platform string             `json:"platform,omitempty"`
+	Tagged   []wire.VLANAddress `json:"tagged,omitempty"`
+	Member   string             `json:"member"`
+	IP       string             `json:"ip"`
+	Inst     string             `json:"inst"`
+	From     string             `json:"from"`
+	Front    string             `json:"front,omitempty"`
+	Since    time.Time          `json:"since"`
+	Rx       uint64             `json:"rx,omitempty"`
+	Tx       uint64             `json:"tx,omitempty"`
+	Key      string             `json:"key,omitempty"` // "current" or "old" controller key; empty when unknown
 }
 
 // presence is the last-seen memory, loaded from path on first use and
@@ -63,15 +65,17 @@ type presence struct {
 // memberConn is one live device of a member: the node reports it right now.
 // The member window's Connections tab draws a card per entry.
 type memberConn struct {
-	Tagged []wire.VLANAddress `json:"tagged,omitempty"`
-	Inst   string             `json:"inst"`            // device id the client sent (or the node minted)
-	IP     string             `json:"ip,omitempty"`    // the device's address inside the overlay
-	From   string             `json:"from,omitempty"`  // where the device connects from
-	Front  string             `json:"front,omitempty"` // how it carries loft over HTTPS
-	Since  time.Time          `json:"since,omitzero"`  // when this device attached
-	Rx     uint64             `json:"rx,omitempty"`
-	Tx     uint64             `json:"tx,omitempty"`
-	Key    string             `json:"key,omitempty"` // "current" or "old" controller key
+	Device   string             `json:"device,omitempty"`
+	Platform string             `json:"platform,omitempty"`
+	Tagged   []wire.VLANAddress `json:"tagged,omitempty"`
+	Inst     string             `json:"inst"`            // device id the client sent (or the node minted)
+	IP       string             `json:"ip,omitempty"`    // the device's address inside the overlay
+	From     string             `json:"from,omitempty"`  // where the device connects from
+	Front    string             `json:"front,omitempty"` // how it carries loft over HTTPS
+	Since    time.Time          `json:"since,omitzero"`  // when this device attached
+	Rx       uint64             `json:"rx,omitempty"`
+	Tx       uint64             `json:"tx,omitempty"`
+	Key      string             `json:"key,omitempty"` // "current" or "old" controller key
 }
 
 // memberPresence is one member's line in the UI: how many devices are online
@@ -143,7 +147,7 @@ func (s *Server) track(st nodeStatus) map[string]memberPresence {
 				x.Key = m.Key
 			}
 			x.Conns = append(x.Conns, memberConn{
-				Inst: m.Inst, IP: m.IP, Tagged: m.Tagged, From: m.From, Front: m.Front,
+				Device: m.Device, Platform: m.Platform, Inst: m.Inst, IP: m.IP, Tagged: m.Tagged, From: m.From, Front: m.Front,
 				Since: m.Since, Rx: m.Rx, Tx: m.Tx, Key: m.Key,
 			})
 			out[m.Member] = x

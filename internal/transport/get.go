@@ -344,7 +344,7 @@ func (g *GET) Start(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	auth := append(proof, hello.Encode()...)
+	auth := clientDeviceAuth(proof, hello)
 	g.sid = ecrypto.RandomID()
 	// A broken TCP path can affect consecutive dials. Allow two short,
 	// cancellable backoffs. The origin caches the initial Status, so keep

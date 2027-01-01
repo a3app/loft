@@ -201,6 +201,9 @@ func parkClient(sess *mux.Session, sid string, key []byte, seq uint64) {
 	}
 	clientHoldMu.Lock()
 	defer clientHoldMu.Unlock()
+	if sess.Closed() {
+		return
+	} // an old profile may close after its replacement started
 	clientHold.sess = sess
 	clientHold.sid = sid
 	clientHold.key = append([]byte(nil), key...)
@@ -279,7 +282,7 @@ func adoptServerMux(rest, token []byte) (ms *mux.Session, reused bool) {
 	h, err := wire.DecodeHello(rest)
 	inst := ""
 	if err == nil {
-		inst = h.InstanceID
+		inst = sessionInstance(h)
 	}
 	owner := parkOwner(token)
 	if inst != "" && err == nil && h.Caps.Has(wire.CapHold) {
@@ -359,7 +362,7 @@ func helloInstance(rest []byte) string {
 	if err != nil {
 		return ""
 	}
-	return h.InstanceID
+	return sessionInstance(h)
 }
 
 // takeParked removes and returns the parked mux for owner+inst, if it is

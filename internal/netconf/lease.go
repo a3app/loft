@@ -80,6 +80,12 @@ type Address struct {
 // AdmitPort reserves the complete address set before publishing any of it.
 // A legacy client receives only its native address.
 func (r *Registry) AdmitPort(memberID, instanceID string, multiVLAN bool) (Lease, wire.Code) {
+	return r.AdmitDevice(memberID, instanceID, "", multiVLAN)
+}
+
+// AdmitDevice can migrate an offline legacy lease on the first signed
+// handshake. An existing verified lease always wins over a client hint.
+func (r *Registry) AdmitDevice(memberID, instanceID, legacy string, multiVLAN bool) (Lease, wire.Code) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.gc()
@@ -102,18 +108,27 @@ func (r *Registry) AdmitPort(memberID, instanceID string, multiVLAN bool) (Lease
 	}
 	k := keyOf(memberID, l.InstanceID)
 	old := r.leases[k]
-	online := r.onlineOf(memberID)
+	var migrate string
+	if old == nil && legacy != "" && legacy != instanceID {
+		key := keyOf(memberID, legacy)
+		if prev := r.leases[key]; prev != nil && !prev.Online {
+			old = prev
+			migrate = key
+		}
+	}
+	// Returning after a disconnect consumes a slot too.
+	if (old == nil || !old.Online) && len(r.onlineOf(memberID)) >= m.MaxSessions() {
+		if !m.Multi {
+			return l, wire.AuthAlreadyOnline
+		}
+		return l, wire.AuthLimit
+	}
 	code := wire.OK
 	if old != nil {
 		l = *old
+		l.InstanceID = instanceID
 		code = wire.OKResumed
 	} else {
-		if !m.Multi && len(online) > 0 {
-			return l, wire.AuthAlreadyOnline
-		}
-		if len(online) >= m.MaxSessions() {
-			return l, wire.AuthLimit
-		}
 		var err error
 		l.IP, l.Sticky, err = r.pickIP(m)
 		if err != nil {
@@ -143,7 +158,10 @@ func (r *Registry) AdmitPort(memberID, instanceID string, multiVLAN bool) (Lease
 	}
 	l.Online = true
 	l.Seen = r.now()
-	changed := old == nil || !slices.Equal(old.Extra, l.Extra)
+	changed := old == nil || migrate != "" || !slices.Equal(old.Extra, l.Extra)
+	if migrate != "" {
+		r.drop(migrate, old)
+	}
 	r.leases[k] = &l
 	r.byIP[l.IP] = &l
 	for _, a := range l.Extra {

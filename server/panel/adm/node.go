@@ -112,6 +112,21 @@ func (o *Ops) DomainSet(ctx context.Context, req admproto.DomainSet) (admproto.N
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
+	fc, _, err := o.readForwards()
+	if err != nil {
+		return admproto.NodeInfo{}, err
+	}
+	for _, r := range fc.Rules {
+		if !r.On {
+			continue
+		}
+		if r.Domain == name || r.Domain == panel {
+			return admproto.NodeInfo{}, fmt.Errorf("%s is used by a forwarding rule", r.Domain)
+		}
+		if r.Login() && fc.Panel != panel {
+			return admproto.NodeInfo{}, errors.New("disable login-protected rules before changing panel domain")
+		}
+	}
 	// 1. Build the new node.conf and check it parses; keep every old file
 	// so undo can put them back.
 	nodeOld, err := os.ReadFile(o.nodeConf())

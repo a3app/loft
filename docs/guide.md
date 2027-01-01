@@ -450,6 +450,40 @@ curl -sS -H "Authorization: Bearer lpt_…" http://127.0.0.1:8091/api/network
 
 ---
 
+### Forwarding traffic to a network member
+
+As the panel owner, open **Internet → Forwarding → Add rule**. Select the node’s inbound IPv4 address, the service and the destination. Check both addresses at the bottom of the form. You can turn a rule off without deleting its settings.
+
+| Task | Service and public endpoint | Destination | Access |
+| --- | --- | --- | --- |
+| Open a NAS in a browser | HTTPS, `nas.example.org`, port 443 | NAS, HTTP on port 5000 | Sign in to loft |
+| Share a website with colleagues | HTTPS, `team.example.org`, same port 443 | Server, port 8080 | Selected users and roles |
+| Keep the certificate on the device | TLS passthrough, `box.example.org`, port 443 | Device, port 443 | By IP address or public |
+| Connect to a remote desktop | RDP, port 13389 | Work PC, port 3389 | Allowed IP addresses only |
+| Forward a range of ports | TCP + UDP, ports 9000–9003 | Internal IP, starting at port 8000 | Allowed IP addresses only |
+
+The last rule maps ports 9000–9003 to ports 8000–8003. A rule can cover up to 64 ports. The list supports up to 128 rules and 512 combinations of address, transport and port.
+
+**Destination.** If the port permits multiple devices, select a specific device even when only one is online. In Network segments a port shows a count when two or more devices are connected. Click it to see the platform, address and last ten characters of each device ID. Assign a different external port to each RDP destination.
+
+Update the node and panel first, then connect each device with an updated client. Existing shared-port rules require a device selection. A rule shows “Waiting for device” while the target is offline and follows its new IP when it returns. The client stores a private key in a `*.device` file beside its instance file. Keep this key on that installation. If the key is lost, select the new installation in the rule.
+
+On a single-device port, selecting the member is sufficient. To enter an address manually, use the member’s reserved IP or an address on a subnet with an explicit route through the member. The default route does not qualify. In mux mode, the local service must listen on `127.0.0.1` or all addresses. Update the client to use UDP over mux. In L3 mode, the service receives traffic on the TUN address. For a subnet behind the client, enable packet forwarding and configure a return route to the loft gateway. **Other IP protocol** requires L3, a protocol number and a single allowed source address.
+
+**Domains.** Point each name’s A record to the node’s inbound IP address. For a managed zone, you can have loft create the record for a public IPv4 address under **More**. If a record conflicts, loft keeps the existing one. For HTTPS, select an uploaded certificate designated for **Forwarding** or let the panel choose. The panel looks for a matching certificate and requests one through ACME if necessary. It uses DNS-01 for zones with a configured provider. Other names require public access to TCP port 80 for HTTP-01. Records and certificates remain in **Domains** if you delete the rule or a later step fails.
+
+HTTP selects the site by the Host header. For HTTPS, the node checks that the TLS server name (SNI) matches Host and can redirect HTTP to HTTPS. If the destination uses HTTPS, its certificate must be valid for the public name and trusted by the node. TLS passthrough requires the client to send a visible SNI. Standard RDP requires a separate public port for each PC. To connect by name through **RD Gateway**, the member must already have a gateway configured. The `.rdp` button creates a connection file without a password.
+
+**Signing in to loft.** Use a dedicated hostname for a protected site and select HTTPS with TLS termination on the node. New HTTPS services require panel sign-in by default. Allow all panel users or specify usernames and roles. A match on either is sufficient. Under **More**, you can also restrict access by IP address. Sign-in requires a panel account and a panel domain reachable over HTTPS. The browser returns to the original URL after exchanging a single-use code. The site session lasts up to an hour and the code is valid for one minute. The panel checks the session and permissions on every new request. Existing WebSocket connections may remain open after sign-out or account suspension. Disabling the rule closes them.
+
+If the public HTTPS port of the panel differs from 443, set the port in `/etc/loft-panel/panel.env`, for example `PANEL_HTTPS_PORT=24443`, and save the rule again. This setting changes the port in the sign-in URL. Configure the HTTPS listener separately.
+
+**Verification.** The node reads `forward.json` from the directory containing the file specified by `-c`. On Debian the path is `/etc/loft/forward.json` with permissions `0640 root:loft`. The file contains private keys. HTTP on port 80 uses nginx and the local listener at `127.0.0.1:18092`. SNI allows forwarding to share TCP port 443 with the node. The node occupies UDP port 443. Traffic travels over the member’s session. Web services receive the source IP in `X-Forwarded-For`. Check that the firewall and upstream router allow access to the public port. The panel does not change their settings.
+
+After saving, check the rule’s status. **Waiting for node** means the panel has no recent statistics. **On** confirms that the listener and session are available. Test the application from outside the network as well. Time ranges use the server clock. Enter the expiration date using the browser’s local time. Optional settings include logging, a connection limit and a total bandwidth limit for the rule. When the configuration changes, the node preserves connections for unchanged rules.
+
+---
+
 ## 12. Tests
 
 ```bash

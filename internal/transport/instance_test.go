@@ -14,11 +14,13 @@ func resetInstance(t *testing.T) {
 	t.Helper()
 	instMu.Lock()
 	instID = ""
+	instDevice = ""
 	instFile = ""
 	instMu.Unlock()
 	t.Cleanup(func() {
 		instMu.Lock()
 		instID = ""
+		instDevice = ""
 		instFile = ""
 		instMu.Unlock()
 	})

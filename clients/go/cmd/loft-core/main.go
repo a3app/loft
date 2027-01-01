@@ -1241,6 +1241,9 @@ func statusMTU(state, msg, ip string, tun bool, dns string, mtu int, up, down ui
 	if rts != "" {
 		routeKV = " routes=" + rts
 	}
+	if id := transport.ClientDeviceID(); state == "on" && id != "" {
+		routeKV += " device=" + id
+	}
 	if tags := transport.OverlayPort().TaggedStatus(); tags != "" {
 		routeKV += " vlans=" + tags
 	}

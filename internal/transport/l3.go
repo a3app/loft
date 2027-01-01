@@ -429,7 +429,7 @@ func l3Handshake(conn net.Conn, token []byte, offer wire.Cap, addr, sni string) 
 		conn.Close()
 		return nil, wire.Status{}, err
 	}
-	auth := append(proof, hello.Encode()...)
+	auth := clientDeviceAuth(proof, hello)
 	if err := writeMsg(conn, auth); err != nil {
 		conn.Close()
 		return nil, wire.Status{}, err

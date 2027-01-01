@@ -36,6 +36,8 @@ type Hello struct {
 	CC     byte
 	CCUp   uint32
 	CCDown uint32
+	// Optional authenticated installation identity, after the CC tuple.
+	DeviceProof []byte
 }
 
 // PinOf is the first 8 bytes of SHA-256 of a controller public key.
@@ -258,7 +260,7 @@ func (h Hello) Encode() []byte {
 	b = b[:off+12]
 	b = append(b, putStr(h.Program)...)
 	b = append(b, putStr(h.Software)...)
-	needCC := h.CC != CCDefault
+	needCC := h.CC != CCDefault || len(h.DeviceProof) != 0
 	if h.InnerSet || len(h.ControllerPin) > 0 || needCC {
 		// Without a cipher request the byte is ChaCha20-Poly1305, the default.
 		in := h.Inner
@@ -279,11 +281,18 @@ func (h Hello) Encode() []byte {
 				binary.BigEndian.PutUint32(r[1:5], h.CCUp)
 				binary.BigEndian.PutUint32(r[5:9], h.CCDown)
 				b = append(b, r[:]...)
+				if len(h.DeviceProof) == DeviceProofSize {
+					b = append(b, "LFD1"...)
+					b = append(b, h.DeviceProof...)
+				}
 			}
 		}
 	}
 	return b
 }
+
+// One platform byte, Ed25519 public key and signature.
+const DeviceProofSize = 1 + 32 + 64
 
 // DecodeHello reads a Hello. Trailing proto/caps are optional; unknown bytes are ignored.
 func DecodeHello(b []byte) (Hello, error) {
@@ -322,6 +331,12 @@ func DecodeHello(b []byte) (Hello, error) {
 						h.CC = r[0]
 						h.CCUp = binary.BigEndian.Uint32(r[1:5])
 						h.CCDown = binary.BigEndian.Uint32(r[5:9])
+						if len(r) >= 13 && string(r[9:13]) == "LFD1" {
+							if len(r) < 13+DeviceProofSize {
+								return Hello{}, ErrShort
+							}
+							h.DeviceProof = append([]byte(nil), r[13:13+DeviceProofSize]...)
+						}
 					}
 				}
 			}

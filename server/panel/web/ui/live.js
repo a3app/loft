@@ -51,7 +51,7 @@
   const L = { csrf: '', me: null, sha: '', node: null, info: null, wz: null };
   window.LIVE = L;
   // The network screens share one access right, "network", on the server.
-  const netRight = k => (k === 'prio' || k === 'iface-priorities' || k === 'channels' || k === 'addrs' || k === 'adapters' || k === 'network') ? 'network' : k;
+  const netRight = k => k === 'forward' ? 'forward' : (k === 'prio' || k === 'iface-priorities' || k === 'channels' || k === 'addrs' || k === 'adapters' || k === 'network') ? 'network' : k;
 
   // api is the one way to the server. It adds the CSRF token to every write,
   // sends the user to sign-in on 401, and throws an Error with the message
@@ -90,6 +90,20 @@
   // server's error wins, so more specific patterns must come first.
   // An error with no match is shown as the server wrote it.
   const RU = [
+    [/select a device for this member$/, () => 'Выберите порт и конкретное устройство'],
+    [/(invalid forwarding device|unknown device for this member)$/, () => 'Устройство не найдено на этом порту'],
+    [/^member offline$/, () => 'Устройство не в сети'],
+    [/^multiple active devices for member$/, () => 'Участник подключён с нескольких устройств'],
+    [/^L3 session required$/, () => 'Требуется подключение L3'],
+    [/^rules changed, reload the page$/, () => 'Правила изменились. Обновите список.'],
+    [/conflicting rule for /, () => 'Этот вход уже занят другим правилом'],
+    [/is reserved by loft$/, () => 'Порт или имя зарезервированы для loft'],
+    [/enter an exact domain and a single port$/, () => 'Укажите домен и один внешний порт'],
+    [/select users or roles$/, () => 'Выберите пользователя или роль'],
+    [/enter source IPs or subnets$|invalid source /, () => 'Укажите IP или подсеть источника'],
+    [/select an authorized member, reserved IP or routed LAN address$/, () => 'Выберите участника, закреплённый IP или адрес из маршрутов сети'],
+    [/invalid port or range/, () => 'Проверьте порты'],
+    [/^access denied$/, () => 'Доступ запрещён'],
     [/^wrong login or password$/, () => 'Неверный логин или пароль'],
     [/^wrong setup code$/, () => 'Неверный код установки'],
     [/^too many attempts/, () => 'Слишком много попыток — подождите и попробуйте снова'],
@@ -347,6 +361,8 @@
     V.settings = settingsView;
     V.network = networkView;
     V.channels = channelsPage;
+    MENU.find(g => g.id === 'net').items.push(['forward', 'Переадресация']);
+    V.forward = forwardPage;
     V.adapters = addrsPage;
     V.addrs = addrsPage;
     S.prio = 'default';
@@ -501,7 +517,16 @@
   // start-up state, when known. An owner whose setup wizard is not finished
   // is sent back into it; everyone else lands on the page from the address.
   async function signedIn(me, st) {
-    L.me = me; L.csrf = me.csrf; L.pk = null;
+    L.me = me; L.csrf = me.csrf; L.pk = null; L.fw = null;
+    const service = /^service[/]([a-zA-Z0-9_-]{1,64})[/]([a-f0-9]{64})$/.exec(L.want);
+    if (service) {
+      L.want = '';
+      try {
+        const grant = await api('POST', '/api/forward/grant', { id: service[1], proof: service[2] });
+        location.replace(grant.url);
+        return;
+      } catch (e) { toast(e.message); }
+    }
     S.ver = me.version || st?.version || '';
     L.portActivity = !!(st?.port_activity ?? me.port_activity);
     const packages = loadPackages(); // the menu shows Mail only with the mail server
@@ -2067,7 +2092,7 @@
   const roleName = r => (r && (r.builtin || r.id === 'owner') ? ROLE_RU[r.id] : r && r.name) || '—';
   const roleOf = id => ((L.us && L.us.roles) || []).find(r => r.id === id);
   // L.can(area) - may change; L.can(area, 1) - may at least view.
-  L.can = (a, l = 2) => !!(L.me && L.me.perms && L.me.perms[a] >= l);
+  L.can = (a, l = 2) => a === 'forward' ? L.me?.role === 'owner' : !!(L.me && L.me.perms && L.me.perms[a] >= l);
   // Go's zero time ("0001-01-01...") means "never".
   const when2 = v => v && !String(v).startsWith('0001') ? new Date(v).toLocaleString(LOC(), { dateStyle: 'short', timeStyle: 'short' }) : '—';
   const agoT = v => { if (!v || String(v).startsWith('0001')) return '—'; const s = (Date.now() - new Date(v)) / 1000; return s < 90 ? 'сейчас' : s < 3600 ? Math.round(s / 60) + ' мин назад' : s < 86400 ? Math.round(s / 3600) + ' ч назад' : Math.round(s / 86400) + ' дн. назад'; };
@@ -2641,12 +2666,17 @@
       const stuck = x.online && L.portUp[id] && (now - L.portUp[id] >= STUCK_MS) && !(L.portAct[id] && now - L.portAct[id] < STUCK_MS);
       const via = x.online && viaRelay(x.from, relays);
       const why = oldKey ? 'старый ключ' : stuck ? 'нет трафика' : via ? 'через релей' : '';
-      EXTRA[id] = [x.front ? 'loft · ' + x.front : 'loft', `${x.online} / ${Math.max(x.devices, x.online)}`, x.online ? 'сейчас' : agoT(x.last), extra, !!why, why];
+      EXTRA[id] = [x.front ? 'loft · ' + x.front : 'loft', `${x.online} / ${Math.max(x.devices, x.online)}`, x.online ? 'сейчас' : agoT(x.last), extra, !!why, why, x.online];
     }
   }
   function paintPortLeds() {
     document.querySelectorAll('.face .port[data-mid]').forEach(port => {
       const x = EXTRA[port.dataset.mid] || [];
+      const count = port.querySelector('.port-count');
+      if (count) {
+        count.hidden = !x[3] || !(x[6]>1) || port.classList.contains('off');
+        count.textContent = count.hidden ? '' : String(x[6]);
+      }
       const leds = port.querySelectorAll('i.led');
       if (leds.length >= 2) {
         leds[0].classList.toggle('on', !!x[3]);
@@ -2681,8 +2711,9 @@
     if (!m || !m.conns || !m.conns.length) return [];
     const relays = (L.pres.relays || []);
     return m.conns.map(c => ({
-      prog: '', ver: '',
-      inst: shortInst(c.inst), ov: c.ip || '—', tagged: c.tagged || [],
+      prog: c.platform || '', ver: '', member: id, device: c.device || '',
+      forward: !!c.device && L.can('forward'),
+      inst: c.device ? c.device.slice(-10) : shortInst(c.inst), ov: c.ip || '—', tagged: c.tagged || [],
       front: c.front || '', relay: relayIdFor(c.from, relays),
       addr: c.from || '—', since: connSince(c.since), seen: 'сейчас',
       rx: connBytes(c.rx), tx: connBytes(c.tx),
@@ -3268,7 +3299,7 @@
   L.dm = null; L.dz = null; L.dzRecs = null;
   const DNSK = { cloudflare: ['Cloudflare', 'API-токен с правом Zone.DNS — Edit'], digitalocean: ['DigitalOcean', 'API-токен с правом записи'], namecheap: ['Namecheap', 'API-ключ; IP этого сервера должен быть в белом списке API'], manual: ['Вручную', 'записи вносите у регистратора сами'] };
   const TTLS = [[0, 'авто'], [300, '5 минут'], [3600, '1 час'], [86400, '1 день']];
-  const USE = { node: 'нода loft', panel: 'панель', mail: 'почта (SMTP, IMAP)' };
+  const USE = { node: 'нода loft', panel: 'панель', mail: 'почта (SMTP, IMAP)', service: 'Переадресация' };
   async function loadDomains() {
     try { L.dm = await api('GET', '/api/domains'); } catch (e) { toast('Домены не прочитаны: ' + e.message); L.dm = L.dm || { providers: [], zones: [], certs: [] }; }
     if (!L.dz || !L.dm.zones.some(z => z.name === L.dz)) L.dz = (L.dm.zones[0] || {}).name || null;
@@ -3723,7 +3754,7 @@
     if (S.route === route && !$('#dlgRoot').firstChild && !document.activeElement?.matches('input,textarea,select')) render();
   });
   setInterval(() => {
-    if (L.me && L.portActivity && S.route === 'segments') loadPresence(true);
+    if (L.me && S.route === 'segments' && !document.hidden) loadPresence(true);
   }, 5000);
   setInterval(refreshStatus, 30000);
 
@@ -3732,6 +3763,250 @@
   window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
   // #setup / #login left in history or a bookmark must not pin a screen.
   const settle = r => { if (location.hash.slice(1) !== r) history.replaceState(null, '', '#' + r); S.route = r; S.arg = ''; };
+
+  // A single editor for named services, port mappings and IP protocols.
+  const forwardKinds = {
+    https: ['HTTPS', 443, 80], http: ['HTTP', 80, 80], tls: ['TLS · без расшифровки', 443, 443],
+    rdg: ['RD Gateway', 443, 443], rdp: ['RDP', 13389, 3389], ssh: ['SSH', 2222, 22], wg: ['WireGuard', 51820, 51820],
+    tcp: ['TCP'], udp: ['UDP'], both: ['TCP + UDP'], ip: ['Другой IP-протокол']
+  };
+  const fwMember = id => (L.fw.members || []).find(m => m.id === id);
+  const fwDevices = id => (L.fw.table.devices || []).filter(d => d.member === id);
+  const fwDevice = r => r.device && fwDevices(r.member).find(d => d.device === r.device);
+  const fwName = r => {
+    const d = fwDevice(r);
+    if (r.device) return [d?.platform || 'Loft', r.device.slice(-10), d?.online && d.ip].filter(Boolean).join(' · ');
+    return fwMember(r.member)?.name || r.member || r.ip;
+  };
+  const fwPort = (p, len) => p ? String(p) + (len ? '–' + (p + len) : '') : '…';
+  const fwEntry = r => {
+    if (r.kind === 'ip') return r.bind + ' · IP ' + r.protocol;
+    if (r.kind === 'https' || r.kind === 'http') return r.kind + '://' + r.domain + (r.from === forwardKinds[r.kind][1] ? '' : ':' + r.from);
+    return (r.domain || r.bind) + ':' + fwPort(r.from, r.last ? r.last - r.from : 0);
+  };
+  const fwDest = r => {
+    const name = fwName(r) || '…';
+    if (r.kind === 'ip') return name;
+    const port = fwPort(r.to, r.last ? r.last - r.from : 0);
+    return r.device && !fwDevice(r)?.online ? name + ' · ' + 'Порт' + ' ' + port : name + ':' + port;
+  };
+  const fwAccess = { ip: 'Только с указанных IP', public: 'Всем из интернета', login: 'После входа в loft', selected: 'Пользователи и роли' };
+  const fwEsc = v => esc(String(v ?? ''));
+  const loadForward = async () => {
+    if (!L.can('forward')) return;
+    const seq = L.fwSeq = (L.fwSeq || 0) + 1;
+    L.fwBusy = true;
+    try {
+      const data = await api('GET', '/api/forward');
+      if (seq !== L.fwSeq || !L.can('forward')) return;
+      L.fw = data; L.fwError = '';
+    } catch (e) { if (seq === L.fwSeq) L.fwError = e.message; }
+    finally {
+      if (seq === L.fwSeq) {
+        L.fwBusy = false;
+        if (S.route === 'forward') render();
+      }
+    }
+  };
+  const pollForward = () => {
+    if (S.route === 'forward' && L.me && !document.hidden && !L.fwSaving && !L.fwBusy && !$('#dlgRoot .dlg-body')) loadForward();
+  };
+  setInterval(pollForward, 10000);
+  L.forwardRefresh = loadForward;
+  function forwardPage() {
+    if (!L.can('forward')) return pageHead('Переадресация', 'Только для владельца');
+    const head = pageHead('Переадресация', '');
+    if (L.fwError) return head + `<div class="empty">${esc(L.fwError)} <button class="btn" onclick="LIVE.forwardRefresh()">Повторить</button></div>`;
+    if (!L.fw) { if (!L.fwBusy) loadForward(); return head + '<p class="mute">Загружаю…</p>'; }
+    const t = L.fw.table, rules = t.rules || [];
+    const rows = rules.map((r, i) => {
+      const st = t.status?.[r.id], label = r.label || forwardKinds[r.preset || r.kind][0];
+      const expired = r.until && r.until * 1000 <= Date.now();
+      const state = !r.on ? 'Выключено' : expired ? 'Срок истёк' : st?.error ? ru(st.error) : st?.waiting && !st.paused ? 'Ожидает устройство' : !st ? 'Ожидание ноды' : st.paused ? 'Вне расписания' : r.hours || 'Включено';
+      const source = t.binds?.find(x => x.ip === r.bind)?.name || r.bind;
+      const link = ['http','https'].includes(r.kind) && r.on && !expired;
+      return `<tr class="click" onclick="LIVE.forwardEdit(${i})">
+        <td onclick="event.stopPropagation()"><label class="sw"><input type="checkbox" aria-label="${esc(label)}" ${r.on ? 'checked' : ''} onchange="LIVE.forwardSwitch(${i},this)"><i></i></label></td>
+        <td><b>${esc(label)}</b><span class="sub">${esc(source)} · ${esc(forwardKinds[r.kind][0])}</span></td>
+        <td>${link ? `<a href="${esc(fwEntry(r))}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">${esc(fwEntry(r))}</a>` : `<span class="mono">${esc(fwEntry(r))}</span>`}<span class="sub">${esc(fwAccess[r.access])}${r.sources?.length && r.access!=='ip' ? ' + IP' : ''}</span></td>
+        <td>${fwEsc(fwDest(r))}${r.device?`<span class="sub">${fwEsc(r.member)}</span>`:''}${['rdp','rdg'].includes(r.preset) ? ` <button type="button" class="btn sm" onclick="event.stopPropagation();LIVE.forwardRDP(${i})">.rdp</button>` : ''}</td>
+        <td>${pill(esc(state), st?.error || st?.waiting || expired ? 'warn' : r.on && st && !st.paused ? 'ok' : '')}${st ? `<span class="sub" title="${st.seen ? fwEsc(new Date(st.seen * 1000).toLocaleString(LOC())) : ''}">${st.active} / ${st.count} · ${bytes(st.bytes)}</span>` : ''}</td>
+        <td><button class="icb" aria-label="Изменить" type="button" onclick="event.stopPropagation();LIVE.forwardEdit(${i})">${ic('i-edit')}</button></td></tr>`;
+    }).join('');
+    return head + `<div class="acts"><button class="btn pri" onclick="LIVE.forwardEdit(-1)">${ic('i-plus')}Добавить правило</button><button class="btn" onclick="LIVE.forwardRefresh()">Обновить</button></div>` +
+      (rows ? table(['','Сервис','Снаружи','Внутри сети','Состояние',''],rows) : '<div class="empty">Правил пока нет</div>');
+  }
+  L.forwardRDP = i => {
+    const r = L.fw.table.rules[i];
+    const save = pc => {
+      if (!/^[a-zA-Z0-9._-]+(:[0-9]{1,5})?$/.test(pc)) return toast('Укажите имя или IP компьютера');
+      const body = 'full address:s:' + pc + '\r\nprompt for credentials:i:1\r\n' +
+        (r.preset === 'rdg' ? 'gatewayusagemethod:i:1\r\ngatewayhostname:s:' + (r.from === 443 ? r.domain : fwEntry(r)) + '\r\n' : '');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([body], { type: 'application/rdp' }));
+      a.download = (r.member || r.ip) + '.rdp'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      closeDlg();
+    };
+    if (r.preset !== 'rdg') return save(fwEntry(r));
+    dialog('RD Gateway', esc(fwEntry(r)), '<div class="fld"><label for="fwpc">Компьютер за шлюзом</label><input id="fwpc"></div>', '<button class="btn pri" id="fwdown">Скачать .rdp</button>');
+    $('#fwdown').onclick = () => save($('#fwpc').value.trim());
+  };
+  const fwStore = async (change, base = L.fw.table.base) => {
+    if (L.fwSaving) return false;
+    L.fwSaving = true;
+    try {
+      await job('/api/forward', { base, ...change });
+      closeDlg(); await loadForward(); setTimeout(pollForward, 1600); toast('Сохранено'); return true;
+    } catch (e) {
+      const err = $('#fwErr');
+      if (err) { err.hidden = false; err.textContent = e.message; err.scrollIntoView({block:'nearest'}); }
+      else toast(e.message);
+      return false;
+    } finally { L.fwSaving = false; }
+  };
+  L.forwardSwitch = async (i,el) => {
+    const rule = L.fw.table.rules[i]; el.disabled = true;
+    if (!await fwStore({rule:{...rule,on:el.checked}})) el.checked = rule.on;
+    el.disabled = false;
+  };
+  L.forwardFor = async btn => {
+    const {member, device} = btn.dataset;
+    if (!L.can('forward')) return;
+    await loadForward();
+    if (!btn.isConnected || !L.can('forward')) return;
+    if (!L.fw || L.fwError) return toast(L.fwError || 'Устройство не найдено на этом порту');
+    if (!fwMember(member) || !fwDevices(member).some(d => d.device === device)) return toast('Устройство не найдено на этом порту');
+    L.forwardEdit(-1, {member, device});
+  };
+  L.forwardEdit = (i, target = {}) => {
+    const f = L.fw, t = f.table, nw = i < 0;
+    const r = nw ? { kind:'https', bind:t.binds?.[0]?.ip, from:443, to:80, on:true, access:'login', redirect:true, ...target } : t.rules[i];
+    const kind = r.preset || r.kind;
+    const opts = (entries,value) => entries.map(([k,l]) => `<option value="${fwEsc(k)}" ${value === k ? 'selected' : ''}>${fwEsc(l)}</option>`).join('');
+    const field = (id,l,html) => `<div id="${id}Box" class="fld"><label for="${id}">${esc(l)}</label>${html}</div>`;
+    const input = (id,l,v,ph='',extra='') => field(id,l,`<input id="${id}" autocomplete="off" value="${fwEsc(v)}" placeholder="${fwEsc(ph)}" ${extra}>`);
+    const select = (id,l,entries,v) => field(id,l,`<select id="${id}">${opts(entries,v)}</select>`);
+    const check = (id,l,v) => `<label class="chk" id="${id}Box"><input id="${id}" type="checkbox" ${v?'checked':''}>${esc(l)}</label>`;
+    const checks = (entries,values,cls) => entries.map(([k,l]) => `<label class="chk"><input type="checkbox" class="${cls}" value="${fwEsc(k)}" ${(values || []).includes(k)?'checked':''}>${fwEsc(l)}</label>`).join('');
+    const line = (...items) => `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(158px,100%),1fr));gap:14px">${items.join('')}</div>`;
+    const modes = ks => opts(ks.map(k => [k,forwardKinds[k][0]]),kind);
+    const pcs = (f.members || []).map(m => [m.id,[m.name || m.id,m.multi?(m.name && m.name!==m.id && m.id):m.ip,m.vlan?'VLAN '+m.vlan:''].filter(Boolean).join(' · ')]);
+    if (r.member && !pcs.some(([id]) => id===r.member)) pcs.unshift([r.member,r.member+' · —']);
+    const binds = (t.binds || []).map(a => [a.ip,a.name+' · '+a.ip]);
+    if (r.bind && !binds.some(([ip]) => ip===r.bind)) binds.unshift([r.bind,r.bind+' · —']);
+    const selected = r.ip ? '' : r.member || pcs[0]?.[0];
+    const v = id => $('#'+id).value.trim(), on = id => $('#'+id).checked;
+    const set = (id,val) => { $('#'+id).value = val; };
+    const show = (id,yes) => { $('#'+id+'Box').hidden = !yes; };
+    const body = line(
+      select('fwBind','Вход',binds,r.bind),
+      field('fwKind','Сервис',`<select id="fwKind"><optgroup label="По домену">${modes(['https','http','tls','rdg'])}</optgroup><optgroup label="По порту">${modes(['rdp','ssh','wg','tcp','udp','both'])}</optgroup>${modes(['ip'])}</select>`)) +
+      line(input('fwDomain','Домен',r.domain,'nas.example.org','list="fwNames" maxlength="253"'),
+        select('fwProto','Протокол',[['tcp','TCP'],['udp','UDP'],['both','TCP + UDP']],r.kind),
+        input('fwNumber','Номер IP-протокола',r.protocol,'47 · GRE'),
+        input('fwExt','Внешний порт',r.from ? fwPort(r.from,r.last?r.last-r.from:0) : '','8000–8010')) +
+      `<datalist id="fwNames"></datalist><div class="hint" id="fwHint"></div>` +
+      line(select('fwTarget','Куда',[...pcs,['','Указать IP вручную…']],selected),
+        input('fwIP','Внутренний IP',r.ip,'192.168.1.20')) +
+      '<fieldset id="fwDevices" hidden></fieldset>' +
+      line(select('fwBackend','На устройстве',[['http','HTTP'],['https','HTTPS']],r.up_tls?'https':'http'),
+        input('fwTo','Внутренний порт',r.to || '','Как внешний')) +
+      line(select('fwAccess','Кому разрешить',Object.entries(fwAccess),r.access),
+        input('fwSources','IP или подсеть',(r.sources || []).join(', '),'192.0.2.0/24')) +
+      `<div id="fwACLBox">${line(
+        '<div><b>Пользователи</b>' + checks((f.users || []).map(k=>[k,k]),r.users,'fwUser')+'</div>',
+        '<div><b>Роли</b>' + checks(Object.entries(f.roles || {}).map(([id,name])=>[id,ROLE_RU[id] || name]),r.roles,'fwRole')+'</div>'
+      )}</div>` +
+      `<details><summary style="cursor:pointer">Дополнительно</summary><div style="display:grid;gap:12px;padding-top:12px">
+       ${input('fwLabel','Описание',r.label,'','maxlength="80"')}
+       ${input('fwLoginIP','Дополнительно ограничить по IP',r.access==='ip'?'':(r.sources || []).join(', '),'192.0.2.0/24')}
+       ${select('fwCert','Сертификат',[['','Автоматически · Let’s Encrypt'],...Object.entries(f.certs || {})],r.cert || '')}
+       ${check('fwDNS','Создать DNS-запись в управляемой зоне',r.dns)}
+       ${check('fwRedirect','Перенаправлять HTTP на HTTPS',r.redirect)}
+       ${check('fwRewrite','Заменить Host внутренним адресом',r.rewrite)}
+       ${line(input('fwHours','Часы работы сервера',r.hours,'09:00-18:00'),input('fwUntil','Срок действия',r.until?new Date((r.until-new Date(r.until*1000).getTimezoneOffset()*60)*1000).toISOString().slice(0,16):'','','type="datetime-local"'))}
+       ${line(input('fwLimit','Лимит соединений',r.limit || '','512','type="number" min="1" max="4096"'),input('fwMbps','Скорость, Мбит/с',r.mbps || '','','type="number" min="1" max="10000"'))}
+       ${check('fwLog','Записывать подключения в журнал ноды',r.log)}
+      </div></details><div class="uri" id="fwPreview" aria-live="polite"></div><div class="hint" style="color:var(--bad)" id="fwErr" role="alert" hidden></div>`;
+    dialog(nw?'Новое правило':'Переадресация','',body,`${check('fwOn','Включить',r.on)}<button class="btn pri" type="button" id="fwSave">Сохранить</button><button type="button" class="btn" onclick="closeDlg()">Отмена</button>${nw?'':'<button type="button" class="icb del" id="fwRemove" aria-label="Удалить правило" style="margin-left:auto">'+ic('i-trash')+'</button>'}`);
+    const values = cls => [...document.querySelectorAll('#dlgRoot .'+cls+':checked')].map(e=>e.value);
+    let deviceMember;
+    const chooseDevice = () => {
+      const member = v('fwTarget'), box = $('#fwDevices');
+      if (deviceMember === member) return;
+      deviceMember = member;
+      const show = member && (fwMember(member)?.multi || (member === r.member && r.device));
+      box.hidden = !show;
+      if (!show) { box.innerHTML = ''; return; }
+      const devices = fwDevices(member);
+      const rows = devices.map(d => `<label class="fw-device">
+        <input type="radio" name="fwDevice" value="${fwEsc(d.device)}" ${r.member===member && r.device===d.device?'checked':''}>
+        <span><b>${fwEsc(d.platform || 'Loft')}</b>
+          <small class="mono" title="${fwEsc(d.device)}">${fwEsc([d.ip,d.device.slice(-10)].filter(Boolean).join(' · '))}</small></span>
+        <span class="fw-state ${d.online?'up':''}">${d.online?'В сети':'Не в сети'}</span>
+      </label>`).join('');
+      box.innerHTML = '<legend>Устройство</legend>' + (rows ? `<div class="fw-options">${rows}</div>` : '') +
+        '<p class="hint">' + (rows ? 'Правило сохранится при смене IP. Если устройство отключится, переадресация приостановится.' : 'Подключите устройство с обновлённым клиентом Loft, чтобы выбрать его для переадресации.') + '</p>';
+    };
+    const read = () => {
+      const k=v('fwKind'), preset=['ssh','wg','rdp','rdg'].includes(k)?k:'';
+      const kind=k==='rdg'?'tls':preset?v('fwProto'):k, web=['http','https'].includes(kind), named=web||kind==='tls';
+      const raw=kind==='ip', access=v('fwAccess');
+      const [from,last]=v('fwExt').split(/[-–]/).map(Number);
+      return {id:r.id || '',on:on('fwOn'),label:v('fwLabel'),bind:v('fwBind'),kind,preset,domain:named?v('fwDomain').toLowerCase():'',
+        from:raw?0:from,last:raw?0:last || 0,to:raw?0:Number(v('fwTo') || from),protocol:raw?Number(v('fwNumber')):0,
+        member:v('fwTarget'),device:$('#fwDevices input:checked')?.value || '',ip:v('fwTarget')?'':v('fwIP'),access,
+        sources:access==='public'?[]:v(access==='ip'?'fwSources':'fwLoginIP').split(/[,\s]+/).filter(Boolean),
+        users:access==='selected'?values('fwUser'):[],roles:access==='selected'?values('fwRole'):[],
+        cert:kind==='https'?v('fwCert'):'',dns:named&&on('fwDNS'),redirect:kind==='https'&&on('fwRedirect'),
+        up_tls:web&&v('fwBackend')==='https',rewrite:web&&on('fwRewrite'),log:on('fwLog'),
+        hours:v('fwHours'),until:v('fwUntil')?Date.parse(v('fwUntil'))/1000:0,mbps:Number(v('fwMbps')),limit:Number(v('fwLimit'))};
+    };
+    const update = ev => {
+      const k=v('fwKind'), web=['http','https'].includes(k), named=web||['tls','rdg'].includes(k), raw=k==='ip';
+      if (ev?.target.id==='fwKind') {
+        set('fwExt',forwardKinds[k][1] || '');set('fwTo',forwardKinds[k][2] || '');
+        set('fwProto',k==='rdp'?'both':k==='wg'?'udp':'tcp');
+        if (['rdp','ssh','ip'].includes(k) || k!=='https' && ['login','selected'].includes(v('fwAccess'))) set('fwAccess','ip');
+      }
+      if (ev?.target.id==='fwBackend' && ['80','443',''].includes(v('fwTo'))) set('fwTo',v('fwBackend')==='https'?443:80);
+      if (ev?.target.id==='fwDomain') set('fwCert','');
+      show('fwDomain',named);show('fwExt',!raw);show('fwNumber',raw);show('fwProto',['rdp','ssh','wg'].includes(k));
+      const manual = $('#fwTarget option[value=""]');
+      manual.disabled = raw;
+      if (raw && !v('fwTarget') && pcs.length) set('fwTarget',pcs[0][0]);
+      show('fwTo',!raw);show('fwIP',!raw&&!v('fwTarget')); show('fwBackend',web);
+      show('fwCert',k==='https');show('fwDNS',named);show('fwRewrite',web);show('fwRedirect',k==='https');
+      for (const opt of $('#fwAccess').options) opt.disabled=raw?opt.value!=='ip':k!=='https'&&['selected','login'].includes(opt.value);
+      show('fwLoginIP',['login','selected'].includes(v('fwAccess')));show('fwSources',v('fwAccess')==='ip');show('fwACL',v('fwAccess')==='selected');
+      chooseDevice();
+      const rule=read(), name=rule.domain.split('.')[0];
+      $('#fwNames').innerHTML=opts((f.zones||[]).map(z=>[name+'.'+z,z]),'');
+      $('#fwHint').textContent=({rdp:'Каждому компьютеру нужен отдельный внешний порт. Ограничьте доступ по IP.',rdg:'Нужен настроенный RD Gateway на стороне абонента.',tls:'Сертификат на устройстве. Клиент должен передавать имя сервера (SNI).',https:'Сертификат на ноде. Вход в loft можно включить ниже.',ip:'Нужен клиент L3 с TUN и один внешний IP источника.'})[k]||'';
+      $('#fwHint').hidden=!$('#fwHint').textContent;
+      const needDevice = !$('#fwDevices').hidden && !rule.device;
+      $('#fwSave').disabled = !!needDevice || !!L.fwSaving;
+      $('#fwPreview').textContent=fwEntry(rule)+' → '+(needDevice?'Выберите устройство':fwDest(rule));
+      $('#fwErr').hidden=true;
+    };
+    $('#dlgRoot .dlg-body').oninput=update;update();
+    $('#fwSave').onclick=async ev=>{
+      const btn=ev.currentTarget, rule=read();
+      const reject = text => { $('#fwErr').textContent=text; $('#fwErr').hidden=false; };
+      if (!$('#fwDevices').hidden && !rule.device) return reject('Выберите устройство');
+      if (rule.access==='selected' && !rule.users.length && !rule.roles.length) return reject('Выберите пользователя или роль');
+      if (rule.access==='ip' && !rule.sources.length) return reject('Укажите IP или подсеть источника');
+      if (rule.kind!=='ip'&&(!/^\d{1,5}([-–]\d{1,5})?$/.test(v('fwExt'))||!rule.to||rule.last&&rule.last<rule.from)){
+        return reject('Проверьте порты');
+      }
+      btn.disabled=true;btn.textContent='Сохраняю…';
+      await fwStore({rule},t.base);btn.disabled=false;btn.textContent='Сохранить';
+    };
+    if (!nw) $('#fwRemove').onclick=()=>{
+      dialog('Удалить правило?',esc(fwEntry(r))+' → '+esc(fwDest(r)),'','<button class="btn danger" id="fwDelete">Удалить</button><button class="btn" onclick="closeDlg()">Отмена</button>');
+      $('#fwDelete').onclick=()=>fwStore({delete:r.id},t.base);
+    };
+  };
 
   /* boot: only when served by loft-panel */
   // The inline loader remains usable even if live.js or the first API read

@@ -436,6 +436,28 @@ button.m-chip{color:inherit;font-family:inherit;max-width:100%;overflow-wrap:any
 .sg-wrap.ready::-webkit-scrollbar{display:none}
 .sg-ports{grid-template-columns:repeat(var(--count),var(--pitch));width:max-content}
 .sg-ports .port{scroll-snap-align:start}
+.sg-ports .port-count{position:absolute;top:25px;left:calc(50% + 10px);min-width:17px;height:17px;padding:0 3px;display:grid;place-items:center;pointer-events:none;background:#ffda79;color:var(--ink);box-shadow:0 0 0 2px #524a42;border-radius:12px;font:600 11px/1 var(--sans);font-variant-numeric:tabular-nums}
+.sg-ports .port.leds-in .port-count{top:11px}
+.sg-ports .port-count[hidden],#fwDevices[hidden]{display:none}
+.dlg:has(#fwDevices){width:574px}
+.dlg-body:has(#fwDevices){gap:13px;padding-block:9px 16px}
+.dlg-body:has(#fwDevices) .fld select{padding-inline:10px 20px;font-size:14px}
+#fwDevices p.hint{margin-bottom:0}
+#fwHint{margin-top:0}
+.fw-device b{font-weight:600}
+@media(max-width:480px){.dlg-body:has(#fwDevices) .fld select{font-size:13px;padding-inline:6px 12px}#fwAccessBox{grid-column:1/-1}}
+#fwDevices{border:0;min-width:0;margin:0;padding:0}
+#fwDevices legend{padding:0 0 7px;font-size:14px;font-weight:600}
+.fw-options{display:grid;gap:1px;max-height:210px;overflow:auto;background:var(--line);border:1px solid var(--line);border-radius:7px}
+.fw-device{display:grid;align-items:center;grid-template-columns:16px minmax(0,1fr) auto;gap:10px;padding:9px 12px;cursor:pointer;background:var(--field);font-size:14px}
+.fw-device:hover{background:var(--th)}
+.fw-device:has(:checked){background:#faf1d8;box-shadow:inset 0 0 0 1px #b48b36;border-radius:5px}
+.fw-device input{margin:0;width:16px;height:16px;accent-color:var(--ink)}
+.fw-device small{display:block;color:var(--mute);font-size:12px;line-height:18px;overflow-wrap:anywhere}
+.fw-device .fw-state{display:flex;align-items:center;gap:7px;color:var(--mute);font-size:12px;white-space:nowrap}
+.fw-device .fw-state::before{content:"";width:7px;height:7px;border-radius:50%;background:#b3a797}
+.fw-device .fw-state.up{color:#417341}.fw-device .fw-state.up::before{background:var(--led-link)}
+@media(max-width:480px){.fw-device{gap:7px;padding:8px}.fw-device .fw-state{font-size:11px}.fw-device small{font-size:11px}}
 .sg .port{width:100%;min-width:0}
 .sg .port .pn{max-width:calc(100% - 4px);color:var(--menu-text)}
 .sg-ports .port .pn{font-size:clamp(10px,calc(var(--pitch) / 6),11px)}
@@ -1506,7 +1528,7 @@ function connCard(c){
   <div class="meta"><span>${FRONTLABEL[c.front]||esc(c.front)}</span><span>·</span><span>${c.relay?'через ретранслятор <b>'+esc(c.relay)+'</b>':'напрямую'}</span></div>
   <div class="meta"><span>адрес <span class="mono">${esc(c.addr)}</span></span><span>·</span><span>в сети <span class="mono">${esc(c.since)}</span></span><span>·</span><span>активность <span class="mono">${esc(c.seen)}</span></span></div>
   <div class="meta"><span>↓ <span class="mono">${esc(c.rx)}</span></span><span>↑ <span class="mono">${esc(c.tx)}</span></span></div>
-  <div class="conn-foot"><button class="btn sm" type="button" onclick="toast('Соединение закрыто — устройство переподключится само')">Закрыть соединение</button></div>
+  ${window.liveConns ? (c.forward?`<div class="conn-foot"><button class="btn sm" type="button" data-member="${esc(c.member)}" data-device="${esc(c.device)}" onclick="LIVE.forwardFor(this)">Добавить правило</button></div>`:'') : `<div class="conn-foot"><button class="btn sm" type="button" onclick="toast('Соединение закрыто — устройство переподключится само')">Закрыть соединение</button></div>`}
  </div>`;
 }
 /* switch the two tabs inside the member dialog without redrawing it, so the
@@ -1796,8 +1818,8 @@ function faceplate(n,id){
  const jack=(m,i)=>{const x=EXTRA[m.id]||[];
   const lit=m.authorized&&x[3];
   const why=x[5]?' · '+x[5]:'';
-  return `<button type="button" class="port ${m.authorized?'':'off'}${act}" id="sg-port-${i}" data-mid="${esc(m.id)}" title="${esc(m.id)} · ${esc(portLabel(m))}${m.authorized?'':' · выключен'}${why}" onclick="openMember('${m.id}')">
-   ${portBody(i+1,!!lit,lit&&x[3]===2,vcol(n,m.vlan),!!x[4],portNetworks(m).map(v=>segmentColor(n,v)))}<span class="pn">${esc(m.id)}</span></button>`};
+  return `<button type="button" class="port ${m.authorized?'':'off'}${act}" id="sg-port-${i}" data-mid="${esc(m.id)}" title="${esc(m.id)} · ${esc(portLabel(m))}${m.authorized?'':' · выключен'}${why}" onclick="openMember('${m.id}');if(this.querySelector('.port-count:not([hidden])'))memTab('con')">
+   ${portBody(i+1,!!lit,lit&&x[3]===2,vcol(n,m.vlan),!!x[4],portNetworks(m).map(v=>segmentColor(n,v)))}<span class="port-count" title="Устройств в сети" ${lit&&x[6]>1?'':'hidden'}>${lit&&x[6]>1?Number(x[6]):''}</span><span class="pn">${esc(m.id)}</span></button>`};
  const pj=(m,seg,i)=>{
   const mode=joinOf(m,seg),[symbol,name]=joinModes[mode];
   return `<button type="button" class="pj ${mode}" aria-haspopup="menu" aria-expanded="false" id="sg-cell-${seg}-${i}" aria-labelledby="sg-port-${i} sg-label-${seg} sg-cell-${seg}-${i}" aria-label="${name}" onclick="event.stopPropagation();openJoin('${m.id}',${seg},this)"><span class="pj-ico">${symbol}</span><i class="chev"></i></button>`};
@@ -2327,7 +2349,7 @@ function openMember(id){
   <div class="acts" style="margin:0"><button class="btn sm" type="button" onclick="showStoredKey('${esc(m.id)}')">Показать ключ</button><button class="btn sm" type="button" onclick="reissueKey('${esc(m.id)}')">Перевыпустить ключ</button></div>`}`;
  const conPane=conns.length
   ? `<div class="conns">${conns.map(connCard).join('')}</div>
-     <p class="hint">«В сети», адрес, время и трафик нода отдаёт через статус-API (пока в разработке — см. план доработок). Устройство опознаётся по instance_id: нода не видит физический MAC устройства.</p>`
+     <p class="hint">Для переадресации на конкретное устройство обновите клиент Loft. Его идентификатор сохранится при смене IP.</p>`
   : `<div class="empty"><b>Нет активных соединений</b><p>Когда устройство участника подключится, оно появится здесь: фронт, путь — через ретранслятор или напрямую, адрес и трафик.</p></div>`;
  const body=nw?setFields:`
   <div class="tabs mtabs" role="tablist">

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/a3app/loft/internal/config"
+	"github.com/a3app/loft/internal/forward"
 	"github.com/a3app/loft/internal/identity"
 	"github.com/a3app/loft/internal/transport"
 	"github.com/a3app/loft/server/origin"
@@ -76,12 +77,21 @@ func reloadFleet(dir, cfgPath string, cfg *config.ServerConfig) error {
 // connected, which relays beat.
 func writeNodeStatus(dir string) {
 	path := filepath.Join(dir, "node-status.json")
+	// Retain verified installations across disconnects and restarts. The
+	// helper computes liveness from Members and the timestamp, never this cache.
+	var prev struct {
+		Devices []forward.Device `json:"devices"`
+	}
+	if data, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(data, &prev)
+	}
 	for range time.Tick(5 * time.Second) {
 		// L3 counters since start: segments resent to members (lost on
 		// their side) and l3 messages dropped because they did not decrypt
 		// or parse. Growing numbers point at a lossy member link.
 		openErr, splitErr := transport.L3RecvErrors()
 		st := struct {
+			Devices    []forward.Device      `json:"devices,omitempty"`
 			At         time.Time             `json:"at"`
 			Members    []transport.Peer      `json:"members"`
 			Relays     []transport.LiveRelay `json:"relays"`
@@ -96,6 +106,30 @@ func writeNodeStatus(dir string) {
 		st.L3OOOKept, st.L3OOODrop, st.L3DupData = transport.L3UplinkStats()
 		if o := transport.NetSwitch(); o != nil {
 			st.Members = o.Peers()
+			seen := map[[2]string]bool{}
+			keep := func(d forward.Device) {
+				key := [2]string{d.Member, d.ID}
+				if seen[key] || !forward.ValidDevice(d.ID) {
+					return
+				}
+				if m := o.N().MemberByID(d.Member); m == nil || !m.Authorized {
+					return
+				}
+				seen[key] = true
+				d.Online = false
+				st.Devices = append(st.Devices, d)
+			}
+			for _, p := range st.Members {
+				keep(forward.Device{Member: p.Member, ID: p.Device, Platform: p.Platform, IP: p.IP})
+			}
+			// Most recently active first. Rules survive history eviction.
+			for _, d := range prev.Devices {
+				if len(st.Devices) >= 512 {
+					break
+				}
+				keep(d)
+			}
+			prev.Devices = st.Devices
 		}
 		if transport.FleetCtl != nil {
 			st.Relays = transport.FleetCtl.Live()

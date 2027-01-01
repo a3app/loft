@@ -110,7 +110,7 @@ func attachHello(ms *mux.Session, rest []byte) {
 		ms.SetHold(true)
 	}
 	if h.InstanceID != "" {
-		ms.SetInstance(h.InstanceID)
+		ms.SetInstance(sessionInstance(h))
 	}
 }
 

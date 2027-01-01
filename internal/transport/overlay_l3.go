@@ -43,6 +43,9 @@ func (o *Overlay) DeliverL3(from l3Sink, pkt []byte) {
 	if srcP == nil {
 		return
 	}
+	if o.GatewayReply != nil && o.isGateway(srcP, dst) && o.GatewayReply(&ForwardPeer{srcP, o}, pkt) {
+		return
+	}
 	if srcP.ip != src {
 		sip := net.ParseIP(srcP.ip)
 		if sip == nil || sip.To4() == nil {

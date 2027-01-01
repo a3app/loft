@@ -18,9 +18,10 @@ import (
 
 // instID is the overlay instance; instFile is the 0600 path (empty = memory only).
 var (
-	instMu   sync.Mutex
-	instID   string
-	instFile string
+	instMu     sync.Mutex
+	instID     string
+	instFile   string
+	instDevice string
 )
 
 // DefaultInstanceFile is UserConfigDir/loft/instances/<host>.instance.
@@ -44,6 +45,12 @@ func DefaultInstanceFile(host string) string {
 func SetInstanceFile(path string) {
 	instMu.Lock()
 	defer instMu.Unlock()
+	if path != instFile {
+		// A different profile may use the same member token. Its first
+		// connection must not inherit the previous profile's GET ticket.
+		clearClientHold()
+		instID, instDevice = "", ""
+	}
 	instFile = path
 	if path == "" {
 		return

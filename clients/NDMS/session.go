@@ -23,6 +23,7 @@ import (
 
 // Snap is the child's status file. The panel reads it.
 type Snap struct {
+	DeviceID string             `json:"device,omitempty"`
 	Segments []string           `json:"segments,omitempty"`
 	Tagged   []wire.VLANAddress `json:"tagged,omitempty"`
 	State    string             `json:"state"` // connecting, up, error or off
@@ -473,7 +474,7 @@ func (lv *live) write() {
 		gw = transport.OverlayGateway()
 	}
 	_ = writeSnap(lv.path, Snap{
-		State: lv.state, Err: lv.err, Overlay: lv.overlay, Gateway: gw, Segments: lv.segments, Tagged: tagged,
+		State: lv.state, Err: lv.err, DeviceID: transport.ClientDeviceID(), Overlay: lv.overlay, Gateway: gw, Segments: lv.segments, Tagged: tagged,
 		MTU: lv.mtu, Front: lv.front, Node: lv.node, Reserve: lv.reserve,
 		QUIC: q, RX: rx, TX: tx, Hosts: append([]string(nil), lv.pins...),
 		ISP: lv.isp, Via: lv.via, Opkg: lv.ndm,

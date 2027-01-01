@@ -75,15 +75,17 @@ func (o *Overlay) whoMember(member string) egress.Who {
 
 // Peer is one attached member session, for the status file.
 type Peer struct {
-	Tagged []wire.VLANAddress `json:"tagged,omitempty"`
-	Member string             `json:"member"`
-	IP     string             `json:"ip"`
-	Inst   string             `json:"inst,omitempty"`
-	From   string             `json:"from,omitempty"`
-	Front  string             `json:"front,omitempty"` // live bulk mux front (get/ws/h2/quic/h3/l3)
-	Since  time.Time          `json:"since"`
-	Rx     uint64             `json:"rx,omitempty"` // CmdData/CmdDgram from the member
-	Tx     uint64             `json:"tx,omitempty"` // CmdData/CmdDgram to the member
+	Device   string             `json:"device,omitempty"`
+	Platform string             `json:"platform,omitempty"`
+	Tagged   []wire.VLANAddress `json:"tagged,omitempty"`
+	Member   string             `json:"member"`
+	IP       string             `json:"ip"`
+	Inst     string             `json:"inst,omitempty"`
+	From     string             `json:"from,omitempty"`
+	Front    string             `json:"front,omitempty"` // live bulk mux front (get/ws/h2/quic/h3/l3)
+	Since    time.Time          `json:"since"`
+	Rx       uint64             `json:"rx,omitempty"` // CmdData/CmdDgram from the member
+	Tx       uint64             `json:"tx,omitempty"` // CmdData/CmdDgram to the member
 	// Key is "current" when the member's client trusts this controller's key
 	// now, "old" when it still trusts another (during a key roll), empty when
 	// the client did not say.
@@ -128,12 +130,15 @@ func (o *Overlay) Peers() []Peer {
 	out := make([]Peer, 0, len(o.tab))
 	sessions := make([]*mux.Session, 0, len(o.tab))
 	for _, p := range o.tab {
-		if p.root != nil {
+		if p.root != nil || (p.sess != nil && p.sess.Closed()) {
 			continue
 		}
 		peer := Peer{
 			Member: p.member, IP: p.ip, Inst: p.inst, From: p.seen, Since: p.at,
 			Tagged: append([]wire.VLANAddress(nil), p.tagged...), Key: keyState(p.pin),
+		}
+		if p.platform != "" {
+			peer.Device, peer.Platform = p.inst, p.platform
 		}
 		if p.l3 != nil {
 			peer.Front = wire.FrontL3

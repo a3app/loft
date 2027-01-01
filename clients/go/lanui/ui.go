@@ -58,6 +58,7 @@ type Status struct {
 	Gateway    string `json:"gateway"`
 	GatewaySet string `json:"gateway_set"`
 	Overlay    string `json:"overlay"`
+	Device     string `json:"device,omitempty"`
 	TUN        bool   `json:"tun"`
 	Front      string `json:"front"`
 	Outbound   string `json:"outbound"`

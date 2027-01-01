@@ -472,6 +472,43 @@ components:
         record: {type: object, additionalProperties: true}
         auto: {type: boolean}
         delete: {type: boolean}
+    ForwardRule:
+      type: object
+      additionalProperties: false
+      description: "Specify exactly one destination, either member or ip. Port ranges span up to 64 consecutive ports starting at from and map to ports starting at to. HTTP, HTTPS and TLS require a single port and an exact domain. Raw IP rules require a member, one source IPv4 address, ip access, protocol 1–254 except 6 and 17, and zero or omitted ports."
+      required: ["on", bind, kind, access]
+      properties:
+        id: {type: string, description: Omit when creating a rule.}
+        "on": {type: boolean}
+        label: {type: string}
+        bind: {type: string, format: ipv4}
+        kind: {type: string, enum: [http, https, tls, tcp, udp, both, ip]}
+        preset: {type: string, enum: ["", rdp, rdg, ssh, wg]}
+        domain: {type: string, format: hostname}
+        from: {type: integer, minimum: 0, maximum: 65535}
+        last: {type: integer, minimum: 0, maximum: 65535}
+        to: {type: integer, minimum: 0, maximum: 65535}
+        member: {type: string}
+        device:
+          type: string
+          pattern: "^(dv1-[a-f0-9]{40})?$"
+          description: "Verified installation from table.devices, scoped to member. Required for a multi-device member even if only one client is online. Incompatible with ip. An offline target waits for that device."
+        ip: {type: string, format: ipv4}
+        protocol: {type: integer, minimum: 0, maximum: 254}
+        up_tls: {type: boolean}
+        rewrite: {type: boolean}
+        redirect: {type: boolean}
+        dns: {type: boolean}
+        cert: {type: string, description: Service certificate ID. Empty selects automatic provisioning.}
+        access: {type: string, enum: [public, ip, login, selected]}
+        sources: {type: array, maxItems: 128, items: {type: string}, description: IPv4 addresses or prefixes. Required for ip access and optional for protected sites.}
+        users: {type: array, items: {type: string}}
+        roles: {type: array, items: {type: string}}
+        until: {type: integer, format: int64, minimum: 0, description: Unix seconds or 0 for no expiry.}
+        hours: {type: string, description: "Server time HH:MM-HH:MM"}
+        limit: {type: integer, minimum: 0, maximum: 4096}
+        mbps: {type: integer, minimum: 0, maximum: 10000}
+        log: {type: boolean}
     CertIssue:
       type: object
       additionalProperties: false
@@ -480,7 +517,7 @@ components:
           type: array
           items: {type: string}
         method: {type: string}
-        use: {type: string}
+        use: {type: string, enum: [node, panel, mail, service]}
         id: {type: string}
     CertUpload:
       type: object
@@ -488,7 +525,7 @@ components:
       properties:
         fullchain: {type: string}
         key: {type: string}
-        use: {type: string}
+        use: {type: string, enum: [node, panel, mail, service]}
     MailDomainName:
       type: object
       additionalProperties: false
@@ -685,6 +722,149 @@ paths:
           $ref: "#/components/responses/Error"
         "503":
           $ref: "#/components/responses/AdmDown"
+  /api/forward:
+    get:
+      operationId: forwardGet
+      tags: [hostnet]
+      summary: Read forwarding rules, input addresses, node status and editor choices.
+      x-loft-perm: owner
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Table revision and public rule metadata without key material.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  table:
+                    type: object
+                    properties:
+                      base: {type: string}
+                      rules:
+                        type: [array, "null"]
+                        items: {$ref: "#/components/schemas/ForwardRule"}
+                      binds: {type: [array, "null"], items: {type: object}}
+                      devices:
+                        type: array
+                        items:
+                          type: object
+                          required: [member, device]
+                          properties:
+                            member: {type: string}
+                            device: {type: string, pattern: "^dv1-[a-f0-9]{40}$"}
+                            platform: {type: string}
+                            ip: {type: string, description: "Last reported address for display only."}
+                            online: {type: boolean, default: false}
+                      status:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          properties:
+                            waiting: {type: boolean, default: false, description: "Bound device is offline."}
+                  members:
+                    type: [array, "null"]
+                    items:
+                      type: object
+                      properties:
+                        id: {type: string}
+                        multi: {type: boolean, default: false}
+                  routes: {type: [array, "null"], items: {type: object}}
+                  users: {type: [array, "null"], items: {type: string}}
+                  roles: {type: object, additionalProperties: {type: string}}
+                  certs: {type: object, additionalProperties: {type: string}}
+                  zones: {type: [array, "null"], items: {type: string}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      operationId: forwardSave
+      tags: [hostnet]
+      summary: "Replace or delete a forwarding rule using table.base as the expected revision."
+      x-loft-perm: owner
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [base]
+              oneOf:
+                - required: [rule]
+                - required: [delete]
+              properties:
+                base: {type: string}
+                rule: {$ref: "#/components/schemas/ForwardRule"}
+                delete: {type: string, description: ID of the rule to remove.}
+      responses:
+        "202":
+          description: Poll GET /api/jobs/{id} for the rule ID or error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/JobAccepted"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/forward/grant:
+    post:
+      operationId: forwardGrant
+      tags: [auth]
+      summary: Exchange an HTTPS dashboard session and service challenge for a one-use return URL.
+      x-loft-perm: anyone
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, proof]
+              properties:
+                id: {type: string}
+                proof: {type: string, pattern: "^[a-f0-9]{64}$"}
+      responses:
+        "200":
+          description: Redirect the browser to the returned service URL.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url: {type: string, format: uri}
+        default: {$ref: "#/components/responses/Error"}
+  /api/forward/check:
+    post:
+      operationId: forwardCheck
+      tags: [auth]
+      summary: "Verify a session for the node. Only direct loopback requests are accepted."
+      x-internal: true
+      x-loft-perm: internal
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [id, site, proof, ticket, exchange]
+              properties:
+                id: {type: string}
+                site: {type: string}
+                proof: {type: string}
+                ticket: {type: string}
+                exchange: {type: boolean}
+      responses:
+        "204": {description: Session valid.}
+        "400": {description: Invalid form or request body larger than 2048 bytes.}
+        "401": {description: Invalid ticket or session.}
+        "403": {description: Access revoked.}
+        "404": {description: Not a direct loopback request.}
   /api/network:
     get:
       operationId: networkGet

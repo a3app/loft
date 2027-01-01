@@ -241,7 +241,7 @@ func (w *WSS) authWS(ctx context.Context, c *websocket.Conn) (key []byte, st wir
 		c.Close(websocket.StatusInternalError, "auth")
 		return nil, wire.Status{}, err
 	}
-	auth := append(proof, hello.Encode()...)
+	auth := clientDeviceAuth(proof, hello)
 	if err := c.Write(ctx, websocket.MessageBinary, auth); err != nil {
 		c.Close(websocket.StatusInternalError, "write")
 		return nil, wire.Status{}, err

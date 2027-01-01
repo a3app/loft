@@ -536,6 +536,9 @@ func acceptMember(d Dialer) {
 // handleIncoming dials st.Target locally and copies bytes.
 func handleIncoming(st *mux.Stream) {
 	defer st.Close()
+	if serveForwardUDP(st) {
+		return
+	}
 	c, err := net.DialTimeout("tcp", st.Target(), 10*time.Second)
 	if err != nil {
 		st.Reset(wire.StreamRefused)

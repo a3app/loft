@@ -93,7 +93,7 @@ func WrapDecoy(ln net.Listener, token []byte, origins []string) net.Listener {
 // own SNI without a loft session_id is spliced (active probe / CT hostname).
 // CDN origin pull must come from cdn_peers, or carry a valid session_id.
 func WrapDecoyMask(ln net.Listener, token []byte, origins []string, mask *Mask, h http.Handler, own ...string) net.Listener {
-	if len(origins) == 0 && mask == nil {
+	if len(origins) == 0 && mask == nil && ForwardTLS == nil {
 		return ln
 	}
 	m := map[string]string{}
@@ -362,6 +362,9 @@ func (d *decoyListener) classify(c net.Conn) net.Conn {
 	raw, hello, err := readClientHello(c)
 	_ = c.SetReadDeadline(time.Time{})
 	if err != nil {
+		if d.primary == "" {
+			return &prefixConn{Conn: c, prefix: raw}
+		}
 		go spliceDecoy(c, raw, d.pick(hello.SNI), d.proxyOn())
 		return nil
 	}
@@ -393,6 +396,15 @@ func (d *decoyListener) classify(c net.Conn) net.Conn {
 				return nil
 			}
 		}
+		return &prefixConn{Conn: c, prefix: raw}
+	}
+	// Authenticated node traffic and trusted CDN pulls have already
+	// matched. An explicit service name can also be covered by the
+	// node certificate's wildcard. The helper reserves the node name.
+	if ForwardTLS != nil && ForwardTLS(&prefixConn{Conn: c, prefix: raw}, normSNI(hello.SNI)) {
+		return nil
+	}
+	if d.primary == "" {
 		return &prefixConn{Conn: c, prefix: raw}
 	}
 	go spliceDecoy(c, raw, d.pick(hello.SNI), d.proxyOn())

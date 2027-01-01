@@ -54,6 +54,7 @@ private/
 *.local.yaml
 *.local.yml
 *.instance
+*.device
 
 # Local research lives in ../loft-research, outside this repo. Never commit copies.
 research_notes/

@@ -242,3 +242,14 @@ func token(n int) string {
 	}
 	return hex.EncodeToString(b)
 }
+
+// LiveUser checks a derived session key without extending the dashboard's idle
+// timeout or returning any credential to a published service.
+func (s *Sessions) LiveUser(key string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ss := s.m[key]; ss != nil && !s.expiredLocked(ss, s.now()) {
+		return ss.User
+	}
+	return ""
+}
