@@ -22,7 +22,7 @@ v1 已带：密钥、经 `loft-front` 的出站 `get` / `ws` / `h2` / `quic` / `
 
 ## 2. 接入协议（1.0）
 
-软件 `1.0.68`。协议 `1.0`（Hello 里 `0x0100`）。SOCKS 和 TUN 留在本机。规范：名册、诱饵、伪装、**具名地址列表**、覆盖网转发，过滤路径上的客户端都必须有。
+软件 `1.0.69`。协议 `1.0`（Hello 里 `0x0100`）。SOCKS 和 TUN 留在本机。规范：名册、诱饵、伪装、**具名地址列表**、覆盖网转发，过滤路径上的客户端都必须有。
 
 | 应用里 | 信道上 |
 |--------|--------|
@@ -470,7 +470,7 @@ Connection 打开配置的 `NSMenu`（当前那条打勾，状态 打开/关闭/
 | route.reset | Reset routes (Settings footer) |
 | route.held | route closed |
 | open.one / close.one | Open / Disconnect |
-| about.ver | 1.0.68 |
+| about.ver | 1.0.69 |
 | about.proto | protocols (caption; spec rows sit tight under it) |
 | about.loft | loft/1.0 · get · ws · h2 · quic · h3 · l3 · mask |
 | about.sstp | SSTP · ppp · mschapv2 · pap |
