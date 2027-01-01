@@ -3,7 +3,7 @@
 #include "native.h"
 
 typedef struct NativeView {
-    int busy, manual, label, line;
+    int busy, manual, label, line, moved;
     HWND last;
     HWND pressed;
     int count;
@@ -91,6 +91,12 @@ static HWND control(Win *w, int id, const wchar_t *cls, DWORD style, DWORD ex,
     UINT flags = SWP_NOACTIVATE;
     if (GetWindow(h, GW_HWNDPREV) == v->last) flags |= SWP_NOZORDER;
     if (EqualRect(&r, &v->children[i].rect)) flags |= SWP_NOMOVE | SWP_NOSIZE;
+    else if (w->kind == WK_SET) {
+        /* During a scroll, the next child can still occupy this rectangle.
+           Copying its pixels leaves pieces of other rows on Win7 over RDP. */
+        flags |= SWP_NOCOPYBITS | SWP_NOREDRAW;
+        v->moved = 1;
+    }
     if (!(GetWindowLongW(h, GWL_STYLE) & WS_VISIBLE)) flags |= SWP_SHOWWINDOW;
     if (flags != (SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE))
         SetWindowPos(h, v->last, x, y, r.right - x, height, flags);
@@ -305,7 +311,7 @@ void native_sync(Win *w) {
     dpi_select(w->dpi);
     window_caption(w);
     v->last = NULL;
-    v->label = v->line = 0;
+    v->label = v->line = v->moved = 0;
     for (int i = 0; i < v->count; i++) v->children[i].used = 0;
     ui_layout(w->hwnd, w, rc.right, rc.bottom);
     for (int i = v->count - 1; i >= 0; i--) {
@@ -318,6 +324,10 @@ void native_sync(Win *w) {
         else DestroyWindow(h);
         v->children[i] = v->children[--v->count];
     }
+    /* WS_CLIPCHILDREN excludes controls from a parent-only repaint. Queue
+       one repaint after positioning, including the native edit borders. */
+    if (v->moved)
+        RedrawWindow(w->hwnd, &rc, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
     dpi_select(previous);
     v->busy = 0;
 }

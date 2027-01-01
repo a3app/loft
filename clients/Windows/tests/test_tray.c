@@ -625,6 +625,30 @@ static void check_settings_desktop(Win *w) {
     printf("Settings 1024x768 %u-bit %s %d DPI, window %ldx%ld, scroll 0..%d..0, all toggles and reset OK\n",
            (unsigned)sizeof(void *) * 8, w->native ? "System" : "Loft", g.dpi,
            r.right - r.left, r.bottom - r.top, w->limit);
+    if (!w->native) {
+        /* At 96 DPI Loft fits on a 768px desktop. Force a real wheel round
+           trip at the work area height measured on the Win7 RDP desktop. */
+        test_work_area.bottom = 525;
+        chrome_fit(w);
+        RedrawWindow(h, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        assert(w->limit && !w->scroll && settings_visible(w, ID_LOGIN));
+        int x = w->bw - sc(22) - sc(25);
+        int y = (item_y(w, ID_LOGIN) + item_y(w, ID_DOCK)) / 2;
+        COLORREF knob = GetPixel(w->buffer, x, y);
+        assert(knob == RGB(255,255,255));
+        render_settings(w, L"settings-repaint-before");
+        SendMessageW(h, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
+        UpdateWindow(h);
+        assert(w->scroll > 0 && !settings_visible(w, ID_LOGIN) && settings_visible(w, ID_DEFAULTS));
+        assert(GetPixel(w->buffer, x, y) != knob);
+        SendMessageW(h, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), 0);
+        UpdateWindow(h);
+        assert(!w->scroll && settings_visible(w, ID_LOGIN) && settings_visible(w, ID_DEFAULTS));
+        assert(GetPixel(w->buffer, x, y) == knob);
+        render_settings(w, L"settings-repaint-after");
+        printf("Settings repaint %u-bit Loft %d DPI, wheel and switch pixels OK\n",
+               (unsigned)sizeof(void *) * 8, g.dpi);
+    }
     SetRectEmpty(&test_work_area);
     chrome_fit(w);
     UpdateWindow(h);
@@ -828,6 +852,44 @@ static void check_bottom(Win *w, int id, const wchar_t *shot) {
     assert(!w->scroll);
 }
 
+/* WM_PRINT draws a fresh copy, hiding stale pixels left by a real scroll.
+   Check the damage on a checkbox and its description while both stay in
+   the viewport, so uncovering a previously hidden control cannot pass. */
+static void check_settings_repaint(Win *w) {
+    HWND h = w->hwnd;
+    HWND login = child_class(h, ID_LOGIN, WC_BUTTONW);
+    HWND row[] = {login, GetWindow(login, GW_HWNDNEXT)};
+    assert(row[1] && child_class(h, GetDlgCtrlID(row[1]), WC_STATICW) == row[1]);
+    RECT start[ARRAYSIZE(row)];
+    for (unsigned i = 0; i < ARRAYSIZE(row); i++) GetWindowRect(row[i], &start[i]);
+
+    /* A wheel step followed by progressively smaller thumb movements back
+       to the top. nTrackPos belongs to Windows, so feed its offsets into
+       the same scroll path used by SB_THUMBTRACK. */
+    const int positions[] = {sc(72), sc(31), sc(7), 0};
+    assert(!w->scroll && w->limit >= positions[0]);
+    render_settings(w, L"settings-repaint-before");
+    for (unsigned step = 0; step < ARRAYSIZE(positions); step++) {
+        RedrawWindow(h, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
+        if (!step) SendMessageW(h, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
+        else if (!positions[step]) SendMessageW(h, WM_VSCROLL, SB_TOP, 0);
+        else chrome_scroll(w, positions[step] - w->scroll);
+        assert(w->scroll == positions[step] && GetScrollPos(h, SB_VERT) == w->scroll);
+        for (unsigned i = 0; i < ARRAYSIZE(row); i++) {
+            RECT actual, client, dirty;
+            GetWindowRect(row[i], &actual);
+            OffsetRect(&actual, 0, w->scroll);
+            assert(EqualRect(&actual, &start[i]));
+            GetClientRect(row[i], &client);
+            assert(GetUpdateRect(row[i], &dirty, FALSE) && EqualRect(&dirty, &client));
+        }
+    }
+    RedrawWindow(h, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
+    render_settings(w, L"settings-repaint-after");
+    printf("Settings repaint %u-bit System %d DPI, checkbox and label update regions OK\n",
+           (unsigned)sizeof(void *) * 8, g.dpi);
+}
+
 static void check_native_rates(int dpi) {
     int multi = g.prefs.multi, bits = g.prefs.rate_bits;
     g.nprof = 2;
@@ -893,6 +955,7 @@ static void check_native_windows(int dpi) {
     SendMessageW(h, WM_SIZING, WMSZ_BOTTOM, (LPARAM)&sizing);
     SetWindowPos(h, NULL, 0, 0, sc(480), sc(340), SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE);
     assert(settings->limit > 0 && (GetWindowLongW(h, GWL_STYLE) & WS_VSCROLL));
+    check_settings_repaint(settings);
     check_bottom(settings, ID_ABOUT, L"settings-bottom");
     SetWindowPos(h, NULL, 0, 0, sizing.right - sizing.left, sizing.bottom - sizing.top,
                  SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE);
