@@ -153,12 +153,6 @@ int ui_text_width(const char *text, HFONT font) {
     return measure_text(text, 0, font, DT_SINGLELINE);
 }
 
-static void clip_body(void) {
-    if (mode != 0 || !pdc || !view) return;
-    saved = SaveDC(pdc);
-    IntersectClipRect(pdc, 0, view->top, 32767, view->bottom);
-}
-
 void draw_view(Win *w, int width, int hh) {
     view = w;
     height = hh;
@@ -169,20 +163,34 @@ void draw_view(Win *w, int width, int hh) {
         w->bottom = hh;
         return;
     }
+    fixed = w->kind == WK_SET;
     w->top = pop_kind(w->kind) ? 0 : sc(32);
     w->bottom = max(w->top + sc(48), hh - w->footer);
     if (mode == 0) {
         w->nitems = w->nchoices = 0;
         switch_index = 0;
         SetRectEmpty(&w->switch_dirty);
-        if (w->limit > 0) {
-            int track = w->bottom - w->top;
-            int thumb = max(sc(16), MulDiv(track, track, track + w->limit));
-            int y = w->top + MulDiv(w->scroll, track - thumb, w->limit);
-            plate(width - sc(6), y, sc(4), thumb, sc(2), C_MUTE, CLR_INVALID);
-        }
     }
-    if (!w->top) clip_body();
+    if (!w->top) draw_body(width, 0);
+}
+
+/* The scroll bar, clip, hit tests and keyboard navigation all start below
+   the last fixed control. Only the body gets the scroll offset. */
+int draw_body(int width, int y) {
+    if (mode == 2 || g.prefs.native_ui) return y;
+    fixed = 0;
+    view->top = y;
+    if (!mode && pdc) {
+        if (view->limit > 0) {
+            int track = max(1, view->bottom - y);
+            int thumb = min(track, max(sc(16), MulDiv(track, track, track + view->limit)));
+            int pos = y + MulDiv(view->scroll, track - thumb, view->limit);
+            plate(width - sc(6), pos, sc(4), thumb, sc(2), C_MUTE, CLR_INVALID);
+        }
+        saved = SaveDC(pdc);
+        IntersectClipRect(pdc, 0, y, 32767, view->bottom);
+    }
+    return y - draw_offset();
 }
 
 int draw_footer(int y, int space) {
@@ -367,7 +375,7 @@ int ui_bar(int ww, int buttons) {
         if (inside(ww - bw, 0, bw, h)) hid = HIT_CLOSE;
         else if (inside(ww - 2 * bw, 0, bw, h)) hid = HIT_MIN;
     }
-    if (mode != 0 || !pdc) return h - draw_offset();
+    if (mode != 0 || !pdc) return fixed ? h : h - draw_offset();
     ui_fill(0, 0, ww, h, g.br_ink2);
     ui_app_icon(sc(8), sc(8), sc(16));
     widen("Loft", title, 32);
@@ -390,8 +398,7 @@ int ui_bar(int ww, int buttons) {
         DrawTextW(pdc, L"\x2013", -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(pdc, old);
     }
-    clip_body();
-    return h - draw_offset();
+    return fixed ? h : draw_body(ww, h);
 }
 
 /* Keep marks separate from the text, including on systems without a
@@ -525,11 +532,6 @@ static void draw_switch(int id, int x, int y, int on) {
 
 static void draw_choice(int id, int x, int y, int w, const char *value) {
     int h = sc(32), cx = x + w - sc(14), cy = y + h / 2;
-    if (view && view->nchoices < (int)ARRAYSIZE(view->choices)) {
-        int i = view->nchoices++;
-        view->choices[i].id = id;
-        SetRect(&view->choices[i].rect, x, y, x + w, y + h);
-    }
     int hot = view && view->hot == id;
     plate(x, y, w, h, sc(9), pressed(id) ? C_SLATE : hot ? C_EDGE : C_FIELD, hot ? C_MUTE : C_SLATE);
     ui_text(x + sc(10), y, w - sc(32), h, value, C_SNOW, g.f_med, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -564,15 +566,33 @@ static int preference(int id, int x, int y, int w, const char *title, const char
     int text = max(1, w - control - sc(12));
     int name = max(sc(20), ui_wrap_height(title, text, g.f_ui));
     int note = sub && *sub ? max(sc(16), ui_wrap_height(sub, text, g.f_small)) : 0;
-    int h = max(sc(56), name + note + 2 * sc(10));
+    int compact = view && view->compact_rows;
+    int h = max(sc(compact ? 50 : 56), name + note + 2 * sc(compact ? 7 : 10));
+    int ch = sc(value ? 32 : 22);
+    int cy = y + (h - ch) / 2;
+    if (value && !mode && pdc && view && view->nchoices < (int)ARRAYSIZE(view->choices)) {
+        int i = view->nchoices++;
+        view->choices[i].id = id;
+        SetRect(&view->choices[i].rect, x + w - control, cy, x + w, cy + ch);
+    }
+    if (mode != 2 && view && view->kind == WK_SET) {
+        /* Keep the label and control together at both edges. Long translations
+           can exceed the viewport, but the control must always fit in full. */
+        int content = name + note > view->bottom - view->top ? ch : max(ch, name + note);
+        int start = y + (h - content) / 2;
+        if (start < view->top || start + content > view->bottom) {
+            draw_item(id, x, y, 0, h);  /* Tab can reveal it, the mouse cannot hit it. */
+            return h;
+        }
+    }
     ui_hit_row(id, x, y, w, h);
     if (!mode && pdc) {
         int top = y + (h - name - note) / 2;
         highlight(id, x - sc(6), y + sc(2), w + sc(12), h - sc(4));
         text_u(x, top, text, name, title, C_SNOW, g.f_ui, DT_LEFT | DT_WORDBREAK);
         if (note) text_u(x, top + name, text, note, sub, C_MUTE, g.f_small, DT_LEFT | DT_WORDBREAK);
-        if (value) draw_choice(id, x + w - control, y + (h - sc(32)) / 2, control, value);
-        else draw_switch(id, x + w - control, y + (h - sc(22)) / 2, on);
+        if (value) draw_choice(id, x + w - control, cy, control, value);
+        else draw_switch(id, x + w - control, cy, on);
         ui_line(x, y + h - 1, w);
     }
     return h;

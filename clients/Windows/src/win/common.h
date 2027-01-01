@@ -196,6 +196,7 @@ typedef struct Win {
     int tab;
     int extra[8];
     int dpi, width, height, scroll, limit, wheel, top, bottom, footer;
+    int compact_rows;
     int pressed, focus, hot, dragging, fitting;
     uint32_t press_id;
     int press_phase, press_profile;
@@ -368,6 +369,7 @@ void ui_layout(HWND hwnd, Win *w, int ww, int hh);
 void ui_command(HWND hwnd, Win *w, int id);
 int ui_click(HWND hwnd, Win *w, int x, int y, int ww, int hh);
 int ui_measure(Win *w, int ww);
+int ui_fit_height(Win *w, int width, int available);
 int ui_capture(Win *w);
 void ui_error(HWND owner, const char *key);
 
@@ -379,6 +381,7 @@ void chrome_taskbar(void);
 void chrome_theme(void);
 void draw_set_mode(int mode);
 void draw_view(Win *w, int width, int height);
+int draw_body(int width, int y);
 int draw_footer(int y, int space);
 int draw_offset(void);
 void draw_end(void);

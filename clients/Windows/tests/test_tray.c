@@ -10,6 +10,7 @@ int test_import_profiles(LoftParsed *ps, int n);
 /* Link the real GUI with a private data directory, no registry integration
    and a deterministic notification area, including Explorer restart. */
 wchar_t test_store[MAX_PATH];
+RECT test_work_area;
 const char *test_release;
 int assoc_apply(int change) { (void)change; return 1; }
 int login_apply(int change) { (void)change; return 1; }
@@ -443,7 +444,9 @@ static void check_views(HDC screen, HDC canvas) {
             int id = w.items[i].id;
             int x = w.items[i].x + w.items[i].w / 2, y = w.items[i].y + w.items[i].h / 2;
             assert(w.items[i].x >= 0 && w.items[i].x + w.items[i].w <= width);
-            assert(w.items[i].y >= w.top && w.items[i].y + w.items[i].h <= height);
+            if (w.kind == WK_SET && (id == ID_DEFAULTS || (id >= ID_TAB0 && id <= ID_TAB2))) {
+                assert(w.items[i].fixed && w.items[i].y >= sc(32) && w.items[i].y + w.items[i].h <= w.top);
+            } else assert(w.items[i].y >= w.top && w.items[i].y + w.items[i].h <= height);
             assert(draw_hover(&w, x, y) == id);
             assert(ui_click(NULL, &w, x, y, width, height) == id);
         }
@@ -454,6 +457,8 @@ static void check_views(HDC screen, HDC canvas) {
         }
     }
 }
+
+static void check_settings_desktop(Win *w);
 
 /* Also exercise real HWNDs. Supply WM_DPICHANGED's suggested bounds without
    changing display settings on the runner. Test the menu in both directions. */
@@ -489,6 +494,7 @@ static void check_window_dpi(int dpi) {
     assert(chrome_key(&key) && !menu->showing_languages && menu->focus == ID_LANG);
     pop_close();
     DestroyWindow(menu->hwnd);
+    check_settings_desktop(settings);
     DestroyWindow(settings->hwnd);
     dpi_select(prev);
 }
@@ -544,6 +550,84 @@ static void render_native(Win *w, const wchar_t *name) {
     DeleteObject(image);
     DeleteDC(dc);
     ReleaseDC(NULL, screen);
+}
+
+static void render_settings(Win *w, const wchar_t *name) {
+    if (!shot_dir) return;
+    if (w->native) { render_native(w, name); return; }
+    assert(w->buffer && SelectObject(w->buffer, w->original) == w->bitmap);
+    save_render(w->bitmap, name);
+    SelectObject(w->buffer, w->bitmap);
+}
+
+static int settings_visible(Win *w, int id) {
+    RECT client, r;
+    GetClientRect(w->hwnd, &client);
+    if (w->native) {
+        GetWindowRect(child_class(w->hwnd, id, WC_BUTTONW), &r);
+        MapWindowPoints(NULL, w->hwnd, (POINT *)&r, 2);
+        return r.left >= 0 && r.top >= 0 && r.right <= client.right && r.bottom <= client.bottom;
+    }
+    for (int i = 0; i < w->nitems; ++i) {
+        if (w->items[i].id != id || !w->items[i].w) continue;
+        int x = w->items[i].x + w->items[i].w / 2, y = w->items[i].y + w->items[i].h / 2;
+        assert(draw_hover(w, x, y) == id);
+        assert(ui_click(w->hwnd, w, x, y, client.right, client.bottom) == id);
+        if (!w->items[i].fixed) {
+            int top = w->items[i].y + (w->items[i].h - sc(22)) / 2;
+            assert(top >= w->top && top + sc(22) <= w->bottom);
+        }
+        return 1;
+    }
+    return 0;
+}
+
+/* Give the real window a 1024x768 work area with a scaled taskbar. Only
+   the monitor bounds are simulated here, the runner display is untouched. */
+static void check_settings_desktop(Win *w) {
+    const int ids[] = {ID_LOGIN, ID_SIMPLE, ID_UPD, ID_DIAG, ID_ASSOC_F, ID_ASSOC_L};
+    int seen[ARRAYSIZE(ids)] = {0};
+    HWND h = w->hwnd;
+    SetRect(&test_work_area, 0, 0, 1024, 768 - sc(26));
+    chrome_fit(w);
+    RedrawWindow(h, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+    RECT r;
+    GetWindowRect(h, &r);
+    assert(r.left >= 0 && r.top >= 0 && r.right <= test_work_area.right && r.bottom <= test_work_area.bottom);
+    assert(!w->scroll && settings_visible(w, ID_DEFAULTS) && settings_visible(w, ID_LOGIN));
+    if (!w->native && g.dpi == 96) assert(!w->limit);
+    if (g.dpi >= 144) assert(w->limit > 0);
+    render_settings(w, L"settings-1024x768-top");
+    for (;;) {
+        if (!w->native) assert(settings_visible(w, ID_DEFAULTS) && settings_visible(w, ID_JOURNAL));
+        for (unsigned i = 0; i < ARRAYSIZE(ids); ++i) seen[i] |= settings_visible(w, ids[i]);
+        if (w->scroll == w->limit) break;
+        int prev = w->scroll;
+        SendMessageW(h, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
+        UpdateWindow(h);
+        assert(w->scroll > prev && w->scroll <= w->limit);
+    }
+    for (unsigned i = 0; i < ARRAYSIZE(ids); ++i) assert(seen[i]);
+    assert(settings_visible(w, ID_ASSOC_L) && settings_visible(w, ID_ABOUT));
+    render_settings(w, L"settings-1024x768-bottom");
+    if (w->native) {
+        if (w->limit) assert(GetScrollPos(h, SB_VERT) == w->limit);
+        SendMessageW(h, WM_VSCROLL, SB_TOP, 0);
+    } else {
+        MSG key = {.hwnd = h, .message = WM_KEYDOWN, .wParam = VK_PRIOR};
+        while (w->scroll) {
+            int prev = w->scroll;
+            assert(chrome_key(&key) && w->scroll < prev);
+            UpdateWindow(h);
+        }
+    }
+    assert(!w->scroll && settings_visible(w, ID_DEFAULTS) && settings_visible(w, ID_LOGIN));
+    printf("Settings 1024x768 %u-bit %s %d DPI, window %ldx%ld, scroll 0..%d..0, all toggles and reset OK\n",
+           (unsigned)sizeof(void *) * 8, w->native ? "System" : "Loft", g.dpi,
+           r.right - r.left, r.bottom - r.top, w->limit);
+    SetRectEmpty(&test_work_area);
+    chrome_fit(w);
+    UpdateWindow(h);
 }
 
 static void native_journal_buttons(Win *w) {
@@ -803,6 +887,7 @@ static void check_native_windows(int dpi) {
     assert(ComboBox_GetCurSel(child_class(h, ID_APPEARANCE, WC_COMBOBOXW)) == 1);
     child_class(h, ID_LANG, WC_COMBOBOXW);
     render_native(settings, L"settings");
+    check_settings_desktop(settings);
     RECT sizing;
     GetWindowRect(h, &sizing);
     SendMessageW(h, WM_SIZING, WMSZ_BOTTOM, (LPARAM)&sizing);
@@ -908,6 +993,62 @@ static void check_native_windows(int dpi) {
            (unsigned)sizeof(void *) * 8, dpi);
 }
 
+/* The Win7 RDP desktop was 1024x768. Also force scrolling independently
+   of monitor size, taskbar settings, translations and font metrics. */
+static void check_settings_scroll(Win *w, HDC canvas, int width, int normal) {
+    int right = width - sc(22), reset = item_y(w, ID_DEFAULTS), tabs = item_y(w, ID_TAB0);
+    int available = 768 - sc(26) - 8;
+    assert(width <= 1024 - 8);
+    int full = ui_fit_height(w, width, available);
+    assert(w->compact_rows && full < normal);
+    if (g.dpi == 96) assert(full <= available);
+    int heights[] = {min(available, full), sc(380)};
+    for (unsigned k = 0; k < ARRAYSIZE(heights); ++k) {
+        int height = heights[k];
+        w->limit = full - height;
+        RECT rect = {0, 0, width, height};
+        int offsets[] = {0, w->limit / 2, w->limit};
+        for (unsigned j = 0; j < ARRAYSIZE(offsets); ++j) {
+            w->scroll = offsets[j];
+            FillRect(canvas, &rect, background(WK_SET));
+            paint_begin(NULL, canvas);
+            ui_layout(NULL, w, width, height);
+            assert(item_y(w, ID_DEFAULTS) == reset && item_y(w, ID_TAB0) == tabs);
+            assert(reset >= sc(32) && tabs + sc(32) <= w->top);
+            assert(draw_hover(w, right - sc(20), reset + sc(15)) == ID_DEFAULTS);
+            assert(ui_click(NULL, w, right - sc(20), reset + sc(15), width, height) == ID_DEFAULTS);
+            assert(ui_click(NULL, w, sc(40), tabs + sc(16), width, height) == ID_TAB0);
+            int journal = item_y(w, ID_JOURNAL);
+            assert(journal == w->bottom + sc(8));
+            assert(draw_hover(w, sc(40), journal + sc(8)) == ID_JOURNAL);
+            assert(ui_click(NULL, w, sc(40), journal + sc(8), width, height) == ID_JOURNAL);
+            for (int i = 0; i < w->nitems; ++i) {
+                if (w->items[i].fixed) continue;
+                int id = w->items[i].id, y = w->items[i].y, h = w->items[i].h;
+                if ((!w->scroll && id == ID_LOGIN) || (w->scroll == w->limit && id == ID_ASSOC_L))
+                    assert(w->items[i].w && y >= w->top && y + h <= w->bottom);
+                if (!w->items[i].w) continue;
+                int ch = sc(id == ID_DOCK || id == ID_APPEARANCE || id == ID_RATE || id == ID_LANG ? 32 : 22);
+                int control = y + (h - ch) / 2;
+                assert(control >= w->top && control + ch <= w->bottom);
+                assert(draw_hover(w, right - sc(10), y + h / 2) == id);
+                assert(ui_click(NULL, w, right - sc(10), y + h / 2, width, height) == id);
+            }
+        }
+    }
+    /* Put the first switch exactly across the upper clip edge. */
+    w->scroll = (item_y(w, ID_DOCK) - item_y(w, ID_LOGIN)) / 2;
+    RECT rect = {0, 0, width, sc(380)};
+    FillRect(canvas, &rect, background(WK_SET));
+    paint_begin(NULL, canvas);
+    ui_layout(NULL, w, width, rect.bottom);
+    assert(GetPixel(canvas, right - sc(25), w->top + 1) == C_INK);
+    assert(!draw_hover(w, right - sc(25), w->top + 1));
+    assert(!ui_click(NULL, w, right - sc(25), w->top + 1, width, rect.bottom));
+    w->scroll = w->limit = 0;
+    assert(ui_fit_height(w, width, normal) == normal && !w->compact_rows);
+}
+
 /* Exercise the real layout and renderer, even on single-DPI CI displays.
    No HWND means no animations, persistence or network actions. */
 static void test_preferences_dpi(int full) {
@@ -955,14 +1096,7 @@ static void test_preferences_dpi(int full) {
         assert(ui_click(NULL, &w, right - sc(4), a, width, height) == ID_LOGIN);
         assert(ui_click(NULL, &w, sc(26), a, width, height) == ID_LOGIN);
         assert(ui_click(NULL, &w, sc(26), b, width, height) == ID_UPD);
-        int small = sc(380);
-        w.limit = height - small;
-        w.scroll = w.limit;
-        paint_begin(NULL, canvas);
-        ui_layout(NULL, &w, width, small);
-        assert(item_y(&w, ID_ASSOC_L) < w.bottom && item_y(&w, ID_JOURNAL) >= w.bottom);
-        assert(draw_hover(&w, sc(40), item_y(&w, ID_JOURNAL) + sc(8)) == ID_JOURNAL);
-        assert(ui_click(NULL, &w, sc(40), item_y(&w, ID_JOURNAL) + sc(8), width, small) == ID_JOURNAL);
+        check_settings_scroll(&w, canvas, width, height);
         assert(ui_wrap_height("First line\nSecond line", width, g.f_small) > sc(16));
         SelectObject(canvas, prev);
         DeleteObject(image);

@@ -603,6 +603,7 @@ static void layout_settings(HWND hwnd, Win *w, int ww, int hh) {
         ui_button(ID_TAB0 + i, x + left, y, right - left, sc(32), loft_t(tabs[i]), w->tab == i);
     }
     y += sc(42);
+    y = draw_body(ww, y);
     if (w->tab == 0) {
 #ifndef LOFT_STORE
         toggle_row(ID_LOGIN, x, &y, bw, g.prefs.login, loft_t("login"), loft_t("login_d"));
@@ -1020,6 +1021,18 @@ int ui_measure(Win *w, int ww) {
     b = draw_bottom();
     draw_set_mode(0);
     return b + sc(w->kind == WK_ABOUT ? 14 : 10);
+}
+
+/* Try smaller margins before scrolling. Always start at normal spacing when
+   changing tabs, language, DPI or monitor. */
+int ui_fit_height(Win *w, int width, int available) {
+    w->compact_rows = 0;
+    int full = ui_measure(w, width);
+    if (w->kind == WK_SET && !g.prefs.native_ui && full > available) {
+        w->compact_rows = 1;
+        full = ui_measure(w, width);
+    }
+    return full;
 }
 
 /* ui_click runs the layout in hit mode and returns the id of the control

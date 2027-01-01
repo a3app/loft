@@ -85,6 +85,10 @@ void chrome_theme(void) {
 }
 
 void chrome_work(HMONITOR monitor, RECT *work) {
+#ifdef LOFT_UI_TEST
+    extern RECT test_work_area;
+    if (!IsRectEmpty(&test_work_area)) { *work = test_work_area; return; }
+#endif
     MONITORINFO mi = {0};
     mi.cbSize = sizeof mi;
     if (GetMonitorInfoW(monitor, &mi)) *work = mi.rcWork;
@@ -116,7 +120,8 @@ void chrome_fit(Win *w) {
         return;
     }
     int width = min(sc(w->width), work.right - work.left - 8);
-    int full = w->kind == WK_JOURNAL ? sc(w->height) : ui_measure(w, width);
+    int available = work.bottom - work.top - 8;
+    int full = w->kind == WK_JOURNAL ? sc(w->height) : ui_fit_height(w, width, available);
     int desired = full;
     if (!is_pop(w->kind)) {
         if (w->kind == WK_MAIN) desired = max(sc(256), min(full, sc(720)));
@@ -125,7 +130,7 @@ void chrome_fit(Win *w) {
             desired = max(sc(256), full);
         else desired = max(sc(w->height), full);
     }
-    int height = min(desired, work.bottom - work.top - 8);
+    int height = min(desired, available);
     w->limit = w->kind == WK_JOURNAL ? 0 : max(0, full - height);
     w->scroll = min(w->scroll, w->limit);
     if (is_pop(w->kind)) {
@@ -215,7 +220,17 @@ int chrome_key(MSG *msg) {
     if (key == VK_PRIOR || key == VK_NEXT) {
         if (w->kind == WK_JOURNAL)
             SendMessageW(w->ed[0], EM_SCROLL, key == VK_NEXT ? SB_PAGEDOWN : SB_PAGEUP, 0);
-        else chrome_scroll(w, (key == VK_NEXT ? 1 : -1) * (w->bottom - w->top));
+        else {
+            int page = w->bottom - w->top;
+            if (w->kind == WK_SET) {
+                /* Overlap by one row so a clipped preference is visible on the next page. */
+                int row = 0;
+                for (int i = 0; i < w->nitems; ++i)
+                    if (!w->items[i].fixed) row = max(row, w->items[i].h);
+                page = max(page / 2, page - row);
+            }
+            chrome_scroll(w, (key == VK_NEXT ? 1 : -1) * page);
+        }
         return 1;
     }
     if (key != VK_TAB && key != VK_UP && key != VK_DOWN && key != VK_LEFT &&
@@ -535,7 +550,8 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             w->wheel += GET_WHEEL_DELTA_WPARAM(wp);
             int steps = w->wheel / WHEEL_DELTA;
             w->wheel %= WHEEL_DELTA;
-            chrome_scroll(w, -steps * sc(72));
+            int step = w->kind == WK_SET && !w->native ? min(sc(50), (w->bottom - w->top) / 2) : sc(72);
+            chrome_scroll(w, -steps * step);
             return 0;
         }
         break;
