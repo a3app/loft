@@ -1,10 +1,12 @@
-# loft 1.0.70
+# loft 1.0.71
 
 **English** · [Русский](#русский) · [中文](#中文)
 
 loft is an overlay that runs inside TLS 1.3. Apps talk to local SOCKS5 or TUN. Streams share one mux, sealed with ChaCha20-Poly1305, and ride ordinary HTTPS: GET, WebSocket, HTTP/2, QUIC, or HTTP/3. A CDN or reverse proxy can sit in front of the node. Protocol **loft/1.0** (unchanged). Share URI `loft://`, YAML `kind: loft`.
 
 Typical use is operator access: a lab LAN from outside, a server fleet, site-to-site.
+
+**Forwarding in 1.0.71.** The switch shows a count when two or more devices share a port. In **Internet → Forwarding**, select the destination device. A rule follows that device when its address changes and pauses when it goes offline. Update the node and panel first, then update and reconnect each client you want to select.
 
 **Windows 1.0.70** fixes scrolling in Settings on small screens. In the **Loft** appearance, **Reset** and the tabs stay at the top. You can scroll to the last switch without the bottom buttons covering it.
 
@@ -56,29 +58,29 @@ Update the Windows app, core and tunnel service together. Each active tunnel nee
 
 If your portable client reports that another copy manages the service, check whether you have the old `Program Files\Loft\loft-svc.exe`. Disconnect the old client, turn off traffic blocking and exit it. Open the new portable client, choose **Settings → Route → Update service** and approve the Windows prompt once. The button appears only for a recognized legacy installation. Update the desktop and core together.
 
-For a standard installation, use the [x64 installer](https://github.com/a3app/loft/releases/download/v1.0.70/loft-windows-1.0.70-x64-setup.exe) or [x86 installer](https://github.com/a3app/loft/releases/download/v1.0.70/loft-windows-1.0.70-x86-setup.exe).
+For a standard installation, use the [x64 installer](https://github.com/a3app/loft/releases/download/v1.0.71/loft-windows-1.0.71-x64-setup.exe) or [x86 installer](https://github.com/a3app/loft/releases/download/v1.0.71/loft-windows-1.0.71-x86-setup.exe).
 
-For manual extraction, choose [x64](https://github.com/a3app/loft/releases/download/v1.0.70/loft-windows-1.0.70-amd64-portable.zip), [x86](https://github.com/a3app/loft/releases/download/v1.0.70/loft-windows-1.0.70-386-portable.zip) or [ARM64](https://github.com/a3app/loft/releases/download/v1.0.70/loft-windows-1.0.70-arm64-portable.zip) and open `loft-portable/loft.exe`. The built-in updater uses the other three ZIPs. The Windows checksum list comes with a detached signature, `loft-windows-1.0.70-update.sig`.
+For manual extraction, choose [x64](https://github.com/a3app/loft/releases/download/v1.0.71/loft-windows-1.0.71-amd64-portable.zip), [x86](https://github.com/a3app/loft/releases/download/v1.0.71/loft-windows-1.0.71-386-portable.zip) or [ARM64](https://github.com/a3app/loft/releases/download/v1.0.71/loft-windows-1.0.71-arm64-portable.zip) and open `loft-portable/loft.exe`. The built-in updater uses the other three ZIPs. The Windows checksum list comes with a detached signature, `loft-windows-1.0.71-update.sig`.
 
 ## In this Dist
 
 | | Apple Silicon / arm64 | Intel / amd64 |
 |--|--|--|
-| macOS app (10.13+, ad-hoc signed) | `loft-macos-1.0.70-arm64.dmg` | `loft-macos-1.0.70-amd64.dmg` |
-| macOS CLI | `loft-clients-1.0.70-darwin-arm64.tar.gz` | `loft-clients-1.0.70-darwin-amd64.tar.gz` |
-| Linux CLI | `loft-clients-1.0.70-linux-arm64.tar.gz` | `loft-clients-1.0.70-linux-amd64.tar.gz` |
-| Node | `loft-node-1.0.70-linux-arm64.tar.gz` · `loft-node_1.0.70_arm64.deb` | `loft-node-1.0.70-linux-amd64.tar.gz` · `loft-node_1.0.70_amd64.deb` |
-| Panel | `loft-panel-1.0.70-linux-arm64.tar.gz` · `loft-panel_1.0.70_arm64.deb` | `loft-panel-1.0.70-linux-amd64.tar.gz` · `loft-panel_1.0.70_amd64.deb` |
-| Android (sideload, GitHub channel) | `loft-android-1.0.70.apk` · `loft-androidtv-1.0.70.apk` | same fat APKs |
-| Windows portable (GitHub) | `loft-windows-1.0.70-arm64-portable.zip` | `loft-windows-1.0.70-amd64-portable.zip` · `loft-windows-1.0.70-386-portable.zip` |
-| Windows automatic updates | `loft-windows-1.0.70-arm64.zip` | `loft-windows-1.0.70-amd64.zip` · `loft-windows-1.0.70-386.zip` |
-| Windows setup | — | `loft-windows-1.0.70-x64-setup.exe` · `loft-windows-1.0.70-x86-setup.exe` |
-| MikroTik container | `loft-mikrotik-1.0.70-arm64.tar` · `loft-mikrotik-1.0.70-armv7.tar` | `loft-mikrotik-1.0.70-amd64.tar` |
-| Keenetic Entware | `loft-ndms-1.0.70-aarch64.ipk` · `loft-ndms-1.0.70-armv7.ipk` | `loft-ndms-1.0.70-mipsel.ipk` |
+| macOS app (10.13+, ad-hoc signed) | `loft-macos-1.0.71-arm64.dmg` | `loft-macos-1.0.71-amd64.dmg` |
+| macOS CLI | `loft-clients-1.0.71-darwin-arm64.tar.gz` | `loft-clients-1.0.71-darwin-amd64.tar.gz` |
+| Linux CLI | `loft-clients-1.0.71-linux-arm64.tar.gz` | `loft-clients-1.0.71-linux-amd64.tar.gz` |
+| Node | `loft-node-1.0.71-linux-arm64.tar.gz` · `loft-node_1.0.71_arm64.deb` | `loft-node-1.0.71-linux-amd64.tar.gz` · `loft-node_1.0.71_amd64.deb` |
+| Panel | `loft-panel-1.0.71-linux-arm64.tar.gz` · `loft-panel_1.0.71_arm64.deb` | `loft-panel-1.0.71-linux-amd64.tar.gz` · `loft-panel_1.0.71_amd64.deb` |
+| Android (sideload, GitHub channel) | `loft-android-1.0.71.apk` · `loft-androidtv-1.0.71.apk` | same fat APKs |
+| Windows portable (GitHub) | `loft-windows-1.0.71-arm64-portable.zip` | `loft-windows-1.0.71-amd64-portable.zip` · `loft-windows-1.0.71-386-portable.zip` |
+| Windows automatic updates | `loft-windows-1.0.71-arm64.zip` | `loft-windows-1.0.71-amd64.zip` · `loft-windows-1.0.71-386.zip` |
+| Windows setup | — | `loft-windows-1.0.71-x64-setup.exe` · `loft-windows-1.0.71-x86-setup.exe` |
+| MikroTik container | `loft-mikrotik-1.0.71-arm64.tar` · `loft-mikrotik-1.0.71-armv7.tar` | `loft-mikrotik-1.0.71-amd64.tar` |
+| Keenetic Entware | `loft-ndms-1.0.71-aarch64.ipk` · `loft-ndms-1.0.71-armv7.ipk` | `loft-ndms-1.0.71-mipsel.ipk` |
 
-Checksum files include `loft-clients-1.0.70-SHA256SUMS.txt`, `loft-node-1.0.70-SHA256SUMS.txt`, `loft-panel-1.0.70-SHA256SUMS.txt`, `loft-android-1.0.70-SHA256SUMS.txt`, `loft-windows-1.0.70-SHA256SUMS.txt`, `loft-mikrotik-1.0.70-SHA256SUMS.txt`, `loft-ndms-1.0.70-SHA256SUMS.txt`.
+Checksum files include `loft-clients-1.0.71-SHA256SUMS.txt`, `loft-node-1.0.71-SHA256SUMS.txt`, `loft-panel-1.0.71-SHA256SUMS.txt`, `loft-android-1.0.71-SHA256SUMS.txt`, `loft-windows-1.0.71-SHA256SUMS.txt`, `loft-mikrotik-1.0.71-SHA256SUMS.txt`, `loft-ndms-1.0.71-SHA256SUMS.txt`.
 
-CLI archives contain `loft`, `loft-front`, `loft-probe`, `loft-bench`. Windows amd64 and 386 are Win7 SP1+; arm64 is Win10/11 ARM. MikroTik image is also `ghcr.io/a3app/loft-mikrotik:1.0.70`. Keenetic ipk arches are Entware aarch64-3.10, armv7-3.2 soft-float, and mipsel-3.4 soft-float. Each ipk has a `.sha256` sidecar of the same name.
+CLI archives contain `loft`, `loft-front`, `loft-probe`, `loft-bench`. Windows amd64 and 386 are Win7 SP1+; arm64 is Win10/11 ARM. MikroTik image is also `ghcr.io/a3app/loft-mikrotik:1.0.71`. Keenetic ipk arches are Entware aarch64-3.10, armv7-3.2 soft-float, and mipsel-3.4 soft-float. Each ipk has a `.sha256` sidecar of the same name.
 
 Not in Dist: iOS / Sailfish clients (catalog and mocks).
 
@@ -100,6 +102,12 @@ Not in Dist: iOS / Sailfish clients (catalog and mocks).
 - **loft-node** — controller or relay. Debian package or POSIX tarball. Decoy splice, borrowed-cert mask, signed roster and address lists, member keys.
 - **loft-panel** — web admin on the node: wizard, members, packages, domains, release updates.
 - **loft-probe / loft-bench** — overlay ICMP/TCP/HTTP checks and GET/WS throughput.
+
+## 1.0.71
+
+- Shared ports support separate rules for individual devices. When a device disconnects, another device using the same profile or IP will not receive its traffic.
+- Open a switch port to see connected devices, addresses, platforms and device IDs. Older clients count towards the total. Update them to select them individually.
+- The panel owner can configure HTTP, HTTPS, TLS, RDP, TCP, UDP and IP protocol forwarding. Check the source restrictions before enabling a public rule.
 
 ## 1.0.70
 
@@ -765,6 +773,8 @@ macOS:
 
 В Dist: приложение macOS (DMG `macos-arm` и `macos-intel`), CLI Linux/macOS (`loft`, `loft-front`, `loft-probe`, `loft-bench`), нода (tar.gz и .deb amd64/arm64), панель (tar.gz и .deb), Android sideload APK (телефон и TV), установщики Windows x64 и x86, архивы Windows для amd64, 386 и arm64, контейнер MikroTik, пакет Entware Keenetic (`loft-ndms` aarch64, armv7, mipsel, у каждого `.sha256`). Сборка GitHub заменяет свой каталог из zip следующего релиза. iOS и Sailfish в этот Dist не входят.
 
+**Переадресация в 1.0.71.** Когда к порту подключено несколько устройств, на свиче видно их количество. В разделе **Интернет → Переадресация** выберите устройство. При смене IP правило продолжит работать, а при отключении устройства приостановится. Сначала обновите ноду и панель, затем обновите и переподключите каждый клиент, который хотите выбрать.
+
 **Windows 1.0.70** исправляет прокрутку настроек на небольших экранах. В оформлении **Loft** кнопка **«Сбросить»** и вкладки остаются вверху. Список можно прокрутить до конца, и нижние кнопки больше не перекрывают последний переключатель.
 
 **Windows 1.0.69** использует стандартные элементы Windows во всех окнах и меню трея в режиме **«Системное»**. Можно менять размер окон, переходить между полями клавишей Tab и выбирать профиль и язык в подменю трея. Переключайте оформление в разделе **Настройки → Общие → Оформление**. Введённый текст и выделение сохраняются. По умолчанию остаётся **Loft**.
@@ -827,7 +837,7 @@ macOS:
 
 Loft переносит реквизиты из адресов SSTP, Trojan и VLESS в хранилище Windows DPAPI и передаёт ключ ядру через отдельный канал. При конфликте ключей клиент пропускает профиль и сохраняет исходный файл. Экспортированный файл по-прежнему содержит ключ. После прерванной записи Loft восстанавливает данные при запуске. При удалении профиля удаляются ключ и файл сессии.
 
-Для обычной установки выберите установщик [x64](https://github.com/a3app/loft/releases/download/v1.0.70/loft-windows-1.0.70-x64-setup.exe) или [x86](https://github.com/a3app/loft/releases/download/v1.0.70/loft-windows-1.0.70-x86-setup.exe). Для ручной распаковки выберите архив с окончанием `-portable.zip` и откройте `loft-portable/loft.exe`.
+Для обычной установки выберите установщик [x64](https://github.com/a3app/loft/releases/download/v1.0.71/loft-windows-1.0.71-x64-setup.exe) или [x86](https://github.com/a3app/loft/releases/download/v1.0.71/loft-windows-1.0.71-x86-setup.exe). Для ручной распаковки выберите архив с окончанием `-portable.zip` и откройте `loft-portable/loft.exe`.
 
 **Windows 1.0.55** позволяет выбрать DNS для каждого профиля. Можно оставить системные настройки, получить адреса от сервера или указать свои IPv4-адреса. После изменения переподключите TUN. Служба проверит маршрут до каждого выбранного DNS через Wintun.
 
@@ -913,6 +923,8 @@ loft 是跑在 TLS 1.3 里面的覆盖网。应用走本机 SOCKS5 或 TUN。流
 
 本 Dist：macOS 应用（`macos-arm` / `macos-intel` DMG）、Linux/macOS CLI（`loft`、`loft-front`、`loft-probe`、`loft-bench`）、节点（tar.gz 和 .deb）、面板（tar.gz 和 .deb）、Android 旁路 APK（手机和电视）、Windows x64 和 x86 安装程序、amd64、386 和 arm64 压缩包、MikroTik 容器、Keenetic Entware 包（`loft-ndms` aarch64、armv7、mipsel，各带 `.sha256`）。GitHub 版本用下一份发布里的 zip 替换自己的目录。iOS / Sailfish 不在这次包里。
 
+**1.0.71 端口转发。** 当同一端口有多台设备在线时，交换机会显示设备数量。在**互联网 → 端口转发**中选择目标设备。设备的 IP 地址变化后，规则仍然有效。设备离线时，转发暂停。请先更新节点和管理面板，然后更新需要选择的客户端并重新连接。
+
 **Windows 1.0.70** 修复了小屏幕上设置窗口的滚动问题。在 **Loft** 外观下，**重置**按钮和选项卡固定在顶部。将列表滚动到底部时，最后一个开关可以完整显示。
 
 **Windows 1.0.69** 在**系统**外观下为所有窗口和托盘菜单采用 Windows 原生控件。可以调整窗口大小，用 Tab 键在控件之间切换，并从托盘子菜单选择配置和语言。在**设置 → 通用 → 外观**中切换外观时，已输入的文字和选区会保留。默认外观仍为 **Loft**。
@@ -975,7 +987,7 @@ loft 是跑在 TLS 1.3 里面的覆盖网。应用走本机 SOCKS5 或 TUN。流
 
 Loft 会将 SSTP、Trojan 和 VLESS 地址中的凭据移至 Windows DPAPI，通过独立管道向核心传递密钥。密钥冲突时跳过该配置并保留原文件。导出文件仍包含密钥。写入中断后会在下次启动时恢复，删除配置时也会删除密钥和会话文件。
 
-常规安装请选择 [x64 安装程序](https://github.com/a3app/loft/releases/download/v1.0.70/loft-windows-1.0.70-x64-setup.exe) 或 [x86 安装程序](https://github.com/a3app/loft/releases/download/v1.0.70/loft-windows-1.0.70-x86-setup.exe)。手动解压请选择以 `-portable.zip` 结尾的文件，然后运行 `loft-portable/loft.exe`。
+常规安装请选择 [x64 安装程序](https://github.com/a3app/loft/releases/download/v1.0.71/loft-windows-1.0.71-x64-setup.exe) 或 [x86 安装程序](https://github.com/a3app/loft/releases/download/v1.0.71/loft-windows-1.0.71-x86-setup.exe)。手动解压请选择以 `-portable.zip` 结尾的文件，然后运行 `loft-portable/loft.exe`。
 
 **Windows 1.0.55** 支持为每个配置单独选择系统 DNS、节点提供的 DNS 或自定义 IPv4 地址。更改后请重新连接 TUN。服务会检查到每个所选 DNS 服务器的路由是否经过 Wintun。
 

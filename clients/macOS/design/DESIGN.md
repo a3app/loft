@@ -22,7 +22,7 @@ Shared file (all loft apps): a `.loft` file holds **one or several connections**
 
 ## 2. Protocol join (1.0)
 
-Software `1.0.70`. Protocol `1.0` (`0x0100` in Hello). SOCKS and TUN stay local. Spec: roster, decoy, mask, **named address lists**, and overlay forwarding are required of a client on a filtered path.
+Software `1.0.71`. Protocol `1.0` (`0x0100` in Hello). SOCKS and TUN stay local. Spec: roster, decoy, mask, **named address lists**, and overlay forwarding are required of a client on a filtered path.
 
 | In the application | On the wire |
 |--------------------|-------------|
@@ -470,7 +470,7 @@ Canonical locale is English. Copy lives in [`lang/`](../lang/) — one `{code}.l
 | route.reset | Reset routes (Settings footer) |
 | route.held | route closed |
 | pop_connect / disconnect | Connect / Disconnect |
-| about.ver | 1.0.70 |
+| about.ver | 1.0.71 |
 | about.proto | protocols (caption; spec rows sit tight under it) |
 | about.loft | loft/1.0 · get · ws · h2 · quic · h3 · l3 · mask |
 | about.sstp | SSTP · ppp · mschapv2 · pap |
