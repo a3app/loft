@@ -331,11 +331,13 @@ make probe
 ./dist/clients/go/loft-probe                                          # icmp + tcp + dns + http/https
 ./dist/clients/go/loft-probe 8.8.8.8                                  # 经覆盖网 ICMP echo
 ./dist/clients/go/loft-probe -proto tcp 1.1.1.1:443
-./dist/clients/go/loft-probe -proto http https://ifconfig.me/ip       # 节点看到的公网 IP
+./dist/clients/go/loft-probe -proto https https://example.com/        # HTTPS 状态码和往返时间
 ./dist/clients/go/loft-probe -via socks -proto tcp example.com:443    # 使用现有的 loft SOCKS 连接，无需新建会话
 ./dist/clients/go/loft-probe -c "$PROFILE" 8.8.8.8
 ./dist/clients/go/loft-probe -if en0 -c "$PROFILE" 8.8.8.8
 ```
+
+检测 HTTP 和 HTTPS 时，工具会显示主机名、端口、状态码和往返时间。请求中包含路径和查询参数，输出中则不会显示这些信息、凭据、URL 片段或响应内容。要测量传输速率，可用 `-bytes N` 最多读取 N 字节，或用 `-upload N` 发送 N 字节。
 
 `-via auto`（默认）先检查 SSTP 配置，再尝试 mux，最后使用 SOCKS5。`-via mux` 会单独建立 GET、WS、H2、QUIC、H3 或 L3 会话，支持 ICMP。`-via socks` 跳过 ICMP，默认连接 `127.0.0.1:1080`。如需使用命令行客户端的默认端口，请添加 `-socks 127.0.0.1:18080`。将 `PROFILE` 设为已有 YAML 配置文件的路径。即使关闭证书验证，SSTP 客户端也要求使用 TLS 1.2 或更高版本。
 
@@ -353,9 +355,9 @@ make probe
 | `cc_up_mbps`、`cc_down_mbps` | 用于 `fixed`：本客户端发送多快、能接收多快，Mbit/s。请设为线路实际速度：固定速率在丢包时不会降速。`0` 使该方向保持默认。 |
 | `disorder` | 1.0.77 版本中的实验选项，默认关闭，仅适用于 TCP。发送外层 ClientHello 的起始部分时，IP TTL 为 1，随后内核使用正常的 TTL 重传。如果 DPI 设备不保留乱序到达的报文段，就可能无法识别服务器名称。每次新建连接会增加约 200 毫秒的延迟，在只允许访问指定域名的网络中可能影响连接。此选项会在该连接上取代 `split_hello`。对应的 loft-front 参数为 `-disorder`。 |
 | `l3_shape` | 1.0.77 版本中的实验选项，默认关闭。客户端请求节点调整 `l3` 流量的包长和时序，以降低嵌套 TLS 握手特征的可辨识度。每条 TCP 流的起始报文段最多暂存 12 毫秒，并填充到预设长度。收到对端的首个数据段后立即回复填充消息。节点须在 Status 中确认支持此功能（能力位 48）。对应的 loft-front 参数为 `-l3-shape`。 |
-| `bootstrap` | 客户端在身份验证前获取端点列表所用的 HTTPS URL。 |
+| `bootstrap` | 客户端在身份验证前下载节点清单的 URL。请使用证书受信任的 HTTPS 服务。下载节点清单和地址列表时，客户端会拒绝重定向。只有已固定控制器公钥时才能使用 HTTP。 |
 | `controller_pub` | 控制器的 32 字节 Ed25519 公钥。Go 客户端支持 64 位十六进制数、标准 Base64 或无填充的 Base64url，用于验证节点清单和地址列表。 |
-| `tofu` | 如果未设置 `controller_pub`，设为 `true` 后客户端会保存首次通过签名验证的公钥，供后续验证使用。默认关闭。 |
+| `tofu` | 默认关闭。若未设置 `controller_pub`，设为 `true` 后客户端会固定首次通过签名验证的公钥。只有通过 HTTPS 下载清单并成功验证证书后，客户端才会根据清单首次固定公钥。若 `controller_pub` 格式有误，客户端不会启用首次使用时信任机制。 |
 | `outbounds` | 至少一项，每项都必须包含 `type` 和 `url`。 |
 | `use` | 列表名 → `direct` \| `via` \| `drop` |
 | `default` | 没有列表命中时的动作（默认 `via`） |

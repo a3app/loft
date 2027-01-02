@@ -47,12 +47,12 @@ func ParseURL(raw, password string) (Endpoint, error) {
 	}
 	low := strings.ToLower(s)
 	switch {
-	case strings.HasPrefix(low, "trojan://"):
+	case strings.HasPrefix(low, "trojan://"), strings.HasPrefix(low, "https://"), strings.HasPrefix(low, "tls://"):
 		u, err := url.Parse(s)
 		if err != nil {
 			return e, fmt.Errorf("trojan: url")
 		}
-		if u.User != nil {
+		if u.Scheme == "trojan" && u.User != nil {
 			e.Password = u.User.Username()
 			if p, ok := u.User.Password(); ok && p != "" && e.Password == "" {
 				e.Password = p
@@ -67,14 +67,30 @@ func ParseURL(raw, password string) (Endpoint, error) {
 			return e, fmt.Errorf("trojan: empty url")
 		}
 		e.Addr = net.JoinHostPort(host, port)
-		q := u.Query()
+		q, err := url.ParseQuery(u.RawQuery)
+		if err != nil {
+			return e, fmt.Errorf("trojan: invalid query")
+		}
+		if modes, ok := q["security"]; ok {
+			if len(modes) != 1 {
+				return e, fmt.Errorf("trojan: ambiguous security mode")
+			}
+			switch strings.ToLower(modes[0]) {
+			case "tls", "xtls":
+			case "reality":
+				e.Reality = true
+			default:
+				return e, fmt.Errorf("trojan: TLS or REALITY required")
+			}
+		}
+		if u.Scheme != "trojan" {
+			if e.Reality {
+				return e, fmt.Errorf("trojan: REALITY requires a trojan URL")
+			}
+			break
+		}
 		if v := q.Get("sni"); v != "" {
 			e.SNI = v
-		}
-		if v := q.Get("security"); v != "" {
-			sec := strings.ToLower(v)
-			e.TLS = sec == "tls" || sec == "xtls" || sec == "reality"
-			e.Reality = sec == "reality"
 		}
 		if v := q.Get("type"); v != "" {
 			e.Network = strings.ToLower(v)
@@ -91,25 +107,12 @@ func ParseURL(raw, password string) (Endpoint, error) {
 		e.ALPN = q.Get("alpn")
 		if e.PublicKey != "" || e.ShortID != "" {
 			e.Reality = true
-			e.TLS = true
 		}
 		e.Insecure = truthy(q.Get("allowInsecure")) || truthy(q.Get("allowinsecure")) || truthy(q.Get("insecure"))
-	case strings.HasPrefix(low, "https://") || strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "tls://"):
-		u, err := url.Parse(s)
-		if err != nil {
-			return e, fmt.Errorf("trojan: url")
-		}
-		host := u.Hostname()
-		port := u.Port()
-		if port == "" {
-			port = "443"
-		}
-		if host == "" {
-			return e, fmt.Errorf("trojan: empty url")
-		}
-		e.Addr = net.JoinHostPort(host, port)
-		e.TLS = !strings.HasPrefix(low, "http://")
 	default:
+		if strings.ContainsAny(s, "/?#@") {
+			return e, fmt.Errorf("trojan: expected a secure URL or host:port")
+		}
 		host, port, err := splitHostPort(s)
 		if err != nil {
 			return e, err

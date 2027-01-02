@@ -16,11 +16,11 @@ Document the protocol requirement or trust model before suppressing an alert. Ke
 
 ## Trojan password hash (SHA-224)
 
-`internal/trojan/proto.go`. The Trojan wire identifier is `hex(SHA224(password))`. This identifier is specific to Trojan and plays no role in deriving Loft member keys.
+`internal/trojan/proto.go`. The Trojan wire identifier is `hex(SHA224(password))`. This identifier is specific to Trojan and plays no role in deriving Loft member keys. The client sends this identifier only after a successful TLS or REALITY handshake. It rejects `http://`, `security=none` and empty, repeated or unknown security modes before connecting.
 
-## Certificate verification when fetching the roster
+## Verifying the roster and address lists
 
-`internal/transport/roster_fetch.go`. The client authenticates the roster JSON by verifying the controller’s signature. It skips certificate verification for this download. Overlay authentication still uses `lt_` and `pbk`.
+Both downloads use `fetchManifest` in `internal/transport/roster_fetch.go`. The client verifies the HTTPS certificate and hostname and rejects redirects. HTTP is allowed only if the controller key is already pinned. The client always checks the Ed25519 signature, including on first use.
 
 ## Certificate verification in mask mode
 
@@ -30,9 +30,9 @@ Document the protocol requirement or trust model before suppressing an alert. Ke
 
 `clients/go/cmd/loft-probe/probes.go`. The probe checks whether the destination completes a TLS handshake. This establishes reachability only. For HTTPS probes, `-insecure` has the same effect.
 
-## loft-probe does not log `authKey`
+## HTTP diagnostics in loft-probe
 
-CodeQL reports a possible data flow from `authKey` in `internal/xtls/reality.go` to `printResults`. The field holds the REALITY AEAD session key derived with HKDF. loft-probe never reads it. `Detail` contains the round-trip time, TLS information or HTTP response status.
+CodeQL traced a possible flow from `authKey` in `internal/xtls/reality.go` to `printResults`. The probe never reads this session key. HTTP results show the scheme, host, port, numeric status and timings. The probe omits credentials, URL paths, queries, fragments, reason phrases, headers and response bodies. Errors appear as categories.
 
 ## Using the KeeneticOS API
 

@@ -7,15 +7,15 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
-// spec is one probe target: proto, host, optional port/path, and the raw CLI string.
+// Only the HTTP request uses path. Diagnostics use the host and port.
 type spec struct {
 	proto string // icmp tcp udp http https dns
 	host  string
 	port  int
 	path  string
-	raw   string
 }
 
 // parseSpec accepts host, host:port, or a URL. protoFlag overrides auto guess.
@@ -32,12 +32,18 @@ func parseSpec(raw, protoFlag string) (spec, error) {
 	if i := strings.Index(raw, "://"); i > 0 {
 		return parseURL(raw, protoFlag)
 	}
+	if !validTargetHost(raw) {
+		return spec{}, fmt.Errorf("want host, host:port, or URL")
+	}
 	if host, portStr, err := net.SplitHostPort(raw); err == nil {
+		if host == "" {
+			return spec{}, fmt.Errorf("missing target host")
+		}
 		p, err := strconv.Atoi(portStr)
 		if err != nil || p < 0 || p > 65535 {
-			return spec{}, fmt.Errorf("bad port in %q", raw)
+			return spec{}, fmt.Errorf("invalid target port")
 		}
-		sp := spec{host: host, port: p, path: "/", raw: raw}
+		sp := spec{host: host, port: p, path: "/"}
 		sp.proto = pickProto(protoFlag, protoFromPort(p), host)
 		if sp.proto == "http" || sp.proto == "https" {
 			if sp.port == 0 {
@@ -46,10 +52,10 @@ func parseSpec(raw, protoFlag string) (spec, error) {
 		}
 		return sp, nil
 	}
-	if strings.Contains(raw, "/") && !strings.Contains(raw, "://") {
-		return spec{}, fmt.Errorf("want host, host:port, or URL: %s", raw)
+	if strings.Contains(raw, ":") && net.ParseIP(raw) == nil {
+		return spec{}, fmt.Errorf("invalid target address")
 	}
-	sp := spec{host: raw, path: "/", raw: raw}
+	sp := spec{host: raw, path: "/"}
 	sp.proto = pickProto(protoFlag, "", raw)
 	if sp.port == 0 {
 		sp.port = defaultPort(sp.proto)
@@ -57,22 +63,27 @@ func parseSpec(raw, protoFlag string) (spec, error) {
 	return sp, nil
 }
 
+func validTargetHost(s string) bool {
+	return s != "" && !strings.ContainsAny(s, "/\\@?#") &&
+		strings.IndexFunc(s, unicode.IsControl) < 0 && strings.IndexFunc(s, unicode.IsSpace) < 0
+}
+
 // parseURL reads icmp/tcp/udp/dns/http/https URLs into a spec.
 func parseURL(raw, protoFlag string) (spec, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return spec{}, err
+		return spec{}, fmt.Errorf("invalid target URL")
 	}
 	scheme := strings.ToLower(u.Scheme)
 	host := u.Hostname()
-	if host == "" {
-		return spec{}, fmt.Errorf("no host in %q", raw)
+	if !validTargetHost(host) {
+		return spec{}, fmt.Errorf("invalid target host")
 	}
 	port := 0
 	if u.Port() != "" {
 		port, err = strconv.Atoi(u.Port())
-		if err != nil {
-			return spec{}, fmt.Errorf("bad port in %q", raw)
+		if err != nil || port > 65535 {
+			return spec{}, fmt.Errorf("invalid target port")
 		}
 	}
 	path := u.RequestURI()
@@ -82,12 +93,12 @@ func parseURL(raw, protoFlag string) (spec, error) {
 	if path == "" {
 		path = "/"
 	}
-	sp := spec{host: host, port: port, path: path, raw: raw}
+	sp := spec{host: host, port: port, path: path}
 	base := scheme
 	switch scheme {
 	case "icmp", "tcp", "udp", "http", "https", "dns":
 	default:
-		return spec{}, fmt.Errorf("unknown scheme %q", scheme)
+		return spec{}, fmt.Errorf("unknown target scheme")
 	}
 	sp.proto = pickProto(protoFlag, base, host)
 	if sp.port == 0 {
@@ -140,20 +151,13 @@ func defaultPort(proto string) int {
 
 // expandAll turns one host into icmp, tcp:80, tcp:443, dns, http, and https specs.
 func expandAll(host string) []spec {
-	host = strings.TrimSpace(host)
-	if host == "" {
-		host = "8.8.8.8"
-	}
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
 	out := []spec{
-		{proto: "icmp", host: host, raw: host},
-		{proto: "tcp", host: host, port: 80, raw: net.JoinHostPort(host, "80")},
-		{proto: "tcp", host: host, port: 443, raw: net.JoinHostPort(host, "443")},
-		{proto: "dns", host: host, port: 53, path: "/", raw: net.JoinHostPort(host, "53")},
-		{proto: "http", host: host, port: 80, path: "/", raw: "http://" + host + "/"},
-		{proto: "https", host: host, port: 443, path: "/", raw: "https://" + host + "/"},
+		{proto: "icmp", host: host},
+		{proto: "tcp", host: host, port: 80},
+		{proto: "tcp", host: host, port: 443},
+		{proto: "dns", host: host, port: 53, path: "/"},
+		{proto: "http", host: host, port: 80, path: "/"},
+		{proto: "https", host: host, port: 443, path: "/"},
 	}
 	return out
 }
@@ -161,12 +165,12 @@ func expandAll(host string) []spec {
 // defaultSuite is the no-args probe list (icmp, tcp, dns, http, https).
 func defaultSuite() []spec {
 	return []spec{
-		{proto: "icmp", host: "8.8.8.8", raw: "8.8.8.8"},
-		{proto: "tcp", host: "1.1.1.1", port: 80, raw: "1.1.1.1:80"},
-		{proto: "tcp", host: "1.1.1.1", port: 443, raw: "1.1.1.1:443"},
-		{proto: "dns", host: "8.8.8.8", port: 53, path: "/", raw: "8.8.8.8:53"},
-		{proto: "http", host: "example.com", port: 80, path: "/", raw: "http://example.com/"},
-		{proto: "https", host: "ifconfig.me", port: 443, path: "/ip", raw: "https://ifconfig.me/ip"},
+		{proto: "icmp", host: "8.8.8.8"},
+		{proto: "tcp", host: "1.1.1.1", port: 80},
+		{proto: "tcp", host: "1.1.1.1", port: 443},
+		{proto: "dns", host: "8.8.8.8", port: 53, path: "/"},
+		{proto: "http", host: "example.com", port: 80, path: "/"},
+		{proto: "https", host: "ifconfig.me", port: 443, path: "/ip"},
 	}
 }
 
@@ -176,10 +180,7 @@ func displayTarget(sp spec) string {
 	case "icmp":
 		return sp.host
 	case "http", "https":
-		if strings.Contains(sp.raw, "://") {
-			return sp.raw
-		}
-		return sp.proto + "://" + net.JoinHostPort(sp.host, strconv.Itoa(sp.port)) + sp.path
+		return sp.proto + "://" + net.JoinHostPort(sp.host, strconv.Itoa(sp.port))
 	default:
 		if sp.port > 0 {
 			return net.JoinHostPort(sp.host, strconv.Itoa(sp.port))

@@ -20,8 +20,8 @@ import (
 
 // main parses flags, opens mux or SOCKS, and prints one result line per probe.
 func main() {
-	token := flag.String("token", os.Getenv("LOFT_TOKEN"), "member key")
-	rawURL := flag.String("url", os.Getenv("LOFT_URL"), "front URL")
+	token := flag.String("token", "", "member key (LOFT_TOKEN)")
+	rawURL := flag.String("url", "", "front URL (LOFT_URL)")
 	kind := flag.String("type", "auto", "get | ws | h2 | quic | h3 | l3 | sstp | auto")
 	pbk := flag.String("pbk", "", "node X25519 public, hex or base64url")
 	// Empty means "not given": the profile's path, else the front's default.
@@ -42,10 +42,13 @@ func main() {
 	verbose := flag.Bool("v", false, "SSTP packet and DNS traces")
 	dnsList := flag.String("dns", "", "SSTP DNS IPv4, comma/space; empty = profile, else IPCP then gateway")
 	dnsReplace := flag.Bool("dns-replace", false, "SSTP: use only -dns / profile dns, skip IPCP and gateway")
-	bodyBytes := flag.Int("bytes", 0, "HTTP(S): read this many body bytes and print B/s + stalls (0 = 256-byte snippet)")
+	bodyBytes := flag.Int("bytes", 0, "HTTP(S): read this many body bytes and print B/s + stalls (0 = status only)")
 	uploadBytes := flag.Int("upload", 0, "HTTP(S): POST this many body bytes and print upload B/s")
 	ifName := flag.String("if", "", "outbound interface or local IP")
 	instanceFile := flag.String("instance-file", "", "persist overlay instance_id")
+	// Set environment defaults after flag registration so -h never prints them.
+	*token = os.Getenv("LOFT_TOKEN")
+	*rawURL = os.Getenv("LOFT_URL")
 	flag.Usage = usage
 	flag.Parse()
 	probePBK = strings.TrimSpace(*pbk)
@@ -88,7 +91,7 @@ func main() {
 	})
 	cancelHS()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "loft-probe: %v\n", err)
+		fmt.Fprintf(os.Stderr, "loft-probe: %s\n", viaErrorDetail(err))
 		os.Exit(2)
 	}
 	defer v.close()
@@ -126,6 +129,11 @@ func needsICMP(specs []spec) bool {
 // collectSpecs builds the probe list from args, -proto, or the default suite.
 func collectSpecs(args []string, protoFlag string) ([]spec, error) {
 	protoFlag = strings.ToLower(strings.TrimSpace(protoFlag))
+	switch protoFlag {
+	case "", "auto", "all", "icmp", "tcp", "udp", "dns", "http", "https":
+	default:
+		return nil, fmt.Errorf("unknown probe protocol")
+	}
 	if len(args) == 0 {
 		if protoFlag == "" || protoFlag == "auto" || protoFlag == "all" {
 			return defaultSuite(), nil
@@ -144,13 +152,13 @@ func collectSpecs(args []string, protoFlag string) ([]spec, error) {
 	}
 	var out []spec
 	for _, a := range args {
-		if protoFlag == "all" {
-			out = append(out, expandAll(a)...)
-			continue
-		}
 		sp, err := parseSpec(a, protoFlag)
 		if err != nil {
 			return nil, err
+		}
+		if protoFlag == "all" {
+			out = append(out, expandAll(sp.host)...)
+			continue
 		}
 		out = append(out, sp)
 	}
@@ -164,6 +172,19 @@ type viaArgs struct {
 	insecure, pap, verbose, wantICMP                              bool
 	dns                                                           string
 	dnsReplace                                                    bool
+}
+
+// Only fixed usage messages may be displayed verbatim. Profile and
+// network errors can include credentials or an entire URL.
+type usageError string
+
+func (e usageError) Error() string { return string(e) }
+
+func viaErrorDetail(err error) string {
+	if e, ok := err.(usageError); ok {
+		return string(e)
+	}
+	return protect.Result(err)
 }
 
 // openVia picks SSTP, mux, or SOCKS from -via, profile, token/url, or a live SOCKS port.
@@ -183,7 +204,7 @@ func openVia(ctx context.Context, a viaArgs) (via, error) {
 			addr = liveSOCKS("")
 		}
 		if addr == "" {
-			return nil, fmt.Errorf("pass -socks host:port")
+			return nil, usageError("pass -socks host:port")
 		}
 		return openSocks(addr)
 	case "mux":
@@ -221,9 +242,9 @@ func openVia(ctx context.Context, a viaArgs) (via, error) {
 			}
 			return openSocks(addr)
 		}
-		return nil, fmt.Errorf("pass -c profile, -token and -url, or connect loft and use -via socks")
+		return nil, usageError("pass -c profile, -token and -url, or connect loft and use -via socks")
 	default:
-		return nil, fmt.Errorf("unknown -via %q (mux | socks | sstp | auto)", viaKind)
+		return nil, usageError("unknown -via (mux | socks | sstp | auto)")
 	}
 }
 
@@ -237,7 +258,7 @@ func openSSTPFrom(ctx context.Context, a viaArgs) (via, error) {
 	if a.cfgPath != "" {
 		p, err := loadGUIProfile(a.cfgPath)
 		if err != nil {
-			return nil, err
+			return nil, usageError("cannot load SSTP profile")
 		}
 		if o, ok := p.sstpOutbound(); ok {
 			if url == "" {
@@ -250,7 +271,7 @@ func openSSTPFrom(ctx context.Context, a viaArgs) (via, error) {
 				sni = o.SNI
 			}
 		} else if url == "" {
-			return nil, fmt.Errorf("%s: no sstp outbound", a.cfgPath)
+			return nil, usageError("profile has no sstp outbound")
 		}
 		if user == "" {
 			user = p.Username
@@ -270,12 +291,10 @@ func openSSTPFrom(ctx context.Context, a viaArgs) (via, error) {
 		if p.DNSReplace {
 			dnsReplace = true
 		}
-		fmt.Fprintf(os.Stderr, "profile %s  sstp handshake…\n", a.cfgPath)
-	} else {
-		fmt.Fprintln(os.Stderr, "sstp handshake…")
 	}
+	fmt.Fprintln(os.Stderr, "sstp handshake…")
 	if url == "" || user == "" || pass == "" {
-		return nil, fmt.Errorf("sstp needs -url -user -token (password) or -c profile")
+		return nil, usageError("sstp needs -url -user -token (password) or -c profile")
 	}
 	return openSSTP(ctx, url, user, pass, sni, insecure, pap, a.verbose, dns, dnsReplace)
 }
@@ -289,13 +308,13 @@ func openMuxFrom(ctx context.Context, token, rawURL, kind, path, cfgPath string)
 	p, err := findProfile(cfgPath)
 	if err != nil {
 		if liveSOCKS(config.DefaultSOCKS5) != "" {
-			return nil, fmt.Errorf("%w; or use -via socks while loft is connected", err)
+			return nil, usageError("no profile, use -via socks while loft is connected")
 		}
-		return nil, err
+		return nil, usageError("no profile, pass -c or -token and -url")
 	}
 	cfg, err := loadProfile(p)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", p, err)
+		return nil, usageError("cannot load client profile")
 	}
 	o := pickOutbound(cfg)
 	if kind == "" || kind == "auto" {
@@ -308,7 +327,7 @@ func openMuxFrom(ctx context.Context, token, rawURL, kind, path, cfgPath string)
 		probeSNI = o.SNI
 	}
 	if set, id, err := cfg.InnerAsk(); err != nil {
-		return nil, fmt.Errorf("%s: inner: %w", p, err)
+		return nil, usageError("invalid inner setting in client profile")
 	} else {
 		transport.SetClientInner(set, id)
 	}
@@ -325,7 +344,7 @@ func openMuxFrom(ctx context.Context, token, rawURL, kind, path, cfgPath string)
 	if tok == "" {
 		tok = cfg.Token
 	}
-	fmt.Fprintf(os.Stderr, "profile %s  front handshake…\n", p)
+	fmt.Fprintln(os.Stderr, "front handshake…")
 	return openMux(ctx, tok, url, kind, path, o.CDN)
 }
 
@@ -339,7 +358,7 @@ system routes and without opening utun.
   loft-probe                         default suite (icmp/tcp/dns/http/https)
   loft-probe 8.8.8.8                 ICMP echo via overlay
   loft-probe -proto tcp 1.1.1.1:443
-  loft-probe -proto http https://ifconfig.me/ip
+  loft-probe -proto https https://example.com/
   loft-probe -proto https -bytes 100000 -timeout 40s https://speed.cloudflare.com/__down?bytes=100000
   loft-probe -proto dns 8.8.8.8
   loft-probe -proto all 1.1.1.1

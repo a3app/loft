@@ -190,7 +190,7 @@ The client accepts standard Trojan links from trojan-gfw and Xray. The connectio
 trojan://<password>@<host>[:port]?security=…&sni=…&type=…&pbk=…&sid=…&fp=…#Name
 ```
 
-Parse with the same rules as `internal/trojan` (`ParseURL`): `security` `tls` / `reality`, `type` (`tcp`, `xhttp`), `pbk` / `sid` imply Reality, `allowInsecure=1` skips destination certificate verification. Default port 443. Vision is VLESS-only.
+The Go client (`internal/trojan.ParseURL`) defaults to TLS on port 443. It accepts `security=tls`, `security=xtls` (an alias for TLS) and `security=reality`. Setting `pbk` or `sid` selects REALITY. The client rejects `http://`, `security=none` and empty, repeated or unknown `security` values. The supported transports are `type=tcp` and `type=xhttp`. The `allowInsecure=1` option skips certificate verification but still requires encryption. Vision is available only with VLESS.
 
 On iOS and Android, Trojan uses the same system VPN configuration as loft. The implementation is in `internal/trojan`.
 

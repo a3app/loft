@@ -16,11 +16,11 @@ GitHub 使用默认的 CodeQL 查询套件检查 `main` 分支上的 Go 代码�
 
 ## Trojan 密码哈希（SHA-224）
 
-`internal/trojan/proto.go`。Trojan 协议传输的标识符为 `hex(SHA224(password))`。该标识符仅用于 Trojan，不参与 loft 成员密钥的派生。
+`internal/trojan/proto.go`。Trojan 协议传输的标识符为 `hex(SHA224(password))`。该标识符仅用于 Trojan，不参与 loft 成员密钥的派生。客户端仅在 TLS 或 REALITY 握手成功后才发送该标识符。若链接使用 `http://` 或 `security=none`，或 `security` 参数为空、重复出现或取值未知，客户端会在连接前拒绝该链接。
 
-## 下载端点列表时的证书验证
+## 验证节点清单和地址列表
 
-`internal/transport/roster_fetch.go`。下载端点列表时，客户端会跳过 TLS 证书验证，并通过控制器的签名验证 JSON 文件的真实性。覆盖网络的身份验证仍使用 `lt_` 和 `pbk`。
+客户端通过 `internal/transport/roster_fetch.go` 中的 `fetchManifest` 下载节点清单和地址列表。使用 HTTPS 时，客户端会验证证书和主机名。客户端拒绝重定向，仅在已固定控制器公钥时才允许使用 HTTP。每次下载都必须验证 Ed25519 签名，首次下载也不例外。
 
 ## mask 模式下的证书验证
 
@@ -30,9 +30,9 @@ GitHub 使用默认的 CodeQL 查询套件检查 `main` 分支上的 Go 代码�
 
 `clients/go/cmd/loft-probe/probes.go`。探测工具检查目标服务器能否完成 TLS 握手。结果仅表示服务器是否可达。对于 HTTPS 探测，`-insecure` 标志具有相同的作用。
 
-## loft-probe 不打印 `authKey`
+## loft-probe 的 HTTP 诊断输出
 
-CodeQL 报告 `internal/xtls/reality.go` 中的 `authKey` 可能传入 `printResults`。该字段保存通过 HKDF 派生的 REALITY AEAD 会话密钥。loft-probe 不会读取该字段。`Detail` 中只有往返时间（RTT）、TLS 信息或 HTTP 响应状态码。
+CodeQL 提示 `internal/xtls/reality.go` 中的 `authKey` 可能传入 `printResults`。loft-probe 不会读取该会话密钥。HTTP 检测结果显示协议、主机名、端口、数字状态码和耗时，不包含凭据、URL 路径、查询参数、片段、状态说明、响应头或响应正文。发生错误时只显示错误类别。
 
 ## 通过 KeeneticOS API 登录
 

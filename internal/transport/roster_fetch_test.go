@@ -170,3 +170,76 @@ func TestBootstrapRosterSkipsWhenCached(t *testing.T) {
 		t.Fatal("refetched with roster already held")
 	}
 }
+
+func TestManifestTransportTrust(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roster := wire.Roster{Serial: 1, Pub: pub, Relays: []wire.RelayInfo{{ID: "cdn", URL: "https://edge.example"}}}
+	roster.Sig = ed25519.Sign(priv, roster.Body())
+	rbody, err := roster.ManifestJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lbody, err := signedLists(priv, 1, "abc.example").ManifestJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		fetch func(context.Context, string) error
+		body  []byte
+	}{
+		{"roster", FetchRoster, rbody},
+		{"lists", FetchLists, lbody},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetRosterForTest()
+			t.Cleanup(resetRosterForTest)
+			liveBook.Store(nil)
+			t.Cleanup(func() { liveBook.Store(nil) })
+			AllowTOFU(true)
+			var hits atomic.Int32
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				w.Write(tc.body)
+			})
+			plain := httptest.NewServer(handler)
+			defer plain.Close()
+			untrusted := httptest.NewTLSServer(handler)
+			defer untrusted.Close()
+			ctx := context.Background()
+			for _, u := range []string{plain.URL, untrusted.URL} {
+				if err := tc.fetch(ctx, u); err == nil || hits.Load() != 0 || len(PinnedControllerPub()) != 0 || len(CachedRoster()) != 0 || ListsSerial() != 0 {
+					t.Fatalf("untrusted first contact at %s (hits=%d): %v", u, hits.Load(), err)
+				}
+			}
+			PinControllerPub(pub)
+			redirect := httptest.NewServer(http.RedirectHandler(plain.URL, http.StatusFound))
+			defer redirect.Close()
+			for _, u := range []string{redirect.URL, untrusted.URL} {
+				if err := tc.fetch(ctx, u); err == nil || hits.Load() != 0 {
+					t.Fatalf("unexpected request via %s with pin: %v", u, err)
+				}
+			}
+			PinControllerPub(make([]byte, ed25519.PublicKeySize))
+			if err := tc.fetch(ctx, plain.URL); err == nil || len(CachedRoster()) != 0 || ListsSerial() != 0 {
+				t.Fatal("accepted manifest signed by a different controller")
+			}
+			PinControllerPub(pub)
+			if err := tc.fetch(ctx, plain.URL); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestMalformedControllerPinDisablesTOFU(t *testing.T) {
+	resetRosterForTest()
+	t.Cleanup(resetRosterForTest)
+	BootstrapRoster(context.Background(), &config.ClientConfig{Tofu: true, ControllerPub: "bad-key"})
+	if RememberRoster(testRoster(t, "cdn", "https://edge.example", 1).Encode()) || len(PinnedControllerPub()) > 0 {
+		t.Fatal("invalid configured key fell back to TOFU")
+	}
+}

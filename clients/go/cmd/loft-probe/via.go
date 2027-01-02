@@ -18,6 +18,7 @@ import (
 	"github.com/a3app/loft/internal/cdn"
 	"github.com/a3app/loft/internal/config"
 	"github.com/a3app/loft/internal/mux"
+	"github.com/a3app/loft/internal/protect"
 	"github.com/a3app/loft/internal/transport"
 )
 
@@ -407,7 +408,7 @@ func dialFront(ctx context.Context, token, raw, kind, path, cdnName string) (tra
 			return d, t, nil
 		}
 		last = err
-		fmt.Fprintf(os.Stderr, "front %s: %v\n", t, err)
+		fmt.Fprintf(os.Stderr, "front %s: %s\n", t, protect.Result(err))
 	}
 	if last == nil {
 		last = fmt.Errorf("no front")

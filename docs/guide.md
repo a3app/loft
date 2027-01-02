@@ -331,11 +331,13 @@ make probe
 ./dist/clients/go/loft-probe                                          # icmp + tcp + dns + http/https
 ./dist/clients/go/loft-probe 8.8.8.8                                  # ICMP echo via the overlay
 ./dist/clients/go/loft-probe -proto tcp 1.1.1.1:443
-./dist/clients/go/loft-probe -proto http https://ifconfig.me/ip       # public IP as the node sees it
+./dist/clients/go/loft-probe -proto https https://example.com/        # HTTPS status and round-trip time
 ./dist/clients/go/loft-probe -via socks -proto tcp example.com:443    # live loft SOCKS, no extra session
 ./dist/clients/go/loft-probe -c "$PROFILE" 8.8.8.8
 ./dist/clients/go/loft-probe -if en0 -c "$PROFILE" 8.8.8.8
 ```
+
+HTTP and HTTPS probes show the host, port, status code and round-trip time. The request includes the path and query, but the output omits both, along with credentials, fragments and response content. Use `-bytes N` to read up to N bytes or `-upload N` to send N bytes and measure throughput.
 
 `-via auto` (default) tries an SSTP profile first, then mux, then SOCKS5. `-via mux` opens a separate GET, WS, H2, QUIC, H3 or L3 session and supports ICMP. `-via socks` skips ICMP and connects to `127.0.0.1:1080` by default. For the CLI default, add `-socks 127.0.0.1:18080`. Set `PROFILE` to the path of an existing YAML profile. The SSTP client requires TLS 1.2 or later, even when certificate verification is disabled.
 
@@ -353,9 +355,9 @@ make probe
 | `cc_up_mbps`, `cc_down_mbps` | For `fixed`: how fast this client sends and how fast it can receive, Mbit/s. Set them to the real line speed: fixed rate does not slow down on loss. `0` leaves that direction on the default. |
 | `disorder` | Experimental in 1.0.77 and off by default. The start of the outer ClientHello to the node is sent with IP TTL 1 and resent by the kernel with the normal TTL, so a DPI box that does not keep reordered segments misses the server name. TCP fronts only; adds about 200 ms to each new connection; may hurt where only listed names pass. Replaces `split_hello` on that connection. loft-front: `-disorder`. |
 | `l3_shape` | Experimental in 1.0.77 and off by default. Asks the node to shape the `l3` front against "TLS inside TLS" detection: the start of each TCP flow is corked up to 12 ms and padded to a size step, and the first data of a flow from the other side is answered at once with padding. The node must confirm support in Status (capability bit 48). loft-front: `-l3-shape`. |
-| `bootstrap` | HTTPS URL of the roster manifest, before auth |
+| `bootstrap` | URL of the roster fetched before authentication. Use HTTPS with a trusted certificate. The client rejects redirects for both the roster and address lists. HTTP requires a previously pinned controller key. |
 | `controller_pub` | The controller’s 32-byte Ed25519 public key. The Go client accepts 64 hex digits, standard Base64 or unpadded Base64url. It uses the key to verify the roster and address lists. |
-| `tofu` | When `controller_pub` is empty, `true` saves the first public key that verifies a signature and pins it for subsequent checks. Disabled by default. |
+| `tofu` | Off by default. If `controller_pub` is empty, `true` pins the first key that verifies a signature. A downloaded manifest can establish this pin only over verified HTTPS. An invalid `controller_pub` disables this fallback. |
 | `outbounds` | At least one entry, each with `type` and `url`. |
 | `use` | List name → `direct` \| `via` \| `drop` |
 | `default` | Action when no list matches (default `via`) |

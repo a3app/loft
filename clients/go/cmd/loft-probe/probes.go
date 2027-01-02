@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/a3app/loft/internal/netconf"
+	"github.com/a3app/loft/internal/protect"
 )
 
 // result is one probe outcome printed by printResults.
@@ -80,7 +82,7 @@ func runICMP(ctx context.Context, v via, sp spec, seq uint16, timeout time.Durat
 	addr := net.JoinHostPort(dst.String(), "1")
 	t0 := time.Now()
 	if err := v.writeDgram(addr, pkt); err != nil {
-		r.Detail = err.Error()
+		r.Detail = protect.Result(err)
 		return r
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
@@ -91,10 +93,7 @@ func runICMP(ctx context.Context, v via, sp spec, seq uint16, timeout time.Durat
 	})
 	r.RTT = time.Since(t0)
 	if err != nil {
-		r.Detail = "timeout"
-		if err != context.DeadlineExceeded && !strings.Contains(err.Error(), "deadline") {
-			r.Detail = err.Error()
-		}
+		r.Detail = protect.Result(err)
 		return r
 	}
 	srcIP, _ := parseICMPReply(dg.data, id, seq)
@@ -117,7 +116,7 @@ func runTCP(ctx context.Context, v via, sp spec, timeout time.Duration) result {
 	c, err := v.dialTCP(cctx, hostport)
 	if err != nil {
 		r.RTT = time.Since(t0)
-		r.Detail = err.Error()
+		r.Detail = protect.Result(err)
 		return r
 	}
 	defer c.Close()
@@ -135,7 +134,7 @@ func runTCP(ctx context.Context, v via, sp spec, timeout time.Duration) result {
 		tc := tls.Client(c, cfg)
 		if err := tc.HandshakeContext(cctx); err != nil {
 			r.RTT = time.Since(t0)
-			r.Detail = "tls " + err.Error()
+			r.Detail = "tls " + protect.Result(err)
 			return r
 		}
 		_ = tc.Close()
@@ -146,18 +145,18 @@ func runTCP(ctx context.Context, v via, sp spec, timeout time.Duration) result {
 	case 80:
 		if _, err := io.WriteString(c, "HEAD / HTTP/1.0\r\nHost: "+sp.host+"\r\n\r\n"); err != nil {
 			r.RTT = time.Since(t0)
-			r.Detail = err.Error()
+			r.Detail = protect.Result(err)
 			return r
 		}
-		br := bufio.NewReader(c)
-		line, err := br.ReadString('\n')
+		resp, err := readProbeResponse(c, http.MethodHead)
 		r.RTT = time.Since(t0)
 		if err != nil {
-			r.Detail = err.Error()
+			r.Detail = protect.Result(err)
 			return r
 		}
+		defer resp.Body.Close()
 		r.OK = true
-		r.Detail = strings.TrimSpace(line)
+		r.Detail = fmt.Sprintf("HTTP %d", resp.StatusCode)
 		return r
 	}
 	errc := make(chan error, 1)
@@ -174,7 +173,7 @@ func runTCP(ctx context.Context, v via, sp spec, timeout time.Duration) result {
 			r.Detail = "peer closed"
 			return r
 		}
-		r.Detail = err.Error()
+		r.Detail = protect.Result(err)
 		return r
 	case <-time.After(400 * time.Millisecond):
 		r.RTT = time.Since(t0)
@@ -199,7 +198,7 @@ func runUDP(ctx context.Context, v via, sp spec, timeout time.Duration) result {
 	payload := []byte("loft-probe")
 	t0 := time.Now()
 	if err := v.writeDgram(hostport, payload); err != nil {
-		r.Detail = err.Error()
+		r.Detail = protect.Result(err)
 		return r
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
@@ -231,14 +230,14 @@ func runDNS(ctx context.Context, v via, sp spec, timeout time.Duration, qname st
 		qname = "example.com"
 	}
 	hostport := net.JoinHostPort(sp.host, strconv.Itoa(port))
-	r := result{Proto: "dns", Target: hostport + " " + qname}
+	r := result{Proto: "dns", Target: hostport}
 	var idb [2]byte
 	_, _ = rand.Read(idb[:])
 	id := binary.BigEndian.Uint16(idb[:])
 	q := dnsQuery(id, qname)
 	t0 := time.Now()
 	if err := v.writeDgram(hostport, q); err != nil {
-		r.Detail = err.Error()
+		r.Detail = protect.Result(err)
 		return r
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
@@ -256,7 +255,7 @@ func runDNS(ctx context.Context, v via, sp spec, timeout time.Duration, qname st
 	}
 	rcode, addrs, err := parseDNSAnswers(dg.data)
 	if err != nil {
-		r.Detail = err.Error()
+		r.Detail = protect.Result(err)
 		return r
 	}
 	if rcode != 0 {
@@ -274,6 +273,19 @@ func runDNS(ctx context.Context, v via, sp spec, timeout time.Duration, qname st
 	}
 	r.Detail = strings.Join(ss, ",")
 	return r
+}
+
+// readProbeResponse bounds response headers and keeps the peer's reason
+// phrase, headers and body out of diagnostics.
+func readProbeResponse(c net.Conn, method string) (*http.Response, error) {
+	header := &io.LimitedReader{R: c, N: 64 << 10}
+	resp, err := http.ReadResponse(bufio.NewReader(header), &http.Request{Method: method})
+	if err != nil {
+		return nil, err
+	}
+	// The download loop limits the decoded body separately.
+	header.N = 1<<63 - 1
+	return resp, nil
 }
 
 // runHTTP GETs (or POSTs -upload bytes) over TCP, with TLS when proto is https.
@@ -295,10 +307,17 @@ func runHTTP(ctx context.Context, v via, sp spec, timeout time.Duration, insecur
 	c, err := v.dialTCP(cctx, hostport)
 	if err != nil {
 		r.RTT = time.Since(t0)
-		r.Detail = err.Error()
+		r.Detail = protect.Result(err)
 		return r
 	}
-	defer c.Close()
+	var resp *http.Response
+	defer func() {
+		// Close the stream first so Body.Close cannot drain an unlimited reply.
+		c.Close()
+		if resp != nil {
+			resp.Body.Close()
+		}
+	}()
 	if sp.proto == "https" {
 		cfg := &tls.Config{
 			ServerName: sp.host,
@@ -309,7 +328,7 @@ func runHTTP(ctx context.Context, v via, sp spec, timeout time.Duration, insecur
 		tc := tls.Client(c, cfg)
 		if err := tc.HandshakeContext(cctx); err != nil {
 			r.RTT = time.Since(t0)
-			r.Detail = "tls " + err.Error()
+			r.Detail = "tls " + protect.Result(err)
 			return r
 		}
 		c = tc
@@ -326,7 +345,7 @@ func runHTTP(ctx context.Context, v via, sp spec, timeout time.Duration, insecur
 		hdr := fmt.Sprintf("POST %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: loft-probe\r\nContent-Type: application/octet-stream\r\nContent-Length: %d\r\nConnection: close\r\n\r\n", path, hostHdr, uploadBytes)
 		if _, err := io.WriteString(c, hdr); err != nil {
 			r.RTT = time.Since(t0)
-			r.Detail = err.Error()
+			r.Detail = protect.Result(err)
 			return r
 		}
 		chunk := make([]byte, 32*1024)
@@ -356,69 +375,47 @@ func runHTTP(ctx context.Context, v via, sp spec, timeout time.Duration, insecur
 			}
 			if err != nil {
 				r.RTT = time.Since(t0)
-				r.Detail = fmt.Sprintf("upload %dB %v", sent, err)
+				r.Detail = fmt.Sprintf("upload %dB %s", sent, protect.Result(err))
 				return r
 			}
 		}
-		br := bufio.NewReader(c)
-		line, err := br.ReadString('\n')
+		resp, err = readProbeResponse(c, http.MethodPost)
 		r.RTT = time.Since(t0)
-		status := strings.TrimSpace(line)
 		if err != nil {
-			r.Detail = err.Error()
+			r.Detail = protect.Result(err)
 			return r
 		}
-		code := 0
-		if f := strings.Split(status, " "); len(f) >= 2 {
-			code, _ = strconv.Atoi(f[1])
-		}
-		sec := r.RTT.Seconds()
-		bps := 0.0
-		if sec > 0 {
-			bps = float64(sent) / sec
-		}
+		code := resp.StatusCode
+		var bps float64
 		r.OK = code >= 200 && code < 400 && sent == uploadBytes
 		xfer := r.RTT - hsDone
 		if xfer > 0 {
 			bps = float64(sent) / xfer.Seconds()
 		}
-		r.Detail = fmt.Sprintf("%s  upload %dB hs=%0.0fms xfer=%0.0fms %0.0f B/s stalls=%d maxgap=%0.0fms",
-			status, sent, hsDone.Seconds()*1000, xfer.Seconds()*1000, bps, stalls, maxGap.Seconds()*1000)
+		r.Detail = fmt.Sprintf("HTTP %d  upload %dB hs=%0.0fms xfer=%0.0fms %0.0f B/s stalls=%d maxgap=%0.0fms",
+			code, sent, hsDone.Seconds()*1000, xfer.Seconds()*1000, bps, stalls, maxGap.Seconds()*1000)
 		return r
 	}
 	req := fmt.Sprintf("GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: loft-probe\r\nAccept: */*\r\nConnection: close\r\n\r\n", path, hostHdr)
 	if _, err := io.WriteString(c, req); err != nil {
 		r.RTT = time.Since(t0)
-		r.Detail = err.Error()
+		r.Detail = protect.Result(err)
 		return r
 	}
-	br := bufio.NewReader(c)
-	line, err := br.ReadString('\n')
+	resp, err = readProbeResponse(c, http.MethodGet)
 	r.RTT = time.Since(t0)
 	if err != nil {
-		r.Detail = err.Error()
+		r.Detail = protect.Result(err)
 		return r
 	}
-	line = strings.TrimSpace(line)
-	status := line
-	code := 0
-	if f := strings.Split(line, " "); len(f) >= 2 {
-		code, _ = strconv.Atoi(f[1])
-		status = f[1]
-		if len(f) > 2 {
-			status = strings.Join(f[1:], " ")
-		}
+	code := resp.StatusCode
+	r.OK = code >= 200 && code < 400
+	if bodyBytes <= 0 {
+		r.Detail = fmt.Sprintf("HTTP %d", code)
+		return r
 	}
-	for {
-		h, err := br.ReadString('\n')
-		if err != nil || h == "\r\n" || h == "\n" {
-			break
-		}
-	}
-	limit := int64(256)
-	if bodyBytes > 0 {
-		limit = int64(bodyBytes)
-	}
+	limit := int64(bodyBytes)
+	body := io.LimitReader(resp.Body, limit)
 	var (
 		got    int64
 		stalls int
@@ -428,7 +425,7 @@ func runHTTP(ctx context.Context, v via, sp spec, timeout time.Duration, insecur
 	)
 	buf := make([]byte, 4096)
 	for got < limit {
-		n, err := br.Read(buf)
+		n, err := body.Read(buf)
 		now := time.Now()
 		if n > 0 {
 			gap := now.Sub(last)
@@ -443,39 +440,21 @@ func runHTTP(ctx context.Context, v via, sp spec, timeout time.Duration, insecur
 		}
 		if err != nil {
 			if err != io.EOF && got == 0 {
-				r.Detail = err.Error()
+				r.OK = false
+				r.Detail = protect.Result(err)
 				return r
 			}
 			break
 		}
 	}
 	r.RTT = time.Since(t0)
-	r.OK = code >= 200 && code < 400 && (bodyBytes <= 0 || got > 0)
-	if bodyBytes > 0 {
-		sec := r.RTT.Seconds()
-		bps := 0.0
-		if sec > 0 {
-			bps = float64(got) / sec
-		}
-		r.Detail = fmt.Sprintf("%s  %dB ttfb=%0.0fms %0.0f B/s stalls=%d maxgap=%0.0fms",
-			status, got, ttfb.Seconds()*1000, bps, stalls, maxGap.Seconds()*1000)
-		if bodyBytes > 0 && got < int64(bodyBytes)/2 {
-			r.OK = false
-		}
-		return r
+	r.OK = r.OK && got > 0 && got >= limit/2
+	var bps float64
+	if sec := r.RTT.Seconds(); sec > 0 {
+		bps = float64(got) / sec
 	}
-	snippet := strings.TrimSpace(string(buf[:min(int(got), 256)]))
-	snippet = strings.ReplaceAll(snippet, "\r", "")
-	if i := strings.Index(snippet, "\n"); i > 0 {
-		snippet = snippet[:i]
-	}
-	if len(snippet) > 80 {
-		snippet = snippet[:80]
-	}
-	r.Detail = status
-	if snippet != "" {
-		r.Detail = status + "  " + snippet
-	}
+	r.Detail = fmt.Sprintf("HTTP %d  %dB ttfb=%0.0fms %0.0f B/s stalls=%d maxgap=%0.0fms",
+		code, got, ttfb.Seconds()*1000, bps, stalls, maxGap.Seconds()*1000)
 	return r
 }
 
@@ -506,7 +485,6 @@ func printResults(rs []result) int {
 		} else {
 			rtt = "       "
 		}
-		// Detail is RTT/status of the probe. codeql[go/clear-text-logging]
 		fmt.Printf("%-4s %-5s %-28s %s  %s\n", state, r.Proto, r.Target, rtt, r.Detail)
 	}
 	return fails

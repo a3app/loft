@@ -190,7 +190,7 @@ vless://<uuid>@<host>[:port]?security=…&sni=…&type=…&flow=…&pbk=…&sid=
 trojan://<password>@<host>[:port]?security=…&sni=…&type=…&pbk=…&sid=…&fp=…#Name
 ```
 
-Ссылки разбираются по правилам `internal/trojan` (`ParseURL`): `security` `tls` / `reality`, `type` (`tcp`, `xhttp`); `pbk` / `sid` включают Reality, `allowInsecure=1` отключает проверку сертификата сервера назначения. Порт по умолчанию 443. Vision поддерживается только в VLESS.
+Клиент на Go (`internal/trojan.ParseURL`) по умолчанию использует TLS и порт 443. Допустимы `security=tls`, `security=xtls` (синоним TLS) и `security=reality`. Параметры `pbk` или `sid` включают REALITY. Клиент отклоняет `http://`, `security=none`, пустые и неизвестные значения `security`, а также ссылки с повторяющимся параметром `security`. Поддерживаются транспорты `type=tcp` и `type=xhttp`. Параметр `allowInsecure=1` отключает проверку сертификата, но шифрование остаётся обязательным. Vision доступен только в VLESS.
 
 В iOS и Android Trojan использует ту же системную конфигурацию VPN, что и loft. Реализация находится в `internal/trojan`.
 

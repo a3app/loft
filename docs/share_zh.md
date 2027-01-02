@@ -190,7 +190,7 @@ vless://<uuid>@<host>[:port]?security=…&sni=…&type=…&flow=…&pbk=…&sid=
 trojan://<password>@<host>[:port]?security=…&sni=…&type=…&pbk=…&sid=…&fp=…#Name
 ```
 
-解析规则和 `internal/trojan`（`ParseURL`）一样：`security` `tls` / `reality`，`type`（`tcp`、`xhttp`），`pbk` / `sid` 表示 Reality，`allowInsecure=1` 跳过目标服务器的证书验证。默认端口 443。仅 VLESS 支持 Vision。
+Go 客户端（`internal/trojan.ParseURL`）默认使用 TLS 和端口 443。支持 `security=tls`、`security=xtls`（等同于 TLS）和 `security=reality`。设置 `pbk` 或 `sid` 会启用 REALITY。若链接使用 `http://` 或 `security=none`，或 `security` 参数为空、重复出现或取值未知，客户端会拒绝该链接。支持的传输方式为 `type=tcp` 和 `type=xhttp`。`allowInsecure=1` 会跳过证书验证，但连接仍须加密。仅 VLESS 支持 Vision。
 
 在 iOS / Android 上，这与 loft 共用同一系统 VPN 配置。代码：`internal/trojan`。
 

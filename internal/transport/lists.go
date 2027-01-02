@@ -13,9 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
-	"net/http"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -207,22 +205,7 @@ func ListsSerial() uint64 {
 
 // FetchLists GETs a public lists JSON manifest, verifies the signature, and stores it.
 func FetchLists(ctx context.Context, url string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", chromeUA)
-	cl := &http.Client{Timeout: 12 * time.Second}
-	res, err := cl.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("lists fetch: %s", res.Status)
-	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, 512<<10))
+	raw, err := fetchManifest(ctx, url, 12*time.Second, 512<<10)
 	if err != nil {
 		return err
 	}

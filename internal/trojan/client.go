@@ -76,7 +76,7 @@ func New(cfg Config) (*Client, error) {
 	return c, nil
 }
 
-// Probe dials TLS (if any) and one Trojan header so a bad URL fails before SOCKS.
+// Probe negotiates TLS or REALITY and sends one Trojan header so a bad URL fails before SOCKS.
 // Trojan sends no reply, so this proves the server and its TLS work, but
 // not that the password is right.
 func (c *Client) Probe(ctx context.Context) error {
@@ -127,10 +127,12 @@ func (c *Client) ListenUDP() (net.PacketConn, error) {
 	return &udpConn{Conn: conn, c: c, local: &net.UDPAddr{IP: net.ParseIP(TunIP), Port: 0}}, nil
 }
 
-// dial makes the connection a Trojan header goes on: TCP, then REALITY or
-// TLS (or neither, for security=none), then XHTTP if asked for. Without a
-// context deadline the setup gets 15 s.
+// dial completes TLS or REALITY before any Trojan credentials are sent.
+// XHTTP, if configured, runs inside that connection.
 func (c *Client) dial(ctx context.Context) (net.Conn, error) {
+	if !c.ep.TLS {
+		return nil, fmt.Errorf("trojan: TLS or REALITY required")
+	}
 	c.stage("tcp")
 	raw, err := protect.DialTCP(ctx, c.ep.Addr, 15*time.Second)
 	if err != nil {
@@ -141,20 +143,16 @@ func (c *Client) dial(ctx context.Context) (net.Conn, error) {
 	} else {
 		_ = raw.SetDeadline(time.Now().Add(15 * time.Second))
 	}
-	var conn net.Conn = raw
-	switch {
-	case c.ep.Reality:
+	var conn net.Conn
+	if c.ep.Reality {
 		c.stage("reality")
 		conn, err = xtls.DialReality(raw, c.ep.reality(), c.insecure)
-		if err != nil {
-			return nil, err
-		}
-	case c.ep.TLS:
+	} else {
 		c.stage("tls")
 		conn, err = xtls.DialTLS(raw, c.ep.SNI, c.ep.Fingerprint, c.alpn(), c.insecure)
-		if err != nil {
-			return nil, err
-		}
+	}
+	if err != nil {
+		return nil, err
 	}
 	_ = conn.SetDeadline(time.Time{})
 	if c.ep.xhttp() {

@@ -80,7 +80,7 @@ func TestICMPViaMux(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	r := runICMP(ctx, v, spec{proto: "icmp", host: "8.8.8.8", raw: "8.8.8.8"}, 1, 2*time.Second)
+	r := runICMP(ctx, v, spec{proto: "icmp", host: "8.8.8.8"}, 1, 2*time.Second)
 	if !r.OK {
 		t.Fatalf("%+v", r)
 	}
@@ -135,7 +135,7 @@ func TestHTTPViaMux(t *testing.T) {
 	v := &muxVia{d: openStub{s: cli}, ip: "10.8.0.5", ch: make(chan datagram, 1)}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	r := runHTTP(ctx, v, spec{proto: "http", host: "example.com", port: 80, path: "/", raw: "http://example.com/"}, 2*time.Second, false, 0, 0)
+	r := runHTTP(ctx, v, spec{proto: "http", host: "example.com", port: 80, path: "/"}, 2*time.Second, false, 0, 0)
 	if !r.OK {
 		t.Fatalf("%+v", r)
 	}

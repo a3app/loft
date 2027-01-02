@@ -5,13 +5,12 @@ package transport
 // The roster is the controller-signed list of live fronts and relays. A
 // client normally gets it inside Status, but a fresh client has no session
 // yet. So the roster is also published as a plain JSON file ("manifest") on
-// a public URL, typically behind a CDN. Trust comes from the signature, not
-// from TLS: the client accepts only a roster signed by the pinned controller
-// key (controller_pub), or, with tofu: true, by the first valid signer it
-// sees (trust on first use).
+// a public URL, typically behind a CDN. HTTPS authenticates the origin
+// during first use. Every manifest must also have a valid signature.
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
@@ -45,38 +44,53 @@ func ParseControllerPub(s string) ([]byte, error) {
 	return nil, fmt.Errorf("controller_pub: want 32 bytes")
 }
 
-// FetchRoster GETs a public roster JSON manifest, verifies it, and stores the roster.
-func FetchRoster(ctx context.Context, url string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return err
+// fetchManifest applies the same trust policy to the roster and address
+// lists. Either one can establish the controller pin on first use.
+func fetchManifest(ctx context.Context, rawURL string, timeout time.Duration, limit int64) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil || req.URL.Hostname() == "" || req.URL.User != nil {
+		return nil, fmt.Errorf("invalid manifest URL")
+	}
+	switch req.URL.Scheme {
+	case "https":
+	case "http":
+		if len(PinnedControllerPub()) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("HTTP manifest requires a pinned controller key")
+		}
+	default:
+		return nil, fmt.Errorf("unsupported manifest URL scheme")
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", chromeUA)
-	cl := &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{
-			// Roster is signed; TLS CA is not the trust. codeql[go/disabled-certificate-check]
-			InsecureSkipVerify: true,
-		},
-		DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
-			d := 8 * time.Second
-			if deadline, ok := ctx.Deadline(); ok {
-				if r := time.Until(deadline); r > 0 && r < d {
-					d = r
-				}
-			}
-			return protect.Timeout("tcp4", address, d)
-		},
-	}}
-	res, err := cl.Do(req)
+	tr := &http.Transport{
+		TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12},
+		DialContext:       protect.DialContext,
+		DisableKeepAlives: true,
+	}
+	// Use a single request so a redirect cannot change the trusted origin.
+	res, err := tr.RoundTrip(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("roster fetch: %s", res.Status)
+		return nil, fmt.Errorf("manifest fetch: HTTP %d", res.StatusCode)
 	}
-	b, err := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("manifest exceeds %d bytes", limit)
+	}
+	return b, nil
+}
+
+// FetchRoster GETs a public roster JSON manifest, verifies it, and stores the roster.
+func FetchRoster(ctx context.Context, url string) error {
+	b, err := fetchManifest(ctx, url, 8*time.Second, 64<<10)
 	if err != nil {
 		return err
 	}
@@ -103,8 +117,12 @@ func BootstrapRoster(ctx context.Context, cfg *config.ClientConfig) {
 	if cfg == nil {
 		return
 	}
-	AllowTOFU(cfg.Tofu)
-	if pub, err := ParseControllerPub(cfg.ControllerPub); err == nil && len(pub) == 32 {
+	pub, err := ParseControllerPub(cfg.ControllerPub)
+	AllowTOFU(err == nil && len(pub) == 0 && cfg.Tofu)
+	if err != nil {
+		return
+	}
+	if len(pub) == ed25519.PublicKeySize {
 		PinControllerPub(pub)
 	} else if cfg.Tofu {
 		if pub := loadPersistedPub(); len(pub) == 32 {

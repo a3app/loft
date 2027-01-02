@@ -2,9 +2,11 @@ package trojan
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"io"
 	"net"
+	"strings"
 	"testing"
 )
 
@@ -206,5 +208,45 @@ func TestWriteRequestPipe(t *testing.T) {
 	}
 	if hdr[58] != cmdTCP {
 		t.Fatalf("cmd")
+	}
+}
+
+func TestTrojanRequiresSecureTransport(t *testing.T) {
+	for _, raw := range []string{
+		"http://private@host.example", "tcp://host.example", "https://host.example?security=none",
+		"trojan://private@host.example?security=none", "trojan://private@host.example?security=tlss",
+		"trojan://private@host.example?security=", "trojan://private@host.example?security=%zz",
+		"trojan://private@host.example?security=tls&security=none",
+		"trojan://private@host.example?security=none&type=xhttp&allowInsecure=1",
+	} {
+		if _, err := ParseURL(raw, "private"); err == nil || strings.Contains(err.Error(), "private") {
+			t.Errorf("expected a safe validation error for %q, got %v", raw, err)
+		}
+		if _, err := New(Config{URL: raw, Password: "private", Insecure: true}); err == nil {
+			t.Errorf("accepted %q", raw)
+		}
+	}
+	for _, raw := range []string{
+		"host.example:443", "https://host.example", "tls://host.example",
+		"trojan://private@host.example", "trojan://private@host.example?security=TLS&type=xhttp",
+		"trojan://private@host.example?security=xtls",
+		"trojan://private@host.example?security=reality&pbk=q3ucJuIkRdJYS8_N0Si4U7FA3Qo7jqcblDghyDUXIc8",
+	} {
+		c, err := New(Config{URL: raw, Password: "private"})
+		if err != nil || !c.ep.TLS {
+			t.Errorf("secure URL %q rejected: %v", raw, err)
+		}
+	}
+}
+
+func TestTrojanRejectsUnprotectedEndpointBeforeDial(t *testing.T) {
+	var dialed bool
+	c := Client{ep: Endpoint{Addr: "invalid"}, log: func(stage string) {
+		if stage == "tcp" {
+			dialed = true
+		}
+	}}
+	if err := c.Probe(context.Background()); err == nil || dialed {
+		t.Fatalf("probe with TLS disabled: dialed=%t err=%v", dialed, err)
 	}
 }
