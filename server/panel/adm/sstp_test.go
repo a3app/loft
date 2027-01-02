@@ -74,6 +74,9 @@ func installTestAccel(t *testing.T, o *Ops, archive string) {
 	if !o.accelInstalled() {
 		t.Fatal("installer did not register the server")
 	}
+	if info, err := os.Stat(o.sys("/var/log/loft-sstp")); err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+		t.Fatalf("private SSTP log directory missing before service start: %v", err)
+	}
 }
 
 func sstpLab(t *testing.T, archive string) (*Ops, *netconf.Network, *url.URL) {
@@ -444,6 +447,15 @@ func testPPP(t *testing.T, sess *sstp.Session) (*stack.Stack, chan []byte) {
 
 func TestSSTPInstallerPinAndPurge(t *testing.T) {
 	o, _, _ := sstpLab(t, "")
+	files := inboundPackage("sstp").Files
+	unit := files["/etc/systemd/system/loft-sstp.service"]
+	const logPath = "/var/log/loft-sstp/accel.log"
+	if !strings.Contains(unit, "StandardError=append:"+logPath+"\n") || !strings.Contains(unit, "LogsDirectoryMode=0700\n") {
+		t.Fatal("Accel-PPP cannot reopen a journald socket as /dev/stderr")
+	}
+	if rotate := files["/etc/logrotate.d/loft-sstp"]; !strings.HasPrefix(rotate, logPath+" {") || !strings.Contains(rotate, "copytruncate") {
+		t.Fatal("SSTP log rotation must preserve the open descriptor")
+	}
 	r := &runner{o: o, w: io.Discard}
 	src := filepath.Join(t.TempDir(), "archive")
 	if err := os.WriteFile(src, []byte("wrong source"), 0600); err != nil {

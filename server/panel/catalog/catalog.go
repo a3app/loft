@@ -155,7 +155,12 @@ var all = []Package{
 		Unit:  "loft-vless.service",
 		Files: map[string]string{"/etc/systemd/system/loft-vless.service": xrayInUnit("VLESS inbound", "/etc/loft-panel/vless.json")}},
 	{Key: "sstp-server", Group: GroupProto, Method: MethodAccel, SizeMB: 8, Ports: "4435 tcp", Unit: "loft-sstp.service",
-		Files: map[string]string{"/etc/systemd/system/loft-sstp.service": sstpUnit, "/etc/loft-panel/sstp.nft": sstpFilter, "/etc/modules-load.d/loft-sstp.conf": "ppp_async\n"}},
+		Files: map[string]string{
+			"/etc/systemd/system/loft-sstp.service": sstpUnit,
+			"/etc/loft-panel/sstp.nft":              sstpFilter,
+			"/etc/modules-load.d/loft-sstp.conf":    "ppp_async\n",
+			"/etc/logrotate.d/loft-sstp":            sstpLogrotate,
+		}},
 	{Key: "trojan", Group: GroupProto, Method: MethodRelease, SizeMB: 0,
 		Release: xrayRel, Ports: "4434 · TLS",
 		Unit:  "loft-trojan.service",
@@ -385,6 +390,18 @@ WantedBy=multi-user.target
 `
 }
 
+// Accel-PPP reopens /dev/stderr with open(2). That fails with ENXIO for
+// journald sockets. Keep the file private and rotate it without restarting PPP.
+const sstpLogrotate = `/var/log/loft-sstp/accel.log {
+    size 2M
+    rotate 4
+    compress
+    copytruncate
+    missingok
+    notifempty
+}
+`
+
 const sstpUnit = `[Unit]
 Description=Loft SSTP (Accel-PPP)
 After=loft-node.service
@@ -394,6 +411,9 @@ AssertPathExists=/dev/ppp
 Group=loft
 RuntimeDirectory=loft-sstp
 RuntimeDirectoryMode=0750
+LogsDirectory=loft-sstp
+LogsDirectoryMode=0700
+StandardError=append:/var/log/loft-sstp/accel.log
 PrivateNetwork=yes
 ProtectSystem=strict
 ProtectHome=yes

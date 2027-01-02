@@ -57,6 +57,10 @@ func (r *runner) installAccel(ctx context.Context) error {
 	if err = r.buildAccel(ctx, archive, work); err != nil {
 		return err
 	}
+	// systemd opens StandardError before it sets up LogsDirectory.
+	if err = os.MkdirAll(r.path("/var/log/loft-sstp"), 0700); err != nil {
+		return fmt.Errorf("SSTP log directory: %w", err)
+	}
 	o.vlessMu.Lock()
 	defer o.vlessMu.Unlock()
 	clients, err := o.inboundClients("sstp")
