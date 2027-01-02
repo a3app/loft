@@ -31,6 +31,7 @@ type labPeer struct {
 	name, ip string
 	d        transport.Dialer
 	packets  chan []byte
+	cfg      *config.ClientConfig
 }
 
 func (p *labPeer) listen() {
@@ -240,7 +241,7 @@ func TestRealMemberStreams(t *testing.T) {
 			t.Fatalf("%s session: %v", name, e)
 		}
 		t.Cleanup(func() { d.Close() })
-		peer := &labPeer{name: name, ip: transport.OverlayIP(), d: d}
+		peer := &labPeer{name: name, ip: transport.OverlayIP(), d: d, cfg: cfg}
 		peer.echo()
 		peer.listen()
 		t.Log(name, peer.ip)
@@ -337,6 +338,8 @@ func TestRealMemberStreams(t *testing.T) {
 		t.Fatal("stale forwarding")
 	}
 	ss.tcp(t, reconnected.ip, 8080, true)
+	reconnected.d.Close()
+	checkMemberServices(t, overlay, reconnected.cfg, reconnected.ip, ss)
 }
 
 // Exercise the unmodified client accept loop and packet engine with no OS

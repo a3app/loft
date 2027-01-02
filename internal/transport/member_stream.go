@@ -157,6 +157,9 @@ func (o *Overlay) ServeMemberStream(conn net.Conn, member, proto, keyHash string
 	go func() { <-ms.Done(); conn.Close() }()
 	go func() { pumpMux(ms, conn, a.Key, ms.Done(), nil); conn.Close() }()
 	for {
+		// Heartbeats keep idle links up. Bound a half-open connection even
+		// if the proxy retains its local socket after a network failure.
+		_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
 		raw, e := readMsg(conn)
 		if e != nil {
 			return
