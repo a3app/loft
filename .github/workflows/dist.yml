@@ -579,6 +579,10 @@ jobs:
           \) | grep -E -- "-${ver}(-|\\.)|_${ver}_" | sort)
           [ "${#files[@]}" -gt 0 ]
           notes=GH_RELEASE.md
+          if [ -f "$notes" ]; then
+            notes="$RUNNER_TEMP/loft-release.md"
+            python3 .github/release_notes.py "$GITHUB_REF_NAME" > "$notes"
+          fi
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
             if [ -f "$notes" ]; then
