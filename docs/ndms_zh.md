@@ -6,6 +6,8 @@
 
 需要 KeeneticOS 5.0 或更高版本、OPKG 和 TUN/TAP 组件，以及安装在 NAND 闪存或 EXT4 格式 USB 存储设备上的 Entware。运行 `make -C clients/NDMS ipk` 可构建 aarch64 版本，运行 `make -C clients/NDMS ipk-all` 可构建所有支持的架构版本。每个 `loft-ndms-<version>-{aarch64,armv7,mipsel}.ipk` 包都附有 `.sha256` 校验和文件。使用 `opkg` 安装软件包后，打开 `http://<lan>:8090/`。
 
+如果需要在通过 SSH 连接前配置 Entware 或 TUN/TAP，macOS 安装向导会通过 HTTPS 登录 KeeneticOS API。Mac 必须信任路由器的证书，且证书必须对输入的局域网 IP 地址有效。如果无法满足这些要求，请手动安装所需组件和 Entware，然后重新运行向导。
+
 ---
 
 ## 1. 数据包转发流程

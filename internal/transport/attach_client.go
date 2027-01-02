@@ -32,6 +32,7 @@ import (
 	"github.com/a3app/loft/internal/config"
 	ecrypto "github.com/a3app/loft/internal/crypto"
 	"github.com/a3app/loft/internal/mux"
+	"github.com/a3app/loft/internal/protect"
 	"github.com/a3app/loft/internal/wire"
 )
 
@@ -330,7 +331,7 @@ func (g *GET) dialCopies(ctx context.Context, copies int) {
 				err = g.attachFront(actx, g.ownerFront)
 			}
 			if err != nil {
-				log.Printf("attach copy %s: %v", g.ownerFront, err)
+				log.Printf("attach copy %s: %s", FrontLabel(g.ownerFront), protect.Result(err))
 			}
 		}()
 	}
@@ -360,7 +361,7 @@ func (g *GET) finishAttach() {
 	g.kickDispatch()
 	if names := g.liveFronts(); len(names) > 0 {
 		noteLiveBulk(g, strings.Join(names, "+"))
-		log.Printf("attach %s", strings.Join(names, ","))
+		log.Printf("attached fronts=%d", len(names))
 	}
 }
 

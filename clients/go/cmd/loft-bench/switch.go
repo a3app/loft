@@ -11,6 +11,7 @@ import (
 
 	"github.com/a3app/loft/clients/go/inbound"
 	"github.com/a3app/loft/internal/config"
+	"github.com/a3app/loft/internal/protect"
 	"github.com/a3app/loft/internal/transport"
 )
 
@@ -73,15 +74,14 @@ func runSwitch(ctx context.Context, token, raw, path, cdnName string, muxOn bool
 			rows = append(rows, row{
 				Kind:  prev,
 				Path:  "switch",
-				Extra: "stayed " + transport.SessionLine(raw),
+				Extra: "stayed",
 			})
 			return rows, nil
 		}
-		ip := transport.OverlayIP()
-		line := transport.SessionLine(raw)
-		fmt.Fprintf(os.Stderr, "switch live %s overlay=%s socks=%s %s\n", got.o.Type, ip, socksAddr, line)
+		line := fmt.Sprintf("lanes=%d", transport.LiveLaneCount())
+		fmt.Fprintf(os.Stderr, "switch live %s %s\n", got.o.Type, line)
 		if c, err := h.Open("1.1.1.1:80"); err != nil {
-			fmt.Fprintf(os.Stderr, "switch open %s: %v\n", got.o.Type, err)
+			fmt.Fprintf(os.Stderr, "switch open %s: %s\n", got.o.Type, protect.Result(err))
 		} else {
 			_ = c.Close()
 		}
@@ -92,7 +92,7 @@ func runSwitch(ctx context.Context, token, raw, path, cdnName string, muxOn bool
 			cr.Extra = prev + " -> " + got.o.Type + " " + line
 		}
 		if err != nil {
-			cr.Err = err.Error()
+			cr.Err = protect.Result(err)
 			rows = append(rows, cr)
 			return rows, nil
 		}

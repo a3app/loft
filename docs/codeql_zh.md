@@ -1,8 +1,8 @@
-# CodeQL 代码扫描例外
+# CodeQL 警报分析
 
 [English](codeql.md) · [Русский](codeql_ru.md) · **中文**
 
-GitHub CodeQL 在 `main` 分支上运行默认的 Go 查询套件。部分警报涉及外部协议规范要求的实现，或使用其他信任机制验证身份的代码。每个例外都在触发警报的代码上方标有 `codeql[<规则>]` 注释。关闭 GitHub 警报时需注明相同的原因。
+GitHub 使用默认的 CodeQL 查询套件检查 `main` 分支上的 Go 代码。下文说明各协议的要求以及 Loft 的身份验证方式。源码中的 `codeql[<规则>]` 注释标记已有说明的例外情况。请单独审核每条新警报。
 
 抑制警报前，请说明相关的协议要求或信任模型。请勿在 `.github/codeql/codeql-config.yml` 中禁用整条规则。覆盖网络代码中由同一规则触发的新警报应保留，等待审核。
 
@@ -13,10 +13,6 @@ GitHub CodeQL 在 `main` 分支上运行默认的 Go 查询套件。部分警报
 ## SSTP CHAP-MD5
 
 `internal/sstp/ppp.go`。PPP CHAP（[RFC 1994](https://www.rfc-editor.org/rfc/rfc1994)）是 MD5(id || 密码 || challenge)。此算法仅用于 Windows SSTP 连接中的 PPP 身份验证。
-
-## SSTP 最低 TLS 1.0
-
-`internal/sstp/client.go`。部分 Windows SSTP 服务器只支持 TLS 1.0 或 1.1。客户端仅在建立 SSTP 连接时将 `MinVersion` 设为 TLS 1.0。覆盖网络的传输方式要求 TLS 1.2 或更高版本。
 
 ## Trojan 密码哈希（SHA-224）
 
@@ -37,3 +33,11 @@ GitHub CodeQL 在 `main` 分支上运行默认的 Go 查询套件。部分警报
 ## loft-probe 不打印 `authKey`
 
 CodeQL 报告 `internal/xtls/reality.go` 中的 `authKey` 可能传入 `printResults`。该字段保存通过 HKDF 派生的 REALITY AEAD 会话密钥。loft-probe 不会读取该字段。`Detail` 中只有往返时间（RTT）、TLS 信息或 HTTP 响应状态码。
+
+## 通过 KeeneticOS API 登录
+
+macOS 安装程序按 KeeneticOS 的要求计算质询响应，其中一步需要使用 MD5。安装程序仅在验证证书后通过 HTTPS 发送响应，拒绝重定向，也不会保存密码或中间哈希值。
+
+## Loft 成员密钥
+
+面板使用 24 个随机字节生成每个成员的密钥。节点通过 SHA-256 在配置中标识该密钥。迁移配置时，请保留生成的密钥，切勿用自行设置的密码替换它。

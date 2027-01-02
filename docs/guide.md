@@ -337,7 +337,7 @@ make probe
 ./dist/clients/go/loft-probe -if en0 -c "$PROFILE" 8.8.8.8
 ```
 
-`-via auto` (default) tries an SSTP profile first, then mux, then SOCKS5. `-via mux` opens a separate GET, WS, H2, QUIC, H3 or L3 session and supports ICMP. `-via socks` skips ICMP and connects to `127.0.0.1:1080` by default. For the CLI default, add `-socks 127.0.0.1:18080`. Set `PROFILE` to the path of an existing YAML profile.
+`-via auto` (default) tries an SSTP profile first, then mux, then SOCKS5. `-via mux` opens a separate GET, WS, H2, QUIC, H3 or L3 session and supports ICMP. `-via socks` skips ICMP and connects to `127.0.0.1:1080` by default. For the CLI default, add `-socks 127.0.0.1:18080`. Set `PROFILE` to the path of an existing YAML profile. The SSTP client requires TLS 1.2 or later, even when certificate verification is disabled.
 
 | Field | Meaning |
 |-------|---------|
@@ -553,6 +553,8 @@ Update the node and panel first, then connect each device with an updated client
 On a single-device port, selecting the member is sufficient. To enter an address manually, use the member’s reserved IP or an address on a subnet with an explicit route through the member. The default route does not qualify. In mux mode, the local service must listen on `127.0.0.1` or all addresses. Update the client to use UDP over mux. In L3 mode, the service receives traffic on the TUN address. For a subnet behind the client, enable packet forwarding and configure a return route to the loft gateway. **Other IP protocol** requires L3, a protocol number and a single allowed source address.
 
 **Domains.** Point each name’s A record to the node’s inbound IP address. For a managed zone, you can have loft create the record for a public IPv4 address under **More**. If a record conflicts, loft keeps the existing one. For HTTPS, select an uploaded certificate designated for **Forwarding** or let the panel choose. The panel looks for a matching certificate and requests one through ACME if necessary. It uses DNS-01 for zones with a configured provider. Other names require public access to TCP port 80 for HTTP-01. Records and certificates remain in **Domains** if you delete the rule or a later step fails.
+
+For HTTP-01, at least one A or AAAA record must match a public IP address assigned to a network interface on this server. The panel probes only the matching addresses on TCP port 80. If the server is behind NAT and has no public address on its interfaces, use DNS-01 or upload a certificate.
 
 HTTP selects the site by the Host header. For HTTPS, the node checks that the TLS server name (SNI) matches Host and can redirect HTTP to HTTPS. If the destination uses HTTPS, its certificate must be valid for the public name and trusted by the node. TLS passthrough requires the client to send a visible SNI. Standard RDP requires a separate public port for each PC. To connect by name through **RD Gateway**, the member must already have a gateway configured. The `.rdp` button creates a connection file without a password.
 

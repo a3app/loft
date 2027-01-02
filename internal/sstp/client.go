@@ -78,9 +78,8 @@ type Session struct {
 // Dial opens TLS, SSTP, PPP auth (PAP/CHAP/MSCHAPv2) and IPCP.
 // It then sends the crypto binding (Call Connected, keyed with a hash of the
 // server certificate and the key from the PPP login), measures the inner
-// MTU, and starts the read and keepalive loops. TLS 1.0 is allowed because
-// old Windows servers offer nothing newer. If ctx has no deadline, setup
-// gets 60 s.
+// MTU, and starts the read and keepalive loops. SSTP requires TLS 1.2 or
+// later. If ctx has no deadline, setup gets 60 s.
 func Dial(ctx context.Context, cfg Config) (*Session, error) {
 	host, addr, query, err := sstpAddr(cfg.URL)
 	if err != nil {
@@ -98,8 +97,7 @@ func Dial(ctx context.Context, cfg Config) (*Session, error) {
 	tlsConfig := &tls.Config{
 		ServerName:         sni,
 		InsecureSkipVerify: cfg.Insecure,
-		// SSTP on old Windows. codeql[go/insecure-tls]
-		MinVersion: tls.VersionTLS10,
+		MinVersion:         tls.VersionTLS12,
 	}
 	setup, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()

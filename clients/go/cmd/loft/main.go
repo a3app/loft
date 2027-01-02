@@ -118,18 +118,18 @@ func main() {
 		defer tunMu.Unlock()
 		if tunDev != nil {
 			if err := tunDev.Readdress(ip); err != nil {
-				log.Printf("tun readdress: %v", err)
+				log.Printf("tun readdress: %s", protect.Result(err))
 			}
 			tunDev.Attach(h)
 			return
 		}
 		c, err := inbound.StartTUN(cfg.Listen.TUN, cidr, cfg.Listen.KillSwitch, h, exclude)
 		if err != nil {
-			log.Printf("tun: %v", err)
+			log.Printf("tun: %s", protect.Result(err))
 			return
 		}
 		tunDev = c
-		log.Printf("tun up overlay=%s kill_switch=%v", cidr, cfg.Listen.KillSwitch)
+		log.Printf("tun up kill_switch=%v", cfg.Listen.KillSwitch)
 		// LAN gateway (a router's container): answers to LAN hosts must
 		// leave through the router, not loop back into the TUN (see
 		// inbound/lanreturn_linux.go). Only when listen.gateway is set, so
@@ -235,7 +235,7 @@ func (s *session) start(cfg *config.ClientConfig) {
 				}
 			} else {
 				if w, err := inbound.WrapL3(d); err != nil {
-					log.Printf("l3 net: %v", err)
+					log.Printf("l3 net: %s", protect.Result(err))
 				} else {
 					d = w
 				}
@@ -244,14 +244,14 @@ func (s *session) start(cfg *config.ClientConfig) {
 			s.mu.Lock()
 			s.front, s.name = o.Type, o.Name
 			s.mu.Unlock()
-			log.Printf("%s outbound %s (%s) up overlay=%s", version.Line("loft"), o.Name, o.Type, transport.OverlayIP())
+			log.Printf("%s outbound %s up", version.Line("loft"), transport.FrontLabel(o.Type))
 			if s.drv != nil {
-				s.drv.Event("LIVE", "type="+o.Type, "name="+o.Name, "overlay="+transport.OverlayIP())
+				s.drv.Event("LIVE", "type="+transport.FrontLabel(o.Type))
 			}
 			s.bringTUN()
 		})
 		if err != nil && ctx.Err() == nil {
-			log.Printf("front: %v", err)
+			log.Printf("front: %s", protect.Result(err))
 		}
 	}()
 }

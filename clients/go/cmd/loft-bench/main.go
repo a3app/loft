@@ -94,7 +94,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	fmt.Fprintf(os.Stderr, "loft-bench url=%s origin=%s cdn=%s mux=%v live=%v switch=%v bytes=%d http=%d stand_inner=%s stand_fan=%s stand_dispatch=%s\n", *rawURL, *origin, *cdnName, *muxOn, *live, *switchOn, *bytesN, *httpN, os.Getenv("LOFT_STAND_INNER"), os.Getenv("LOFT_STAND_FAN"), os.Getenv("LOFT_STAND_DISPATCH"))
+	fmt.Fprintf(os.Stderr, "loft-bench mux=%v live=%v switch=%v bytes=%d http=%d\n", *muxOn, *live, *switchOn, *bytesN, *httpN)
 	kinds := splitTypes(*types)
 	if strings.EqualFold(strings.TrimSpace(*cdnName), "yandex") {
 		var onlyGET []string
@@ -146,8 +146,8 @@ func main() {
 	if *switchOn {
 		rs, err := runSwitch(ctx, *token, *rawURL, *path, *cdnName, *muxOn, kinds, *httpN, *timeout)
 		if err != nil {
-			rows = append(rows, row{Kind: "switch", Path: "rotate", Err: err.Error()})
-			fmt.Fprintf(os.Stderr, "switch: %v\n", err)
+			rows = append(rows, row{Kind: "switch", Path: "rotate", Err: protect.Result(err)})
+			fmt.Fprintf(os.Stderr, "switch: %s\n", protect.Result(err))
 		} else {
 			rows = append(rows, rs...)
 		}
@@ -161,8 +161,8 @@ func main() {
 	for _, kind := range kinds {
 		rs, err := runFront(ctx, *token, *rawURL, kind, *path, *origin, *cdnName, *muxOn, *live, *bytesN, *httpN, *timeout)
 		if err != nil {
-			rows = append(rows, row{Kind: kind, Path: "handshake", Err: err.Error()})
-			fmt.Fprintf(os.Stderr, "front %s: %v\n", kind, err)
+			rows = append(rows, row{Kind: kind, Path: "handshake", Err: protect.Result(err)})
+			fmt.Fprintf(os.Stderr, "front %s: %s\n", kind, protect.Result(err))
 			continue
 		}
 		rows = append(rows, rs...)
@@ -202,8 +202,6 @@ func runFront(ctx context.Context, token, raw, kind, path, origin, cdnName strin
 		defer w.Close()
 		d = w
 	}
-	ip := transport.OverlayIP()
-	bulk := ""
 	wantLanes := 0
 	if os.Getenv("LOFT_STAND") == "1" && os.Getenv("LOFT_STAND_FAN") != "off" {
 		if n, err := strconv.Atoi(os.Getenv("LOFT_STAND_COPIES")); err == nil && n > 1 {
@@ -214,7 +212,7 @@ func runFront(ctx context.Context, token, raw, kind, path, origin, cdnName strin
 			dead = time.Now().Add(20 * time.Second)
 		}
 		for time.Now().Before(dead) {
-			bulk = transport.LiveBulk()
+			bulk := transport.LiveBulk()
 			if wantLanes > 1 && transport.LiveLaneCount() >= wantLanes {
 				break
 			}
@@ -224,8 +222,8 @@ func runFront(ctx context.Context, token, raw, kind, path, origin, cdnName strin
 			time.Sleep(20 * time.Millisecond)
 		}
 	}
-	bulk = transport.LiveBulk()
-	fmt.Fprintf(os.Stderr, "session type=%s front=%s bulk=%s lanes=%d overlay=%s mux=%v handshake=%.0fms %s\n", kind, front, bulk, transport.LiveLaneCount(), ip, muxOn, hsMS, transport.SessionLine(raw))
+	note := fmt.Sprintf("front=%s lanes=%d", transport.FrontLabel(front), transport.LiveLaneCount())
+	fmt.Fprintf(os.Stderr, "session type=%s %s mux=%v handshake=%.0fms\n", kind, note, muxOn, hsMS)
 
 	h := &transport.Holder{}
 	h.Set(d)
@@ -237,18 +235,17 @@ func runFront(ctx context.Context, token, raw, kind, path, origin, cdnName strin
 	socksAddr := ln.Addr().String()
 
 	var rows []row
-	note := "overlay=" + ip + " front=" + front + " bulk=" + bulk
 	if !muxOn {
 		note += " connect-splice"
 	}
-	rows = append(rows, row{Kind: kind, Path: "handshake", MS: hsMS, Extra: note + " " + transport.SessionLine(raw)})
+	rows = append(rows, row{Kind: kind, Path: "handshake", MS: hsMS, Extra: note})
 
 	probeCtx, cancelP := context.WithTimeout(ctx, 8*time.Second)
 	tcpOK, tcpMS, tcpErr := socksCarriesTCP(probeCtx, socksAddr)
 	cancelP()
 	pr := row{Kind: kind, Path: "socks-tcp", MS: tcpMS}
 	if tcpErr != nil {
-		pr.Err = tcpErr.Error()
+		pr.Err = protect.Result(tcpErr)
 	} else if !tcpOK {
 		pr.Err = "no http"
 	}
@@ -260,7 +257,7 @@ func runFront(ctx context.Context, token, raw, kind, path, origin, cdnName strin
 		cf, err := httpsThrough(ctx, socksAddr, httpN, timeout)
 		cr := row{Kind: kind, Path: "socks-https", Extra: "speed.cloudflare.com"}
 		if err != nil {
-			cr.Err = err.Error()
+			cr.Err = protect.Result(err)
 		} else {
 			cr.MS = float64(cf.Milliseconds())
 			cr.Down = mbit(httpN, cf)

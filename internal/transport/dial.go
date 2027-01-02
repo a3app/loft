@@ -293,7 +293,7 @@ func SuperviseOn(ctx context.Context, cfg *config.ClientConfig, path <-chan stru
 				// A new attempt needs a fresh service lease, DNS and binding.
 				return err
 			}
-			log.Printf("loft dial: %v", err)
+			log.Printf("loft dial: %s", protect.Result(err))
 			if fatalFront(err) {
 				return err
 			}
@@ -456,7 +456,7 @@ func StartSelected(ctx context.Context, cfg *config.ClientConfig) (Dialer, confi
 		start := time.Now()
 		d, err := startWithOffer(cctx, cfg.Token, o, offer)
 		if managed {
-			protect.Trace(fmt.Sprintf("front=%s budget=%dms", o.Type, budget.Milliseconds()), start, err)
+			protect.Trace("front", start, err)
 		}
 		return d, err
 	}
@@ -478,7 +478,7 @@ func StartSelected(ctx context.Context, cfg *config.ClientConfig) (Dialer, confi
 					return nil, o, ctx.Err()
 				}
 			} else {
-				log.Printf("loft dial %s: %v", o.Type, err)
+				log.Printf("loft dial %s: %s", FrontLabel(o.Type), protect.Result(err))
 			}
 			last = fmt.Errorf("%s: %w", o.Name, err)
 			if !inferredRefusal(err) {
@@ -680,3 +680,19 @@ func ensureMask(ctx context.Context, token string, o config.Outbound) error {
 
 // normalizeType maps a front name to the wire token (get, ws, h2, quic, h3, l3).
 func normalizeType(t string) (string, error) { return netconf.NormalizeFront(t) }
+
+// FrontLabel returns a protocol name suitable for diagnostics. Never echo
+// arbitrary profile fields or a server's advertised front name.
+func FrontLabel(name string) string {
+	if memberlink.IsMember(name) {
+		return name
+	}
+	switch name {
+	case "sstp", "vless", "trojan", "ss2022":
+		return name
+	}
+	if front, err := wire.ParseFront(name); err == nil {
+		return front
+	}
+	return "unknown"
+}

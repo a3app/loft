@@ -1,8 +1,8 @@
-# CodeQL exceptions
+# Reviewing CodeQL alerts
 
 **English** · [Русский](codeql_ru.md) · [中文](codeql_zh.md)
 
-GitHub CodeQL runs the default Go query suite on `main`. Some alerts concern code required by a protocol specification or code that uses a trust mechanism other than TLS certificate authorities. Each documented exception has a `codeql[<rule>]` comment immediately above the flagged line. The corresponding GitHub alert records the same reason for dismissal.
+GitHub runs the default CodeQL queries for Go on `main`. The notes below explain protocol requirements and how Loft handles authentication. A `codeql[<rule>]` comment marks a documented exception in the source. Review each new alert separately.
 
 Document the protocol requirement or trust model before suppressing an alert. Keep the query enabled in `.github/codeql/codeql-config.yml`. Leave new alerts from the same rule in the overlay code open for review.
 
@@ -13,10 +13,6 @@ Document the protocol requirement or trust model before suppressing an alert. Ke
 ## SSTP CHAP-MD5
 
 `internal/sstp/ppp.go`. PPP CHAP ([RFC 1994](https://www.rfc-editor.org/rfc/rfc1994)) is MD5(id || password || challenge). This applies only to PPP authentication over SSTP on Windows.
-
-## SSTP TLS 1.0 minimum
-
-`internal/sstp/client.go`. Some Windows SSTP servers support only TLS 1.0 or 1.1. The client sets `MinVersion` to TLS 1.0 only for SSTP connections. Overlay transports require TLS 1.2 or later.
 
 ## Trojan password hash (SHA-224)
 
@@ -37,3 +33,11 @@ Document the protocol requirement or trust model before suppressing an alert. Ke
 ## loft-probe does not log `authKey`
 
 CodeQL reports a possible data flow from `authKey` in `internal/xtls/reality.go` to `printResults`. The field holds the REALITY AEAD session key derived with HKDF. loft-probe never reads it. `Detail` contains the round-trip time, TLS information or HTTP response status.
+
+## Using the KeeneticOS API
+
+The macOS installer uses the challenge response required by KeeneticOS. MD5 is an intermediate step in that protocol. The installer sends the response only over verified HTTPS, rejects redirects and does not store the password or intermediate digest.
+
+## Loft member keys
+
+The panel generates each member key from 24 random bytes. The node uses SHA-256 to identify that key in its configuration. Keep the generated key when copying a profile. Never substitute a human-chosen password.

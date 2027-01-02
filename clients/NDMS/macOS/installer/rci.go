@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"crypto/md5"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,11 +27,16 @@ type RCI struct {
 	Release string
 }
 
+var errRouterHTTPS = errors.New("router HTTPS unavailable")
+
 func NewRCI(host string) *RCI {
 	jar, _ := cookiejar.New(nil)
 	return &RCI{
-		Base: "http://" + host,
+		Base: "https://" + host,
 		Client: &http.Client{
+			// Connect directly to the router. No environment proxy, HTTP
+			// fallback or redirects, including during an Entware reboot.
+			Transport:     &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}},
 			Timeout:       12 * time.Second,
 			Jar:           jar,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -44,13 +51,12 @@ func (r *RCI) Login(user, pass string) error {
 	if user == "" {
 		user = "admin"
 	}
-	resp, err := r.Client.Get(r.Base + "/auth")
-	if err != nil && strings.HasPrefix(r.Base, "http://") {
-		r.Base = "https://" + strings.TrimPrefix(r.Base, "http://")
-		resp, err = r.Client.Get(r.Base + "/auth")
+	if !strings.HasPrefix(r.Base, "https://") {
+		return errRouterHTTPS
 	}
+	resp, err := r.Client.Get(r.Base + "/auth")
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errRouterHTTPS, err)
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
@@ -59,11 +65,16 @@ func (r *RCI) Login(user, pass string) error {
 		r.grabCookie(resp)
 		return nil
 	}
+	if resp.StatusCode != http.StatusUnauthorized {
+		return fmt.Errorf("unexpected router authentication status: %d", resp.StatusCode)
+	}
 	realm := resp.Header.Get("X-NDM-Realm")
 	challenge := resp.Header.Get("X-NDM-Challenge")
 	if realm == "" || challenge == "" {
-		return fmt.Errorf("роутер не отдал challenge — это не веб-морда Keenetic/Netcraze?")
+		return fmt.Errorf("роутер не прислал данные для входа в KeeneticOS")
 	}
+	// KeeneticOS requires this intermediate digest for its challenge
+	// response. Never persist it or send it as a credential.
 	md5hp := md5hex(user + ":" + realm + ":" + pass)
 	sha := sha256hex(challenge + md5hp)
 

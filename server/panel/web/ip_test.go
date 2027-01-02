@@ -92,7 +92,7 @@ func TestIPBootAndRenewal(t *testing.T) {
 }
 
 func TestIPCertificateBoundaries(t *testing.T) {
-	a := &ACME{localIPs: func() []net.IP { return nil }, httpGet: func(context.Context, string) (string, error) { t.Fatal("unexpected probe"); return "", nil }}
+	a := &ACME{localIPs: func() []net.IP { return nil }, probe: func(*http.Request) (*http.Response, error) { t.Fatal("unexpected probe"); return nil, nil }}
 	for _, ip := range []string{"100.64.1.1", "10.1.2.3", "192.0.2.1", "127.0.0.1", "169.254.169.254", "0.0.0.0", "::1", "224.0.0.1", "198.18.0.9", "240.0.0.1"} {
 		if PublicIPv4(ip) {
 			t.Errorf("not public: %s", ip)
@@ -132,7 +132,11 @@ func mockIssuer(t *testing.T, e *env, host string, limited int32) *atomic.Int32 
 		}
 		return w.Body.String()
 	}
-	s.ACME.httpGet = func(_ context.Context, url string) (string, error) { return answer(url), nil }
+	s.ACME.probe = func(req *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		e.h.ServeHTTP(w, req)
+		return w.Result(), nil
+	}
 	var orders atomic.Int32
 	var accepted atomic.Bool
 	var chain atomic.Value

@@ -6,6 +6,8 @@ This guide describes how the loft client integrates with KeeneticOS. Client: [cl
 
 You need KeeneticOS 5.0 or later, the OPKG and TUN/TAP components, and Entware on NAND or an EXT4-formatted USB drive. Run `make -C clients/NDMS ipk` for aarch64 or `make -C clients/NDMS ipk-all` for all supported architectures. Each `loft-ndms-<version>-{aarch64,armv7,mipsel}.ipk` package comes with a `.sha256` checksum file. Install the package with `opkg` and open `http://<lan>:8090/`.
 
+If the macOS wizard needs to prepare Entware or TUN/TAP before connecting over SSH, it signs in to the KeeneticOS API over HTTPS. The Mac must trust the router’s certificate, and the certificate must be valid for the local IP address you entered. If the router cannot meet these requirements, install the components and Entware manually, then run the wizard again.
+
 ---
 
 ## 1. Packet flow

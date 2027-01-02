@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/a3app/loft/internal/wire"
 )
 
 // A desktop core lives for one GUI attempt. Only the socket address is
@@ -88,6 +90,7 @@ func ConfigureDesktop(ctx context.Context, node, edge, nodeIPs, edgeIPs string, 
 
 // Result is safe for the journal even when err contains a URL, key or body.
 func Result(err error) string {
+	var status wire.Error
 	var dns *net.DNSError
 	var n net.Error
 	var code syscall.Errno
@@ -101,6 +104,8 @@ func Result(err error) string {
 		return "cancelled"
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &n) && n.Timeout():
 		return "timeout"
+	case errors.As(err, &status):
+		return status.Code.String()
 	case errors.As(err, &dns):
 		if dns.IsNotFound {
 			return "DNS name not found"
@@ -123,10 +128,18 @@ func Result(err error) string {
 	}
 }
 
+// Trace only accepts fixed stage names. Endpoint addresses, profile names
+// and server-provided error messages must not reach desktop logs.
 func Trace(stage string, start time.Time, err error) {
-	if Managed() {
-		log.Printf("%s elapsed=%dms result=%s", stage, time.Since(start).Milliseconds(), Result(err))
+	if !Managed() {
+		return
 	}
+	switch stage {
+	case "TLS", "QUIC", "TCP", "front":
+	default:
+		stage = "connection"
+	}
+	log.Printf("%s elapsed=%dms result=%s", stage, time.Since(start).Milliseconds(), Result(err))
 }
 
 // Discovered fronts must have a matching service route before they can
@@ -179,7 +192,7 @@ func dialTargets(ctx context.Context, network string, addresses []string, dial f
 		start := time.Now()
 		c, err := dial(sub, network, addr)
 		cancel()
-		Trace(fmt.Sprintf("%s %s address=%d/%d", network, addr, i+1, len(addresses)), start, err)
+		Trace("TCP", start, err)
 		if err == nil {
 			return c, nil
 		}

@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"github.com/a3app/loft/clients/go/inbound"
+	"github.com/a3app/loft/internal/protect"
 	"github.com/a3app/loft/internal/transport"
 )
 
@@ -103,7 +104,7 @@ func abSample(ctx context.Context, p benchParams, kind string, v variant, round 
 	d, _, err := dialFront(hs, p.token, p.raw, kind, p.path, p.cdn, p.mux)
 	cancel()
 	if err != nil {
-		s.err = "dial: " + err.Error()
+		s.err = "dial: " + protect.Result(err)
 		return s
 	}
 	defer d.Close()
@@ -115,7 +116,7 @@ func abSample(ctx context.Context, p benchParams, kind string, v variant, round 
 	// gives the same Open as the mux fronts.
 	w, err := inbound.WrapL3(d)
 	if err != nil {
-		s.err = "l3 stack: " + err.Error()
+		s.err = "l3 stack: " + protect.Result(err)
 		return s
 	}
 	if w != d {
@@ -141,7 +142,7 @@ func abSample(ctx context.Context, p benchParams, kind string, v variant, round 
 			return w.Open(p.origin)
 		}, originEchoRTT)
 		if err != nil {
-			s.err = "first byte: " + err.Error()
+			s.err = "first byte: " + protect.Result(err)
 			return s
 		}
 		firsts = append(firsts, ms(time.Since(t)))
@@ -152,7 +153,7 @@ func abSample(ctx context.Context, p benchParams, kind string, v variant, round 
 		return w.Open(p.origin)
 	}, func(c net.Conn) (time.Duration, error) { return originDownload(c, p.nbyte) })
 	if err != nil {
-		s.err = "down: " + err.Error()
+		s.err = "down: " + protect.Result(err)
 		return s
 	}
 	s.down = mbit(p.nbyte, dt)
@@ -160,7 +161,7 @@ func abSample(ctx context.Context, p benchParams, kind string, v variant, round 
 		return w.Open(p.origin)
 	}, func(c net.Conn) (time.Duration, error) { return originUpload(c, p.nbyte) })
 	if err != nil {
-		s.err = "up: " + err.Error()
+		s.err = "up: " + protect.Result(err)
 		return s
 	}
 	s.up = mbit(p.nbyte, dt)

@@ -22,7 +22,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -46,7 +45,7 @@ type ACME struct {
 	tokens   map[string]string // token → key authorization
 	lookup   func(ctx context.Context, host string) ([]net.IPAddr, error)
 	localIPs func() []net.IP
-	httpGet  func(ctx context.Context, url string) (string, error)
+	probe    func(*http.Request) (*http.Response, error)
 }
 
 // Issued is a fresh certificate.
@@ -150,13 +149,21 @@ func (a *ACME) preflight(ctx context.Context, name, requiredIP string) error {
 	if a.localIPs != nil {
 		local = a.localIPs()
 	}
-	if requiredIP != "" {
-		required := []net.IP{net.ParseIP(requiredIP)}
-		if len(ips) != 1 || !ipOverlap(pub, required) || !ipOverlap(local, required) {
-			return fmt.Errorf("%s must point to the installed IP %s", name, requiredIP)
+	if requiredIP != "" && (len(ips) != 1 || !ips[0].IP.Equal(net.ParseIP(requiredIP))) {
+		return fmt.Errorf("%s must point to the installed IP %s", name, requiredIP)
+	}
+	// Only interface addresses can become dial targets. DNS can narrow the
+	// list, but must never add another destination, even on a retry.
+	var targets []net.IP
+	for _, ip := range local {
+		if ipIn(ip, pub) {
+			targets = append(targets, ip)
 		}
 	}
-	if (literal || len(local) > 0) && !ipOverlap(pub, local) {
+	if len(targets) == 0 {
+		if len(local) == 0 {
+			return errors.New("HTTP-01 requires a public address on this server; use DNS-01 behind NAT")
+		}
 		return fmt.Errorf("%s points at %s, this server is %s", name, ipList(pub), ipList(local))
 	}
 	// 2. Publish a random probe token and fetch it back through the public
@@ -166,23 +173,46 @@ func (a *ACME) preflight(ctx context.Context, name, requiredIP string) error {
 	tok := "loft-probe-" + hex.EncodeToString(b)
 	a.put(tok, tok)
 	defer a.drop(tok)
-	u := url.URL{Scheme: "http", Host: name, Path: "/.well-known/acme-challenge/" + tok}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	get := a.httpGet
-	if get == nil {
-		get = func(ctx context.Context, raw string) (string, error) {
-			return challengeGet(ctx, raw, pub)
-		}
+	// RoundTrip performs a single request without following redirects.
+	// Use a dedicated transport so HTTP_PROXY cannot change the destination.
+	probe := a.probe
+	if probe == nil {
+		d := &net.Dialer{Timeout: 5 * time.Second}
+		tr := &http.Transport{DialContext: d.DialContext, DisableKeepAlives: true}
+		probe = tr.RoundTrip
 	}
-	body, err := get(cctx, u.String())
-	if err != nil || strings.TrimSpace(body) != tok {
-		if err == nil {
-			err = errors.New("another site answered")
+	var last error
+	for _, ip := range targets {
+		// The validated domain selects the virtual host only. The numeric
+		// URL avoids a second DNS lookup between validation and connection.
+		u := "http://" + net.JoinHostPort(ip.String(), "80") + "/.well-known/acme-challenge/" + tok
+		req, err := http.NewRequestWithContext(cctx, http.MethodGet, u, nil)
+		if err != nil {
+			return err
 		}
-		return fmt.Errorf("http://%s/ does not reach the panel (%v): port 80 must be open to this server", name, err)
+		req.Host = name
+		resp, err := probe(req)
+		if err != nil {
+			last = err
+			continue
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		resp.Body.Close()
+		switch {
+		case resp.StatusCode != http.StatusOK:
+			last = fmt.Errorf("HTTP %d", resp.StatusCode)
+		case err != nil:
+			last = err
+		case strings.TrimSpace(string(body)) != tok:
+			last = errors.New("another site answered")
+		default:
+			return nil
+		}
+		break
 	}
-	return nil
+	return fmt.Errorf("http://%s/ does not reach the panel (%v): port 80 must be open to this server", name, last)
 }
 
 // publicAddrs keeps only the addresses that are reachable from the Internet
@@ -200,91 +230,10 @@ func publicAddrs(ips []net.IPAddr) []net.IP {
 // publicIP reports whether ip is a normal Internet address: not private,
 // loopback, link-local, multicast or the zero address.
 func publicIP(ip net.IP) bool {
+	if ip.To4() != nil {
+		return PublicIPv4(ip.String())
+	}
 	return ip != nil && ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsMulticast() && !ip.IsUnspecified()
-}
-
-// ipOverlap reports whether the two lists share at least one address.
-func ipOverlap(a, b []net.IP) bool {
-	for _, x := range a {
-		for _, y := range b {
-			if x.Equal(y) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// challengeGet is the HTTP client Preflight uses to fetch its probe token
-// from http://name/.well-known/acme-challenge/…. The name comes from the
-// admin, so the request is locked down to stop it being abused to reach
-// other machines or internal services (SSRF):
-//   - only plain http on port 80, no user:password in the URL;
-//   - no proxy, and redirects are not followed (a 3xx counts as failure);
-//   - the connection is opened only to the addresses in allow, which are
-//     the public IPs the name resolved to and that Preflight already matched
-//     to this server, so a DNS change between the check and the fetch cannot
-//     send the request somewhere else.
-//
-// It returns the response body (at most 4 KiB) when the status is 200.
-func challengeGet(ctx context.Context, raw string, allow []net.IP) (string, error) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "http" || u.User != nil {
-		return "", fmt.Errorf("bad URL")
-	}
-	host := u.Hostname()
-	if u.Port() != "" && u.Port() != "80" {
-		return "", fmt.Errorf("bad URL")
-	}
-	// Build a one-off client instead of http.DefaultClient so the rules above
-	// cannot be bypassed by global settings such as HTTP_PROXY.
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return "", err
-	}
-	c := &http.Client{
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Transport: &http.Transport{
-			Proxy: nil,
-			// The dialer ignores what the Transport resolved and only accepts the
-			// URL's own host (or one of the allowed IPs) on port 80. It then tries the
-			// allowed IPs in order and returns the first connection that succeeds.
-			DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
-				h, port, err := net.SplitHostPort(addr)
-				if err != nil || port != "80" {
-					return nil, fmt.Errorf("bad addr")
-				}
-				if !strings.EqualFold(h, host) {
-					if ip := net.ParseIP(h); ip == nil || !ipIn(ip, allow) {
-						return nil, fmt.Errorf("bad addr")
-					}
-				}
-				d := net.Dialer{Timeout: 5 * time.Second}
-				var last error
-				for _, ip := range allow {
-					c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), "80"))
-					if err == nil {
-						return c, nil
-					}
-					last = err
-				}
-				if last == nil {
-					last = errors.New("no address")
-				}
-				return nil, last
-			},
-		},
-	}
-	resp, err := c.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	return string(b), err
 }
 
 // ipIn reports whether ip is one of the addresses in allow.

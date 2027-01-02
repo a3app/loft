@@ -14,6 +14,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"strings"
 	"sync"
@@ -122,12 +123,13 @@ func (s *stream) Write(p []byte) (n int, err error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	for len(p) > 0 {
-		size := min(len(p), 65535)
-		buf := s.tx.seal(make([]byte, 0, size+34), be.AppendUint16(nil, uint16(size)))
+		// One uint16 length and two 16-byte authentication tags per chunk.
+		size := uint16(min(len(p), math.MaxUint16))
+		buf := s.tx.seal(make([]byte, 0, int(size)+34), be.AppendUint16(nil, size))
 		if err = s.send(s.tx.seal(buf, p[:size])); err != nil {
 			return n, err
 		}
-		n += size
+		n += int(size)
 		p = p[size:]
 	}
 	return n, nil

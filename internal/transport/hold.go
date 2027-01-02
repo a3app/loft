@@ -293,7 +293,7 @@ func adoptServerMux(rest, token []byte) (ms *mux.Session, reused bool) {
 			bindServerLists(p)
 			setLive(p, nil, nil)
 			metrics.IncHoldResume()
-			log.Printf("loft: adopt stolen inst=%q owner=%q hold=%v relay=%v", inst, owner, p.Holding(), p.Relay())
+			log.Printf("loft: adopt stolen hold=%v relay=%v", p.Holding(), p.Relay())
 			return p, true
 		}
 		if p := takeParked(owner, inst); p != nil {
@@ -303,7 +303,7 @@ func adoptServerMux(rest, token []byte) (ms *mux.Session, reused bool) {
 			bindServerLists(p)
 			setLive(p, nil, nil)
 			metrics.IncHoldResume()
-			log.Printf("loft: adopt reused inst=%q owner=%q hold=%v relay=%v", inst, owner, p.Holding(), p.Relay())
+			log.Printf("loft: adopt reused hold=%v relay=%v", p.Holding(), p.Relay())
 			return p, true
 		}
 	}
@@ -312,7 +312,7 @@ func adoptServerMux(rest, token []byte) (ms *mux.Session, reused bool) {
 	ms.SetOwner(owner)
 	bindServerLists(ms)
 	setLive(ms, nil, nil)
-	log.Printf("loft: adopt new inst=%q owner=%q hold=%v caps_hold=%v", inst, owner, ms.Holding(), err == nil && h.Caps.Has(wire.CapHold))
+	log.Printf("loft: adopt new hold=%v caps_hold=%v", ms.Holding(), err == nil && h.Caps.Has(wire.CapHold))
 	return ms, false
 }
 
@@ -396,7 +396,7 @@ func parkServer(ms *mux.Session) {
 	}
 	inst := ms.Instance()
 	if inst == "" || !ms.Holding() {
-		log.Printf("loft: park drop inst=%q hold=%v owner=%q", inst, ms.Holding(), ms.Owner())
+		log.Printf("loft: park drop hold=%v", ms.Holding())
 		ms.Close()
 		return
 	}
@@ -405,7 +405,7 @@ func parkServer(ms *mux.Session) {
 	gen := parkGen.Add(1)
 	serverPark.Store(k, parkedMux{sess: ms, until: time.Now().Add(d), gen: gen})
 	metrics.IncHoldPark()
-	log.Printf("loft: park inst=%q owner=%q gen=%d for %s", inst, ms.Owner(), gen, d)
+	log.Printf("loft: park gen=%d for %s", gen, d)
 	time.AfterFunc(d, func() {
 		v, ok := serverPark.Load(k)
 		if !ok {

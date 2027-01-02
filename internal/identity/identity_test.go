@@ -2,7 +2,11 @@ package identity
 
 // Member-key mint, SHA-256 match, and prefix.
 
-import "testing"
+import (
+	"encoding/hex"
+	"strings"
+	"testing"
+)
 
 // TestKeyRoundTrip mints lt_…, matches its SHA-256, and rejects a wrong key.
 func TestKeyRoundTrip(t *testing.T) {
@@ -10,8 +14,10 @@ func TestKeyRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plain[:3] != "lt_" {
-		t.Fatalf("prefix: %s", plain)
+	encoded, ok := strings.CutPrefix(plain, "lt_")
+	raw, err := hex.DecodeString(encoded)
+	if !ok || err != nil || len(raw) != 24 {
+		t.Fatal("expected a member key with 24 random bytes")
 	}
 	if !Match(plain, sha) {
 		t.Fatal("match")

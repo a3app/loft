@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/a3app/loft/clients/NDMS"
+	"github.com/a3app/loft/internal/protect"
 	"github.com/a3app/loft/internal/version"
 )
 
@@ -45,7 +46,7 @@ func main() {
 	if *session != "" {
 		err := ndms.RunSession(ctx, *cfgPath, *session, *state)
 		if err != nil && ctx.Err() == nil {
-			log.Fatal(err)
+			log.Fatalf("session: %s", protect.Result(err))
 		}
 		return
 	}

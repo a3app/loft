@@ -15,6 +15,7 @@ import (
 
 	"github.com/a3app/loft/clients/go/inbound"
 	"github.com/a3app/loft/internal/config"
+	"github.com/a3app/loft/internal/protect"
 	"github.com/a3app/loft/internal/transport"
 	"github.com/a3app/loft/internal/trojan"
 	"github.com/a3app/loft/internal/vless"
@@ -79,11 +80,11 @@ func RunSession(ctx context.Context, cfgPath, id, stateDir string) error {
 	}
 	log.SetOutput(redactWriter{w: os.Stderr})
 	log.SetFlags(log.Ltime | log.Lmsgprefix)
-	log.SetPrefix(c.Name + ": ")
+	log.SetPrefix("loft-ndms: ")
 
 	rt, err := c.Runtime()
 	if err != nil {
-		_ = writeSnap(snapPath(stateDir, id), Snap{State: "error", Err: err.Error(), Opkg: rt.NDM})
+		_ = writeSnap(snapPath(stateDir, id), Snap{State: "error", Err: protect.Result(err), Opkg: rt.NDM})
 		return err
 	}
 	// Missing ndmc, or text that does not parse, is not a refusal.
@@ -187,7 +188,7 @@ func (lv *live) runLoft(ctx context.Context, rt Runtime) error {
 		lv.front = o.Type
 		lv.node = hostOf(o.URL)
 		lv.mu.Unlock()
-		log.Printf("%s up", o.Type)
+		log.Printf("%s up", transport.FrontLabel(o.Type))
 		lv.bring(h)
 	})
 }
@@ -205,7 +206,7 @@ func (lv *live) runProxy(ctx context.Context, rt Runtime) error {
 		d, err := probeProxy(ctx, rt)
 		if err != nil {
 			lv.fail(err)
-			log.Printf("%s", Redact(err.Error()))
+			log.Printf("%s", protect.Result(err))
 			if !sleepCtx(ctx, delay) {
 				return ctx.Err()
 			}
@@ -271,7 +272,7 @@ func putDialer(h *transport.Holder, d transport.Dialer) {
 	}
 	w, err := inbound.WrapL3(d)
 	if err != nil {
-		log.Printf("l3: %v", err)
+		log.Printf("l3: %s", protect.Result(err))
 		return
 	}
 	h.Set(w)
@@ -311,8 +312,8 @@ func (lv *live) bring(h *transport.Holder) {
 		// Create it persistent and close the fd, so ndmc's own TUNSETIFF,
 		// if it still runs, finds a free queue.
 		if err := ensureTUN(lv.tun); err != nil {
-			lv.state, lv.err = "error", err.Error()
-			log.Printf("tun: %v", err)
+			lv.state, lv.err = "error", protect.Result(err)
+			log.Printf("tun: %s", protect.Result(err))
 			lv.write()
 			return
 		}
@@ -321,8 +322,8 @@ func (lv *live) bring(h *transport.Holder) {
 		}
 		dev, err := inbound.StartRoutedTUN(lv.tun, cidr, h)
 		if err != nil {
-			lv.state, lv.err = "error", err.Error()
-			log.Printf("tun: %v", err)
+			lv.state, lv.err = "error", protect.Result(err)
+			log.Printf("tun: %s", protect.Result(err))
 			lv.write()
 			return
 		}
@@ -358,13 +359,13 @@ func (lv *live) publish() bool {
 		MTU: lv.mtu, ISP: lv.isp, Via: lv.via, Hosts: pins,
 	})
 	if err != nil {
-		lv.state, lv.err = "error", err.Error()
+		lv.state, lv.err = "error", protect.Result(err)
 		lv.write()
 		return false
 	}
 	if err := Apply(context.Background(), Bin{}, lines); err != nil {
-		lv.state, lv.err = "error", err.Error()
-		log.Printf("%v", err)
+		lv.state, lv.err = "error", protect.Result(err)
+		log.Printf("ndmc: %s", protect.Result(err))
 		lv.write()
 		return false
 	}
@@ -392,11 +393,11 @@ func (lv *live) pin() {
 	}
 	lines, err := pinLines(lv.isp, lv.via, pins, false)
 	if err != nil {
-		log.Printf("pin: %v", err)
+		log.Printf("pin: %s", protect.Result(err))
 		return
 	}
 	if err := Apply(context.Background(), Bin{}, lines); err != nil {
-		log.Printf("pin: %v", err)
+		log.Printf("pin: %s", protect.Result(err))
 	}
 }
 
@@ -409,7 +410,7 @@ func (lv *live) learnISP() {
 	}
 	isp, via, err := DiscoverISP(context.Background(), lv.rci, Bin{})
 	if err != nil {
-		log.Printf("isp: %v", err)
+		log.Printf("isp: %s", protect.Result(err))
 	}
 	if lv.isp == "" {
 		lv.isp = isp
@@ -446,7 +447,7 @@ func (lv *live) fail(err error) {
 	defer lv.mu.Unlock()
 	lv.state = "error"
 	if err != nil {
-		lv.err = Redact(err.Error())
+		lv.err = protect.Result(err)
 	}
 	lv.write()
 }
@@ -486,15 +487,24 @@ func writeSnap(path string, s Snap) error {
 	if path == "" {
 		return fmt.Errorf("id")
 	}
+	s.Err = Redact(s.Err)
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".loft-status-*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(b)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // readSnap returns a zero Snap when the file is missing or not JSON.

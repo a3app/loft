@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"regexp"
 	"strings"
@@ -18,7 +19,9 @@ func prepare(host, addr string, tunOnly bool) error {
 	auth := show(2, "admin", "Вход в Keenetic", reason+" Используйте данные администратора роутера. Пароль Wi-Fi здесь не подходит.", "Проверить")
 	progress(2, "Проверяем KeeneticOS", "Читаем сведения о роутере и доступных компонентах.")
 	r := NewRCI(host)
-	if r.Login(auth.User, auth.Password) != nil {
+	if err := r.Login(auth.User, auth.Password); errors.Is(err, errRouterHTTPS) {
+		return fail("Не удалось установить защищённое соединение с Keenetic. Проверьте HTTPS и сертификат роутера или подготовьте Entware и TUN/TAP вручную.")
+	} else if err != nil {
 		return fail("Не удалось войти в Keenetic. Проверьте адрес и данные администратора роутера.")
 	}
 	data, err := r.get("/rci/show/version")

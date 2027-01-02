@@ -1,13 +1,18 @@
 package protect
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log"
 	"net"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/a3app/loft/internal/wire"
 )
 
 func TestWindowsDesktopServiceAddresses(t *testing.T) {
@@ -98,5 +103,29 @@ func TestWindowsAddressBudgetAndCancellation(t *testing.T) {
 	}
 	if strings.Contains(Result(errors.New("https://secret@host/path?token=secret")), "secret") {
 		t.Fatal("unsafe diagnostic")
+	}
+}
+
+func TestTraceOmitsSecretsAndEndpoints(t *testing.T) {
+	previous := desktop.Swap(&endpoints{})
+	defer desktop.Store(previous)
+	old := log.Writer()
+	defer log.SetOutput(old)
+	var output bytes.Buffer
+	log.SetOutput(&output)
+	const secret = "secret-in-message"
+	err := fmt.Errorf("https://user:%s@node.invalid:443: %w", secret, wire.Fail(wire.AuthExpired, secret))
+	Trace("TLS", time.Now(), err)
+	Trace(secret, time.Now(), fmt.Errorf("private response %s", secret))
+	dial := func(context.Context, string, string) (net.Conn, error) { return nil, err }
+	dialTargets(context.Background(), "tcp4", []string{"192.0.2.7:443"}, dial)
+	got := output.String()
+	for _, private := range []string{secret, "user:", "node.invalid", "192.0.2.7"} {
+		if strings.Contains(got, private) {
+			t.Fatalf("private value logged: %s", got)
+		}
+	}
+	if !strings.Contains(got, "TLS elapsed=") || !strings.Contains(got, "result=auth_expired") || !strings.Contains(got, "result=failed") {
+		t.Fatalf("missing diagnostic categories: %s", got)
 	}
 }

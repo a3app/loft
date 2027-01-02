@@ -1,6 +1,9 @@
 package transport
 
 import (
+	"bytes"
+	"log"
+	"strings"
 	"testing"
 	"time"
 
@@ -315,5 +318,41 @@ func TestForgetGETSidKeepsMux(t *testing.T) {
 	b := clientHoldMux()
 	if a != b {
 		t.Fatal("want same mux")
+	}
+}
+
+func TestHoldLogsOmitIdentity(t *testing.T) {
+	prev, gap := AuthKeys, gapHoldFn
+	defer func() { AuthKeys, gapHoldFn = prev, gap }()
+	gapHoldFn = func() time.Duration { return time.Second }
+	const owner, instance, token = "private-member", "private-instance", "private-credential"
+	AuthKeys = identity.NewRing()
+	AuthKeys.Put(owner, token)
+	old := log.Writer()
+	defer log.SetOutput(old)
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	h := wire.Hello{Version: 1, InstanceID: instance, Min: wire.ProtoMin, Max: wire.Proto, Caps: wire.CapHold}
+	ms, _ := adoptServerMux(h.Encode(), []byte(token))
+	defer ms.Close()
+	defer serverLive.Delete(parkKey(owner, instance))
+	if ms.Owner() != owner || ms.Instance() != instance {
+		t.Fatal("missing member or instance")
+	}
+	parkServer(ms)
+	if next, reused := adoptServerMux(h.Encode(), []byte(token)); next != ms || !reused {
+		t.Fatal("failed to resume session")
+	}
+	got := out.String()
+	if !strings.Contains(got, "park") || !strings.Contains(got, "adopt") {
+		t.Fatalf("missing lifecycle logs: %s", got)
+	}
+	for _, v := range []string{owner, instance, token} {
+		if strings.Contains(got, v) {
+			t.Fatalf("logged private identifier: %s", got)
+		}
+	}
+	if FrontLabel("ws") != "ws" || FrontLabel("ws\n"+token) != "unknown" {
+		t.Fatal("unsafe front label")
 	}
 }

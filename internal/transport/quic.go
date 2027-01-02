@@ -67,7 +67,7 @@ func dialQUIC(ctx context.Context, addr string, token []byte, tc *tls.Config, qc
 	tr := &quic.Transport{Conn: pc, ConnectionIDGenerator: &markCIDs{first: scid}}
 	start := time.Now()
 	conn, err := tr.Dial(ctx, udpAddr, tc, qc)
-	protect.Trace("QUIC udp4 "+udpAddr.String(), start, err)
+	protect.Trace("QUIC", start, err)
 	if err != nil {
 		_ = tr.Close()
 		_ = pc.Close()

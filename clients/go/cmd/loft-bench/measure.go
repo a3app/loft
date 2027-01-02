@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/a3app/loft/internal/protect"
 	"github.com/a3app/loft/internal/transport"
 )
 
@@ -32,7 +33,7 @@ func measureMux(ctx context.Context, d transport.Dialer, origin string, nbyte in
 	})
 	er := row{Kind: kind, Path: "mux-rtt"}
 	if err != nil {
-		er.Err = err.Error()
+		er.Err = protect.Result(err)
 		er.MS = float64(echo.Milliseconds())
 	} else {
 		er.MS = float64(echo.Milliseconds())
@@ -48,7 +49,7 @@ func measureMux(ctx context.Context, d transport.Dialer, origin string, nbyte in
 	ur := row{Kind: kind, Path: "mux-up"}
 	ur.MS = float64(up.Milliseconds())
 	if err != nil {
-		ur.Err = err.Error()
+		ur.Err = protect.Result(err)
 	} else {
 		ur.Up = mbit(nbyte, up)
 	}
@@ -63,7 +64,7 @@ func measureMux(ctx context.Context, d transport.Dialer, origin string, nbyte in
 	dr := row{Kind: kind, Path: "mux-down"}
 	dr.MS = float64(down.Milliseconds())
 	if err != nil {
-		dr.Err = err.Error()
+		dr.Err = protect.Result(err)
 	} else {
 		dr.Down = mbit(nbyte, down)
 	}
@@ -109,7 +110,7 @@ func measureMuxMulti(ctx context.Context, d transport.Dialer, origin string, nby
 	wall := time.Since(t0)
 	out := row{Kind: kind, Path: "mux-down-4", MS: float64(wall.Milliseconds())}
 	if first != nil {
-		out.Err = first.Error()
+		out.Err = protect.Result(first)
 	} else {
 		out.Down = mbit(each*nstream, wall)
 		out.Extra = fmt.Sprintf("%d streams × %dB", nstream, each)
@@ -127,7 +128,7 @@ func measureSOCKS(ctx context.Context, socksAddr, origin string, nbyte, httpN in
 	})
 	dr := row{Kind: kind, Path: "socks-down"}
 	if err != nil {
-		dr.Err = err.Error()
+		dr.Err = protect.Result(err)
 	} else {
 		dr.MS = float64(down.Milliseconds())
 		dr.Down = mbit(nbyte, down)
@@ -141,7 +142,7 @@ func measureSOCKS(ctx context.Context, socksAddr, origin string, nbyte, httpN in
 	})
 	ur := row{Kind: kind, Path: "socks-up"}
 	if err != nil {
-		ur.Err = err.Error()
+		ur.Err = protect.Result(err)
 	} else {
 		ur.MS = float64(up.Milliseconds())
 		ur.Up = mbit(nbyte, up)
@@ -151,7 +152,7 @@ func measureSOCKS(ctx context.Context, socksAddr, origin string, nbyte, httpN in
 	cf, err := httpsThrough(ctx, socksAddr, httpN, timeout)
 	cr := row{Kind: kind, Path: "socks-https"}
 	if err != nil {
-		cr.Err = err.Error()
+		cr.Err = protect.Result(err)
 	} else {
 		cr.MS = float64(cf.Milliseconds())
 		cr.Down = mbit(httpN, cf)
@@ -168,7 +169,7 @@ func measureDirect(ctx context.Context, httpN int, timeout time.Duration) []row 
 	dt := time.Since(t0)
 	r := row{Kind: "direct", Path: "https", MS: float64(dt.Milliseconds()), Extra: "speed.cloudflare.com"}
 	if err != nil {
-		r.Err = err.Error()
+		r.Err = protect.Result(err)
 	} else {
 		r.Down = mbit(httpN, dt)
 	}
@@ -198,44 +199,16 @@ func withConn(ctx context.Context, timeout time.Duration, dial func(context.Cont
 }
 
 // httpsThrough times an HTTPS download of n bytes from speed.cloudflare.com
-// through the SOCKS5 proxy at socksAddr. On failure it prints the first
-// bytes received, which shows when something other than TLS answered.
+// through the SOCKS5 proxy at socksAddr. Never dump peer response bytes.
 func httpsThrough(ctx context.Context, socksAddr string, n int, timeout time.Duration) (time.Duration, error) {
-	var peek *peekConn
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			c, err := socksDial(ctx, socksAddr, addr)
-			if err != nil {
-				return nil, err
-			}
-			peek = &peekConn{Conn: c}
-			return peek, nil
+			return socksDial(ctx, socksAddr, addr)
 		},
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: false},
 	}
-	dt, err := httpsGet(ctx, tr, n, timeout)
-	if err != nil && peek != nil && len(peek.head) > 0 {
-		fmt.Fprintf(os.Stderr, "https head %x\n", peek.head)
-	}
-	return dt, err
-}
-
-// peekConn keeps the first bytes read, so a non-TLS response is visible.
-type peekConn struct {
-	net.Conn
-	head []byte
-}
-
-// Read reads from the connection and keeps up to the first 24 bytes.
-func (p *peekConn) Read(b []byte) (int, error) {
-	n, err := p.Conn.Read(b)
-	if n > 0 && len(p.head) < 24 {
-		p.head = append(p.head, b[:n]...)
-		if len(p.head) > 24 {
-			p.head = p.head[:24]
-		}
-	}
-	return n, err
+	defer tr.CloseIdleConnections()
+	return httpsGet(ctx, tr, n, timeout)
 }
 
 // httpsDirect downloads n bytes from speed.cloudflare.com without loft.

@@ -902,3 +902,26 @@ func TestSnapPath(t *testing.T) {
 		t.Fatal(readSnap(p))
 	}
 }
+
+func TestSessionErrorSnapshot(t *testing.T) {
+	file := snapPath(t.TempDir(), "example")
+	lv := &live{path: file}
+	lv.fail(fmt.Errorf("private command: token=private-text %w", context.DeadlineExceeded))
+	if got := readSnap(file); got.State != "error" || got.Err != "timeout" {
+		t.Fatalf("unexpected status: %+v", got)
+	}
+	if err := writeSnap(file, Snap{State: "error", Err: "sstp://admin:secret@router/ lt_abcdefgh"}); err != nil {
+		t.Fatal(err)
+	}
+	got := readSnap(file)
+	if strings.Contains(got.Err, "secret") || strings.Contains(got.Err, "lt_abcdefgh") {
+		t.Fatal("unredacted error in snapshot")
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0077 != 0 {
+		t.Fatal("other users can read the snapshot")
+	}
+}
