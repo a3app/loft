@@ -442,11 +442,16 @@ jobs:
     needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      # Tested on the KN-2610. Go 1.26.0 mishandles ENOSYS on Linux/MIPS
+      # and exits with futexwakeup -89 before the service starts.
+      NDMS_GO: '1.27.3'
+      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: ${{ env.NDMS_GO }}
       - name: Entware packages
         run: make -C clients/NDMS dist
       - name: Smoke ipk
@@ -455,7 +460,7 @@ jobs:
           ver=$(tr -d ' \n' < VERSION)
           cd dist/ndms
           python3 - "$ver" <<'PY'
-          import glob, io, struct, subprocess, sys, tarfile
+          import glob, io, os, struct, subprocess, sys, tarfile, tempfile
           ver = sys.argv[1]
           want = {
               "aarch64": (2, 183, "aarch64-3.10"),  # ELFCLASS64, EM_AARCH64
@@ -507,6 +512,17 @@ jobs:
                   raise SystemExit(f"{f} arm flags {flags:#x}")
               if buildinfo[name] not in blob or ver.encode() not in blob:
                   raise SystemExit(f"{f} buildinfo missing {buildinfo[name]!r}")
+              if name == "mipsel":
+                  # Inspect what will actually be installed, including cached builds.
+                  with tempfile.NamedTemporaryFile() as exe:
+                      exe.write(blob)
+                      exe.flush()
+                      tool = subprocess.check_output(["go", "version", exe.name], text=True).split()[-1]
+                  if (tool != "go" + os.environ["NDMS_GO"] or
+                          tuple(map(int, tool[2:].split("."))) < (1, 27, 3) or
+                          b"\nbuild\tGOARCH=mipsle\n" not in blob):
+                      raise SystemExit(f"{f} unsupported MIPS toolchain or ABI: {tool}")
+                  print(f, tool)
               print(f, "ok", hex(flags))
           sums = f"loft-ndms-{ver}-SHA256SUMS.txt"
           subprocess.check_call(["sha256sum", "-c", sums])
