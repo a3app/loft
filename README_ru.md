@@ -23,30 +23,30 @@
   <img src="docs/brand/platforms/macos.svg" width="24" height="24" align="absmiddle" alt="macOS">
 </picture>
 <strong>macOS</strong>
-<a href="https://github.com/a3app/loft/releases/download/v1.0.74/loft-macos-1.0.74-arm64.dmg">arm</a>
+<a href="https://github.com/a3app/loft/releases/download/v1.0.75/loft-macos-1.0.75-arm64.dmg">arm</a>
 ·
-<a href="https://github.com/a3app/loft/releases/download/v1.0.74/loft-macos-1.0.74-amd64.dmg">Intel</a>
+<a href="https://github.com/a3app/loft/releases/download/v1.0.75/loft-macos-1.0.75-amd64.dmg">Intel</a>
 &emsp;&emsp;
 <img src="docs/brand/platforms/windows.svg" width="24" height="24" align="absmiddle" alt="Windows">
 <strong>Windows</strong>
-<a href="https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-amd64-portable.zip">x86-64</a>
+<a href="https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-amd64-portable.zip">x86-64</a>
 ·
-<a href="https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-386-portable.zip">x86</a>
+<a href="https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-386-portable.zip">x86</a>
 ·
-<a href="https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-arm64-portable.zip">arm64</a>
+<a href="https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-arm64-portable.zip">arm64</a>
 </p>
 <p align="center">
 <img src="docs/brand/platforms/android.svg" width="24" height="24" align="absmiddle" alt="Android">
 <strong>Android</strong>
-<a href="https://github.com/a3app/loft/releases/download/v1.0.74/loft-android-1.0.74.apk">Android</a>
+<a href="https://github.com/a3app/loft/releases/download/v1.0.75/loft-android-1.0.75.apk">Android</a>
 ·
-<a href="https://github.com/a3app/loft/releases/download/v1.0.74/loft-androidtv-1.0.74.apk">Google TV</a>
+<a href="https://github.com/a3app/loft/releases/download/v1.0.75/loft-androidtv-1.0.75.apk">Google TV</a>
 &emsp;&emsp;
 <img src="docs/brand/platforms/linux.svg" width="24" height="24" align="absmiddle" alt="Linux">
 <strong>Linux</strong>
-<a href="https://github.com/a3app/loft/releases/download/v1.0.74/loft-clients-1.0.74-linux-arm64.tar.gz">arm64</a>
+<a href="https://github.com/a3app/loft/releases/download/v1.0.75/loft-clients-1.0.75-linux-arm64.tar.gz">arm64</a>
 ·
-<a href="https://github.com/a3app/loft/releases/download/v1.0.74/loft-clients-1.0.74-linux-amd64.tar.gz">amd64</a>
+<a href="https://github.com/a3app/loft/releases/download/v1.0.75/loft-clients-1.0.75-linux-amd64.tar.gz">amd64</a>
 </p>
 
 </div>
@@ -61,7 +61,7 @@ loft рассчитан на нестабильные соединения и с
 
 Версия протокола — **loft/1.0**. Чтобы передать настройки подключения, используйте ссылку **`loft://`**. В конфигурации YAML укажите `kind: loft`.
 
-В репозитории есть [спецификация протокола](docs/protocol_ru.md), эталонная реализация узла, веб-панель, приложения для macOS, Windows и Android, а также утилиты командной строки для Linux и macOS. Версия ПО — `1.0.74`.
+В репозитории есть [спецификация протокола](docs/protocol_ru.md), эталонная реализация узла, веб-панель, приложения для macOS, Windows и Android, а также утилиты командной строки для Linux и macOS. Версия ПО — `1.0.75`.
 
 ## Содержание
 
@@ -81,38 +81,38 @@ loft рассчитан на нестабильные соединения и с
 
 ## Скачать
 
-Скачайте нужную сборку со [страницы последнего выпуска](https://github.com/a3app/loft/releases/latest). Номер версии входит в имя файла, например `loft-macos-1.0.74-arm64.dmg`.
+Скачайте нужную сборку со [страницы последнего выпуска](https://github.com/a3app/loft/releases/latest). Номер версии входит в имя файла, например `loft-macos-1.0.75-arm64.dmg`.
 
 ### Клиенты
 
 | | Apple Silicon / arm64 | Intel / amd64 |
 |--|--|--|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/platforms/macos-on-dark.svg"><img src="docs/brand/platforms/macos.svg" width="20" height="20" align="absmiddle" alt=""></picture> macOS, приложение | [DMG](https://github.com/a3app/loft/releases/download/v1.0.74/loft-macos-1.0.74-arm64.dmg) | [DMG](https://github.com/a3app/loft/releases/download/v1.0.74/loft-macos-1.0.74-amd64.dmg) |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/platforms/macos-on-dark.svg"><img src="docs/brand/platforms/macos.svg" width="20" height="20" align="absmiddle" alt=""></picture> macOS, CLI | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.74/loft-clients-1.0.74-darwin-arm64.tar.gz) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.74/loft-clients-1.0.74-darwin-amd64.tar.gz) |
-| <img src="docs/brand/platforms/linux.svg" width="20" height="20" align="absmiddle" alt=""> Linux, CLI | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.74/loft-clients-1.0.74-linux-arm64.tar.gz) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.74/loft-clients-1.0.74-linux-amd64.tar.gz) |
-| <img src="docs/brand/platforms/android.svg" width="20" height="20" align="absmiddle" alt=""> Android | [APK для телефона](https://github.com/a3app/loft/releases/download/v1.0.74/loft-android-1.0.74.apk) · [APK для ТВ](https://github.com/a3app/loft/releases/download/v1.0.74/loft-androidtv-1.0.74.apk) | Те же универсальные APK |
-| <img src="docs/brand/platforms/windows.svg" width="20" height="20" align="absmiddle" alt=""> Windows | [arm64 zip](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-arm64-portable.zip) | [x86-64 zip](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-amd64-portable.zip) · [x86 zip](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-386-portable.zip) |
-| <img src="docs/brand/platforms/windows.svg" width="20" height="20" align="absmiddle" alt=""> Установщик для Windows | — | [x64](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-x64-setup.exe) · [x86](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-x86-setup.exe) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/platforms/macos-on-dark.svg"><img src="docs/brand/platforms/macos.svg" width="20" height="20" align="absmiddle" alt=""></picture> macOS, приложение | [DMG](https://github.com/a3app/loft/releases/download/v1.0.75/loft-macos-1.0.75-arm64.dmg) | [DMG](https://github.com/a3app/loft/releases/download/v1.0.75/loft-macos-1.0.75-amd64.dmg) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/platforms/macos-on-dark.svg"><img src="docs/brand/platforms/macos.svg" width="20" height="20" align="absmiddle" alt=""></picture> macOS, CLI | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.75/loft-clients-1.0.75-darwin-arm64.tar.gz) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.75/loft-clients-1.0.75-darwin-amd64.tar.gz) |
+| <img src="docs/brand/platforms/linux.svg" width="20" height="20" align="absmiddle" alt=""> Linux, CLI | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.75/loft-clients-1.0.75-linux-arm64.tar.gz) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.75/loft-clients-1.0.75-linux-amd64.tar.gz) |
+| <img src="docs/brand/platforms/android.svg" width="20" height="20" align="absmiddle" alt=""> Android | [APK для телефона](https://github.com/a3app/loft/releases/download/v1.0.75/loft-android-1.0.75.apk) · [APK для ТВ](https://github.com/a3app/loft/releases/download/v1.0.75/loft-androidtv-1.0.75.apk) | Те же универсальные APK |
+| <img src="docs/brand/platforms/windows.svg" width="20" height="20" align="absmiddle" alt=""> Windows | [arm64 zip](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-arm64-portable.zip) | [x86-64 zip](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-amd64-portable.zip) · [x86 zip](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-386-portable.zip) |
+| <img src="docs/brand/platforms/windows.svg" width="20" height="20" align="absmiddle" alt=""> Установщик для Windows | — | [x64](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-x64-setup.exe) · [x86](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-x86-setup.exe) |
 | iOS | [Исходный код](clients/iOS/) (в разработке) | Готовой сборки нет |
 
 ### Роутеры
 
 | | ARM | x86 / MIPS |
 |--|--|--|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/platforms/mikrotik-on-dark.svg"><img src="docs/brand/platforms/mikrotik.svg" width="20" height="20" align="absmiddle" alt=""></picture> MikroTik | [arm64 tar](https://github.com/a3app/loft/releases/download/v1.0.74/loft-mikrotik-1.0.74-arm64.tar) · [armv7 tar](https://github.com/a3app/loft/releases/download/v1.0.74/loft-mikrotik-1.0.74-armv7.tar) | [amd64 tar](https://github.com/a3app/loft/releases/download/v1.0.74/loft-mikrotik-1.0.74-amd64.tar) |
-| <img src="docs/brand/platforms/keenetic.svg" width="20" height="20" align="absmiddle" alt=""> Keenetic | [aarch64 ipk](https://github.com/a3app/loft/releases/download/v1.0.74/loft-ndms-1.0.74-aarch64.ipk) · [armv7 ipk](https://github.com/a3app/loft/releases/download/v1.0.74/loft-ndms-1.0.74-armv7.ipk) | [mipsel ipk](https://github.com/a3app/loft/releases/download/v1.0.74/loft-ndms-1.0.74-mipsel.ipk) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/platforms/mikrotik-on-dark.svg"><img src="docs/brand/platforms/mikrotik.svg" width="20" height="20" align="absmiddle" alt=""></picture> MikroTik | [arm64 tar](https://github.com/a3app/loft/releases/download/v1.0.75/loft-mikrotik-1.0.75-arm64.tar) · [armv7 tar](https://github.com/a3app/loft/releases/download/v1.0.75/loft-mikrotik-1.0.75-armv7.tar) | [amd64 tar](https://github.com/a3app/loft/releases/download/v1.0.75/loft-mikrotik-1.0.75-amd64.tar) |
+| <img src="docs/brand/platforms/keenetic.svg" width="20" height="20" align="absmiddle" alt=""> Keenetic | [aarch64 ipk](https://github.com/a3app/loft/releases/download/v1.0.75/loft-ndms-1.0.75-aarch64.ipk) · [armv7 ipk](https://github.com/a3app/loft/releases/download/v1.0.75/loft-ndms-1.0.75-armv7.ipk) | [mipsel ipk](https://github.com/a3app/loft/releases/download/v1.0.75/loft-ndms-1.0.75-mipsel.ipk) |
 
 ### Серверный узел
 
 | | Apple Silicon / arm64 | Intel / amd64 |
 |--|--|--|
-| <img src="docs/brand/platforms/linux.svg" width="20" height="20" align="absmiddle" alt=""> Linux | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.74/loft-node-1.0.74-linux-arm64.tar.gz) · [deb](https://github.com/a3app/loft/releases/download/v1.0.74/loft-node_1.0.74_arm64.deb) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.74/loft-node-1.0.74-linux-amd64.tar.gz) · [deb](https://github.com/a3app/loft/releases/download/v1.0.74/loft-node_1.0.74_amd64.deb) |
+| <img src="docs/brand/platforms/linux.svg" width="20" height="20" align="absmiddle" alt=""> Linux | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.75/loft-node-1.0.75-linux-arm64.tar.gz) · [deb](https://github.com/a3app/loft/releases/download/v1.0.75/loft-node_1.0.75_arm64.deb) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.75/loft-node-1.0.75-linux-amd64.tar.gz) · [deb](https://github.com/a3app/loft/releases/download/v1.0.75/loft-node_1.0.75_amd64.deb) |
 
 ### Панель
 
 | | Apple Silicon / arm64 | Intel / amd64 |
 |--|--|--|
-| <img src="docs/brand/platforms/linux.svg" width="20" height="20" align="absmiddle" alt=""> Linux | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.74/loft-panel-1.0.74-linux-arm64.tar.gz) · [deb](https://github.com/a3app/loft/releases/download/v1.0.74/loft-panel_1.0.74_arm64.deb) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.74/loft-panel-1.0.74-linux-amd64.tar.gz) · [deb](https://github.com/a3app/loft/releases/download/v1.0.74/loft-panel_1.0.74_amd64.deb) |
+| <img src="docs/brand/platforms/linux.svg" width="20" height="20" align="absmiddle" alt=""> Linux | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.75/loft-panel-1.0.75-linux-arm64.tar.gz) · [deb](https://github.com/a3app/loft/releases/download/v1.0.75/loft-panel_1.0.75_arm64.deb) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.75/loft-panel-1.0.75-linux-amd64.tar.gz) · [deb](https://github.com/a3app/loft/releases/download/v1.0.75/loft-panel_1.0.75_amd64.deb) |
 
 ## Приложение
 

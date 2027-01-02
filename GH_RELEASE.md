@@ -1,4 +1,4 @@
-# loft 1.0.74
+# loft 1.0.75
 
 **English** · [Русский](#русский) · [中文](#中文)
 
@@ -6,33 +6,33 @@ loft connects devices and networks over TLS 1.3. Applications use a local SOCKS5
 
 Common uses include remote access to a lab network, server administration and site-to-site networking.
 
-**Security update for 1.0.74.** Update the panel and clients. The SSTP client now requires TLS 1.2 or later. The macOS installer connects to the KeeneticOS API only over HTTPS with a trusted certificate.
+**SSTP server in 1.0.75.** Install SSTP server in Packages and enable it on a member card. Show key provides a QR code, a .loft file and manual credentials. Allow TCP 4435 and use a certificate valid for the node hostname.
 
 **Before renewing a certificate with HTTP-01**, check that the domain resolves to a public IP on this server. If the server is behind NAT and has no public IP on its interfaces, use DNS-01 or upload a certificate.
 
-For a standard installation, use the [x64 installer](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-x64-setup.exe) or [x86 installer](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-x86-setup.exe).
+For a standard installation, use the [x64 installer](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-x64-setup.exe) or [x86 installer](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-x86-setup.exe).
 
-For manual extraction, choose [x64](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-amd64-portable.zip), [x86](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-386-portable.zip) or [ARM64](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-arm64-portable.zip) and open `loft-portable/loft.exe`. The built-in updater uses the other three ZIPs. The Windows checksum list comes with a detached signature, `loft-windows-1.0.74-update.sig`.
+For manual extraction, choose [x64](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-amd64-portable.zip), [x86](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-386-portable.zip) or [ARM64](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-arm64-portable.zip) and open `loft-portable/loft.exe`. The built-in updater uses the other three ZIPs. The Windows checksum list comes with a detached signature, `loft-windows-1.0.75-update.sig`.
 
 ## Release files
 
 | Platform | ARM | x86 and other architectures |
 |--|--|--|
-| macOS app (10.13+, ad-hoc signed) | `loft-macos-1.0.74-arm64.dmg` | `loft-macos-1.0.74-amd64.dmg` |
-| macOS CLI | `loft-clients-1.0.74-darwin-arm64.tar.gz` | `loft-clients-1.0.74-darwin-amd64.tar.gz` |
-| Linux CLI | `loft-clients-1.0.74-linux-arm64.tar.gz` | `loft-clients-1.0.74-linux-amd64.tar.gz` |
-| Node | `loft-node-1.0.74-linux-arm64.tar.gz` · `loft-node_1.0.74_arm64.deb` | `loft-node-1.0.74-linux-amd64.tar.gz` · `loft-node_1.0.74_amd64.deb` |
-| Panel | `loft-panel-1.0.74-linux-arm64.tar.gz` · `loft-panel_1.0.74_arm64.deb` | `loft-panel-1.0.74-linux-amd64.tar.gz` · `loft-panel_1.0.74_amd64.deb` |
-| Android (sideload, GitHub channel) | `loft-android-1.0.74.apk` · `loft-androidtv-1.0.74.apk` | Same universal APKs |
-| Windows portable (GitHub) | `loft-windows-1.0.74-arm64-portable.zip` | `loft-windows-1.0.74-amd64-portable.zip` · `loft-windows-1.0.74-386-portable.zip` |
-| Windows automatic updates | `loft-windows-1.0.74-arm64.zip` | `loft-windows-1.0.74-amd64.zip` · `loft-windows-1.0.74-386.zip` |
-| Windows setup | — | `loft-windows-1.0.74-x64-setup.exe` · `loft-windows-1.0.74-x86-setup.exe` |
-| MikroTik container | `loft-mikrotik-1.0.74-arm64.tar` · `loft-mikrotik-1.0.74-armv7.tar` | `loft-mikrotik-1.0.74-amd64.tar` |
-| Keenetic Entware | `loft-ndms-1.0.74-aarch64.ipk` · `loft-ndms-1.0.74-armv7.ipk` | `loft-ndms-1.0.74-mipsel.ipk` |
+| macOS app (10.13+, ad-hoc signed) | `loft-macos-1.0.75-arm64.dmg` | `loft-macos-1.0.75-amd64.dmg` |
+| macOS CLI | `loft-clients-1.0.75-darwin-arm64.tar.gz` | `loft-clients-1.0.75-darwin-amd64.tar.gz` |
+| Linux CLI | `loft-clients-1.0.75-linux-arm64.tar.gz` | `loft-clients-1.0.75-linux-amd64.tar.gz` |
+| Node | `loft-node-1.0.75-linux-arm64.tar.gz` · `loft-node_1.0.75_arm64.deb` | `loft-node-1.0.75-linux-amd64.tar.gz` · `loft-node_1.0.75_amd64.deb` |
+| Panel | `loft-panel-1.0.75-linux-arm64.tar.gz` · `loft-panel_1.0.75_arm64.deb` | `loft-panel-1.0.75-linux-amd64.tar.gz` · `loft-panel_1.0.75_amd64.deb` |
+| Android (sideload, GitHub channel) | `loft-android-1.0.75.apk` · `loft-androidtv-1.0.75.apk` | Same universal APKs |
+| Windows portable (GitHub) | `loft-windows-1.0.75-arm64-portable.zip` | `loft-windows-1.0.75-amd64-portable.zip` · `loft-windows-1.0.75-386-portable.zip` |
+| Windows automatic updates | `loft-windows-1.0.75-arm64.zip` | `loft-windows-1.0.75-amd64.zip` · `loft-windows-1.0.75-386.zip` |
+| Windows setup | — | `loft-windows-1.0.75-x64-setup.exe` · `loft-windows-1.0.75-x86-setup.exe` |
+| MikroTik container | `loft-mikrotik-1.0.75-arm64.tar` · `loft-mikrotik-1.0.75-armv7.tar` | `loft-mikrotik-1.0.75-amd64.tar` |
+| Keenetic Entware | `loft-ndms-1.0.75-aarch64.ipk` · `loft-ndms-1.0.75-armv7.ipk` | `loft-ndms-1.0.75-mipsel.ipk` |
 
-Checksum files include `loft-clients-1.0.74-SHA256SUMS.txt`, `loft-node-1.0.74-SHA256SUMS.txt`, `loft-panel-1.0.74-SHA256SUMS.txt`, `loft-android-1.0.74-SHA256SUMS.txt`, `loft-windows-1.0.74-SHA256SUMS.txt`, `loft-mikrotik-1.0.74-SHA256SUMS.txt`, `loft-ndms-1.0.74-SHA256SUMS.txt`.
+Checksum files include `loft-clients-1.0.75-SHA256SUMS.txt`, `loft-node-1.0.75-SHA256SUMS.txt`, `loft-panel-1.0.75-SHA256SUMS.txt`, `loft-android-1.0.75-SHA256SUMS.txt`, `loft-windows-1.0.75-SHA256SUMS.txt`, `loft-mikrotik-1.0.75-SHA256SUMS.txt`, `loft-ndms-1.0.75-SHA256SUMS.txt`.
 
-The CLI archives include `loft`, `loft-front`, `loft-probe` and `loft-bench`. The Windows amd64 and 386 builds require Windows 7 SP1 or later. The arm64 build runs on Windows 10 and 11 for ARM. The MikroTik image is also available at `ghcr.io/a3app/loft-mikrotik:1.0.74`. Keenetic packages target Entware aarch64-3.10, armv7-3.2 (soft-float) and mipsel-3.4 (soft-float). Each package has a matching `.sha256` file.
+The CLI archives include `loft`, `loft-front`, `loft-probe` and `loft-bench`. The Windows amd64 and 386 builds require Windows 7 SP1 or later. The arm64 build runs on Windows 10 and 11 for ARM. The MikroTik image is also available at `ghcr.io/a3app/loft-mikrotik:1.0.75`. Keenetic packages target Entware aarch64-3.10, armv7-3.2 (soft-float) and mipsel-3.4 (soft-float). Each package has a matching `.sha256` file.
 
 The iOS and Sailfish clients have catalogue entries and prototypes. This release does not include binaries for them.
 
@@ -58,6 +58,11 @@ The iOS and Sailfish clients have catalogue entries and prototypes. This release
 ## Release history
 
 These notes describe each version at the time of release. All use **loft/1.0**. For current downloads, see the release files above.
+
+## 1.0.75
+
+- The optional Accel-PPP server runs in a private network namespace. Loft assigns IPv4 and DNS from the primary untagged segment and applies inter-segment ACLs. ACL changes close active SSTP sessions.
+- The switch shows SSTP devices and traffic. TCP and UDP port forwarding can target a specific account. Each login supports one active connection. Reissuing a key changes the device selector.
 
 ## 1.0.74
 
@@ -723,33 +728,33 @@ loft объединяет устройства и сети через TLS 1.3. �
 
 Loft подходит для удалённого доступа к лабораторной сети, администрирования серверов и объединения сетей между площадками.
 
-**Обновление безопасности 1.0.74.** Обновите панель и клиенты. Для SSTP теперь требуется TLS 1.2 или новее. Установщик для macOS подключается к API KeeneticOS только по HTTPS с проверкой сертификата.
+**Сервер SSTP в 1.0.75.** Установите «Сервер SSTP» в «Пакетах» и включите протокол в карточке участника. В окне «Показать ключ» доступны QR-код, файл .loft и данные для ручной настройки. Откройте TCP-порт 4435 и используйте сертификат для имени ноды.
 
 **Перед продлением сертификата через HTTP-01** убедитесь, что домен указывает на публичный IP-адрес этого сервера. Если сервер находится за NAT и на его сетевых интерфейсах нет публичного адреса, используйте DNS-01 или загрузите сертификат.
 
-Для обычной установки выберите установщик [x64](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-x64-setup.exe) или [x86](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-x86-setup.exe).
+Для обычной установки выберите установщик [x64](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-x64-setup.exe) или [x86](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-x86-setup.exe).
 
-Для ручной установки скачайте архив для [x64](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-amd64-portable.zip), [x86](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-386-portable.zip) или [ARM64](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-arm64-portable.zip) и запустите `loft-portable/loft.exe`. Остальные три ZIP-архива использует программа обновления. К списку контрольных сумм для Windows прилагается отдельная подпись `loft-windows-1.0.74-update.sig`.
+Для ручной установки скачайте архив для [x64](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-amd64-portable.zip), [x86](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-386-portable.zip) или [ARM64](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-arm64-portable.zip) и запустите `loft-portable/loft.exe`. Остальные три ZIP-архива использует программа обновления. К списку контрольных сумм для Windows прилагается отдельная подпись `loft-windows-1.0.75-update.sig`.
 
 ## Файлы выпуска
 
 | Платформа | ARM | x86 и другие архитектуры |
 |--|--|--|
-| Приложение для macOS (10.13 и новее, подпись ad hoc) | `loft-macos-1.0.74-arm64.dmg` | `loft-macos-1.0.74-amd64.dmg` |
-| Клиент командной строки для macOS | `loft-clients-1.0.74-darwin-arm64.tar.gz` | `loft-clients-1.0.74-darwin-amd64.tar.gz` |
-| Клиент командной строки для Linux | `loft-clients-1.0.74-linux-arm64.tar.gz` | `loft-clients-1.0.74-linux-amd64.tar.gz` |
-| Узел | `loft-node-1.0.74-linux-arm64.tar.gz` · `loft-node_1.0.74_arm64.deb` | `loft-node-1.0.74-linux-amd64.tar.gz` · `loft-node_1.0.74_amd64.deb` |
-| Панель | `loft-panel-1.0.74-linux-arm64.tar.gz` · `loft-panel_1.0.74_arm64.deb` | `loft-panel-1.0.74-linux-amd64.tar.gz` · `loft-panel_1.0.74_amd64.deb` |
-| Android (ручная установка, канал GitHub) | `loft-android-1.0.74.apk` · `loft-androidtv-1.0.74.apk` | Те же универсальные APK |
-| Портативная версия для Windows (GitHub) | `loft-windows-1.0.74-arm64-portable.zip` | `loft-windows-1.0.74-amd64-portable.zip` · `loft-windows-1.0.74-386-portable.zip` |
-| Автоматическое обновление для Windows | `loft-windows-1.0.74-arm64.zip` | `loft-windows-1.0.74-amd64.zip` · `loft-windows-1.0.74-386.zip` |
-| Установщики для Windows | — | `loft-windows-1.0.74-x64-setup.exe` · `loft-windows-1.0.74-x86-setup.exe` |
-| Контейнер MikroTik | `loft-mikrotik-1.0.74-arm64.tar` · `loft-mikrotik-1.0.74-armv7.tar` | `loft-mikrotik-1.0.74-amd64.tar` |
-| Пакет Entware для Keenetic | `loft-ndms-1.0.74-aarch64.ipk` · `loft-ndms-1.0.74-armv7.ipk` | `loft-ndms-1.0.74-mipsel.ipk` |
+| Приложение для macOS (10.13 и новее, подпись ad hoc) | `loft-macos-1.0.75-arm64.dmg` | `loft-macos-1.0.75-amd64.dmg` |
+| Клиент командной строки для macOS | `loft-clients-1.0.75-darwin-arm64.tar.gz` | `loft-clients-1.0.75-darwin-amd64.tar.gz` |
+| Клиент командной строки для Linux | `loft-clients-1.0.75-linux-arm64.tar.gz` | `loft-clients-1.0.75-linux-amd64.tar.gz` |
+| Узел | `loft-node-1.0.75-linux-arm64.tar.gz` · `loft-node_1.0.75_arm64.deb` | `loft-node-1.0.75-linux-amd64.tar.gz` · `loft-node_1.0.75_amd64.deb` |
+| Панель | `loft-panel-1.0.75-linux-arm64.tar.gz` · `loft-panel_1.0.75_arm64.deb` | `loft-panel-1.0.75-linux-amd64.tar.gz` · `loft-panel_1.0.75_amd64.deb` |
+| Android (ручная установка, канал GitHub) | `loft-android-1.0.75.apk` · `loft-androidtv-1.0.75.apk` | Те же универсальные APK |
+| Портативная версия для Windows (GitHub) | `loft-windows-1.0.75-arm64-portable.zip` | `loft-windows-1.0.75-amd64-portable.zip` · `loft-windows-1.0.75-386-portable.zip` |
+| Автоматическое обновление для Windows | `loft-windows-1.0.75-arm64.zip` | `loft-windows-1.0.75-amd64.zip` · `loft-windows-1.0.75-386.zip` |
+| Установщики для Windows | — | `loft-windows-1.0.75-x64-setup.exe` · `loft-windows-1.0.75-x86-setup.exe` |
+| Контейнер MikroTik | `loft-mikrotik-1.0.75-arm64.tar` · `loft-mikrotik-1.0.75-armv7.tar` | `loft-mikrotik-1.0.75-amd64.tar` |
+| Пакет Entware для Keenetic | `loft-ndms-1.0.75-aarch64.ipk` · `loft-ndms-1.0.75-armv7.ipk` | `loft-ndms-1.0.75-mipsel.ipk` |
 
-Файлы с контрольными суммами — `loft-clients-1.0.74-SHA256SUMS.txt`, `loft-node-1.0.74-SHA256SUMS.txt`, `loft-panel-1.0.74-SHA256SUMS.txt`, `loft-android-1.0.74-SHA256SUMS.txt`, `loft-windows-1.0.74-SHA256SUMS.txt`, `loft-mikrotik-1.0.74-SHA256SUMS.txt`, `loft-ndms-1.0.74-SHA256SUMS.txt`.
+Файлы с контрольными суммами — `loft-clients-1.0.75-SHA256SUMS.txt`, `loft-node-1.0.75-SHA256SUMS.txt`, `loft-panel-1.0.75-SHA256SUMS.txt`, `loft-android-1.0.75-SHA256SUMS.txt`, `loft-windows-1.0.75-SHA256SUMS.txt`, `loft-mikrotik-1.0.75-SHA256SUMS.txt`, `loft-ndms-1.0.75-SHA256SUMS.txt`.
 
-В архивы для командной строки входят `loft`, `loft-front`, `loft-probe` и `loft-bench`. Сборкам для Windows amd64 и 386 нужна Windows 7 SP1 или новее, а сборке arm64 — Windows 10 или 11 для ARM. Образ MikroTik также доступен по адресу `ghcr.io/a3app/loft-mikrotik:1.0.74`. Пакеты Keenetic рассчитаны на Entware aarch64-3.10, armv7-3.2 (soft-float) и mipsel-3.4 (soft-float). К каждому прилагается файл `.sha256`.
+В архивы для командной строки входят `loft`, `loft-front`, `loft-probe` и `loft-bench`. Сборкам для Windows amd64 и 386 нужна Windows 7 SP1 или новее, а сборке arm64 — Windows 10 или 11 для ARM. Образ MikroTik также доступен по адресу `ghcr.io/a3app/loft-mikrotik:1.0.75`. Пакеты Keenetic рассчитаны на Entware aarch64-3.10, armv7-3.2 (soft-float) и mipsel-3.4 (soft-float). К каждому прилагается файл `.sha256`.
 
 Для iOS и Sailfish есть прототипы и страницы в каталоге. Готовых сборок для этих систем в выпуске нет.
 
@@ -775,6 +780,11 @@ Loft подходит для удалённого доступа к лабора
 ## История выпусков
 
 Здесь описано поведение каждой версии на момент выпуска. Все они используют **loft/1.0**. Файлы текущей версии перечислены выше.
+
+## 1.0.75
+
+- Дополнительный сервер Accel-PPP работает в отдельном сетевом пространстве. Loft выдаёт IPv4 и DNS основного сегмента без тега VLAN и применяет межсегментные ACL. При изменении ACL сессии SSTP завершаются.
+- Свич показывает устройства SSTP и трафик. Переадресацию TCP и UDP можно направить на конкретную учётную запись. На логин разрешено одно подключение. После перевыпуска ключа обновите привязку переадресации.
 
 ## 1.0.74
 
@@ -1438,33 +1448,33 @@ loft 通过 TLS 1.3 连接设备和网络。应用通过本机 SOCKS5 代理或 
 
 Loft 可用于远程访问实验室网络、管理服务器或连接不同站点的网络。
 
-**1.0.74 安全更新。** 请更新管理面板和客户端。SSTP 客户端现在要求使用 TLS 1.2 或更高版本。macOS 安装程序仅通过 HTTPS 访问 KeeneticOS API，并验证路由器的证书。
+**1.0.75 新增 SSTP 服务器。** 在软件包中安装 SSTP 服务器并为成员启用该协议。打开“显示密钥”即可获取二维码、.loft 文件和手动配置凭据。请放行 TCP 4435 端口并使用与节点主机名匹配的证书。
 
 **通过 HTTP-01 续签证书前**，请确认域名解析到本机网络接口上的公网 IP 地址。如果服务器位于 NAT 后面，且网络接口没有公网 IP 地址，请改用 DNS-01 或上传证书。
 
-常规安装请选择 [x64 安装程序](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-x64-setup.exe) 或 [x86 安装程序](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-x86-setup.exe)。
+常规安装请选择 [x64 安装程序](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-x64-setup.exe) 或 [x86 安装程序](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-x86-setup.exe)。
 
-如需手动解压，请下载 [x64](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-amd64-portable.zip)、[x86](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-386-portable.zip) 或 [ARM64](https://github.com/a3app/loft/releases/download/v1.0.74/loft-windows-1.0.74-arm64-portable.zip) 压缩包，解压后运行 `loft-portable/loft.exe`。另外三个 ZIP 包供内置更新程序使用。Windows 校验和列表附有独立签名 `loft-windows-1.0.74-update.sig`。
+如需手动解压，请下载 [x64](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-amd64-portable.zip)、[x86](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-386-portable.zip) 或 [ARM64](https://github.com/a3app/loft/releases/download/v1.0.75/loft-windows-1.0.75-arm64-portable.zip) 压缩包，解压后运行 `loft-portable/loft.exe`。另外三个 ZIP 包供内置更新程序使用。Windows 校验和列表附有独立签名 `loft-windows-1.0.75-update.sig`。
 
 ## 下载文件
 
 | 平台 | ARM | x86 及其他架构 |
 |--|--|--|
-| macOS 应用（10.13 及以上，临时签名） | `loft-macos-1.0.74-arm64.dmg` | `loft-macos-1.0.74-amd64.dmg` |
-| macOS 命令行客户端 | `loft-clients-1.0.74-darwin-arm64.tar.gz` | `loft-clients-1.0.74-darwin-amd64.tar.gz` |
-| Linux 命令行客户端 | `loft-clients-1.0.74-linux-arm64.tar.gz` | `loft-clients-1.0.74-linux-amd64.tar.gz` |
-| 节点 | `loft-node-1.0.74-linux-arm64.tar.gz` · `loft-node_1.0.74_arm64.deb` | `loft-node-1.0.74-linux-amd64.tar.gz` · `loft-node_1.0.74_amd64.deb` |
-| 管理面板 | `loft-panel-1.0.74-linux-arm64.tar.gz` · `loft-panel_1.0.74_arm64.deb` | `loft-panel-1.0.74-linux-amd64.tar.gz` · `loft-panel_1.0.74_amd64.deb` |
-| Android（手动安装，GitHub 渠道） | `loft-android-1.0.74.apk` · `loft-androidtv-1.0.74.apk` | 同一组通用 APK |
-| Windows 便携版（GitHub） | `loft-windows-1.0.74-arm64-portable.zip` | `loft-windows-1.0.74-amd64-portable.zip` · `loft-windows-1.0.74-386-portable.zip` |
-| Windows 自动更新 | `loft-windows-1.0.74-arm64.zip` | `loft-windows-1.0.74-amd64.zip` · `loft-windows-1.0.74-386.zip` |
-| Windows 安装程序 | — | `loft-windows-1.0.74-x64-setup.exe` · `loft-windows-1.0.74-x86-setup.exe` |
-| MikroTik 容器 | `loft-mikrotik-1.0.74-arm64.tar` · `loft-mikrotik-1.0.74-armv7.tar` | `loft-mikrotik-1.0.74-amd64.tar` |
-| Keenetic Entware 软件包 | `loft-ndms-1.0.74-aarch64.ipk` · `loft-ndms-1.0.74-armv7.ipk` | `loft-ndms-1.0.74-mipsel.ipk` |
+| macOS 应用（10.13 及以上，临时签名） | `loft-macos-1.0.75-arm64.dmg` | `loft-macos-1.0.75-amd64.dmg` |
+| macOS 命令行客户端 | `loft-clients-1.0.75-darwin-arm64.tar.gz` | `loft-clients-1.0.75-darwin-amd64.tar.gz` |
+| Linux 命令行客户端 | `loft-clients-1.0.75-linux-arm64.tar.gz` | `loft-clients-1.0.75-linux-amd64.tar.gz` |
+| 节点 | `loft-node-1.0.75-linux-arm64.tar.gz` · `loft-node_1.0.75_arm64.deb` | `loft-node-1.0.75-linux-amd64.tar.gz` · `loft-node_1.0.75_amd64.deb` |
+| 管理面板 | `loft-panel-1.0.75-linux-arm64.tar.gz` · `loft-panel_1.0.75_arm64.deb` | `loft-panel-1.0.75-linux-amd64.tar.gz` · `loft-panel_1.0.75_amd64.deb` |
+| Android（手动安装，GitHub 渠道） | `loft-android-1.0.75.apk` · `loft-androidtv-1.0.75.apk` | 同一组通用 APK |
+| Windows 便携版（GitHub） | `loft-windows-1.0.75-arm64-portable.zip` | `loft-windows-1.0.75-amd64-portable.zip` · `loft-windows-1.0.75-386-portable.zip` |
+| Windows 自动更新 | `loft-windows-1.0.75-arm64.zip` | `loft-windows-1.0.75-amd64.zip` · `loft-windows-1.0.75-386.zip` |
+| Windows 安装程序 | — | `loft-windows-1.0.75-x64-setup.exe` · `loft-windows-1.0.75-x86-setup.exe` |
+| MikroTik 容器 | `loft-mikrotik-1.0.75-arm64.tar` · `loft-mikrotik-1.0.75-armv7.tar` | `loft-mikrotik-1.0.75-amd64.tar` |
+| Keenetic Entware 软件包 | `loft-ndms-1.0.75-aarch64.ipk` · `loft-ndms-1.0.75-armv7.ipk` | `loft-ndms-1.0.75-mipsel.ipk` |
 
-校验和文件包括 `loft-clients-1.0.74-SHA256SUMS.txt`、`loft-node-1.0.74-SHA256SUMS.txt`、`loft-panel-1.0.74-SHA256SUMS.txt`、`loft-android-1.0.74-SHA256SUMS.txt`、`loft-windows-1.0.74-SHA256SUMS.txt`、`loft-mikrotik-1.0.74-SHA256SUMS.txt`、`loft-ndms-1.0.74-SHA256SUMS.txt`。
+校验和文件包括 `loft-clients-1.0.75-SHA256SUMS.txt`、`loft-node-1.0.75-SHA256SUMS.txt`、`loft-panel-1.0.75-SHA256SUMS.txt`、`loft-android-1.0.75-SHA256SUMS.txt`、`loft-windows-1.0.75-SHA256SUMS.txt`、`loft-mikrotik-1.0.75-SHA256SUMS.txt`、`loft-ndms-1.0.75-SHA256SUMS.txt`。
 
-命令行工具压缩包包含 `loft`、`loft-front`、`loft-probe` 和 `loft-bench`。Windows 版的 amd64 和 386 构建要求 Windows 7 SP1 或更高版本，arm64 构建适用于 ARM 版 Windows 10 和 11。也可从 `ghcr.io/a3app/loft-mikrotik:1.0.74` 获取 MikroTik 镜像。Keenetic 软件包适用于 Entware aarch64-3.10、armv7-3.2（软浮点）和 mipsel-3.4（软浮点），每个包都附有对应的 `.sha256` 文件。
+命令行工具压缩包包含 `loft`、`loft-front`、`loft-probe` 和 `loft-bench`。Windows 版的 amd64 和 386 构建要求 Windows 7 SP1 或更高版本，arm64 构建适用于 ARM 版 Windows 10 和 11。也可从 `ghcr.io/a3app/loft-mikrotik:1.0.75` 获取 MikroTik 镜像。Keenetic 软件包适用于 Entware aarch64-3.10、armv7-3.2（软浮点）和 mipsel-3.4（软浮点），每个包都附有对应的 `.sha256` 文件。
 
 iOS 和 Sailfish 客户端已有原型和目录页面，本次未提供这两个平台的安装包。
 
@@ -1490,6 +1500,11 @@ iOS 和 Sailfish 客户端已有原型和目录页面，本次未提供这两个
 ## 版本历史
 
 以下记录描述各版本发布时的行为。所有版本均使用 **loft/1.0**。当前版本的下载文件见上表。
+
+## 1.0.75
+
+- 可选的 Accel-PPP 服务器使用独立的网络命名空间。Loft 从不带标签的主网段分配 IPv4 和 DNS 并执行网段间 ACL。更改 ACL 时会断开 SSTP 会话。
+- 交换机显示 SSTP 设备和流量。TCP 和 UDP 端口转发可以指定账号。每个账号支持一个并发连接。重新签发密钥后请更新设备绑定。
 
 ## 1.0.74
 

@@ -4,7 +4,7 @@
 
 This specification defines **loft/1.0**, a protocol for multiplexing traffic over HTTPS. Third-party clients and nodes MAY interoperate with the Go implementation in this repository. The reference implementation is available under the [Apache-2.0](../LICENSE) license.
 
-Protocol version loft/1.0 (`0x0100`) is independent of the implementation version string (`VERSION`, currently 1.0.74). The handshake carries both. Keywords **MUST**, **MUST NOT**, **SHOULD** and **MAY** have the meanings defined in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). A receiver MUST ignore unknown trailing fields of Hello and Status.
+Protocol version loft/1.0 (`0x0100`) is independent of the implementation version string (`VERSION`, currently 1.0.75). The handshake carries both. Keywords **MUST**, **MUST NOT**, **SHOULD** and **MAY** have the meanings defined in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). A receiver MUST ignore unknown trailing fields of Hello and Status.
 
 See the [deployment guide](guide.md) for instructions on running the reference node and the [architecture overview](architecture.md) for a map of the source code.
 
@@ -252,7 +252,7 @@ bytes payload
 
 Type `0x00` is one IPv4 or IPv6 datagram (the version nibble of the first payload byte). Type `0x01` is a batch of `u16be n || datagram` (n is the datagram length). A sender SHOULD group datagrams in a single AEAD record, up to 16 KiB or 2 ms, to avoid calling Seal for every MSS-sized segment. ICMP and TCP SYN, FIN, and RST SHOULD be sent immediately. A receiver MUST accept both `0x00` and `0x01`. Unknown types are ignored.
 
-*This experimental extension is available in release 1.0.74. It is outside the loft/1.0 specification.* Capability bit 48 `l3_shape` (experimental class, §13.1). A client MAY set it in Hello; a node that implements it MUST echo it in Status only when the Hello set it. When both have it, either side MAY send type `0x02`: `{u16be n || datagram}... || u16be 0 || padding`; the receiver takes the datagrams up to the zero length and skips the rest. With no datagrams it is a padding-only message.
+*This experimental extension is available in release 1.0.75. It is outside the loft/1.0 specification.* Capability bit 48 `l3_shape` (experimental class, §13.1). A client MAY set it in Hello; a node that implements it MUST echo it in Status only when the Hello set it. When both have it, either side MAY send type `0x02`: `{u16be n || datagram}... || u16be 0 || padding`; the receiver takes the datagrams up to the zero length and skips the rest. With no datagrams it is a padding-only message.
 
 An endpoint using `l3_shape` holds the SYN and the first four data segments of each TCP flow up to 12 ms, sends them in one `0x02` padded to the next power of two from 512 bytes (at most 16 KiB), and answers the first data segment of a flow from the peer at once with a padding-only `0x02` of 1–4 KiB. The aim is to make packet sizes and round-trip delays less distinctive during a TLS handshake carried inside the tunnel.
 

@@ -2,7 +2,7 @@
 
 [English](README.md) · [Русский](README_ru.md) · **中文**
 
-loft-node 1.0.74 · [协议 1.0](../../docs/protocol_zh.md) · [部署指南](../../docs/guide_zh.md)
+loft-node 1.0.75 · [协议 1.0](../../docs/protocol_zh.md) · [部署指南](../../docs/guide_zh.md)
 
 本目录包含 POSIX 安装脚本、systemd 服务单元、sysctl 参数、节点配置和 Debian `.deb` 软件包的构建文件。
 

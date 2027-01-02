@@ -2,7 +2,7 @@
 
 **English** · [Русский](README_ru.md) · [中文](README_zh.md)
 
-loft-node 1.0.74 · [Protocol 1.0](../../docs/protocol.md) · [Deployment guide](../../docs/guide.md)
+loft-node 1.0.75 · [Protocol 1.0](../../docs/protocol.md) · [Deployment guide](../../docs/guide.md)
 
 This directory contains the POSIX installation script, systemd unit, sysctl settings, node configuration and packaging files for the Debian `.deb` package.
 
