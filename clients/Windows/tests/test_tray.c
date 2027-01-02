@@ -617,8 +617,31 @@ static BOOL WINAPI choose_journal(OPENFILENAMEW *ofn) {
     return TRUE;
 }
 
-/* Compose the back buffer and its native child without reading the desktop. */
-static void render_journal(Win *w) {
+/* WM_PRINT with PRF_CHILDREN on the whole frame can paint the tab over
+   its sibling page. Print the HWNDs back to front, clipping at each parent
+   boundary. The destination starts at the window or back buffer origin. */
+static void print_children(HDC dc, HWND parent, POINT origin) {
+    HWND first = GetWindow(parent, GW_CHILD);
+    if (!first) return;
+    for (HWND h = GetWindow(first, GW_HWNDLAST); h; h = GetWindow(h, GW_HWNDPREV)) {
+        if (!IsWindowVisible(h)) continue;
+        RECT r;
+        GetWindowRect(h, &r);
+        int state = SaveDC(dc);
+        assert(state);
+        OffsetViewportOrgEx(dc, r.left - origin.x, r.top - origin.y, NULL);
+        if (IntersectClipRect(dc, 0, 0, r.right - r.left, r.bottom - r.top) != NULLREGION) {
+            int page = GetDlgCtrlID(h) == NATIVE_PAGE;
+            int flags = PRF_CLIENT | PRF_NONCLIENT | PRF_ERASEBKGND;
+            SendMessageW(h, WM_PRINT, (WPARAM)dc, flags | (page ? 0 : PRF_CHILDREN));
+            if (page) print_children(dc, h, (POINT){r.left, r.top});
+        }
+        RestoreDC(dc, state);
+    }
+}
+
+/* Include the actual edit windows, which are separate from Loft's bitmap. */
+static void render_buffer(Win *w, const wchar_t *name) {
     if (!shot_dir) return;
     UpdateWindow(w->hwnd);
     HDC dc = CreateCompatibleDC(w->buffer);
@@ -626,18 +649,27 @@ static void render_journal(Win *w) {
     assert(dc && image);
     HGDIOBJ old = SelectObject(dc, image);
     BitBlt(dc, 0, 0, w->bw, w->bh, w->buffer, 0, 0, SRCCOPY);
-    RECT r;
-    GetWindowRect(w->ed[0], &r);
-    MapWindowPoints(NULL, w->hwnd, (POINT *)&r, 2);
-    int state = SaveDC(dc);
-    IntersectClipRect(dc, r.left, r.top, r.right, r.bottom);
-    SetViewportOrgEx(dc, r.left, r.top, NULL);
-    SendMessageW(w->ed[0], WM_PRINT, (WPARAM)dc, PRF_CLIENT | PRF_ERASEBKGND | PRF_NONCLIENT);
-    RestoreDC(dc, state);
+    POINT origin = {0};
+    ClientToScreen(w->hwnd, &origin);
+    print_children(dc, w->hwnd, origin);
     SelectObject(dc, old);
-    save_render(image, L"journal");
+    save_render(image, name);
     DeleteObject(image);
     DeleteDC(dc);
+}
+
+static int checkbox_rendered(HDC dc, Win *w, RECT frame) {
+    const int ids[] = {ID_LOGIN, ID_DEFROUTE, ID_AUTO};
+    RECT box;
+    GetWindowRect(child_class(w->hwnd, ids[w->tab], WC_BUTTONW), &box);
+    OffsetRect(&box, -frame.left, -frame.top);
+    COLORREF bg = GetPixel(dc, box.left, box.top);
+    for (int y = box.top; y < box.bottom; y += 2)
+        for (int x = box.left; x < min(box.right, box.left + sc(120)); x += 2) {
+            COLORREF p = GetPixel(dc, x, y);
+            if (p != CLR_INVALID && abs((int)GetRValue(p) - (int)GetRValue(bg)) > 48) return 1;
+        }
+    return 0;
 }
 
 static void render_native(Win *w, const wchar_t *name) {
@@ -650,7 +682,12 @@ static void render_native(Win *w, const wchar_t *name) {
     HBITMAP image = CreateCompatibleBitmap(screen, r.right - r.left, r.bottom - r.top);
     assert(dc && image);
     HGDIOBJ old = SelectObject(dc, image);
-    SendMessageW(w->hwnd, WM_PRINT, (WPARAM)dc, PRF_CLIENT | PRF_NONCLIENT | PRF_ERASEBKGND | PRF_CHILDREN);
+    int flags = PRF_CLIENT | PRF_NONCLIENT | PRF_ERASEBKGND;
+    SendMessageW(w->hwnd, WM_PRINT, (WPARAM)dc, flags | (w->kind == WK_SET ? 0 : PRF_CHILDREN));
+    if (w->kind == WK_SET) {
+        print_children(dc, w->hwnd, (POINT){r.left, r.top});
+        if (!w->limit) assert(checkbox_rendered(dc, w, r));
+    }
     SelectObject(dc, old);
     save_render(image, name);
     DeleteObject(image);
@@ -659,11 +696,8 @@ static void render_native(Win *w, const wchar_t *name) {
 }
 
 static void render_settings(Win *w, const wchar_t *name) {
-    if (!shot_dir) return;
-    if (w->native) { render_native(w, name); return; }
-    assert(w->buffer && SelectObject(w->buffer, w->original) == w->bitmap);
-    save_render(w->bitmap, name);
-    SelectObject(w->buffer, w->bitmap);
+    if (w->native) render_native(w, name);
+    else render_buffer(w, name);
 }
 
 static int settings_visible(Win *w, int id) {
@@ -764,6 +798,14 @@ static void check_native_pages(Win *w, RECT outer) {
             if (!(GetWindowLongW(field, GWL_STYLE) & WS_VISIBLE)) continue;
             GetWindowRect(field, &r);
             assert(r.left >= actual.left && r.right <= actual.right && r.top >= actual.top && r.bottom <= actual.bottom);
+            if (GetWindowLongW(field, GWL_STYLE) & WS_TABSTOP) {
+                /* Check the live Z order independently of the PNG renderer. */
+                POINT pt = {(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+                ScreenToClient(h, &pt);
+                assert(ChildWindowFromPointEx(h, pt, CWP_SKIPINVISIBLE) == page);
+                MapWindowPoints(h, page, &pt, 1);
+                assert(ChildWindowFromPointEx(page, pt, CWP_SKIPINVISIBLE) == field);
+            }
         }
         GetWindowRect(tabs, &r);
         int ids[] = {ID_DEFAULTS, ID_JOURNAL, ID_ABOUT};
@@ -905,7 +947,7 @@ static void check_journal(int dpi) {
     assert(journal_thumb(w, &thumb) == !g.prefs.native_ui);
     if (g.prefs.native_ui) native_journal_buttons(w);
     else {
-        render_journal(w);
+        render_buffer(w, L"journal");
         const int actions[] = {ID_JOURNAL_COPY, ID_EXPORT, ID_DELETE, ID_JOURNAL_CLOSE};
         int first_action = 0, cols = w->bw - 2 * sc(12) < sc(500) ? 2 : 4;
         for (unsigned j = 0; j < ARRAYSIZE(actions); j++) {
