@@ -1,5 +1,5 @@
 /* Standard Windows presentation. The layout in ui.c supplies positions and
-   values. Windows owns the controls, painting, input, menus and scrollbars. */
+   values. Windows owns the controls, input, menus and scrollbars. */
 #include "native.h"
 #include <math.h>
 #include <uxtheme.h>
@@ -10,6 +10,8 @@ typedef struct NativeView {
     HWND pressed;
     HWND tabs, page, tips;
     int in_page, tab_width, tab_height;
+    HFONT field_font;
+    int line_height, edit_pad[8];
     HICON mark, heart;
     int mark_size, mark_light, heart_unit;
     int count;
@@ -31,18 +33,71 @@ DWORD native_style(int kind) {
            (pop_kind(kind) ? WS_POPUP | WS_BORDER : WS_OVERLAPPEDWINDOW);
 }
 
+static int font_height(HWND h, HFONT font) {
+    HDC dc = GetDC(h);
+    if (!dc) return 0;
+    HGDIOBJ old = SelectObject(dc, font);
+    TEXTMETRICW tm = {0};
+    GetTextMetricsW(dc, &tm);
+    SelectObject(dc, old);
+    ReleaseDC(h, dc);
+    return tm.tmHeight;
+}
+
+/* A single-line EDIT ignores EM_SETRECT. Center its client area inside
+   the real Windows edge so text, selection and caret move together. */
+static LRESULT CALLBACK edit_proc(HWND ed, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data) {
+    NativeView *v = (NativeView *)data;
+    if (msg == WM_NCDESTROY) RemoveWindowSubclass(ed, edit_proc, id);
+    LRESULT result = DefSubclassProc(ed, msg, wp, lp);
+    if (msg == WM_NCCALCSIZE) {
+        RECT *r = wp ? &((NCCALCSIZE_PARAMS *)lp)->rgrc[0] : (RECT *)lp;
+        int pad = v->line_height ? max(0, (r->bottom - r->top - v->line_height) / 2) : 0;
+        v->edit_pad[id] = pad;
+        r->top += pad;
+        r->bottom -= pad;
+    } else if (msg == WM_NCHITTEST && result == HTBORDER) {
+        /* Clicking the space above or below the text still focuses it. */
+        return HTCLIENT;
+    } else if (msg == WM_NCPAINT || (msg == WM_PRINT && (lp & PRF_NONCLIENT))) {
+        int pad = v->edit_pad[id];
+        if (!pad) return result;
+        RECT frame, client;
+        GetWindowRect(ed, &frame);
+        GetClientRect(ed, &client);
+        MapWindowPoints(ed, NULL, (POINT *)&client, 2);
+        OffsetRect(&client, -frame.left, -frame.top);
+        HDC dc = msg == WM_PRINT ? (HDC)wp : GetWindowDC(ed);
+        if (dc) {
+            HBRUSH bg = GetSysColorBrush(IsWindowEnabled(ed) ? COLOR_WINDOW : COLOR_BTNFACE);
+            RECT band = {client.left, client.top - pad, client.right, client.top};
+            FillRect(dc, &band, bg);
+            OffsetRect(&band, 0, client.bottom - band.top);
+            FillRect(dc, &band, bg);
+            if (msg == WM_NCPAINT) ReleaseDC(ed, dc);
+        }
+    }
+    return result;
+}
+
 static void edit_style(Win *w, int enable) {
     for (int i = 0; i < 8; i++) {
         HWND ed = w->ed[i];
-        if (!ed) continue;
+        if (!IsWindow(ed)) continue;
         LONG_PTR ex = GetWindowLongPtrW(ed, GWL_EXSTYLE);
         SetWindowLongPtrW(ed, GWL_EXSTYLE, enable ? ex | WS_EX_CLIENTEDGE : ex & ~WS_EX_CLIENTEDGE);
         if (w->kind == WK_JOURNAL) {
             LONG_PTR style = GetWindowLongPtrW(ed, GWL_STYLE);
             SetWindowLongPtrW(ed, GWL_STYLE, enable ? style | WS_TABSTOP : style & ~WS_TABSTOP);
+        } else if (enable) {
+            SetWindowSubclass(ed, edit_proc, i, (DWORD_PTR)w->native);
+        } else {
+            RemoveWindowSubclass(ed, edit_proc, i);
         }
         HFONT font = w->kind == WK_JOURNAL ? g.f_mono : enable ? native_font(NULL) : g.f_ui;
         SendMessageW(ed, WM_SETFONT, (WPARAM)font, TRUE);
+        if (!enable && w->kind != WK_JOURNAL)
+            SendMessageW(ed, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(EC_USEFONTINFO, EC_USEFONTINFO));
         SetWindowPos(ed, NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
     }
 }
@@ -51,6 +106,11 @@ static void edit_style(Win *w, int enable) {
    tab background. Keep commands and preference changes in the owner. */
 static INT_PTR CALLBACK page_proc(HWND page, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_INITDIALOG) EnableThemeDialogTexture(page, ETDT_ENABLETAB);
+    if (msg == WM_DRAWITEM || msg == WM_MEASUREITEM) {
+        LRESULT result = SendMessageW(GetParent(page), msg, wp, lp);
+        SetWindowLongPtrW(page, DWLP_MSGRESULT, result);
+        return TRUE;
+    }
     if (msg == WM_COMMAND || msg == WM_MOUSEWHEEL) {
         SendMessageW(GetParent(page), msg, wp, lp);
         return TRUE;
@@ -116,8 +176,8 @@ void native_detach(Win *w) {
     if (v->heart) DestroyIcon(v->heart);
     if (v->page) DestroyWindow(v->page);
     if (v->tabs) DestroyWindow(v->tabs);
+    edit_style(w, 0);
     free(v);
-    if (IsWindow(w->ed[0])) edit_style(w, 0);
 }
 
 /* Never recreate live controls for a counter update. Keep the actual tab
@@ -144,12 +204,17 @@ static HWND control(Win *w, int id, const wchar_t *cls, DWORD style, DWORD ex,
     }
     v->children[i].used = 1;
     font = native_font(font);
+    UINT flags = SWP_NOACTIVATE;
     if (v->children[i].font != font) {
         v->children[i].font = font;
         SendMessageW(h, WM_SETFONT, (WPARAM)font, TRUE);
+        if (!cls && w->kind != WK_JOURNAL) {
+            int pad = sc(6);
+            SendMessageW(h, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(pad, pad));
+            flags |= SWP_FRAMECHANGED;
+        }
     }
     RECT r = {x, y, x + max(1, width), y + height};
-    UINT flags = SWP_NOACTIVATE;
     if (GetWindow(h, GW_HWNDPREV) == v->last) flags |= SWP_NOZORDER;
     if (EqualRect(&r, &v->children[i].rect)) flags |= SWP_NOMOVE | SWP_NOSIZE;
     else if (w->kind == WK_SET) {
@@ -469,10 +534,53 @@ void native_hint(Win *w, int id, const char *text) {
     v->children[i].hint = tool.lpszText;
 }
 
+/* The native drop-down list has no text margin API. Only lay out the
+   strings here. Windows still handles the frame, arrow, list and input. */
+int native_combo_item(UINT msg, LPARAM lp) {
+    if (msg == WM_MEASUREITEM) {
+        MEASUREITEMSTRUCT *item = (MEASUREITEMSTRUCT *)lp;
+        if (item->CtlType != ODT_COMBOBOX) return FALSE;
+        item->itemHeight = sc(20);
+        return TRUE;
+    }
+    DRAWITEMSTRUCT *item = (DRAWITEMSTRUCT *)lp;
+    if (item->CtlType != ODT_COMBOBOX) return FALSE;
+    HWND h = item->hwndItem;
+    HDC dc = item->hDC;
+    int saved = SaveDC(dc);
+    if (!saved) return FALSE;
+    int disabled = item->itemState & (ODS_DISABLED | ODS_GRAYED);
+    int selected = !disabled && (item->itemState & ODS_SELECTED);
+    int bg = disabled ? COLOR_BTNFACE : selected ? COLOR_HIGHLIGHT : COLOR_WINDOW;
+    int fg = disabled ? COLOR_GRAYTEXT : selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT;
+    FillRect(dc, &item->rcItem, GetSysColorBrush(bg));
+    if (item->itemID != (UINT)-1) {
+        wchar_t text[512];
+        int len = ComboBox_GetLBTextLen(h, item->itemID);
+        if (len > 0 && len < (int)ARRAYSIZE(text) && ComboBox_GetLBText(h, item->itemID, text) != CB_ERR) {
+            RECT r = item->rcItem;
+            InflateRect(&r, -sc(6), 0);
+            SelectObject(dc, (HFONT)SendMessageW(h, WM_GETFONT, 0, 0));
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, GetSysColor(fg));
+            DrawTextW(dc, text, -1, &r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+        }
+    }
+    if ((item->itemState & (ODS_FOCUS | ODS_NOFOCUSRECT)) == ODS_FOCUS)
+        DrawFocusRect(dc, &item->rcItem);
+    RestoreDC(dc, saved);
+    return TRUE;
+}
+
 HWND native_combo(Win *w, int id, int x, int y, int width) {
-    HWND h = control(w, id, WC_COMBOBOXW, WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 0, x, y, width, sc(232), NULL);
-    if (h && SendMessageW(h, CB_GETITEMHEIGHT, (WPARAM)-1, 0) != sc(20))
-        SendMessageW(h, CB_SETITEMHEIGHT, (WPARAM)-1, sc(20));
+    DWORD style = WS_TABSTOP | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL;
+    HWND h = control(w, id, WC_COMBOBOXW, style, 0, x, y, width, sc(232), NULL);
+    if (!h) return NULL;
+    int height = max(sc(20), w->native->line_height + sc(2));
+    if (SendMessageW(h, CB_GETITEMHEIGHT, (WPARAM)-1, 0) != height)
+        SendMessageW(h, CB_SETITEMHEIGHT, (WPARAM)-1, height);
+    if (SendMessageW(h, CB_GETITEMHEIGHT, 0, 0) != height)
+        SendMessageW(h, CB_SETITEMHEIGHT, 0, height);
     return h;
 }
 
@@ -581,6 +689,10 @@ void native_sync(Win *w) {
     v->busy = 1;
     int previous = g.dpi;
     dpi_select(w->dpi);
+    if (w->ed[0] && w->kind != WK_JOURNAL && v->field_font != native_font(NULL)) {
+        v->field_font = native_font(NULL);
+        v->line_height = font_height(w->hwnd, v->field_font);
+    }
     window_caption(w);
     if (v->tips && w->compact_rows != 2) {
         DestroyWindow(v->tips);

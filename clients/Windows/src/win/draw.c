@@ -570,14 +570,19 @@ static int preference(int id, int x, int y, int w, const char *title, const char
         int control = value ? min(sc(172), w / 2) : 0;
         int inset = value ? 0 : sc(22);
         int text = max(1, w - inset - (value ? control + sc(10) : 0));
-        int name = max(sc(compact ? 17 : 22), ui_wrap_height(title, text, g.f_ui));
+        int label = ui_wrap_height(title, text, g.f_ui);
+        int name = max(sc(compact ? 17 : 22), label);
         int note = compact != 2 && sub && *sub ? ui_wrap_height(sub, text, g.f_small) : 0;
         int h = compact ? max(value ? sc(24) : sc(17), name + note) + sc(compact == 2 ? 3 : 4)
                         : max(sc(28), name + note) + sc(10);
         span(y, h);
         if (!mode) {
             if (value) {
-                native_text(view, x, y, text, name, title, DT_WORDBREAK, g.f_ui);
+                /* Center the caption beside the selector, keeping room for
+                   wrapped translations and the description underneath. */
+                int offset = min((max(sc(24), name) - label) / 2, (h - label - note) / 2);
+                native_text(view, x, y + offset, text, label, title, DT_WORDBREAK, g.f_ui);
+                name = max(name, offset + label);
                 ui_combo(view, id, x + w - control, y, control);
             } else native_button(view, id, x, y, w, name, title, on);
             if (note) native_text(view, x + inset, y + name, text, note, sub, DT_WORDBREAK, g.f_small);

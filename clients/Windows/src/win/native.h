@@ -34,6 +34,7 @@ void native_button(Win *w, int id, int x, int y, int width, int height, const ch
 RECT native_settings_page(Win *w, int width, int height);
 void native_settings_footer(Win *w, int width, int height, RECT page, int content);
 void native_hint(Win *w, int id, const char *text);
+int native_combo_item(UINT msg, LPARAM lp);
 HWND native_combo(Win *w, int id, int x, int y, int width);
 void native_option(HWND combo, int row, int value, const char *label);
 void native_options_end(HWND combo, int count, int selected);

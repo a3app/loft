@@ -512,6 +512,10 @@ static LRESULT handle_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         EndPaint(hwnd, &ps);
         return 0;
     }
+    case WM_DRAWITEM:
+    case WM_MEASUREITEM:
+        if (w && w->native && lp && native_combo_item(msg, lp)) return TRUE;
+        break;
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORSTATIC: {
         HDC dc = (HDC)wp;

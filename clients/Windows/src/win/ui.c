@@ -605,9 +605,10 @@ static int service_settings(int x, int y, int width) {
 static void settings_field(Win *w, int i, int x, int *y, int width, const char *label) {
     if (g.prefs.native_ui && w->compact_rows == 2) {
         int caption = min(width / 2, sc(168));
-        int h = max(sc(26), ui_wrap_height(label, caption, g.f_small));
-        ui_text(x, *y, caption, h, label, C_MUTE, g.f_small, DT_LEFT | DT_WORDBREAK);
-        move_ed(w->ed[i], x + caption + sc(8), *y, width - caption - sc(8), sc(26), 1);
+        int text = ui_wrap_height(label, caption, g.f_small), field_h = sc(26);
+        int h = max(field_h, text);
+        ui_text(x, *y + (h - text) / 2, caption, text, label, C_MUTE, g.f_small, DT_LEFT | DT_WORDBREAK);
+        move_ed(w->ed[i], x + caption + sc(8), *y + (h - field_h) / 2, width - caption - sc(8), field_h, 1);
         *y += h + sc(6);
     } else field(w->ed[i], x, y, width, label);
 }
