@@ -784,6 +784,71 @@ static void check_loft_pages(Win *w) {
     assert(!IsWindowVisible(w->ed[0]) && !IsWindowVisible(w->ed[1]));
 }
 
+/* Use the actual client origin, font and edit margins. These also govern
+   the insertion caret and the hit area of a single-line password field. */
+static void check_edit_alignment(HWND ed) {
+    RECT frame, text;
+    assert(!(GetWindowLongW(ed, GWL_STYLE) & ES_MULTILINE));
+    assert(GetWindowLongW(ed, GWL_EXSTYLE) & WS_EX_CLIENTEDGE);
+    GetWindowRect(ed, &frame);
+    SendMessageW(ed, EM_GETRECT, 0, (LPARAM)&text);
+    MapWindowPoints(ed, NULL, (POINT *)&text, 2);
+    HDC dc = GetDC(ed);
+    HFONT font = (HFONT)SendMessageW(ed, WM_GETFONT, 0, 0);
+    HGDIOBJ old = SelectObject(dc, font);
+    TEXTMETRICW tm;
+    assert(GetTextMetricsW(dc, &tm));
+    SelectObject(dc, old);
+    ReleaseDC(ed, dc);
+    int top = text.top - frame.top, bottom = frame.bottom - text.top - tm.tmHeight;
+    DWORD margins = (DWORD)SendMessageW(ed, EM_GETMARGINS, 0, 0);
+    if (GetDlgCtrlID(ed) == 710)
+        printf("System %d DPI edit margins %d/%d, line %ld, top/bottom %d/%d\n",
+               g.dpi, LOWORD(margins), HIWORD(margins), tm.tmHeight, top, bottom);
+    assert(LOWORD(margins) == sc(6) && HIWORD(margins) == sc(6));
+    assert(top >= sc(2) && bottom >= sc(2) && abs(top - bottom) <= 2);
+    POINT pt = {(frame.left + frame.right) / 2, frame.top + max(2, top - 1)};
+    assert(SendMessageW(ed, WM_NCHITTEST, 0, MAKELPARAM(pt.x, pt.y)) == HTCLIENT);
+}
+
+/* Exercise both parents (settings dialog page and normal window) and
+   both drawing states without requiring an interactive desktop. */
+static void check_combo_alignment(HWND combo, int index) {
+    DWORD style = GetWindowLongW(combo, GWL_STYLE);
+    assert((style & CBS_OWNERDRAWFIXED) && (style & CBS_HASSTRINGS));
+    int height = (int)SendMessageW(combo, CB_GETITEMHEIGHT, (WPARAM)-1, 0);
+    assert(height >= sc(20) && height == SendMessageW(combo, CB_GETITEMHEIGHT, 0, 0));
+    int width = sc(140);
+    HDC screen = GetDC(combo), dc = CreateCompatibleDC(screen);
+    HBITMAP image = CreateCompatibleBitmap(screen, width, height);
+    assert(dc && image);
+    HGDIOBJ old = SelectObject(dc, image);
+    for (int selected = 0; selected <= 1; selected++) {
+        DRAWITEMSTRUCT row = {.CtlType = ODT_COMBOBOX, .CtlID = GetDlgCtrlID(combo),
+            .hwndItem = combo, .hDC = dc, .itemID = index, .itemAction = ODA_DRAWENTIRE,
+            .itemState = selected ? ODS_SELECTED : ODS_COMBOBOXEDIT, .rcItem = {0, 0, width, height}};
+        assert(SendMessageW(GetParent(combo), WM_DRAWITEM, row.CtlID, (LPARAM)&row));
+        COLORREF bg = GetSysColor(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW);
+        int left = width, top = height, bottom = -1;
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < sc(40); x++) {
+                if (GetPixel(dc, x, y) == bg) continue;
+                left = min(left, x);
+                top = min(top, y);
+                bottom = max(bottom, y);
+            }
+        }
+        printf("System %d DPI combo %d selected %d, left %d, top/bottom %d/%d\n",
+               g.dpi, GetDlgCtrlID(combo), selected, left, top, height - 1 - bottom);
+        assert(left >= sc(5) && left < sc(10));
+        assert(top > 0 && bottom < height - 1 && abs(top + bottom + 1 - height) <= sc(4));
+    }
+    SelectObject(dc, old);
+    DeleteObject(image);
+    DeleteDC(dc);
+    ReleaseDC(combo, screen);
+}
+
 /* The display rectangle belongs to the common control, including its
    theme-dependent borders. Every visible field must fit inside the page. */
 static void check_native_pages(Win *w, RECT outer) {
@@ -805,7 +870,12 @@ static void check_native_pages(Win *w, RECT outer) {
         assert(EqualRect(&expected, &actual));
         assert(GetParent(child_class(h, first[i], WC_BUTTONW)) == page);
         if (i == 1) assert(settings_visible(w, ID_INSTALL));
-        if (i == 2) assert(IsWindowVisible(w->ed[0]) && IsWindowVisible(w->ed[1]));
+        if (i == 0) check_combo_alignment(child_class(h, ID_APPEARANCE, WC_COMBOBOXW), 0);
+        if (i == 2) {
+            assert(IsWindowVisible(w->ed[0]) && IsWindowVisible(w->ed[1]));
+            check_edit_alignment(w->ed[0]);
+            check_edit_alignment(w->ed[1]);
+        }
         if (i) render_settings(w, i == 1 ? L"routing-1024x768" : L"client-1024x768");
         for (HWND field = GetWindow(page, GW_CHILD); field; field = GetWindow(field, GW_HWNDNEXT)) {
             if (!(GetWindowLongW(field, GWL_STYLE) & WS_VISIBLE)) continue;
@@ -1234,6 +1304,8 @@ static void check_native_windows(int dpi) {
     NMHDR note = {tabs, NATIVE_TABS, TCN_SELCHANGE};
     SendMessageW(h, WM_NOTIFY, NATIVE_TABS, (LPARAM)&note);
     assert(settings->tab == 2 && child_class(h, 710, WC_EDITW) == settings->ed[0]);
+    check_edit_alignment(settings->ed[0]);
+    check_edit_alignment(settings->ed[1]);
     render_native(settings, L"client");
     check_bottom(settings, ID_ABOUT, L"client-bottom");
     MSG key = {.hwnd = tabs, .message = WM_KEYDOWN, .wParam = VK_TAB};
@@ -1243,10 +1315,15 @@ static void check_native_windows(int dpi) {
     Win *editor = native_window(WK_EDIT, 440, 700, dpi);
     h = editor->hwnd;
     assert(GetWindowLongW(editor->ed[3], GWL_STYLE) & ES_PASSWORD);
+    check_combo_alignment(child_class(h, ID_KIND, WC_COMBOBOXW), 2);
     select_combo(h, ID_KIND, 2);
     assert(editor->extra[1] == 2);
     select_combo(h, ID_DNS_MODE, 2);
     assert(editor->extra[3] == 2 && IsWindowVisible(editor->ed[5]));
+    for (int i = 0; i < 8; i++) check_edit_alignment(editor->ed[i]);
+    SetWindowTextW(editor->ed[0], L"Office");
+    SetWindowTextW(editor->ed[1], L"https://example.invalid");
+    SetWindowTextW(editor->ed[3], L"sample");
     SendMessageW(child_class(h, ID_TUN, WC_BUTTONW), BM_CLICK, 0, 0);
     assert(editor->extra[2] == 1);
     assert(strcmp(loft_t("edit.tun"), loft_t("edit.tun.d")) && has_label(h, loft_t("edit.tun.d")));
@@ -1260,6 +1337,8 @@ static void check_native_windows(int dpi) {
         chrome_theme();
         UpdateWindow(h);
         assert(editor->ed[0] == edit && GetWindowTextLengthW(edit) == 5);
+        if (i) check_edit_alignment(edit);
+        else assert(!(GetWindowLongW(edit, GWL_EXSTYLE) & WS_EX_CLIENTEDGE));
         assert(SendMessageW(edit, EM_GETSEL, 0, 0) == MAKELONG(1, 4));
         assert(!!GetDlgItem(h, ID_SAVE) == i && !!(GetWindowLongW(h, GWL_STYLE) & WS_CAPTION) == i);
     }
@@ -1267,6 +1346,8 @@ static void check_native_windows(int dpi) {
     assert(loft_routes_add(&g.routes, "global", "Office", "192.0.2.0/24", "me"));
     assert(loft_routes_add(&g.routes, "local", "Home", "198.51.100.0/24", "me"));
     Win *routes = native_window(WK_ROUTES, 480, 640, dpi);
+    check_edit_alignment(routes->ed[0]);
+    check_edit_alignment(routes->ed[1]);
     HWND sets = child_class(routes->hwnd, NATIVE_SETS, WC_LISTVIEWW);
     assert(ListView_GetItemCount(sets) == 1);
     ListView_SetItemState(sets, 0, LVIS_SELECTED, LVIS_SELECTED);
@@ -1282,6 +1363,7 @@ static void check_native_windows(int dpi) {
     DestroyWindow(routes->hwnd);
     loft_routes_default(&g.routes);
     Win *first = native_window(WK_FIRST, 440, 552, dpi);
+    for (int i = 0; i < 3; i++) check_edit_alignment(first->ed[i]);
     child_class(first->hwnd, ID_CONT, WC_BUTTONW);
     render_native(first, L"welcome");
     check_bottom(first, ID_CONT, NULL);
