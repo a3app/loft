@@ -89,7 +89,7 @@ It does not download Keenetic firmware components. If OPKG or TUN/TAP is off, th
 
 | Screen | Contents |
 |--------|------|
-| Start | loft 1.0.74. KeeneticOS 5.0+, OPKG, TUN/TAP, one LAN. |
+| Start | loft 1.0.76. KeeneticOS 5.0+, OPKG, TUN/TAP, one LAN. |
 | Router | Model, LAN address, KeeneticOS, arch. Version 4.x is unsupported. Users can enter the address manually. |
 | Password | Web-admin password. Guest is refused. No second loft password. |
 | Check | OS, OPKG, TUN/TAP, Entware, ipk name. |
@@ -100,4 +100,4 @@ It does not download Keenetic firmware components. If OPKG or TUN/TAP is off, th
 | Password refused | An administrator account is required. |
 | Component missing | OPKG or TUN/TAP off. |
 | KeeneticOS 4 | OpkgTun in policies needs 5.0. |
-| Already installed | 1.0.35 → 1.0.74, interfaces kept. |
+| Already installed | 1.0.35 → 1.0.76, interfaces kept. |

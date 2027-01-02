@@ -4,7 +4,7 @@
 
 [Protocol specification](protocol.md) · [Deployment guide](guide.md) · [Code walkthrough](code-tour.md)
 
-This overview describes the Go implementation in release 1.0.74. Other implementations of loft/1.0 MAY organize their code differently.
+This overview describes the Go implementation in release 1.0.76. Other implementations of loft/1.0 MAY organize their code differently.
 
 ---
 
