@@ -630,11 +630,24 @@ static void print_children(HDC dc, HWND parent, POINT origin) {
         int state = SaveDC(dc);
         assert(state);
         OffsetViewportOrgEx(dc, r.left - origin.x, r.top - origin.y, NULL);
-        if (IntersectClipRect(dc, 0, 0, r.right - r.left, r.bottom - r.top) != NULLREGION) {
-            int page = GetDlgCtrlID(h) == NATIVE_PAGE;
-            int flags = PRF_CLIENT | PRF_NONCLIENT | PRF_ERASEBKGND;
-            SendMessageW(h, WM_PRINT, (WPARAM)dc, flags | (page ? 0 : PRF_CHILDREN));
-            if (page) print_children(dc, h, (POINT){r.left, r.top});
+        int width = r.right - r.left, height = r.bottom - r.top;
+        int flags = PRF_CLIENT | PRF_NONCLIENT | PRF_ERASEBKGND;
+        if (GetDlgCtrlID(h) == NATIVE_PAGE) {
+            /* WM_PRINT may replace the DC clip. Give the page its own
+               surface so scrolled children cannot paint over the frame. */
+            HDC page = CreateCompatibleDC(dc);
+            HBITMAP image = CreateCompatibleBitmap(dc, width, height);
+            assert(page && image);
+            HGDIOBJ old = SelectObject(page, image);
+            BitBlt(page, 0, 0, width, height, dc, 0, 0, SRCCOPY);
+            SendMessageW(h, WM_PRINT, (WPARAM)page, flags);
+            print_children(page, h, (POINT){r.left, r.top});
+            BitBlt(dc, 0, 0, width, height, page, 0, 0, SRCCOPY);
+            SelectObject(page, old);
+            DeleteObject(image);
+            DeleteDC(page);
+        } else if (IntersectClipRect(dc, 0, 0, width, height) != NULLREGION) {
+            SendMessageW(h, WM_PRINT, (WPARAM)dc, flags | PRF_CHILDREN);
         }
         RestoreDC(dc, state);
     }
@@ -1098,6 +1111,10 @@ static void check_bottom(Win *w, int id, const wchar_t *shot) {
    the viewport, so uncovering a previously hidden control cannot pass. */
 static void check_settings_repaint(Win *w) {
     HWND h = w->hwnd;
+    HWND pinned[] = {GetDlgItem(h, NATIVE_TABS), GetDlgItem(h, NATIVE_PAGE),
+                     GetDlgItem(h, ID_DEFAULTS), GetDlgItem(h, ID_JOURNAL), GetDlgItem(h, ID_ABOUT)};
+    RECT bounds[ARRAYSIZE(pinned)];
+    for (unsigned i = 0; i < ARRAYSIZE(pinned); i++) assert(GetWindowRect(pinned[i], &bounds[i]));
     HWND simple = child_class(h, ID_SIMPLE, WC_BUTTONW);
     HWND row[] = {simple, GetWindow(simple, GW_HWNDNEXT)};
     assert(row[1] && child_class(h, GetDlgCtrlID(row[1]), WC_STATICW) == row[1]);
@@ -1116,6 +1133,13 @@ static void check_settings_repaint(Win *w) {
         else if (!positions[step]) SendMessageW(h, WM_VSCROLL, SB_TOP, 0);
         else chrome_scroll(w, positions[step] - w->scroll);
         assert(w->scroll == positions[step] && GetScrollPos(h, SB_VERT) == w->scroll);
+        for (unsigned i = 0; i < ARRAYSIZE(pinned); i++) {
+            RECT r;
+            assert(GetWindowRect(pinned[i], &r) && EqualRect(&r, &bounds[i]));
+            POINT pt = {(r.left + r.right) / 2, i ? (r.top + r.bottom) / 2 : r.top + sc(12)};
+            ScreenToClient(h, &pt);
+            assert(ChildWindowFromPointEx(h, pt, CWP_SKIPINVISIBLE) == pinned[i]);
+        }
         for (unsigned i = 0; i < ARRAYSIZE(row); i++) {
             RECT actual, client, dirty;
             GetWindowRect(row[i], &actual);
