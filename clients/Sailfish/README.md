@@ -2,28 +2,28 @@
 
 **English** · [Русский](README_ru.md) · [中文](README_zh.md)
 
-Sailfish OS client: one **ConnMan** overlay session. The QML app holds profiles and the lamp; `loft-front` is the session process; `connman-vpnd` owns the tun.
+The Sailfish OS client uses **ConnMan** to manage a single VPN connection. The QML app manages profiles and displays connection status. `loft-front` runs the session, and `connman-vpnd` manages the TUN interface.
 
-Aurora OS is the OMP packaging of this tree: [`aurora/`](aurora/) (`app.loft.aurora`). Sailfish RPM: [`sailfish/`](sailfish/) (`harbour-loft`).
+OMP packages the Sailfish client for Aurora OS: [`aurora/`](aurora/) (`app.loft.aurora`). Sailfish RPM: [`sailfish/`](sailfish/) (`harbour-loft`).
 
-Protocol: [docs/protocol.md](../../docs/protocol.md). Integration: [docs/sailfish.md](../../docs/sailfish.md). Aurora flavor: [docs/aurora.md](../../docs/aurora.md). Import URI: [docs/share.md](../../docs/share.md). Plan: [PLAN.md](PLAN.md). UX: [design/DESIGN.md](design/DESIGN.md). Mock: [design/index.html](design/index.html).
+Protocol: [docs/protocol.md](../../docs/protocol.md). Integration: [docs/sailfish.md](../../docs/sailfish.md). Aurora flavor: [docs/aurora.md](../../docs/aurora.md). Import URI: [docs/share.md](../../docs/share.md). Plan: [PLAN.md](PLAN.md). UX: [design/DESIGN.md](design/DESIGN.md). Prototype: [design/index.html](design/index.html). [ConnMan plugin](connman/README.md).
 
-Thin QML host is in this tree. Cross the helper: `make front`.
+The QML app is in this directory. Run `make front` to cross-compile the helper.
 
 ## Scope
 
 | On the phone | Role |
 |--------------|------|
-| loft (get / ws / h2 / quic / h3 / l3) | loft overlay. One ConnMan row. |
-| SSTP | Same row when wired. TLS + PPP, IP from IPCP. Go `internal/sstp`. |
-| VLESS | Same row when loft is filtered. QR `vless://` is the import. |
-| Trojan | Same row when loft is filtered. QR `trojan://` is the import. Go `internal/trojan`. |
-| SOCKS5 as the product inbound | Not on Sailfish. Other apps do not use a local SOCKS. ConnMan TUN is the inbound. |
-| OpenVPN, IPsec, WireGuard in this app | No. Those stay Settings → VPN. |
+| loft (get / ws / h2 / quic / h3 / l3) | One ConnMan connection for the loft overlay. |
+| SSTP | SSTP uses PPP over TLS and obtains an IP address through IPCP. See `internal/sstp`. |
+| VLESS | Paste a `vless://` link. |
+| Trojan | Paste a `trojan://` link. See `internal/trojan`. |
+| Local SOCKS5 proxy | ConnMan disables SOCKS5. If the app cannot start a ConnMan session, it tries `loft-front` with SOCKS5 on `127.0.0.1:1080`. |
+| OpenVPN, IPsec, WireGuard | Configure these protocols under Settings → VPN. |
 
-ConnMan allows **one** active VPN row. Several loft profiles are a switch, not parallel TUN sessions.
+ConnMan allows one active VPN connection. You can save multiple loft profiles and switch between them.
 
-The plugin must pin front IPs off the tun so the session does not hairpin.
+The client must route traffic to the transport endpoints outside the tunnel to prevent a routing loop.
 
 ## Layout
 
@@ -44,7 +44,7 @@ clients/Sailfish/
 
 The session is [`loft-front`](../go/cmd/loft-core/), same helper the macOS app launches. There is no gomobile bind. iOS/Android keep `clients/mobile`.
 
-## Requires
+## Requirements
 
 | | Sailfish | Aurora |
 |--|----------|--------|
@@ -54,7 +54,7 @@ The session is [`loft-front`](../go/cmd/loft-core/), same helper the macOS app l
 | Helper | `loft-front` `linux/arm64` (`make front`) | same binary, rebuilt if glibc differs |
 | CMake | `-DLOFT_OS=sailfish` | `-DLOFT_OS=aurora` (auto if `auroraapp` is found) |
 
-Architectures: aarch64 first, armv7hl if a device needs it. Emulator is i486/x86_64 for QML only.
+`make front` builds only for Linux arm64. Other architectures need a separate helper build. The i486/x86_64 emulator is for testing QML only.
 
 ## Build
 

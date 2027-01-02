@@ -2,15 +2,15 @@
 
 **English** · [Русский](mikrotik_ru.md) · [中文](mikrotik_zh.md)
 
-How loft runs on a MikroTik board. Catalog: [clients/MikroTik/](../clients/MikroTik/). Mock: [clients/MikroTik/design/index.html](../clients/MikroTik/design/index.html). Protocol: [protocol.md](protocol.md).
+This guide covers the loft container for MikroTik routers. Catalog: [clients/MikroTik/](../clients/MikroTik/). Prototype: [clients/MikroTik/design/index.html](../clients/MikroTik/design/index.html). Protocol: [protocol.md](protocol.md).
 
-Each release ships the image twice: as files `loft-mikrotik-<ver>-<arch>.tar` (amd64, arm64, armv7) on the GitHub Release page, and as `ghcr.io/a3app/loft-mikrotik:<ver>` / `:latest` for amd64, arm64 and arm/v7. By hand: `make -C clients/MikroTik image GOARCH=…`. MikroTik extra packages are vendor-only; loft ships as a container image.
+Download `loft-mikrotik-<ver>-<arch>.tar` (amd64, arm64 or armv7) from GitHub Releases, or pull `ghcr.io/a3app/loft-mikrotik:<ver>` or `:latest`. For a local build use `make -C clients/MikroTik image GOARCH=arm64`. Other accepted values are `amd64` and `arm` (ARMv7).
 
 ---
 
-## 1. Two planes
+## 1. Packet flow
 
-RouterOS owns **where** packets go (mangle, routing tables, address-lists). loft owns **how** the session looks on the wire (loft fronts).
+RouterOS routes packets using mangle rules, routing tables and address lists. The loft client handles the tunnel transport.
 
 ```
 LAN host
@@ -22,11 +22,13 @@ LAN host
                   → TLS 1.3 → CDN or node
 ```
 
-SSTP, WireGuard, IPsec, L2TP stay the stock RouterOS clients. loft is not a row in Winbox VPN.
+RouterOS provides its own SSTP, WireGuard, IPsec and L2TP clients. The loft container runs separately from the VPN clients listed in Winbox.
 
-## 2. Container, not NPK
+## 2. Container setup
 
-RouterOS 7.12+ extra package `container` (arm, arm64, x86 / CHR). `device-mode container=yes` once, then Reset (CHR: power cycle). Disk for `root-dir` and `tmpdir` — usually `disk1`, never NAND.
+Install the `container` package on RouterOS 7.12 or later (arm, arm64, x86 or CHR). Set `device-mode container=yes` once, then press Reset. On CHR, power the virtual machine off and on again. Use a disk such as `disk1` for `root-dir` and `tmpdir`. Never use NAND for these directories.
+
+For the archive installation, copy the image to `disk1/loft/loft.tar` and the edited `clients/MikroTik/pack/client.yaml` to `disk1/loft/data/client.yaml`. Run `check.rsc` and then `install.rsc` from the same directory in the RouterOS terminal. Change `:local disk` if needed. The following list summarizes the resulting configuration.
 
 ```
 /interface/veth        veth-loft  172.31.20.2/24  gw 172.31.20.1
@@ -36,60 +38,60 @@ RouterOS 7.12+ extra package `container` (arm, arm64, x86 / CHR). `device-mode c
 /container             name=loft  mount /data  file=loft.tar
 ```
 
-Entrypoint: `loft -c /data/client.yaml -if 172.31.20.1`. `-if` gets the veth gateway address, not an interface name: inside a RouterOS container the interface is named after the veth (`veth-loft`), there is no `eth0`, and loft binds to the interface whose subnet holds that address. YAML is the operator file; the LAN page at `http://172.31.20.2:8090/` writes it. Image is scratch + CA store + static linux `loft`.
+The container starts with `loft -c /data/client.yaml -if 172.31.20.1`. The `-if` option specifies the veth gateway address. loft selects the interface whose subnet contains that address. RouterOS preserves the name `veth-loft` inside the container, so there is no `eth0`. The management page at `http://172.31.20.2:8090/` saves settings to the YAML file. The image is built from scratch and contains a CA certificate store and a statically linked Linux binary, `loft`.
 
-## 3. SOCKS first
+## 3. SOCKS without TUN
 
-`listen.socks5: 0.0.0.0:1080` is the path that works even without TUN. A laptop on the LAN (or the router itself) uses `172.31.20.2:1080`. RouterOS has no native SOCKS client; browsers, curl, and SSH `-o ProxyCommand` do. It has no password, so `listen.socks5: off` (or the LAN page) turns it off when only the gateway is needed; the port is set there too. Both apply after a container restart.
+With `listen.socks5: 0.0.0.0:1080`, the SOCKS5 proxy at `172.31.20.2:1080` works even without TUN. Clients on the LAN can use a browser, curl or SSH with `-o ProxyCommand`. RouterOS itself has no built-in SOCKS client. The proxy requires no password. If you only need the gateway, set `listen.socks5: off` or disable the proxy on the management page. You can also change the port there. Restart the container to apply either change.
 
-Do not run `policy.rsc` on SOCKS alone.
+If you use only SOCKS, do not run `policy.rsc`.
 
-## 4. Gateway after tun up
+## 4. Gateway mode
 
-`/dev/net/tun` inside a RouterOS container is not guaranteed. If the log shows `tun up`:
+Some RouterOS containers lack `/dev/net/tun`. Configure the following rules only after `tun up` appears in the log.
 
-- table `loft`, default via `172.31.20.2`
-- address-list `loft-lan` (edit the prefix)
-- mangle prerouting: src list, dst `!172.31.20.0/24`, `dst-address-type=!local`, mark-routing `loft`. Without `!local` the LAN loses the router itself: its DNS, WebFig and Winbox go into the tunnel
+- Set the default route in table `loft` to use `172.31.20.2` as the gateway.
+- Set the LAN prefix in the `loft-lan` address list.
+- In the mangle prerouting chain, match the source list and destinations satisfying `!172.31.20.0/24` and `dst-address-type=!local`. Use mark-routing to apply the `loft` mark. Without `!local`, traffic to the router’s DNS, WebFig and Winbox services would enter the tunnel.
 
-RouterOS itself does not get a new default route. Without TUN, 0/0 via the container IP loops (container default is the ROS veth gateway).
+The default route on RouterOS stays unchanged. Without TUN, routing 0/0 through the container would create a loop because its default gateway is the RouterOS veth gateway.
 
-**Mode: `nat` or `route`.** Inside the container loft sends 0/1 and 128/1 into its TUN, so an answer to a LAN address would loop back into the TUN instead of returning to RouterOS. Two ways out; `listen.gateway` in `client.yaml` and `:local mode` in `policy.rsc` must say the same:
+**Choose `nat` or `route`.** Inside the container, loft routes 0/1 and 128/1 through TUN. Without a separate return route, replies to LAN hosts would go back into TUN. Set `listen.gateway` in `client.yaml` and `:local mode` in `policy.rsc` to the same mode. Both modes use table 176, whose default route goes through the veth gateway.
 
 | | `nat` (default) | `route` |
 |--|--|--|
 | RouterOS | masquerade `loft-lan` → `br-loft` (rule `loft-lan-nat`) | no masquerade |
-| loft | one policy rule to table 176 (default via the veth gateway): what the container sends from `172.31.20.2`, so SOCKS and the LAN page answer hosts outside `loft-lan` (other VLANs, VPN clients, port forwards) | two policy rules to table 176 (default via the veth gateway): what leaves the TUN, and what the container sends from `172.31.20.2` (answers of SOCKS and the LAN page) |
-| The container sees | every LAN host as `172.31.20.1` | real LAN addresses |
-| Use when | always, unless you need real addresses | the container must tell LAN hosts apart, or later overlay → LAN access |
+| loft | One rule selects table 176 for packets from `172.31.20.2`. SOCKS and the management page can then reply to hosts outside `loft-lan` (other VLANs, VPN clients or forwarded ports). | Two rules select table 176 for packets leaving TUN and for replies from `172.31.20.2` (SOCKS and the management page). |
+| Source addresses in the container | `172.31.20.1` for every LAN host | Each host’s original address |
+| When to use | The container does not need to identify individual hosts | The container needs to distinguish LAN hosts or you plan to allow access from the overlay to the LAN |
 
-The same choice is called "NAT for clients" on a Keenetic VPN server. `route` is only for a dedicated gateway: on an ordinary Linux host with IP forwarding on, that rule would let overlay members route through the machine. Mismatched modes (loft `nat`, RouterOS `route`) leave the LAN without internet; SOCKS keeps working.
+On a Keenetic VPN server, the equivalent setting is “NAT for clients”. Use `route` only on a dedicated gateway. On a Linux host with IP forwarding enabled, this rule would allow other overlay members to route traffic through the host. If loft uses `nat` and RouterOS uses `route`, LAN clients lose internet access. SOCKS continues to work.
 
-## 5. LAN page and uplink
+## 5. Management page and WAN interface
 
-`listen.http: 0.0.0.0:8090` serves a small operator page (status, key, URL, front, uplink). Optional `listen.http_pass`. Winbox cookie is not shared.
+Set `listen.http: 0.0.0.0:8090` to enable the management page. It shows the connection status and lets you configure the key, URL, transport and uplink. To require a password, set `listen.http_pass`. The page does not use Winbox cookies.
 
-**Uplink** is a RouterOS WAN name (`ether1`, `lte1`, `pppoe-out1`). The container always binds fronts on `veth-loft`. Save writes `/data/uplink.rsc`. Import it:
+For **Uplink**, enter the RouterOS WAN interface name (`ether1`, `lte1` or `pppoe-out1`). The container always binds transport connections to `veth-loft`. Saving the settings creates `/data/uplink.rsc`. Run the following command to import it.
 
 ```
 /import disk1/loft/data/uplink.rsc
 ```
 
-That pins `172.31.20.0/24` to table `loft-wan` → the named interface. Empty uplink removes the rule (main table).
+The rule routes traffic from `172.31.20.0/24` through the selected interface using table `loft-wan`. Clearing Uplink removes the rule and restores use of the main table.
 
-## 6. Hairpin
+## 6. Preventing routing loops
 
-A policy that sends LAN `0/0` into the container also wants to swallow GET/WS to the node. loft binds fronts on `veth-loft` (`-if 172.31.20.1`). The mangle skips `172.31.20.0/24`. `kill_switch: false` in the YAML; loft still adds split defaults *inside* the netns, which is what makes the container a gateway.
+The LAN policy for `0/0` could send loft’s GET/WS connections to the node back into the container. To prevent this, loft binds transport connections to `veth-loft` (`-if 172.31.20.1`) and the mangle rule skips `172.31.20.0/24`. With `kill_switch: false` in YAML, loft still installs two routes covering the default address range inside the container’s network namespace. These routes let the container act as a gateway.
 
-## 7. Boards
+## 7. Supported hardware
 
 | | |
 |--|--|
 | Runs | arm, arm64, x86, x86_64 — RB5009, hAP ax²/ax³, CCR2004+, CHR |
-| Does not run | mipsbe / mmips / smips — hEX, hAP lite, most cheap boards |
+| Does not run | mipsbe / mmips / smips — hEX, hAP lite, most entry-level models |
 
-`architecture-name` from `/system/resource` must match the tarball (`arm` / `arm64` / `amd64` for x86 and x86_64).
+Choose the archive that matches `architecture-name` in `/system/resource`. Use the armv7 build for `arm`, the `arm64` build for ARM64 and the `amd64` build for x86 and x86_64.
 
-## 8. What this file is not
+## 8. Package contents
 
-Not a vendor `.npk`. Not a new VPN type in Winbox. Not loft-node on the same board. Not a patch of WebFig.
+The image contains the loft client only. It does not install a MikroTik `.npk` package, add a VPN type to Winbox, run loft-node on the router or modify WebFig.

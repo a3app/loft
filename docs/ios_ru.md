@@ -2,50 +2,50 @@
 
 [English](ios.md) · **Русский** · [中文](ios_zh.md)
 
-Как loft работает на iPhone, а позже и на Apple TV (tvOS 17+). Каталог: [clients/iOS/](../clients/iOS/). План: [clients/iOS/PLAN.md](../clients/iOS/PLAN.md) (Apple TV — фаза 6). Макет: [clients/iOS/design/index.html](../clients/iOS/design/index.html). Протокол: [protocol_ru.md](protocol_ru.md). URI импорта: [share_ru.md](share_ru.md).
+Клиент loft для iPhone и планы поддержки Apple TV (tvOS 17 и новее). Каталог: [clients/iOS/](../clients/iOS/). План: [clients/iOS/PLAN.md](../clients/iOS/PLAN.md) (Apple TV — этап 6). Макет: [clients/iOS/design/index.html](../clients/iOS/design/index.html). Протокол: [protocol_ru.md](protocol_ru.md). Ссылки для импорта: [share_ru.md](share_ru.md).
 
-Контейнер: [`clients/iOS/`](../clients/iOS/). `make ios` собирает macOS-приложение `dist/clients/iOS/loft.app` (по двойному клику запускается Simulator `loft-ios`) и неподписанный `iphonesimulator/loft.app`. Для IPA на устройство нужен entitlement Packet Tunnel.
+Исходный код приложения находится в [`clients/iOS/`](../clients/iOS/). Команда `make ios` собирает программу запуска для macOS (`dist/clients/iOS/loft.app`) и неподписанное приложение для симулятора (`iphonesimulator/loft.app`). Чтобы запустить симулятор `loft-ios`, дважды нажмите значок программы запуска. Для установки IPA на устройство требуется разрешение Packet Tunnel.
 
 ---
 
 ## 1. Два процесса
 
-iOS решает, **когда** туннель разрешён (Personal VPN, активен только один, On Demand). Движок Go решает, **как** туннель выглядит в канале.
+iOS управляет запуском туннеля Personal VPN, в том числе по требованию (On Demand). Одновременно может работать только один туннель. Транспортные протоколы реализованы в ядре на Go.
 
 ```
 приложение (Safari, Почта, …)
-  → UTUN у Network Extension
+  → интерфейс UTUN расширения Network Extension
       → NEPacketTunnelProvider  (appex app.loft.ios.packet-tunnel)
           → clients/mobile
-              → loft  Holder (get|ws|h2|quic|h3)
+              → loft  (get|ws|h2|quic|h3|l3)
               → SSTP  TLS + PPP, IP из IPCP
-              → VLESS TCP+TLS
+              → VLESS / Trojan  (TCP / XHTTP)
                   → IP сервера вне туннеля
 ```
 
-Контейнер (`app.loft.ios`) сам по протоколу не общается. Он записывает YAML в App Group и вызывает `startVPNTunnel`. loft, SSTP и VLESS — исходящие того же провайдера. IKEv2 остаётся штатным клиентом Настроек.
+Приложение (`app.loft.ios`) сохраняет профили в общем контейнере App Group и вызывает `startVPNTunnel`. Расширение поддерживает loft, SSTP, VLESS и Trojan. Для IKEv2 используйте системный клиент VPN в Настройках.
 
 ## 2. Packet Tunnel
 
-`NEPacketTunnelNetworkSettings` после установления сессии (Status от loft или IPCP от SSTP):
+Расширение заполняет `NEPacketTunnelNetworkSettings` данными из `Snapshot` модуля на Go.
 
-| Status | Настройки |
+| `Snapshot` | Сетевые настройки |
 |--------|-----------|
-| `ip` / префикс | `NEIPv4Settings.addresses` |
-| шлюз оверлея | remote address маршрута по умолчанию |
-| `mtu` | `tunnelOverheadBytes` / MTU |
+| `ip` / префикс | Адрес и маска подсети в `NEIPv4Settings`. При недопустимом префиксе используется /24. |
+| `gateway` в оверлейной сети | `tunnelRemoteAddress`. Если шлюз не задан, используется выданный IP-адрес. |
+| `mtu` | Значение `settings.mtu` задаётся только при положительном MTU. |
 | `dns` | `NEDNSSettings` |
-| `ip6` / `gateway6` | `NEIPv6Settings`, если есть |
+| `routes`, `frontIPs` | Дополнительные маршруты IPv4 и адреса серверов для исключения из туннеля |
 
-IP фронтов **должны** быть в `excludedRoutes`, чтобы сессия не зациклилась. Списки протокола отображаются в `includedRoutes` (`via`) и `excludedRoutes` (`direct`). `drop` — это отброс пакетов в провайдере, а не маршрут ОС.
+Расширение добавляет в `includedRoutes` маршрут IPv4 по умолчанию и допустимые префиксы из `routes`. Для каждого IPv4-адреса из `frontIPs` создаётся исключение /32 в `excludedRoutes`, чтобы соединения с серверами шли вне туннеля.
 
-Удержание реализовано через `includeAllNetworks`: если сессия оборвалась, у телефона нет выхода через сотовую сеть или Wi-Fi, пока пользователь снова не нажмёт «Подключить» или не сбросит настройку в Настройках.
+Режим удержания маршрутов включает `includeAllNetworks`. При обрыве связи расширение может направить маршруты IPv4 и IPv6 по умолчанию в туннель и отбрасывать пакеты. Последние известные IPv4-адреса серверов остаются доступными для повторного подключения.
 
-## 3. Смена пути
+## 3. Смена сети
 
-Переход Wi-Fi → LTE (и обратно) означает новый путь по умолчанию. Адаптер ОС вызывает `NotifyPathChange`. loft закрывает живой фронт и возобновляет сессию свежим `0x02` с тем же `instance_id` (IP оверлея сохраняется). SSTP заново устанавливает TLS+PPP и, если IPCP выдал новый IP, повторно применяет настройки. Внутренние TCP-соединения всё равно получают RST.
+При переходе с Wi-Fi на мобильную сеть и обратно расширение вызывает `NotifyPathChange`. Для GET клиент заново создаёт пул соединений HTTP/2 с прежним идентификатором сеанса. Остальные самостоятельные mux-транспорты возобновляют сеанс через новое рукопожатие `0x02` с тем же `instance_id`. SSTP, VLESS и Trojan подключаются заново. Если IPCP назначает новый адрес, расширение повторно применяет настройки туннеля.
 
-Поведение то же, что при смене пути на macOS / CLI. Новой возможности протокола нет. `WatchPath` внутри Packet Tunnel не используется (иначе egress шёл бы через оверлей).
+На macOS и в клиенте командной строки смена сети обрабатывается так же. Расширять протокол для этого не нужно. Внутри Packet Tunnel функция `WatchPath` определила бы оверлейную сеть как внешнюю, поэтому расширение её не вызывает.
 
 ## 4. Идентификаторы
 
@@ -56,14 +56,14 @@ IP фронтов **должны** быть в `excludedRoutes`, чтобы се
 | App Group | `group.app.loft` |
 | Тип VPN | Personal VPN (Packet Tunnel) |
 
-Портал Apple Developer: Network Extensions → Packet Tunnel, App Groups. TestFlight использует те же id.
+На портале Apple Developer включите Network Extensions → Packet Tunnel и App Groups. Для сборок TestFlight используются те же идентификаторы.
 
-Движок (appex + `clients/mobile`): **iOS 15+**. Контейнер SwiftUI: **iOS 16+**. Загрузка в App Store: Xcode 26 и iOS 26 SDK; 15 — самый низкий deployment target, который этот toolchain ещё собирает.
+Для расширения и `clients/mobile` требуется **iOS 15 или новее**, для основного приложения на SwiftUI — **iOS 16 или новее**. Для публикации в App Store проект собирают в Xcode 26 с iOS 26 SDK. Минимальная версия системы, которую можно указать при сборке в Xcode 26, — iOS 15.
 
-Схема URL `loft` (импорт `loft://…`). Камера — для QR. Фото / Файлы — для картинки или `.loft` (одно или несколько подключений). Детектор: [share_ru.md](share_ru.md).
+Приложение регистрирует схему URL `loft` для ссылок `loft://…`. Для импорта отсканируйте QR-код камерой, выберите изображение в «Фото» или «Файлах» либо откройте файл `.loft` с одним или несколькими подключениями. Подробнее см. в разделе [Форматы импорта](share_ru.md).
 
-## 5. Чем это не является
+## 5. Ограничения iOS
 
-SOCKS5 на `127.0.0.1` — не вход. Чужие приложения iOS нельзя направить в локальный SOCKS без системного VPN.
+Трафик других приложений проходит через системный VPN. Клиент для iOS не запускает локальный прокси SOCKS5.
 
 `loft-front` и `loft-priv` из macOS в IPA не входят.

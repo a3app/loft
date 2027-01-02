@@ -1,6 +1,6 @@
 # loft-panel HTTP API. Source of the route table: server/panel/web/web.go Handler().
-# Unknown JSON fields are 400 (encoding/json DisallowUnknownFields).
-# This file describes the existing JSON; it does not add routes.
+# Unknown JSON fields cause HTTP 400 (encoding/json DisallowUnknownFields).
+# This specification documents the JSON API implemented by the panel.
 
 openapi: 3.1.0
 info:
@@ -10,37 +10,47 @@ info:
     name: Apache-2.0
     identifier: Apache-2.0
   description: |
-    JSON under `/api/` of **loft-panel**. Privileged work goes through
-    **loft-panel-adm** over a Unix socket. The UI is the same routes.
+    **loft-panel** exposes a JSON API under `/api/`. The web interface uses
+    the same endpoints. The panel delegates privileged operations to
+    **loft-panel-adm** over a Unix socket.
 
-    Typical listen is `127.0.0.1:8091` behind nginx on the node.
+    The panel typically listens on `127.0.0.1:8091` behind nginx on the node.
 
-    **Scripts use Bearer.** Users → token, or `POST /api/me/token`. Prefix
-    `lpt_`. Header `Authorization: Bearer lpt_…`. Bearer POST does not send
-    CSRF.
+    **Scripts** authenticate with a bearer token. Create a token under
+    My account → API token or with `POST /api/me/token`. Tokens start with `lpt_`.
+    Send the header `Authorization: Bearer lpt_…`. POST requests that use a
+    bearer token do not require a CSRF token.
 
-    **Browser session.** Cookie `loft_panel` (HttpOnly, SameSite=Strict).
-    POST/PUT/PATCH/DELETE with a cookie also send `X-CSRF-Token` equal to
-    `me.csrf` from `GET /api/state` (or the login reply). GET/HEAD do not.
+    **Browser sessions** use the `loft_panel` cookie (HttpOnly, SameSite=Strict).
+    For POST, PUT, PATCH and DELETE requests authenticated by cookie, set
+    `X-CSRF-Token` to the `me.csrf` value from `GET /api/state` or the login
+    response. GET and HEAD requests do not require this header.
 
-    **Roles.** Areas: `main`, `node`, `members`, `segments`, `network`,
-    `domains`, `mail`, `packages`, `users`, `system`, `settings`. Levels:
-    0 none, 1 view, 2 change. Owner passes every route. `x-loft-perm` on
-    each operation is `area:view` / `area:change`, `anyone` (signed in),
-    `owner`, or empty (public).
+    **Roles** control access to `main`, `node`, `members`, `segments`, `network`,
+    `domains`, `mail`, `packages`, `users`, `system` and `settings`. The access
+    levels are 0 (none), 1 (view) and 2 (change). Owners have access to every
+    user-facing endpoint. Each operation lists its permission in `x-loft-perm`.
+    Values are `area:view`, `area:change`, `anyone` (signed in), `owner` or
+    `public`. Internal operations have the value `internal` and set `x-internal`.
 
-    **Jobs.** A node restart drops the caller's HTTP path, so those POSTs
-    answer **202** `{"job":"<id>"}`. Poll `GET /api/jobs/{id}` until
-    `state` is `done` or `error`. Panel jobs live in memory (gone after
-    panel restart). Package/update/backup helper jobs live in
-    loft-panel-adm; poll `GET /api/packages/job`.
+    **Jobs** run asynchronously. Restarting a node interrupts the HTTP
+    connection, so the corresponding POST requests return **202** with
+    `{"job":"<id>"}`. Poll `GET /api/jobs/{id}` until `state` is `done` or
+    `error`. The panel stores jobs in memory and loses them on restart.
+    For package, update and backup jobs managed by loft-panel-adm, poll
+    `GET /api/packages/job`.
 
-    **Errors.** `{"error":"<text>"}`. 400 bad JSON / validation; 401 sign-in
-    or bad token; 403 role or CSRF; 404; 409 conflict; 421 unknown Host;
-    422 panel-adm error; 429 login limiter; 503 loft-panel-adm not running.
+    **Errors** have the form `{"error":"<text>"}`. HTTP 400 indicates invalid
+    JSON or a validation error, 401 missing or invalid credentials, 403 a
+    permission or CSRF error, 404 a missing resource, 409 a conflict, 421 an
+    unknown Host, 422 a panel-adm error, 429 a login rate limit and 503 an
+    unavailable loft-panel-adm service.
+
+    Set `PANEL_TOKEN` to the full API token, including the `lpt_` prefix.
+    Run this command on the panel host.
 
     ```
-    curl -sS -H "Authorization: Bearer lpt_…" http://127.0.0.1:8091/api/network
+    curl -sS -H "Authorization: Bearer $PANEL_TOKEN" http://127.0.0.1:8091/api/network
     ```
 
 servers:
@@ -49,31 +59,31 @@ servers:
 
 tags:
   - name: auth
-    description: Setup, login, own profile, invitations, API tokens
+    description: "Initial setup, sign-in, user profiles, invitations and API tokens"
   - name: overlay
-    description: network.conf, member keys, presence
+    description: "network.conf, member keys and connection status"
   - name: node
     description: loft-node service, node.conf, relays
   - name: jobs
     description: In-memory panel jobs
   - name: wizard
-    description: First-run owner wizard
+    description: "Initial setup for the owner"
   - name: packages
-    description: Catalog packages, MTProto, Dist updates
+    description: "Package catalog, MTProto and distribution updates"
   - name: hostnet
-    description: Host IP/routes and overlay exit channels
+    description: "Host addresses, routes and overlay exit channels"
   - name: main
     description: Overview
   - name: users
-    description: Panel users, roles, sessions, audit
+    description: "Panel users, roles, sessions and audit logs"
   - name: domains
     description: DNS providers, zones, certificates
   - name: mail
     description: Postfix/Dovecot mail
   - name: system
-    description: Host users, login guard, backups
+    description: "Host accounts, sign-in protection and backups"
   - name: settings
-    description: Panel session limits, language, SMTP notify
+    description: "Session limits, interface language and SMTP notifications"
 
 components:
   securitySchemes:
@@ -81,7 +91,7 @@ components:
       type: http
       scheme: bearer
       bearerFormat: lpt_
-      description: Panel API token. Prefix lpt_. No CSRF.
+      description: "Panel API tokens start with lpt_. Requests using these tokens do not require a CSRF token."
     cookieAuth:
       type: apiKey
       in: cookie
@@ -90,7 +100,7 @@ components:
       type: apiKey
       in: header
       name: X-CSRF-Token
-      description: Required on cookie POST. Value is me.csrf.
+      description: "For POST requests authenticated by cookie, use the value of me.csrf."
 
   schemas:
     Error:
@@ -106,7 +116,7 @@ components:
     Object:
       type: object
       additionalProperties: true
-      description: JSON object; unknown fields are 400.
+      description: "JSON object. The server returns HTTP 400 for unrecognized fields."
     JobAccepted:
       type: object
       additionalProperties: false
@@ -114,7 +124,7 @@ components:
       properties:
         job:
           type: string
-          description: Hex id for GET /api/jobs/{id}
+          description: "Hexadecimal job ID for GET /api/jobs/{id}."
     Job:
       type: object
       additionalProperties: false
@@ -126,7 +136,7 @@ components:
           enum: [running, done, error]
         error: {type: string}
         result:
-          description: Handler result once state is done
+          description: "Result of the operation when state is done."
     Me:
       type: object
       additionalProperties: false
@@ -141,10 +151,10 @@ components:
         perms:
           type: object
           additionalProperties: {type: integer}
-          description: area → 0 none, 1 view, 2 change
+          description: "Access level by area. The values are 0 (none), 1 (view) and 2 (change)."
         csrf:
           type: string
-          description: Empty on Bearer /api/me; set after cookie login
+          description: "Set after cookie sign-in. Empty when a bearer token authenticates the request to /api/me."
     Creds:
       type: object
       additionalProperties: false
@@ -154,10 +164,10 @@ components:
         password: {type: string}
         code:
           type: string
-          description: Setup code; POST /api/setup only
+          description: "Setup code for POST /api/setup only."
         remember:
           type: boolean
-          description: Cookie Max-Age = session max
+          description: "Set the cookie’s Max-Age to the maximum session duration."
     InviteAccept:
       type: object
       additionalProperties: false
@@ -196,7 +206,7 @@ components:
           additionalProperties: {type: integer, minimum: 1, maximum: 4094}
         expect:
           type: string
-          description: sha256 from GET /api/network; empty = file must not exist
+          description: "SHA-256 checksum from GET /api/network. An empty value requires the file to be absent."
     Check:
       type: object
       additionalProperties: false
@@ -229,7 +239,7 @@ components:
         file: {type: string}
         qr:
           type: string
-          description: SVG
+          description: "QR code for the profile link in SVG format."
         vless:
           type: string
           description: "Sharing link with the vless:// scheme. Present when the member’s proto list includes vless."
@@ -279,7 +289,7 @@ components:
       properties:
         sha256: {type: string, description: Version returned by GET /api/nodecfg. Required on save.}
       additionalProperties: true
-      description: node.conf fields the panel edits (role, listen, advertise, fronts, inner, decoy, mask, paths, relays, cdn_peers, …) plus shown-only mask_pub, controller_pub, lists, node.
+      description: "Editable node.conf fields include role, listen, advertise, fronts, inner, decoy, mask, paths, relays and cdn_peers. The mask_pub, controller_pub, lists and node fields are read-only."
     NodeLists:
       type: object
       additionalProperties: false
@@ -570,7 +580,7 @@ components:
 
   responses:
     Error:
-      description: {"error": text}
+      description: 'JSON error response of the form {"error":"<text>"}.'
       content:
         application/json:
           schema:
@@ -587,12 +597,12 @@ paths:
     get:
       operationId: state
       tags: [auth]
-      summary: "First UI call. No sign-in: setup and lang. wizard, port_activity, me, version only with a valid loft_panel cookie."
+      summary: "Get the initial UI state. Anonymous requests return setup and lang. A valid loft_panel cookie also returns wizard, port_activity, me and version."
       x-loft-perm: "public"
       security: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -607,7 +617,7 @@ paths:
     post:
       operationId: setup
       tags: [auth]
-      summary: "Create the first owner. Needs the setup code from the host. Signs in."
+      summary: "Create the first owner with the host’s setup code and sign in."
       x-loft-perm: "public"
       security: []
       requestBody:
@@ -618,7 +628,7 @@ paths:
               $ref: "#/components/schemas/Creds"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -633,7 +643,7 @@ paths:
     post:
       operationId: login
       tags: [auth]
-      summary: "Password sign-in. Sets cookie loft_panel. Failed attempts are slowed and may 429."
+      summary: "Sign in with a password and set the loft_panel cookie. Repeated failures delay subsequent attempts and may trigger HTTP 429."
       x-loft-perm: "public"
       security: []
       requestBody:
@@ -644,7 +654,7 @@ paths:
               $ref: "#/components/schemas/Creds"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -667,7 +677,7 @@ paths:
           csrfToken: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -686,7 +696,7 @@ paths:
     get:
       operationId: inviteGet
       tags: [auth]
-      summary: "Invitation landing: login and name. 404 if used or expired."
+      summary: "Get the login and name for an invitation. Used or expired tokens return HTTP 404."
       x-loft-perm: "public"
       security: []
       parameters:
@@ -694,10 +704,10 @@ paths:
           in: path
           required: true
           schema: {type: string}
-          description: invitation token
+          description: "Invitation token"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -712,7 +722,7 @@ paths:
     post:
       operationId: inviteAccept
       tags: [auth]
-      summary: "Set password from an invitation and sign in."
+      summary: "Set a password and sign in using an invitation."
       x-loft-perm: "public"
       security: []
       requestBody:
@@ -723,7 +733,7 @@ paths:
               $ref: "#/components/schemas/InviteAccept"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -883,14 +893,14 @@ paths:
       parameters:
         - {name: model, in: query, schema: {type: integer, enum: [1]}, description: Include the parsed network for the visual editor.}
       tags: [overlay]
-      summary: "network.conf as text plus sha256. Next apply must quote sha256 as expect."
+      summary: "Get network.conf and its SHA-256 checksum. Pass the returned sha256 as expect when applying changes."
       x-loft-perm: "members,segments:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -911,7 +921,7 @@ paths:
       parameters:
         - {name: model, in: query, schema: {type: integer, enum: [1]}, description: Include the parsed network for the visual editor.}
       tags: [overlay]
-      summary: "Parse network.conf text without writing. Audit skipped."
+      summary: "Parse network.conf without saving changes or creating an audit entry."
       x-loft-perm: "members,segments:view"
       security:
         - bearerAuth: []
@@ -925,7 +935,7 @@ paths:
               $ref: "#/components/schemas/NetworkText"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -944,7 +954,7 @@ paths:
     post:
       operationId: networkApply
       tags: [overlay]
-      summary: "Write network.conf and restart the node. expect is the sha256 from GET."
+      summary: "Save network.conf and restart the node. Set expect to the sha256 returned by GET /api/network."
       x-loft-perm: "members,segments:change"
       security:
         - bearerAuth: []
@@ -958,7 +968,7 @@ paths:
               $ref: "#/components/schemas/NetworkApply"
       responses:
         "202":
-          description: Job started; poll GET /api/jobs/{id}
+          description: Job accepted. Poll GET /api/jobs/{id} for progress.
           content:
             application/json:
               schema:
@@ -977,7 +987,7 @@ paths:
     get:
       operationId: memberKeyGet
       tags: [overlay]
-      summary: "Show a stored member key again. 404 if the node did not keep it."
+      summary: "Retrieve a member key. The server returns HTTP 404 if the node did not retain the key."
       x-loft-perm: "members:change"
       security:
         - bearerAuth: []
@@ -987,10 +997,10 @@ paths:
           in: query
           required: true
           schema: {type: string}
-          description: member id
+          description: "Member ID"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1022,7 +1032,7 @@ paths:
               $ref: "#/components/schemas/MemberID"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1041,14 +1051,14 @@ paths:
     get:
       operationId: memberProtoGet
       tags: [overlay]
-      summary: "Extra protocols per member (loft, vless, trojan, ss). Lives in panel settings.json, not network.conf."
+      summary: "List each member’s additional protocols (loft, vless, trojan, ss). The panel stores these settings in settings.json, separately from network.conf."
       x-loft-perm: "members,segments:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1080,7 +1090,7 @@ paths:
               $ref: "#/components/schemas/MemberProtoIn"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1099,7 +1109,7 @@ paths:
     post:
       operationId: qr
       tags: [overlay]
-      summary: "QR SVG of a profile link the caller already holds. Text is not logged. Audit skipped."
+      summary: "Render a supplied profile link as an SVG QR code. The panel neither logs the link nor creates an audit entry."
       x-loft-perm: "members:change"
       security:
         - bearerAuth: []
@@ -1113,7 +1123,7 @@ paths:
               $ref: "#/components/schemas/QRText"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1132,14 +1142,14 @@ paths:
     get:
       operationId: presenceGet
       tags: [overlay]
-      summary: "Online devices from node-status.json plus last-seen. keys counts current vs old controller key."
+      summary: "List online devices from node-status.json and their last known activity. The keys field counts devices using the current and previous controller keys."
       x-loft-perm: "members,segments,main:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1158,14 +1168,14 @@ paths:
     get:
       operationId: nodeStatus
       tags: [node]
-      summary: "systemd view of loft-node: active, since, version."
+      summary: "Get the loft-node service status, start time and version from systemd."
       x-loft-perm: "anyone"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1192,7 +1202,7 @@ paths:
           csrfToken: []
       responses:
         "202":
-          description: Job started; poll GET /api/jobs/{id}
+          description: Job accepted. Poll GET /api/jobs/{id} for progress.
           content:
             application/json:
               schema:
@@ -1211,14 +1221,14 @@ paths:
     get:
       operationId: nodeCfgGet
       tags: [node]
-      summary: "node.conf as the panel edits it. Mask/token fields blanked unless the role may change node."
+      summary: "Get the editable node.conf settings. Mask and token fields are blank unless the caller has permission to change node settings."
       x-loft-perm: "node:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1236,7 +1246,7 @@ paths:
     post:
       operationId: nodeCfgSave
       tags: [node]
-      summary: "Write node.conf. Node restarts (relays reload)."
+      summary: "Save node.conf. The node restarts and relays reload their configuration."
       x-loft-perm: "node:change"
       security:
         - bearerAuth: []
@@ -1250,7 +1260,7 @@ paths:
               $ref: "#/components/schemas/NodeConfig"
       responses:
         "202":
-          description: Job started; poll GET /api/jobs/{id}
+          description: Job accepted. Poll GET /api/jobs/{id} for progress.
           content:
             application/json:
               schema:
@@ -1283,7 +1293,7 @@ paths:
               $ref: "#/components/schemas/NodeLists"
       responses:
         "202":
-          description: Job started; poll GET /api/jobs/{id}
+          description: Job accepted. Poll GET /api/jobs/{id} for progress.
           content:
             application/json:
               schema:
@@ -1302,14 +1312,14 @@ paths:
     get:
       operationId: nodeLog
       tags: [node]
-      summary: "Tail of the node service log."
+      summary: "Get the latest entries from the node service log."
       x-loft-perm: "node:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1328,7 +1338,7 @@ paths:
     post:
       operationId: nodeToken
       tags: [node]
-      summary: "Mint a new LOFT_TOKEN. Mask keys derived from it change. Node restarts."
+      summary: "Generate a new LOFT_TOKEN and restart the node. This also changes the derived mask keys."
       x-loft-perm: "node:change"
       security:
         - bearerAuth: []
@@ -1336,7 +1346,7 @@ paths:
           csrfToken: []
       responses:
         "202":
-          description: Job started; poll GET /api/jobs/{id}
+          description: Job accepted. Poll GET /api/jobs/{id} for progress.
           content:
             application/json:
               schema:
@@ -1355,7 +1365,7 @@ paths:
     post:
       operationId: cdnRanges
       tags: [node]
-      summary: "Fetch Cloudflare published IPv4/IPv6 ranges for cdn_peers. Audit skipped."
+      summary: "Fetch Cloudflare’s published IPv4 and IPv6 ranges for cdn_peers without creating an audit entry."
       x-loft-perm: "node:change"
       security:
         - bearerAuth: []
@@ -1363,7 +1373,7 @@ paths:
           csrfToken: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1382,7 +1392,7 @@ paths:
     post:
       operationId: ctlRoll
       tags: [node]
-      summary: "Replace the controller signing key. Old-key clients follow the hand-over for days days."
+      summary: "Rotate the controller signing key. Clients using the previous key can switch during the transition period specified by days."
       x-loft-perm: "node:change"
       security:
         - bearerAuth: []
@@ -1396,7 +1406,7 @@ paths:
               $ref: "#/components/schemas/CtlRoll"
       responses:
         "202":
-          description: Job started; poll GET /api/jobs/{id}
+          description: Job accepted. Poll GET /api/jobs/{id} for progress.
           content:
             application/json:
               schema:
@@ -1415,7 +1425,7 @@ paths:
     post:
       operationId: relayKeyIssue
       tags: [node]
-      summary: "Issue a new relay key (old one stops) and return the install command."
+      summary: "Replace a relay key and return the installation command. The previous key stops working immediately."
       x-loft-perm: "node:change"
       security:
         - bearerAuth: []
@@ -1429,7 +1439,7 @@ paths:
               $ref: "#/components/schemas/RelayID"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1447,7 +1457,7 @@ paths:
     get:
       operationId: relayKeyShow
       tags: [node]
-      summary: "Install blob for a relay with the key already stored."
+      summary: "Get the relay installation data using the stored key."
       x-loft-perm: "node:change"
       security:
         - bearerAuth: []
@@ -1457,10 +1467,10 @@ paths:
           in: query
           required: true
           schema: {type: string}
-          description: relay id
+          description: "Relay ID"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1479,7 +1489,7 @@ paths:
     get:
       operationId: relayBundle
       tags: [node]
-      summary: "Offline install tar for a relay."
+      summary: "Download a tar archive for offline relay installation."
       x-loft-perm: "node:change"
       security:
         - bearerAuth: []
@@ -1489,7 +1499,7 @@ paths:
           in: query
           required: true
           schema: {type: string}
-          description: relay id
+          description: Relay ID
         - name: arch
           in: query
           required: false
@@ -1517,7 +1527,7 @@ paths:
     get:
       operationId: jobGet
       tags: [jobs]
-      summary: "Poll a panel job started by this user. Other ids are 404. In-memory; a panel restart forgets them."
+      summary: "Get the status of a job started by the current user. Unknown jobs and jobs owned by other users return HTTP 404. Restarting the panel clears all in-memory jobs."
       x-loft-perm: "anyone"
       security:
         - bearerAuth: []
@@ -1527,10 +1537,10 @@ paths:
           in: path
           required: true
           schema: {type: string}
-          description: id
+          description: "Job ID"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1549,14 +1559,20 @@ paths:
     get:
       operationId: wizardGet
       tags: [wizard]
-      summary: "First-run wizard state."
+      summary: "Get the state of the initial setup wizard."
+      description: |
+        A managed IPv4 installation reports install_ip while the panel is on that IP.
+        An enabled registry adds free_zone and, for a reservation, free_name and
+        free_until (Unix seconds). A queued activation includes free_retry_at
+        (Unix seconds), the earliest time for another attempt. Until activation, domain and
+        cert_until still describe the live IP. The lease secret stays on the server.
       x-loft-perm: "owner"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1571,6 +1587,52 @@ paths:
           $ref: "#/components/responses/Error"
         "503":
           $ref: "#/components/responses/AdmDown"
+  /api/wizard/subdomain:
+    post:
+      operationId: wizardSubdomain
+      tags: [wizard]
+      summary: "Reserve a random client hostname or permanently release a detached name."
+      description: |
+        To reserve a name, the panel must use HTTPS on its IP address. Apply the name with
+        POST /api/domain with panel set to install_ip. Switch back to install_ip
+        or another hostname before releasing an active name. Releasing a queued
+        name cancels activation even if contacting the registry fails. Renewal
+        runs on the server for active and queued names.
+      x-loft-perm: "owner"
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              additionalProperties: false
+              properties:
+                action: {type: string, enum: [claim, release]}
+      responses:
+        "200":
+          description: "Reserved name, empty after release."
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name]
+                properties:
+                  name: {type: string}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
   /api/domain/check:
     post:
       operationId: domainCheck
@@ -1589,7 +1651,7 @@ paths:
               $ref: "#/components/schemas/Name"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1608,7 +1670,7 @@ paths:
     post:
       operationId: dnsNow
       tags: [wizard]
-      summary: "Push DNS records for the wizard domain now."
+      summary: "Publish DNS records for the domain selected in the setup wizard."
       x-loft-perm: "owner"
       security:
         - bearerAuth: []
@@ -1616,7 +1678,7 @@ paths:
           csrfToken: []
       responses:
         "202":
-          description: Job started; poll GET /api/jobs/{id}
+          description: Job accepted. Poll GET /api/jobs/{id} for progress.
           content:
             application/json:
               schema:
@@ -1635,7 +1697,15 @@ paths:
     post:
       operationId: domainSet
       tags: [wizard]
-      summary: "Set node (and optional panel) DNS name."
+      summary: "Set the client and panel addresses or restore the original IPv4 address."
+      description: |
+        An IPv4 address must match install_ip. A reserved free_name keeps the panel on
+        install_ip while the panel requests a dedicated certificate using HTTP-01.
+        If the ACME rate limit is reached, the job succeeds with host set to install_ip and
+        free_retry_at (Unix seconds). The panel renews the lease and retries in
+        the background. Repeating the request respects the saved deadline.
+        Selecting install_ip again cancels a queued switch. Changing to a custom
+        address also clears the queue after the change succeeds.
       x-loft-perm: "owner"
       security:
         - bearerAuth: []
@@ -1648,12 +1718,12 @@ paths:
             schema:
               $ref: "#/components/schemas/DomainSet"
       responses:
-        "200":
-          description: JSON; Cache-Control no-store
+        "202":
+          description: "Poll GET /api/jobs/{id} for the result."
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Object"
+                $ref: "#/components/schemas/JobAccepted"
         "400":
           $ref: "#/components/responses/Error"
         "401":
@@ -1668,7 +1738,7 @@ paths:
     post:
       operationId: certIssue
       tags: [wizard]
-      summary: "Issue the ACME certificate for the wizard domain."
+      summary: "Request a certificate for a domain name or a short-lived certificate for a local public IPv4 address using HTTP-01."
       x-loft-perm: "owner"
       security:
         - bearerAuth: []
@@ -1682,7 +1752,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "202":
-          description: Job started; poll GET /api/jobs/{id}
+          description: Job accepted. Poll GET /api/jobs/{id} for progress.
           content:
             application/json:
               schema:
@@ -1701,7 +1771,7 @@ paths:
     post:
       operationId: wizardMember
       tags: [wizard]
-      summary: "Create the first overlay member during the wizard."
+      summary: "Create the first overlay member during setup."
       x-loft-perm: "members:change"
       security:
         - bearerAuth: []
@@ -1715,7 +1785,7 @@ paths:
               $ref: "#/components/schemas/WizardMember"
       responses:
         "202":
-          description: Job started; poll GET /api/jobs/{id}
+          description: Job accepted. Poll GET /api/jobs/{id} for progress.
           content:
             application/json:
               schema:
@@ -1734,7 +1804,7 @@ paths:
     post:
       operationId: wizardDone
       tags: [wizard]
-      summary: "Mark the wizard finished."
+      summary: "Mark initial setup as complete."
       x-loft-perm: "owner"
       security:
         - bearerAuth: []
@@ -1742,7 +1812,7 @@ paths:
           csrfToken: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1761,14 +1831,14 @@ paths:
     get:
       operationId: packagesGet
       tags: [packages]
-      summary: "Catalog packages and the helper job, if any. Helper jobs outlive a panel restart; poll /api/packages/job."
+      summary: "List available packages and the current helper job, if any. Helper jobs survive panel restarts. Poll /api/packages/job for progress."
       x-loft-perm: "packages:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1787,14 +1857,14 @@ paths:
     get:
       operationId: packagesJob
       tags: [packages]
-      summary: "Current or last loft-panel-adm job (packages/update/backup)."
+      summary: "Get the current or most recent loft-panel-adm job for packages, updates or backups."
       x-loft-perm: "packages:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1813,7 +1883,7 @@ paths:
     post:
       operationId: packagesApply
       tags: [packages]
-      summary: "Start an install/remove/upgrade/purge plan as a helper job."
+      summary: "Start a background job to install, remove, upgrade or purge packages."
       x-loft-perm: "packages:change"
       security:
         - bearerAuth: []
@@ -1827,7 +1897,7 @@ paths:
               $ref: "#/components/schemas/PackagePlan"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1846,7 +1916,7 @@ paths:
     post:
       operationId: packageUnit
       tags: [packages]
-      summary: "Enable or disable a package unit (enable --now / disable)."
+      summary: "Enable and start a package unit (enable --now) or disable it (disable)."
       x-loft-perm: "packages:change"
       security:
         - bearerAuth: []
@@ -1860,7 +1930,7 @@ paths:
               $ref: "#/components/schemas/PackageUnit"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1879,14 +1949,14 @@ paths:
     get:
       operationId: mtprotoGet
       tags: [packages]
-      summary: "Telegram MTProto proxy settings and share links."
+      summary: "Get Telegram MTProto proxy settings and sharing links."
       x-loft-perm: "packages:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1904,7 +1974,7 @@ paths:
     post:
       operationId: mtprotoSet
       tags: [packages]
-      summary: "Change MTProto port/domain or rotate the secret (old share links die)."
+      summary: "Change the MTProto port or domain, or rotate the secret. Rotating the secret invalidates existing sharing links."
       x-loft-perm: "packages:change"
       security:
         - bearerAuth: []
@@ -1918,7 +1988,7 @@ paths:
               $ref: "#/components/schemas/MTProtoSet"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1937,14 +2007,14 @@ paths:
     get:
       operationId: vlessGet
       tags: [packages]
-      summary: "VLESS+Reality inbound settings (port, dest, public key)."
+      summary: "Get VLESS+Reality inbound settings (port, dest and public key)."
       x-loft-perm: "packages:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1962,7 +2032,7 @@ paths:
     post:
       operationId: vlessSet
       tags: [packages]
-      summary: "Change VLESS port/dest or rotate Reality keys (old vless:// links die)."
+      summary: "Change the VLESS port or destination, or rotate the Reality keys. Rotating the keys invalidates existing vless:// links."
       x-loft-perm: "packages:change"
       security:
         - bearerAuth: []
@@ -1976,7 +2046,7 @@ paths:
               $ref: "#/components/schemas/VLESSSet"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -1995,14 +2065,14 @@ paths:
     get:
       operationId: updateGet
       tags: [packages]
-      summary: "GitHub release list and current node/panel versions."
+      summary: "List GitHub releases and the installed node and panel versions."
       x-loft-perm: "packages:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2021,7 +2091,7 @@ paths:
     post:
       operationId: updateSettings
       tags: [packages]
-      summary: "Auto-update settings."
+      summary: "Get automatic update settings."
       x-loft-perm: "packages:change"
       security:
         - bearerAuth: []
@@ -2035,7 +2105,7 @@ paths:
               $ref: "#/components/schemas/UpdateSettings"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2062,7 +2132,7 @@ paths:
           csrfToken: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2081,7 +2151,7 @@ paths:
     post:
       operationId: updateApply
       tags: [packages]
-      summary: "Install release tag of node and panel from GitHub."
+      summary: "Install the node and panel from a tagged GitHub release."
       x-loft-perm: "packages:change"
       security:
         - bearerAuth: []
@@ -2095,7 +2165,7 @@ paths:
               $ref: "#/components/schemas/UpdateApply"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2114,14 +2184,14 @@ paths:
     get:
       operationId: netState
       tags: [hostnet]
-      summary: "Host addresses, routes, and any held change. PTR looked up in the panel."
+      summary: "List host addresses, routes and any change awaiting confirmation. The panel looks up PTR records."
       x-loft-perm: "network:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2140,7 +2210,7 @@ paths:
     post:
       operationId: netChange
       tags: [hostnet]
-      summary: "Add or remove an address or route. Held ~2 min until confirm, else auto-reverts."
+      summary: "Add or remove an address or route. Unconfirmed changes revert automatically after about two minutes."
       x-loft-perm: "network:change"
       security:
         - bearerAuth: []
@@ -2154,7 +2224,7 @@ paths:
               $ref: "#/components/schemas/NetChange"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2173,7 +2243,7 @@ paths:
     post:
       operationId: netConfirm
       tags: [hostnet]
-      summary: "Keep a held host-network change."
+      summary: "Confirm a pending change to the host’s network settings."
       x-loft-perm: "network:change"
       security:
         - bearerAuth: []
@@ -2187,7 +2257,7 @@ paths:
               $ref: "#/components/schemas/NetID"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2206,7 +2276,7 @@ paths:
     post:
       operationId: netRevert
       tags: [hostnet]
-      summary: "Undo a held host-network change now."
+      summary: "Revert a pending change to the host’s network settings immediately."
       x-loft-perm: "network:change"
       security:
         - bearerAuth: []
@@ -2220,7 +2290,7 @@ paths:
               $ref: "#/components/schemas/NetID"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2239,14 +2309,14 @@ paths:
     get:
       operationId: channelsGet
       tags: [hostnet]
-      summary: "egress.conf channels and rules (exit paths for overlay members)."
+      summary: "List exit channels and rules for overlay members from egress.conf."
       x-loft-perm: "network:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2279,7 +2349,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2312,7 +2382,7 @@ paths:
               $ref: "#/components/schemas/ChannelName"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2345,7 +2415,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2378,7 +2448,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2411,7 +2481,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2444,7 +2514,7 @@ paths:
               $ref: "#/components/schemas/ChannelName"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2463,7 +2533,7 @@ paths:
     post:
       operationId: directCheck
       tags: [hostnet]
-      summary: "Probe of the host default route (same kinds as channel check)."
+      summary: "Test the host’s default route using the same checks available for exit channels."
       x-loft-perm: "network:change"
       security:
         - bearerAuth: []
@@ -2477,7 +2547,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2496,7 +2566,7 @@ paths:
     post:
       operationId: wgKey
       tags: [hostnet]
-      summary: "Mint a WireGuard keypair for a channel."
+      summary: "Generate a WireGuard key pair for a channel."
       x-loft-perm: "network:change"
       security:
         - bearerAuth: []
@@ -2504,7 +2574,7 @@ paths:
           csrfToken: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2523,7 +2593,7 @@ paths:
     post:
       operationId: xrayParse
       tags: [hostnet]
-      summary: "Parse an Xray/VLESS share URI into channel fields."
+      summary: "Parse an Xray or VLESS sharing URI into channel settings."
       x-loft-perm: "network:change"
       security:
         - bearerAuth: []
@@ -2537,7 +2607,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2556,14 +2626,14 @@ paths:
     get:
       operationId: overview
       tags: [main]
-      summary: "Dashboard: node, presence counts, mail/certs summaries."
+      summary: "Get dashboard data, including node status, online counts and summaries for mail and certificates."
       x-loft-perm: "main:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2582,14 +2652,14 @@ paths:
     get:
       operationId: meGet
       tags: [auth]
-      summary: "Own profile, sessions, last seen, API token tail (never the token again)."
+      summary: "Get your profile, sessions, last activity and the last characters of your API token. The full token is shown only when issued."
       x-loft-perm: "anyone"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2608,7 +2678,7 @@ paths:
     post:
       operationId: mePassword
       tags: [auth]
-      summary: "Change own password (needs current). Ends other sessions."
+      summary: "Change your password using your current password and end all other sessions."
       x-loft-perm: "anyone"
       security:
         - bearerAuth: []
@@ -2622,7 +2692,7 @@ paths:
               $ref: "#/components/schemas/MePassword"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2641,7 +2711,7 @@ paths:
     post:
       operationId: meToken
       tags: [auth]
-      summary: "Issue, reissue, or revoke own API token (lpt_). Shown once."
+      summary: "Issue, replace or revoke your API token (lpt_). A new token is displayed only once."
       x-loft-perm: "anyone"
       security:
         - bearerAuth: []
@@ -2655,7 +2725,7 @@ paths:
               $ref: "#/components/schemas/TokenRevoke"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2674,7 +2744,7 @@ paths:
     post:
       operationId: meSessionsEnd
       tags: [auth]
-      summary: "End one of own sessions by key, or all others."
+      summary: "End one of your sessions by key or end all your other sessions."
       x-loft-perm: "anyone"
       security:
         - bearerAuth: []
@@ -2688,7 +2758,7 @@ paths:
               $ref: "#/components/schemas/MeSessionsEnd"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2707,14 +2777,14 @@ paths:
     get:
       operationId: usersList
       tags: [users]
-      summary: "Users, roles, and area names the role editor offers."
+      summary: "List users, roles and the permission areas available in the role editor."
       x-loft-perm: "users:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2733,7 +2803,7 @@ paths:
     post:
       operationId: usersSave
       tags: [users]
-      summary: "Create or update a user. invite=true mints a 24 h link."
+      summary: "Create or update a user. Set invite=true to generate an invitation link valid for 24 hours."
       x-loft-perm: "users:change"
       security:
         - bearerAuth: []
@@ -2747,7 +2817,7 @@ paths:
               $ref: "#/components/schemas/UserSave"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2766,7 +2836,7 @@ paths:
     post:
       operationId: usersDelete
       tags: [users]
-      summary: "Delete a user (not self). Ends their sessions."
+      summary: "Delete another user and end their sessions. You cannot delete your own account."
       x-loft-perm: "users:change"
       security:
         - bearerAuth: []
@@ -2780,7 +2850,7 @@ paths:
               $ref: "#/components/schemas/Login"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2799,7 +2869,7 @@ paths:
     post:
       operationId: usersToken
       tags: [users]
-      summary: "Issue or revoke another user's API token. Token shown once."
+      summary: "Issue or revoke another user’s API token. A new token is displayed only once."
       x-loft-perm: "users:change"
       security:
         - bearerAuth: []
@@ -2813,7 +2883,7 @@ paths:
               $ref: "#/components/schemas/UserToken"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2832,7 +2902,7 @@ paths:
     post:
       operationId: rolesSave
       tags: [users]
-      summary: "Create or change a role (owner role cannot be changed)."
+      summary: "Create or update a role. The owner role cannot be modified."
       x-loft-perm: "users:change"
       security:
         - bearerAuth: []
@@ -2846,7 +2916,7 @@ paths:
               $ref: "#/components/schemas/Role"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2879,7 +2949,7 @@ paths:
               $ref: "#/components/schemas/ID"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2898,14 +2968,14 @@ paths:
     get:
       operationId: sessionsList
       tags: [users]
-      summary: "Every open session and every user who has an API token."
+      summary: "List all open sessions and all users with an API token."
       x-loft-perm: "users:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2924,7 +2994,7 @@ paths:
     post:
       operationId: sessionsEnd
       tags: [users]
-      summary: "End any session by its key (hash of the cookie, not the cookie)."
+      summary: "End a session using its key (the hash of the session cookie)."
       x-loft-perm: "users:change"
       security:
         - bearerAuth: []
@@ -2938,7 +3008,7 @@ paths:
               $ref: "#/components/schemas/SessionKey"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2957,7 +3027,7 @@ paths:
     get:
       operationId: auditList
       tags: [users]
-      summary: "Up to 500 audit entries, optionally filtered."
+      summary: "Retrieve up to 500 audit log entries with optional filters."
       x-loft-perm: "users:view"
       security:
         - bearerAuth: []
@@ -2967,10 +3037,10 @@ paths:
           in: query
           required: false
           schema: {type: string}
-          description: login
+          description: "User login"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -2989,14 +3059,14 @@ paths:
     get:
       operationId: domainsGet
       tags: [domains]
-      summary: "DNS providers, zones, and certificates the panel manages."
+      summary: "List the DNS providers, zones and certificates managed by the panel."
       x-loft-perm: "domains:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3015,7 +3085,7 @@ paths:
     get:
       operationId: zoneRecords
       tags: [domains]
-      summary: "Records of one zone."
+      summary: "List DNS records for a zone."
       x-loft-perm: "domains:view"
       security:
         - bearerAuth: []
@@ -3025,10 +3095,10 @@ paths:
           in: query
           required: true
           schema: {type: string}
-          description: zone name
+          description: "Zone name"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3047,7 +3117,7 @@ paths:
     get:
       operationId: providerZones
       tags: [domains]
-      summary: "Zones the provider account already has."
+      summary: "List existing zones in the provider account."
       x-loft-perm: "domains:change"
       security:
         - bearerAuth: []
@@ -3057,10 +3127,10 @@ paths:
           in: query
           required: true
           schema: {type: string}
-          description: provider id
+          description: "Provider ID"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3093,7 +3163,7 @@ paths:
               $ref: "#/components/schemas/ProviderSave"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3112,7 +3182,7 @@ paths:
     post:
       operationId: zoneSave
       tags: [domains]
-      summary: "Attach or delete a zone; optionally create A/AAAA and CAA."
+      summary: "Add or delete a zone and optionally create A, AAAA and CAA records."
       x-loft-perm: "domains:change"
       security:
         - bearerAuth: []
@@ -3126,7 +3196,7 @@ paths:
               $ref: "#/components/schemas/ZoneSave"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3159,7 +3229,7 @@ paths:
               $ref: "#/components/schemas/RecordSave"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3178,7 +3248,7 @@ paths:
     post:
       operationId: certIssueAny
       tags: [domains]
-      summary: "ACME issue for named hosts."
+      summary: "Request an ACME certificate for the specified hosts."
       x-loft-perm: "domains:change"
       security:
         - bearerAuth: []
@@ -3192,7 +3262,7 @@ paths:
               $ref: "#/components/schemas/CertIssue"
       responses:
         "202":
-          description: Job started; poll GET /api/jobs/{id}
+          description: Job accepted. Poll GET /api/jobs/{id} for progress.
           content:
             application/json:
               schema:
@@ -3211,7 +3281,7 @@ paths:
     post:
       operationId: certUpload
       tags: [domains]
-      summary: "Install a PEM fullchain+key."
+      summary: "Install a full certificate chain and its private key in PEM format."
       x-loft-perm: "domains:change"
       security:
         - bearerAuth: []
@@ -3225,7 +3295,7 @@ paths:
               $ref: "#/components/schemas/CertUpload"
       responses:
         "202":
-          description: Job started; poll GET /api/jobs/{id}
+          description: Job accepted. Poll GET /api/jobs/{id} for progress.
           content:
             application/json:
               schema:
@@ -3244,7 +3314,7 @@ paths:
     post:
       operationId: certDelete
       tags: [domains]
-      summary: "Forget a stored certificate."
+      summary: "Remove a stored certificate."
       x-loft-perm: "domains:change"
       security:
         - bearerAuth: []
@@ -3258,7 +3328,7 @@ paths:
               $ref: "#/components/schemas/ID"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3277,14 +3347,14 @@ paths:
     get:
       operationId: mailGet
       tags: [mail]
-      summary: "Mail domains, boxes, aliases."
+      summary: "List mail domains, mailboxes and aliases."
       x-loft-perm: "mail:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3303,14 +3373,14 @@ paths:
     get:
       operationId: mailStats
       tags: [mail]
-      summary: "Queue and disk stats."
+      summary: "Get mail queue statistics and disk usage."
       x-loft-perm: "mail:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3329,7 +3399,7 @@ paths:
     get:
       operationId: mailDNSGet
       tags: [mail]
-      summary: "DNS records mail needs for a domain."
+      summary: "List the DNS records required for email delivery on a domain."
       x-loft-perm: "mail:view"
       security:
         - bearerAuth: []
@@ -3339,10 +3409,10 @@ paths:
           in: query
           required: true
           schema: {type: string}
-          description: mail domain
+          description: "Mail domain"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3360,7 +3430,7 @@ paths:
     post:
       operationId: mailDNSCreate
       tags: [mail]
-      summary: "Create the mail DNS records at the provider."
+      summary: "Create the required mail records with the DNS provider."
       x-loft-perm: "mail:change"
       security:
         - bearerAuth: []
@@ -3374,7 +3444,7 @@ paths:
               $ref: "#/components/schemas/MailDomainName"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3407,7 +3477,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3440,7 +3510,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3473,7 +3543,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3506,7 +3576,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3539,7 +3609,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3558,7 +3628,7 @@ paths:
     post:
       operationId: mailApply
       tags: [mail]
-      summary: "Write Postfix/Dovecot/OpenDKIM from mail.json."
+      summary: "Generate the Postfix, Dovecot and OpenDKIM configurations from mail.json."
       x-loft-perm: "mail:change"
       security:
         - bearerAuth: []
@@ -3566,7 +3636,7 @@ paths:
           csrfToken: []
       responses:
         "202":
-          description: Job started; poll GET /api/jobs/{id}
+          description: Job accepted. Poll GET /api/jobs/{id} for progress.
           content:
             application/json:
               schema:
@@ -3599,7 +3669,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3618,14 +3688,14 @@ paths:
     get:
       operationId: sysUsers
       tags: [system]
-      summary: "Host Unix users the panel may manage."
+      summary: "List Unix accounts the panel can manage on the host."
       x-loft-perm: "system:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3658,7 +3728,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3691,7 +3761,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3710,14 +3780,14 @@ paths:
     get:
       operationId: guardGet
       tags: [system]
-      summary: "fail2ban-style login guard: bans and settings."
+      summary: "Get sign-in protection settings and blocked addresses."
       x-loft-perm: "system:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3735,7 +3805,7 @@ paths:
     post:
       operationId: guardSet
       tags: [system]
-      summary: "Change guard thresholds."
+      summary: "Change the thresholds for blocking failed sign-in attempts."
       x-loft-perm: "system:change"
       security:
         - bearerAuth: []
@@ -3749,7 +3819,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3782,7 +3852,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3815,7 +3885,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3834,14 +3904,14 @@ paths:
     get:
       operationId: backupGet
       tags: [system]
-      summary: "Backup schedule, stores, and copies on disk."
+      summary: "Get the backup schedule, storage locations and backups on disk."
       x-loft-perm: "system:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3860,14 +3930,14 @@ paths:
     get:
       operationId: backupJob
       tags: [system]
-      summary: "Helper job for backup/restore."
+      summary: "Get the status of the backup or restore job."
       x-loft-perm: "system:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3886,7 +3956,7 @@ paths:
     post:
       operationId: backupSettings
       tags: [system]
-      summary: "Schedule, keep, destination store, mail-on-fail."
+      summary: "Set the backup schedule, retention policy, destination and failure notifications."
       x-loft-perm: "system:change"
       security:
         - bearerAuth: []
@@ -3900,7 +3970,7 @@ paths:
               $ref: "#/components/schemas/BackupSettings"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3919,7 +3989,7 @@ paths:
     post:
       operationId: backupPhrase
       tags: [system]
-      summary: "Set or rotate the backup encryption phrase."
+      summary: "Set or change the backup encryption passphrase."
       x-loft-perm: "system:change"
       security:
         - bearerAuth: []
@@ -3933,7 +4003,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3952,7 +4022,7 @@ paths:
     post:
       operationId: backupStoreSave
       tags: [system]
-      summary: "Add, test, or delete a remote store (S3/SFTP)."
+      summary: "Add, test or remove a remote backup destination (S3 or SFTP)."
       x-loft-perm: "system:change"
       security:
         - bearerAuth: []
@@ -3966,7 +4036,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -3993,7 +4063,7 @@ paths:
           csrfToken: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -4012,7 +4082,7 @@ paths:
     post:
       operationId: backupRetry
       tags: [system]
-      summary: "Retry delivery of an existing backup to its store."
+      summary: "Retry sending an existing backup to its destination."
       x-loft-perm: "system:change"
       security:
         - bearerAuth: []
@@ -4048,7 +4118,7 @@ paths:
     post:
       operationId: backupFetch
       tags: [system]
-      summary: "Download a named copy from a store."
+      summary: "Download a backup by name from a storage location."
       x-loft-perm: "system:change"
       security:
         - bearerAuth: []
@@ -4062,7 +4132,7 @@ paths:
               $ref: "#/components/schemas/BackupFetch"
       responses:
         "202":
-          description: Job started; poll GET /api/jobs/{id}
+          description: Job accepted. Poll GET /api/jobs/{id} for progress.
           content:
             application/json:
               schema:
@@ -4081,7 +4151,7 @@ paths:
     post:
       operationId: backupUpload
       tags: [system]
-      summary: "Upload a .lpbak copy from the browser. Raw body, magic prefix, not JSON."
+      summary: "Upload a .lpbak file from the browser. Send the original binary file as the request body, including its signature."
       x-loft-perm: "system:change"
       security:
         - bearerAuth: []
@@ -4092,10 +4162,10 @@ paths:
         content:
           application/octet-stream:
             schema: {type: string, format: binary}
-        description: Raw loft backup (.lpbak); first bytes are the magic.
+        description: "Binary .lpbak file starting with the loft backup file signature."
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -4114,7 +4184,7 @@ paths:
     post:
       operationId: backupRestore
       tags: [system]
-      summary: "Restore from a local copy. Needs the phrase."
+      summary: "Restore a local backup using its passphrase."
       x-loft-perm: "system:change"
       security:
         - bearerAuth: []
@@ -4128,7 +4198,7 @@ paths:
               $ref: "#/components/schemas/BackupRestore"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -4147,14 +4217,14 @@ paths:
     get:
       operationId: settingsGet
       tags: [settings]
-      summary: "Session limits, language, notify (password never returned), node/panel names."
+      summary: "Get session limits, language, notification settings and node and panel names. The response omits the password."
       x-loft-perm: "settings:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -4193,14 +4263,14 @@ paths:
                 png:
                   type: string
                   format: byte
-                  description: "Required only for custom. Transparent PNG up to 256 by 256 pixels in base64."
+                  description: "Required only for custom. Supply a Base64-encoded transparent PNG up to 256 × 256 pixels."
                 preview:
                   type: boolean
                   default: false
-                  description: "Render a dummy link without changing settings."
+                  description: "Preview a sample link without changing the saved settings."
       responses:
         "200":
-          description: "Selected qr_logo and qr_preview SVG for a dummy link."
+          description: "Selected qr_logo and the qr_preview SVG for a sample link."
           content:
             application/json:
               schema:
@@ -4215,7 +4285,7 @@ paths:
     post:
       operationId: settingsPanel
       tags: [settings]
-      summary: "Session idle/max, lang (en|ru|zh), port_activity, .loft name template."
+      summary: "Set session timeouts, lang (en, ru or zh), port_activity and the .loft filename template."
       x-loft-perm: "settings:change"
       security:
         - bearerAuth: []
@@ -4229,7 +4299,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -4248,14 +4318,14 @@ paths:
     get:
       operationId: timezoneGet
       tags: [settings]
-      summary: "Host timezone."
+      summary: "Get the host’s time zone."
       x-loft-perm: "settings:view"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -4273,7 +4343,7 @@ paths:
     post:
       operationId: timezoneSet
       tags: [settings]
-      summary: "Set host timezone through panel-adm."
+      summary: "Set the host’s time zone through loft-panel-adm."
       x-loft-perm: "settings:change"
       security:
         - bearerAuth: []
@@ -4287,7 +4357,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -4306,7 +4376,7 @@ paths:
     post:
       operationId: settingsNotify
       tags: [settings]
-      summary: "SMTP event letters. Empty password keeps the stored one."
+      summary: "Configure SMTP event notifications. Leave the password empty to keep the stored password."
       x-loft-perm: "settings:change"
       security:
         - bearerAuth: []
@@ -4320,7 +4390,7 @@ paths:
               $ref: "#/components/schemas/Object"
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:
@@ -4339,7 +4409,7 @@ paths:
     post:
       operationId: settingsNotifyTest
       tags: [settings]
-      summary: "Send a test letter with the stored SMTP settings."
+      summary: "Send a test email using the stored SMTP settings."
       x-loft-perm: "settings:change"
       security:
         - bearerAuth: []
@@ -4347,7 +4417,7 @@ paths:
           csrfToken: []
       responses:
         "200":
-          description: JSON; Cache-Control no-store
+          description: "JSON response with Cache-Control: no-store."
           content:
             application/json:
               schema:

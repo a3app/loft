@@ -1,33 +1,35 @@
-# loft · server panel
+# loft server panel
 
 **English** · [Русский](DESIGN_ru.md) · [中文](DESIGN_zh.md)
 
-Interactive mock: [`index.html`](index.html) (open in a browser; UI text is Russian, English and Chinese come with the build). Brand: [`brand/`](../../../docs/brand/). Package: [../README.md](../README.md).
+Open the [interactive prototype](index.html) in a browser. The standalone file uses Russian. The build includes English and Simplified Chinese. See the [brand assets](../../../docs/brand/) and the [panel installation guide](../README.md).
 
 ---
 
-## 1. Product
+## 1. Overview
 
-One server, one owner. The panel installs and configures a loft node and what lives next to it. Nothing is installed unless the operator picks it in **Packages**. Panel users and loft members are different things: a user logs in to the panel, a member holds an `lt_…` key.
+Each panel manages one server and has one owner. The panel installs and configures the loft node and the optional components the administrator selects under **Packages**. Panel accounts grant access to the management interface. Network members use an `lt_…` key to connect to loft.
 
-Install: one command (`curl | sh` or `.deb`), then a five-step wizard in the browser. Step 5 is the first package choice; nothing is preselected.
+Install the panel with `curl | sh` or the `.deb` package, then complete the five-step wizard in your browser. The last step lets you select packages. All packages are initially unchecked.
 
-Languages: Russian is the source; `en.js` and `zh.js` map every Russian string to English and Simplified Chinese, and `i18n.js` swaps the drawn page. The header select EN / RU / 中文 (and the select on the sign-in card, in the phone menu, and in the wizard) switches English / Russian / 中文 per browser; the panel default is in Settings. A test fails when a Russian string has no English or Chinese.
+The language selector (EN / RU / 中文) appears in the header, on the sign-in screen, in the mobile menu and in the setup wizard. Your choice applies to the current browser. Set the panel’s default language in **Settings**.
 
-## 2. Shell
+Russian is the source language. `en.js` and `zh.js` contain the English and Simplified Chinese translations. `i18n.js` updates text on the current page. The translation test fails if either translation is missing.
 
-| Part | Size |
+## 2. Page layout
+
+| Element | Layout and behavior |
 |------|------|
-| Top bar | 64 px, ink. Mark from `docs/brand/svg` only; search (⌘K / Ctrl+K), language, the “login · role” button with a menu of My account and Sign out |
-| Help | (?) by the title and Help in the phone menu open a side panel: what the section is for, common tasks, what to check when something is wrong, a link to the panel guide |
-| Menu | 264 px, collapses to a 72 px rail; ≤ 599 px full screen behind ☰ |
-| Page | padding 0 32 56 (24 at ≤ 959, 16 on phone); title 28/36 (20/28) + (?) + description |
-| Blocks | title, description, buttons (40 px, r4, gap 16), table |
-| Tables | rows 48, first column sticky, side scroll inside the table only |
-| Edit | dialog 500 px centered; full screen on phone with sticky footer |
-| Fields | label on the border |
+| Top bar | 64 px high, with an Ink background and a logo from `docs/brand/svg`. Includes search (⌘K or Ctrl+K), the language selector and the account menu (login and role) with **My account** and **Sign out**. |
+| Help | The question mark next to the title and **Help** in the mobile menu open a side panel with common tasks, troubleshooting tips and a link to the relevant guide. |
+| Menu | 264 px wide, or 72 px when collapsed. At widths of 599 px or less, ☰ opens a full-screen menu. |
+| Page | Padding is 0 at the top and 56 px at the bottom. Side padding is 32 px, 24 px at widths up to 959 px and 16 px on phones. The title uses 28 px type with 36 px line height (20/28 on phones), followed by a help button and a description. |
+| Blocks | Each section contains a title, description, buttons and a table. Buttons are 40 px high with a 4 px corner radius and 16 px between them. |
+| Tables | Rows are 48 px high. The first column stays fixed as the table scrolls horizontally. |
+| Edit dialog | Centered, 500 px wide. On phones the dialog fills the screen and the action bar stays at the bottom. |
+| Fields | Labels sit on the field border. |
 
-Palette: Ink `#1A1714`, Stone `#B7A99A`, Copper `#C67B3A`, Lamp `#E8B84A`, Snow `#F3EDE4`, Paper `#E8DFD2`, Mute `#8A7E72`. Font: Avenir Next. VLAN colours add four muted tones to Copper, Lamp and Stone.
+The palette includes Ink `#1A1714`, Stone `#B7A99A`, Copper `#C67B3A`, Lamp `#E8B84A`, Snow `#F3EDE4`, Paper `#E8DFD2`, Mute `#8A7E72`. The interface uses Avenir Next. VLANs use Copper, Lamp, Stone and four additional muted colors.
 
 ## 3. Menu
 
@@ -35,92 +37,197 @@ Palette: Ink `#1A1714`, Stone `#B7A99A`, Copper `#C67B3A`, Lamp `#E8B84A`, Snow 
 |-------|---------|
 | Status | Overview |
 | Internet | Adapters, External channels, Connection priorities (access policies · applying policies) |
-| loft network | Node, Members, Segments |
+| loft network | loft node, Members, Segments |
 | Domains and mail | Domains (zones, records, certificates, DNS providers), Mail (with the mail server package) |
 | Management | Packages, Users (list · roles · sessions · log), System (guard, backups, Linux accounts), Settings |
 
-A screen or a checkbox that needs a package not installed is **hidden**, not disabled.
+The panel hides pages and checkboxes that require a package until that package is installed.
 
-## 4. Segments: a network is a managed switch
+## 4. Network segments and ports
 
-Each loft network looks like a switch. A member is a port. A segment is a bridge (Keenetic-style): its own CIDR, gateway, DHCP pool, DNS and `peers`. VLAN ID is a property of the bridge, not its key: the default segment shows “Not used” (native, id 0); others have a unique number 1–4094 (`create vlan N`); changing it rewrites `config member … vlan` and `rule vlan`. Empty VLAN CIDR is L2-only inside the default overlay. A port is in one segment (access). The faceplate dropdown is in / out; tagged is greyed, the node has no trunk. `#segments/<id>` is the segment (0 = untagged default); tabs across the top switch segments, plus adds one. Segment CIDRs must not overlap. The model is `netconf.Network`; nothing is stored outside `network.conf`. On policy application a segment can take an internet policy (`rule vlan N`).
+The panel represents a loft network as a managed switch. Each member corresponds to an access port in exactly one segment. Each segment acts as a bridge with its own subnet, gateway, DHCP pool, DNS settings and `peers` policy. Segment subnets must not overlap.
 
-| Tab | What |
+The VLAN ID is a bridge setting. The default segment is untagged (ID 0) and displays “Not used”. Other segments have unique VLAN IDs from 1 to 4094 (`create vlan N`). Changing an ID updates `config member … vlan` and `rule vlan`. A VLAN without a CIDR provides only layer 2 isolation within the default network.
+
+Open `#segments/<id>` to view a segment. ID 0 opens the default segment. The port menu controls membership. Tagged mode is unavailable because the node does not support VLAN trunks. In **Applying policies**, you can assign an internet access policy to an entire segment (`rule vlan N`). The panel uses `netconf.Network` and stores the entire configuration in `network.conf`.
+
+| Tab | Contents |
 |-----|------|
-| Segments | Named tabs of segments and a plus. The open tab: port faceplate (in / out), VLAN ID, then IP settings. Add a segment |
-| Access rules | Effective access grid VLAN × VLAN after the ACL and `peers`; partial allows (proto/port/host) are noted in the cell. Ordered ACL list, ↑↓, rule dialog with a live config line |
-| Network settings | Overlay id, MTU (default 1280), p2p, node DNS upstream, session timers, routes |
-| Config | `network.conf` in node syntax. Two-way: text edits update the switch, switch edits rewrite the text. Error shows the line number with the node's own message |
+| Segments | Select a named tab to view port membership, VLAN ID and IP settings. Use **+** to add a segment. |
+| Access rules | The VLAN access matrix shows the combined effect of ACLs and `peers`. Cells show any protocol, port or host restrictions. Use ↑ and ↓ to reorder ACL rules. The editor previews the resulting configuration line. |
+| Network settings | Overlay network ID, MTU (1280 by default), peer-to-peer settings, the node’s upstream DNS server, session timers and routes |
+| Config | Edits to `network.conf` update the switch diagram and vice versa. A parse error shows the line number and the node’s message. Apply remains unavailable until the error is fixed. |
 
 The panel parser and renderer mirror `ParseCommands`, `RenderCommands` and `ParseACLLine` in `internal/netconf`. Output must round-trip through the Go code unchanged.
 
-Draft vs applied: every change stays in a draft. A bar shows how many lines differ; **What changed** shows a diff with context; **Apply** has the node re-read the network live; **Revert** drops the draft.
+The panel keeps changes in a draft and shows a count of changed lines. **What changed** displays those lines in context. **Apply** reloads the network configuration without restarting the node. **Cancel** discards the draft.
 
-## 5. Node
+## 5. loft node
 
-Tabs: Main (role, listen, advertise, certificate from Domains, fronts — default GET; ws/h2/quic/h3 opt-in, `get_h2`, `get_down`, `pad_max`), Masking (decoy list, `mask` and `pbk`, cover site, request paths), Relays and CDN (`enrol`, `relays[]`, `cdn_peers`), Lists (signed lists for clients; egress rules reuse them), Access (controller key, shared token, token rotation, trace).
+**Main** shows the node role, version, start time, services listening on TCP and UDP port 443 and the number of member keys. It also provides restart controls and the service log. The role, client address (`advertise`) and certificate from **Domains** are read-only here. Change them in the wizard.
 
-QUIC and HTTP/3 stay selectable while decoy is on: the node advertises `quic_mark` / `h3_mark` instead of raw quic/h3. Member `loft://` includes query `pbk` when mask is on.
+The listening address (`listen`) and transports are configurable. GET is enabled by default. Enable `ws`, `h2`, `quic` and `h3` individually. GET settings include `get_h2`, `get_down` and `pad_max`. If a web server shares UDP port 443 with the node, marked loft QUIC packets go to the node and other packets go to the web server.
+
+**Masking** lists the upstream web servers (`decoy`), starting with the panel’s server. This tab also contains handshake masking (`mask`), the `pbk` key, the site directory and request paths.
+
+**Relays and CDN** controls admission (`enrol`), relay weights, transports and retirement (`relays[]`), and CDN ranges (`cdn_peers`). The node reports relay status, connections and response times. A button fetches Cloudflare address ranges.
+
+**Lists** manages named lists of domains, domain suffixes and subnets. You can create, import and edit lists. Clients receive signed lists, and egress rules can reference them.
+
+**Access** shows the controller key and shared token settings. You can rotate the node token and configure session logging (`trace`).
+
+With `decoy` enabled, QUIC and HTTP/3 remain available. The node advertises them as `quic_mark` and `h3_mark`. When masking is enabled, the member’s `loft://` link includes the `pbk` query parameter.
+
+The panel keeps edits in a draft. **Apply** restarts the node, except when only relay settings change. Every five seconds the node reports which devices are online. **Members** shows the online count, total device count and last activity. **Segments** marks active ports.
 
 ## 6. Internet
 
-**Addresses and routes.** Address table: address (primary, added in the panel, channel), interface, gateway, who listens, PTR. Route table: destination, via, interface, source (system, panel, channel). The panel adds and removes only its own addresses and routes; system ones are left alone. A change is live at once and undone after 2 minutes unless confirmed on the bar (a timer on the server, so it works without the panel; a reboot also drops an unconfirmed change). What the panel owns is in `/etc/loft-panel/net.json`, applied at boot.
+**Addresses and routes.** The address table identifies primary, panel-managed and channel addresses. It shows the interface, gateway, listening services and PTR record. The route table shows the destination, next hop, interface and source (system, panel or channel). The panel manages only addresses and routes it created.
 
-**External channels.** Sections follow the installed packages; SSTP and proxies are built into loft and always there. A row has a switch, the title with the system name and the state under it (up, connecting, down, off, waiting for authorisation), and delete. The title is free text up to 40 characters, for the panel only; the system name (`wg0`, `ovpn0`, `zt0`, `sstp0`, `px0`, `xr0` — the next free number) is set by the panel on create and never changes.
+Changes take effect immediately. Confirm them within two minutes or the server reverts them, even if the panel is unavailable. Rebooting also discards unconfirmed changes. The panel saves its settings in `/etc/loft-panel/net.json` and applies them at boot.
+
+**External channels.** Available sections depend on the installed packages. SSTP and proxies are built in. Each row has an on/off switch, a display name, the system name, a status (up, connecting, down, disabled or awaiting authorization) and a delete button. Display names can contain up to 40 characters and appear only in the panel. The panel assigns a permanent system name using the next available number (`wg0`, `ovpn0`, `zt0`, `sstp0`, `px0` or `xr0`).
 
 | Section | Table | Dialog |
 |---------|-------|--------|
-| WireGuard (package) | connection, address, peer, sent, received, peer address and port, latest handshake | private key + key pair generation, public key, address in the tunnel, listen port; peers: name, public and preshared key, address and port, allowed subnets, keepalive; folded: MTU, link check. A `.conf` upload fills the dialog |
-| VPN connections | connection, VPN type, server, sent, received, address | SSTP: server, user, password, authentication (Auto, MS-CHAP v2, PAP), skip the certificate check. OpenVPN (package): `.ovpn` text or upload, user and password; folded: take routes (never the default route) |
-| ZeroTier (package) | connection, network, network ID, local ID, IP, sent, received | network ID (16 hex), authorisation hint; folded: take addresses and routes from the network |
-| Proxies | connection, type, address, login, sent, received, via | HTTP / HTTPS / SOCKS5, address:port, no login or user and password; folded: connect through, UDP (direct, through SOCKS5, block) |
-| Xray (package) | connection, server, via, sent, received | a `vless://` `trojan://` `ss://` link, parsed; connect through WireGuard, OpenVPN, ZeroTier or a proxy |
+| WireGuard (package) | Connection, address, peer, bytes sent and received, peer endpoint and latest handshake | Enter or generate a key pair, set the tunnel address and listening port, or import a `.conf` file. Each peer has a name, public and preshared keys, an endpoint, allowed subnets and a keepalive interval. Advanced settings include MTU and connectivity checks. |
+| VPN connections | Connection, VPN type, server, bytes sent and received, address | SSTP settings include the server, credentials, authentication method (Auto, MS-CHAP v2 or PAP) and an option to skip certificate verification. For OpenVPN, paste the configuration or upload an `.ovpn` file and enter credentials. Imported routes exclude the default route. |
+| ZeroTier (package) | Connection, network name and ID, local ID, IP address, bytes sent and received | Enter the 16-digit hexadecimal network ID and follow the authorization prompt. Advanced settings control whether the network supplies addresses and routes. |
+| Proxies | Connection, type, address, login, bytes sent and received, upstream connection | Choose HTTP, HTTPS or SOCKS5, specify a host and port, and enter credentials if required. Advanced settings select the upstream connection and how to handle UDP (direct, via SOCKS5 or blocked). |
+| Xray (package) | Connection, server, upstream connection, bytes sent and received | The panel parses `vless://`, `trojan://` and `ss://` links. The upstream connection can use WireGuard, OpenVPN, ZeroTier or a proxy. |
 
-Every dialog has **Use for internet exit** (the channel can be picked in rules) and **Internet availability check (Ping Check)** (off, ICMP ping, TLS handshake on a TCP port, TCP connect, or automatic HTTPS to ya.ru / nic.ru / google.com; interval, trigger threshold, host). WireGuard, OpenVPN and ZeroTier can **take incoming connections on the channel's external IP**. Passwords and keys are not shown after saving.
+Select **Use for internet egress** to make a channel available in egress rules. **Internet availability check (Ping Check)** supports ICMP ping, a TLS handshake on a TCP port, a TCP connection or automatic HTTPS checks against ya.ru, nic.ru and google.com. You can disable the check or set its target, interval and failure threshold. WireGuard, OpenVPN and ZeroTier can accept incoming connections on the channel’s external IP address. Saved passwords and keys are hidden.
 
-**Adapters** is its own menu item (`#adapters`; `#addrs` still opens it): the host NICs, their addresses and routes, and **Internet availability check (Ping Check)** of the default-route adapter (the host `direct` step). While that check fails, priorities skip “direct”. Save / Cancel. **External channels** (`#channels`) is WireGuard, VPN, ZeroTier, proxies, Xray, exit rules by address list, incoming through a channel.
+**Adapters** (`#adapters`, also available at `#addrs`) lists the host’s network interfaces, addresses and routes. You can enable **Internet availability check (Ping Check)** on the interface with the default route. If the check fails, the panel skips the direct route (`direct`) until connectivity returns. Choose **Save** or **Cancel** to finish editing.
 
-**Connection priorities** — its own menu item under Internet, two tabs with their own hashes (`#iface-priorities`, `#iface-priorities/use`; `#prio` still opens this page). The left column is the same on both tabs. System rows, not deletable: **Default policy** (a real list: the adapter with the default route and every channel marked for internet exit; new exit channels join the end; unassigned members use it) and **No internet access** (empty, members in it do not leave). Then the operator’s policies. **Internet access policies**: for the default policy and a user policy, every connection with “Use for internet exit” plus the host adapter: a drag handle (order), a “use” tick, a state dot, the name, system name · type · state, “now” on the current one (failover), the speed limit (↓/↑ Mbit/s or —) and a pencil → the “Speed limit” dialog (incoming and outgoing: off or 1…500 Mbit/s, shared by everyone who leaves by the policy). Below the table: “Add new connections automatically”, “If none of them works” (direct or block). Dragging the order and the “use” ticks wait for Save / Cancel. Auto-add and the last step still apply at once. Failover: the first working channel, the next on failure; multipath: new connections take the working channels in turn. A channel is skipped while it is off, not connected or failing its link check. **Applying policies**: on the right “Network members” and “Tags” as chips; a chip dragged onto a policy on the left is a member or tag exit rule; a member rule beats a tag; drop on the default policy clears the rule. Address lists stay in the exit rules on “External channels”.
+**External channels** (`#channels`) groups WireGuard, VPN, ZeroTier, proxy and Xray connections. It also contains address list rules and inbound settings.
 
-**Exit rules**: a member, a tag or an address list from `node.conf` → a policy (or direct, block); checked top down, arrows reorder; the “Default policy” row is where everything else goes. The end of a row is the policy’s channel order, a link to “Connection priorities”. The server itself always leaves directly; so do ICMP and DNS queries to the node.
+### Connection priorities
 
-**Incoming through a channel**: channel, external address, address in the channel, who listens.
+Under **Internet**, open **Connection priorities**. The two tabs, **Internet access policies** (`#iface-priorities`) and **Applying policies** (`#iface-priorities/use`), share the same list of policies on the left. The older address `#prio` still works.
 
-How it works: every kernel channel has its own routing table and an `oif` rule, so only the node's sockets bound to it use it — the server's default route never changes. WireGuard subnets go into the main table. The node gets `egress.conf` and re-reads it without a restart; it holds SSTP and proxies itself, Xray is a separate unit with one local SOCKS inbound per channel.
+Two built-in policies appear above the operator’s policies and cannot be deleted. **Default policy** applies to members without an explicit assignment. It includes the host’s default route interface and all channels enabled for internet egress. New channels appear at the end. **No internet access** has no channels and blocks internet access.
 
-## 6a. loft node
+**Editing a policy.** The default and custom policies list the host adapter and eligible channels. Each row shows the display name, system name, type, status indicator and upload and download limits in Mbit/s. A dash means no limit. In failover mode, the active channel is marked “now”. The pencil opens **Speed limit**. Set each direction to 1–500 Mbit/s or turn the limit off. The limit is shared by all members using the policy.
 
-Tabs: **Main** (state: role, version, up since, who is on TCP/UDP 443, member keys; restart and service log; listen; role, client address and certificate read-only, changed in the wizard; fronts — with a web server in front, UDP/443 is shared: marked loft QUIC goes to the node, other packets to the web server; HTTP/2 connections for GET), **Masking** (web servers behind the node — the first is the panel’s own; handshake masking and the pbk key; site directory; request paths), **Relays and CDN** (relays with weight, fronts and retire; who may connect; state, connections and response from the node’s report; Cloudflare with ranges fetched on a button), **Lists** (named lists of domains, .suffixes and subnets; create, load from a file, edit), **Access** (controller key, shared token, node token change, session log). Changes pile up in a draft; Apply restarts the node, relays apply without a restart. The node reports who is online every 5 s: Members shows devices online / total and last seen, Segments lights the ports.
+Drag rows to set the order and select **Use** to include a connection. Confirm with **Save** or discard changes with **Cancel**. The options **Add new connections automatically** and **If none of them works** take effect immediately. The latter lets you choose between a direct connection and blocking traffic.
+
+**Channel selection.** Failover uses the first working channel and switches to the next one on failure. Multipath assigns new connections to working channels in turn. Both modes skip channels that are disabled, disconnected or failing their connectivity checks.
+
+**Applying policies.** Drag a member or tag from the right onto a policy on the left. A member rule takes precedence over a tag rule. Drop the item on **Default policy** to remove the assignment. Address list rules remain under **External channels**.
+
+**Egress rules** match a member, a tag or an address list from `node.conf`. Each rule selects a policy, sends traffic directly or blocks it. The panel evaluates rules from top to bottom. Use the arrows to reorder them. Unmatched traffic uses **Default policy**. Each row ends with the channel order and a link to **Connection priorities**. The server’s own traffic, ICMP and DNS queries to the node always use the direct route.
+
+**Inbound via channel** shows the channel, external address, address within the channel and listening services.
+
+Each channel managed by the kernel has its own routing table and `oif` rule. Only node sockets bound to the channel use that table. The server’s default route stays unchanged. WireGuard subnets go into the main routing table. The node reloads `egress.conf` without restarting and handles SSTP and proxies directly. Xray runs as a separate service with a local SOCKS listener for each channel.
 
 ## 7. Packages
 
-Table: package, state, version, ports / disk, actions (settings, update to, install, on/off, remove). A tool without a service (WireGuard, OpenVPN, SSTP) shows “installed” and has no on/off; the base is never switched off (the panel is reached through it). Remove asks first, with an optional “wipe data”. Groups: Base (node, web server, panel; not removable), Protocol servers (Telegram MTProto proxy on mtg, later VLESS / Trojan / Shadowsocks on Xray-core), VPN clients, Mail (server, Rspamd, webmail), Guard (guard, fail2ban). The MTProto package installs a pinned GitHub release of 9seconds/mtg (SHA-256 in the catalog), listens on TCP 8448 (443 belongs to loft-node), and its settings dialog gives the `tg://proxy` link for Telegram clients. A **Running now** card shows the job log while it runs; afterwards **Last job** stays with its log for 10 minutes after success and until the next job after a failure. Updates come from GitHub Releases: mode (default: check and notify), channel, window, SHA256SUMS, rollback; “Update to X” appears when a newer release is found. The “also update packages” option comes with Xray, which is what it would update.
+The package table shows status, version, ports, disk usage and available actions. You can install, configure, update, enable, disable or remove a package. Tools without a service, such as WireGuard, OpenVPN and SSTP, show “Installed” without an on/off switch. Removal requires confirmation and offers an option to delete data.
 
-## 8. Sign-in, wizard, domains, mail
+The base group includes the node, web server and panel. These components provide access to the panel and cannot be disabled or removed. Other groups cover protocol servers, VPN clients, mail (server, Rspamd and webmail) and protection (Guard and fail2ban). The protocol server group includes the Telegram MTProto proxy. Support for VLESS, Trojan and Shadowsocks through Xray-core is planned.
 
-- **Sign-in** (`#login`): full screen, user, password, Remember me, language; “Can't sign in” → `sudo loft-panel passwd admin`. Remember me keeps the cookie until the session lifetime in Settings and skips idle sign-out.
-- **Wizard** (`#setup`): Administrator → Domain and DNS (Cloudflare, DigitalOcean, Namecheap or manual; records the panel will create) → Certificate (Let's Encrypt, DNS-01 or HTTP-01, progress) → First member (QR and `loft://`) → Packages (nothing preselected; antispam and webmail appear under the mail server; with a choice the panel opens on Packages, showing the install). Settings can reopen it.
-- **Domains** (`#domains`): zones table and all certificates; a zone row opens its own page `#domains/<zone>` with a “← Domains” link: how DNS is kept and the registration date, records (panel-made ones marked and updated on IP change; a manual zone adds a **Check** column — present / missing / different value — and a **Check records** button; from 9 records, search by name, type and value and a type filter), **Zone settings**, certificates for the zone’s names with **Issue certificate** for it. A zone page’s address can be bookmarked: after sign-in the panel opens it. New domain: zone (suggested from the provider’s zones), where DNS is managed — an added access or Manual, create A/AAAA for the server names and CAA right away; mail records come from the Mail section. Deleting a zone asks first: the records at the provider stay. Record: an existing one keeps its type and name, priority for MX/SRV, TTL auto / 5 minutes / 1 hour / 1 day, “Update when the server IP changes” for A/AAAA. Certificate: names, HTTP-01 / DNS-01 check, where used (loft node, panel, mail when the mail package is on; fixed once issued), **Issue again**; the node’s and the panel’s certificates cannot be deleted. PEM upload asks where to use it. DNS providers: the accesses with delete; adding checks the access (**Check and add**), Namecheap also asks for the API user and shows the server IP to allow.
-- **Mail**: its own list of mail domains (typed by name, with the zones of Domains as suggestions); each has the server name mail.<domain> — MX, IMAP/SMTP for programs, webmail. Domain dialog: accept mail (a disabled domain keeps its mailboxes), DKIM signing (the panel makes the key; selector under “More”), catch-all; delete asks whether to erase the letters. Mailboxes (owner, quota bar, forward, state), aliases and the catch-all row; DNS records with their values (MX, A/AAAA of mail.<domain>, SPF of the domain and of the server name, DKIM, DMARC, PTR) with “Create missing” for zones with a DNS provider — a foreign MX (registrar forwarding) is replaced with mail.<domain>; existing SPF and DMARC are left alone; the certificate of mail.<domain> with “Issue”; services, queue and the last day’s counts, mail program settings. Mailbox dialog: password (generator; shown once after saving), quota, forward copies, send-only, enabled, client settings. If an apply fails the Postfix/Dovecot check, the previous files are restored and a bar shows the error with “Apply again”.
-- **Package picker**: presets (everything, as now), search, groups; state word and checkbox on the right; base locked; antispam and webmail show only under the mail server; footer counts what will be installed and removed; “wipe data” only when something is removed.
-- **System**: protection is fail2ban (the Guard package); the block shows when it is installed: failed panel logins always, ssh and mail logins by a checkbox, scanners (requests for /wp-login.php, /.env and the like) on the first hit; bans cover every port; the same numbers drive the panel’s own login lock; the allowed list says whether your address is in it; a manual ban for 24 h, 7 days or for good with a reason (your own address, the loopback and the allowed list are refused); the banned table with reason and time left, “Lift”. Backups: schedule (daily or Sundays at 04:00, or by hand), how many to keep, where (a store or this server only — the two newest always stay on the server), what goes in (node and panel always, mail by choice); a copy is encrypted to the recovery phrase’s key — the server keeps only the public half and shows the phrase once (“Written down”); history with the outcome and “Restore”; the restore dialog: the copy (from history, the copy before a restore, from a file), the parts (only those in the copy), the phrase; before swapping anything the panel makes a copy of the current state. Stores: S3 (address, bucket and path, keys), SFTP (the server’s own key, the host key remembered), a directory on the server; “Check access” writes and removes a probe. Linux accounts (root and people, UID 1000 and up): no sudo / sudo with a password / sudo without one, an optional password (for sudo; shown once), SSH keys, a temporary lock, delete with or without the home directory; the panel will not leave the server without an account that logs in by key and can become root; the caption says whether sshd takes passwords.
-- **Users**: user dialog (role, password or a 24 h invitation — the link is shown once and opens an “Invitation to the panel” page, API token issue/rotate/revoke — shown once, can sign in), role dialog with a section × none/view/change matrix; the server checks the role on every request and the menu shows only visible sections. Sessions with end, API token rows with revoke; a log of every change made through the panel and the API, filtered by who.
-- **Overview**: six cards — node (state, role, address, listen, fronts, other traffic, certificate, version, up since), members (on / online / off), network (main and extra IPs, IPv6, channel addresses), domains, server (OS, CPU, memory, disk, traffic over a day), events (the latest log entries, with rights to Users). The foot of the phone menu shows the real node state.
-- **My account** (`#me`, from the “login · role” menu and an icon in the phone menu): login, role, last sign-in and the role’s rights; password change with the current password — the other own sessions end; own API token (issue, reissue, revoke, shown once); own sessions with End and End the others; Sign out. Open to every role without rights to Users.
-- **Search** (top bar button, ⌘K / Ctrl+K): sections, members, connections, zones, mailboxes, users and packages — only what the role sees; ↑ ↓ and Enter; a pick opens the section and the object itself.
-- **Log**: labels for every change; what the panel does by itself is written as “system” — certificate renewal (and failure), new server addresses in DNS, a scheduled backup, an automatic update, a sign-in block.
-- **Wizard, Domain and DNS step**: the records table has a Now column — what DNS holds now (“already there”, another value or “no record”); under the name, “Zone · registered until”.
-- **Segments, Config**: the node’s parser checks the text too; its error with the line blocks Apply.
-- **Settings**: run the wizard again (from Domain and DNS); the panel address is read-only, names and certificates change in the wizard; default language (English, Russian, Chinese); server time zone (the update window follows it); idle sign-out and session lifetime; .loft outbound name parts (checkboxes host / member / front, default member+front, e.g. `bob-get`); notifications through an external SMTP server (recipient, sender, server, port, encryption, login, password — never shown after saving), events: certificate ends in 14 days, update or rollback, node did not start, a scheduled backup failed; a test letter.
-- **Footer and “About loft panel”**: at the bottom right of every page — “Runs on loft-panel <version>” (a button that opens “About loft panel”) and “Made with love ♥ by A³” (a name, not translated). The “About loft panel” page: what the panel does, the developer, open components, the version. /api/state returns the version to signed-in users only.
+The MTProto package installs the version of 9seconds/mtg specified in the catalog, which also contains the SHA-256 checksum. The proxy listens on TCP port 8448 because loft-node uses port 443. The settings dialog provides a `tg://proxy` link for Telegram.
 
-## 9. Needs in the node
+**Running now** shows the current job log. After success, **Last job** keeps the log visible for ten minutes. After failure, the log stays visible until the next job.
 
-| Gap | Blocks |
+**Updates from releases** lets you select a GitHub Releases channel, schedule an update window and choose an update mode. The default is to check and notify. When a new release is available, **Update to X** appears. The panel verifies downloads against `SHA256SUMS` and supports rollback. The option to update packages alongside the panel applies to Xray when available.
+
+## 8. Panel screens
+
+### Sign-in and setup
+
+The full-screen sign-in form (`#login`) includes a username, password, language selector and **Remember me**. With this option enabled, inactivity does not end the session. The cookie expires at the session lifetime configured in **Settings**. **Can’t log in** displays the password reset command `sudo loft-panel passwd admin`.
+
+The setup wizard (`#setup`) starts with the administrator account. In **Domain and DNS**, choose Cloudflare, DigitalOcean, Namecheap or manual configuration. The table previews the proposed records. **Now** shows whether each record already exists, differs or is missing. The zone and registration expiry appear under the name.
+
+The certificate step tracks Let’s Encrypt issuance using DNS-01 or HTTP-01. The first member receives a QR code and a `loft://` link. The final step offers optional packages. Select the mail server to see antispam and webmail. If you select any packages, the panel opens **Packages** to show installation progress. Reopen the wizard from **Settings**.
+
+### Domains and certificates
+
+**Domains** (`#domains`) lists DNS zones and certificates. Select a zone to open `#domains/<zone>`. You can bookmark this page and return to it after signing in. The **← Domains** link returns to the list. The page shows the DNS provider or manual mode, registration expiry, records, **Zone settings** and certificates for names in the zone.
+
+When adding a domain, select a suggested zone or enter its name. Choose a saved provider account or manual DNS management. You can create A and AAAA records for the server names and a CAA record immediately. Mail records are managed under **Mail**. Removing a zone requires confirmation and leaves the provider’s records intact.
+
+**DNS records.** The panel marks records it created and updates them when the server IP changes. For manual zones, **Check records** fills the **Check** column with the result for each record (present, missing or different). With nine or more records, you can search by name, type or value and filter by type.
+
+The name and type of an existing record are fixed. MX and SRV records have a priority. TTL options are automatic, five minutes, one hour and one day. A and AAAA records can track changes to the server IP.
+
+**Certificates.** Select **Issue certificate**, enter the names, choose HTTP-01 or DNS-01 and select where the certificate will be used (node, panel or mail if installed). You also choose the destination when uploading a PEM file. After issuance the destination is fixed. **Issue again** requests a replacement. Node and panel certificates cannot be deleted.
+
+**DNS providers** lists saved provider connections. You can remove a connection or use **Check and add** to verify a new one. Namecheap also requires the API username. The panel shows which server IP to add to the provider’s allowlist.
+
+### Mail
+
+Enter a mail domain or select a suggested zone from **Domains**. Each domain uses `mail.<domain>` for MX, IMAP, SMTP and webmail. You can turn off mail delivery without deleting mailboxes. The panel generates the DKIM key. The selector is under **More**. You can also configure a catch-all address. When deleting the domain, choose whether to erase its messages.
+
+The mailbox list shows the owner, quota usage, forwarding and status, along with aliases and the catch-all address. The mailbox dialog controls quota, forwarding copies, send-only mode and account status. It also provides client settings and a password generator. The password appears only once after saving.
+
+The DNS table shows MX, A and AAAA records for the mail host, SPF records for the domain and host, DKIM, DMARC and PTR. In provider-managed zones, **Create missing** replaces an external MX record, such as a registrar’s forwarding service, with `mail.<domain>`. Existing SPF and DMARC records remain unchanged.
+
+Use **Issue** to request a certificate for `mail.<domain>`. The page also shows service status, the queue, statistics for the last 24 hours and mail client settings. If Postfix or Dovecot rejects the new configuration, the panel restores the previous files and displays the error with an **Apply again** button.
+
+### Package selection
+
+Start with all packages or the current selection. Browse groups or search by name. Each row shows the package status and a checkbox. Base packages are locked. Antispam and webmail appear under the mail server. The footer counts the packages to install and remove. The option to delete data appears only when removing packages.
+
+### System
+
+**Protection** appears after you install Guard (fail2ban). It always monitors failed panel sign-ins. Monitoring for SSH and mail is optional. Requests for common scanner targets such as `/wp-login.php` or `/.env` trigger a ban on the first attempt. Bans apply to all ports. The panel uses the same thresholds for its sign-in limits.
+
+The allowlist indicates whether it includes your address. Manual bans require a reason and last 24 hours, seven days or indefinitely. You cannot ban your own address, a loopback address or an allowlisted address. The table shows the reason and time remaining. Choose **Remove** to lift a ban.
+
+**Backups** can run manually or at 04:00 daily or on Sundays. Choose a retention count and storage location. The server keeps the two most recent copies locally. Every backup includes the node and panel. Mail is optional. The panel encrypts each backup using a key tied to the recovery phrase. The server retains only the public key. The phrase appears once. Record it before choosing **Written down**.
+
+**Restore** opens from the backup history, which also shows the outcome of each job. Select a backup from the history, a pre-restore snapshot or an uploaded file. Choose the components to restore and enter the recovery phrase. Only components present in the backup are available. The panel saves the current state before replacing any files.
+
+**Storage** supports S3 (endpoint, bucket, path and keys), SFTP (the server’s key and the saved remote host key) and local directories. **Check access** creates and removes a test file.
+
+**Linux accounts** lists root and users with UID 1000 or higher. Choose no sudo access, sudo with a password or passwordless sudo. You can set a password for sudo (shown once), manage SSH keys, lock accounts temporarily and decide whether to delete the home directory when removing an account. At least one account must retain key-based login and the ability to become root. A note below the table indicates whether sshd accepts password authentication.
+
+### Users and permissions
+
+Assign each user a role and set a password or issue an invitation. The invitation link appears once, expires after 24 hours and opens **Invitation to the panel**. Users can sign in with an API token. The panel shows each token once and lets you issue, replace or revoke it.
+
+For each section, a role grants no access, view access or permission to make changes. The server checks permissions on every request. The menu shows only accessible sections. Administrators can end sessions, revoke tokens and filter the log of panel and API changes by **Who**.
+
+### Overview
+
+Six cards summarize the server. **Node** shows status, role, address, listening ports, transports, handling of other traffic, certificate, version and start time. **Members** counts enabled, online and disabled members. **Network** lists the primary and additional IP addresses, IPv6 and channel addresses.
+
+The remaining cards cover domains, server resources (OS, CPU, memory, disk and traffic over the past day) and recent events. The events card requires access to **Users**. The mobile menu shows the node status at the bottom.
+
+### My account
+
+Open **My account** (`#me`) from the account menu or the mobile menu icon. All roles can access this page, including those without access to **Users**. It shows the login, role, permissions and last sign-in time. Changing the password requires the current password and ends your other sessions.
+
+You can issue, replace or revoke your API token, end a session, end all other sessions or sign out. Copy a new token when it appears. It is shown only once.
+
+### Search and activity log
+
+Open search from the top bar or press ⌘K or Ctrl+K. Results include sections, members, connections, zones, mailboxes, users and packages visible to your role. Use ↑ and ↓ to select an item and Enter to open it in its section.
+
+The log describes each change. Automated actions appear under “system”, including certificate renewal attempts and failures, DNS updates after an IP change, scheduled backups, automatic updates and sign-in blocks.
+
+### Settings
+
+Reopening the wizard starts at **Domain and DNS**. The panel address is read-only here. Change names and certificates in the wizard. Other settings include the default language (English, Russian or Simplified Chinese), server time zone for scheduled updates, inactivity timeout and session lifetime.
+
+For outbound names in `.loft` files, select any combination of host, member and transport. By default the name combines member and transport, as in `bob-get`.
+
+To send email notifications, configure an external SMTP server, port, encryption, sender, recipient and credentials. The password stays hidden after saving. You can send a test email. Notifications cover certificates expiring in 14 days, updates and rollbacks, node startup failures and failed scheduled backups.
+### Footer and About loft panel
+
+The **Runs on loft-panel &lt;version&gt;** button in the lower-right corner opens **About loft panel**, which describes the panel, developer, open-source components and version. The credit “Made with love ♥ by A³” stays in English. `/api/state` returns the version only to signed-in users.
+
+## 9. Features that depend on the node
+
+| Node capability | Panel features |
 |-----|--------|
-| Status API (leases, sessions, relays, traffic) | online LEDs, last seen, counters, the port Connections tab |
-| Several networks per node | second network in Segments |
-| Egress via a chosen interface | per-member egress rules |
-| Routes and tags used | routes pushed to members |
-| Proxy dialer in loft and SSTP clients | **Connect via** for those channels |
-| Node-minted device identity (the node mints and pins instance_id, ignoring the client's) + device-scoped ACL | showing a device as a stable label and a per-device access rule; the physical MAC is never on the L3 overlay, so instance_id is the only device handle |
+| Status API for leases, sessions, relays and traffic | Online indicators, last activity, counters and the port’s **Connections** tab |
+| Multiple networks on one node | Adding a second network in Segments |
+| Routing through a selected interface | Per-member egress rules |
+| Support for routes and tags | Distributing routes to members |
+| Proxy support in loft and SSTP clients | **Connect via** for these channels |
+| The node assigns a persistent `instance_id`, ignores client-supplied IDs and supports device-specific ACLs. | Stable device labels and per-device access rules. The layer 3 overlay does not carry physical MAC addresses, so the panel identifies devices by `instance_id`. |

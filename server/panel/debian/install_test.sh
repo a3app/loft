@@ -17,6 +17,12 @@ expect 2 "host with a leading dot" --host .example.net
 expect 2 "host with double dots" --host=a..b
 expect 2 "public listen" --listen 0.0.0.0:8091
 expect 2 "missing value" --host
+expect 2 "missing registry zone" --names-zone
+expect 2 "registry URL forbidden" --names-zone=https://example.net
+expect 2 "registry needs a DNS suffix" --names-zone=localhost
+expect 2 "invalid registry label" --names-zone n.-test.example.org
+expect 2 "registry cannot inject environment variables" --names-zone 'n.example.org
+PANEL_LISTEN=0.0.0.0:80'
 sh -n "$S"
 for f in "$HERE"/deb/postinst "$HERE"/deb/prerm "$HERE"/deb/postrm "$HERE"/build-deb.sh; do sh -n "$f"; done
 echo "syntax ok"

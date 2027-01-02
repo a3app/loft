@@ -207,6 +207,10 @@ func labNative(t *testing.T, o *transport.Overlay) {
 	transport.AuthKeys = ring
 	transport.SetInstanceFile(filepath.Join(t.TempDir(), "instance"))
 	t.Cleanup(func() { transport.SetInstanceFile(""); transport.AuthKeys = oldKeys; transport.SetNetSwitch(old) })
+	labGET(t, token)
+}
+
+func labGET(t *testing.T, token string) transport.Dialer {
 	gs := transport.NewGETServer(token, "/lab")
 	ts := httptest.NewServer(http.HandlerFunc(gs.ServeHTTP))
 	t.Cleanup(ts.Close)
@@ -230,6 +234,7 @@ func labNative(t *testing.T, o *transport.Overlay) {
 			}()
 		}
 	}()
+	return g
 }
 
 // Run a real client, server, REALITY target and native Loft device exclusively

@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"math/big"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -158,12 +159,70 @@ func selfSigned(t *testing.T, name string, until time.Time) (string, string) {
 	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: name}, DNSNames: []string{name},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: until}
+	if ip := net.ParseIP(name); ip != nil {
+		tpl.DNSNames = nil
+		tpl.IPAddresses = []net.IP{ip}
+	}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &k.PublicKey, k)
 	if err != nil {
 		t.Fatal(err)
 	}
 	kd, _ := x509.MarshalECPrivateKey(k)
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kd}))
+}
+
+func TestIPPanelSurvivesDomainAndReturn(t *testing.T) {
+	o, _ := nodeSetup(t)
+	const ip = "93.184.216.34"
+	ctx := context.Background()
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(path string) string {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	write(o.nodeConf(), strings.ReplaceAll(testNodeConf, "old.example.net", ip))
+	write(o.PanelEnv, "PANEL_HOSTS="+ip+"\nPANEL_AUTO_IP="+ip+"\n")
+	c, k := selfSigned(t, ip, time.Now().Add(5*24*time.Hour))
+	fc := filepath.Join(o.tlsDir(), "fullchain.pem")
+	write(fc, c)
+	write(filepath.Join(o.tlsDir(), "privkey.pem"), k)
+	if _, err := o.DomainSet(ctx, admproto.DomainSet{Name: "node.example.org", Panel: "1.1.1.1"}); err == nil {
+		t.Fatal("unapproved address")
+	}
+	if _, err := o.DomainSet(ctx, admproto.DomainSet{Name: "node.example.org", Panel: ip}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(read(o.nginxSite()), "proxy_protocol default_server;\n\tserver_name "+ip+";") || read(filepath.Join(o.PanelTLS, "fullchain.pem")) != c {
+		t.Fatal("panel lost its IP certificate")
+	}
+	d, dk := selfSigned(t, "node.example.org", time.Now().Add(90*24*time.Hour))
+	if _, err := o.CertInstall(ctx, admproto.CertInstall{Fullchain: d, Key: dk}); err != nil {
+		t.Fatal(err)
+	}
+	r, rk := selfSigned(t, ip, time.Now().Add(6*24*time.Hour))
+	if _, err := o.CertInstall(ctx, admproto.CertInstall{Fullchain: r, Key: rk, Target: "panel"}); err != nil {
+		t.Fatal(err)
+	}
+	o.NginxTest = func() error { return os.ErrInvalid }
+	if _, err := o.DomainSet(ctx, admproto.DomainSet{Name: ip}); err == nil || read(fc) != d {
+		t.Fatal("failed return did not restore DNS certificate")
+	}
+	o.NginxTest = func() error { return nil }
+	if _, err := o.DomainSet(ctx, admproto.DomainSet{Name: ip}); err != nil {
+		t.Fatal(err)
+	}
+	if read(fc) != r || strings.Contains(read(o.nginxSite()), "node.example.org") {
+		t.Fatal("expected shared renewed IP certificate")
+	}
 }
 
 func TestCertInstall(t *testing.T) {

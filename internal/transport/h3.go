@@ -246,6 +246,7 @@ func serveUDP(certFile, keyFile string, info NodeInfo, fronts []string, listen f
 		protos = append(protos, rawALPN)
 	}
 	tlsCfg := &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: protos, MinVersion: tls.VersionTLS13}
+	EnableIPFallback(tlsCfg, keyFile)
 	ln, err := listen(tlsCfg)
 	if err != nil {
 		return err

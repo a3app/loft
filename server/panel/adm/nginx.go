@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -29,12 +30,11 @@ var siteTmpl = template.Must(template.New("site").Parse(`# Written by loft-panel
 # Node: {{.Node}}   Panel: {{.Panel}}
 
 # :80 is nginx's own: Let's Encrypt HTTP-01 goes to the panel, the rest to https.
-# default_server + _ catch unmatched Host (loft.cx) so they 301 instead of
-# the distro welcome page. Disable sites-enabled/default first.
+# Keep a distribution-provided default site when present.
 server {
-	listen 80 default_server;
-	listen [::]:80 default_server;
-	server_name {{.Names80}} _;
+	listen 80{{if not .HasDefault}} default_server{{end}};
+	listen [::]:80{{if not .HasDefault}} default_server{{end}};
+	server_name {{.Names80}}{{if not .HasDefault}} _{{end}};
 
 	location /.well-known/acme-challenge/ {
 		proxy_pass http://{{.Listen}};
@@ -46,9 +46,23 @@ server {
 	}
 }
 
+{{if .ChallengeZone}}
+# A pending client hostname needs HTTP-01 before it has a TLS site.
+server {
+	listen 80;
+	listen [::]:80;
+	server_name *.{{.ChallengeZone}};
+	location /.well-known/acme-challenge/ {
+		proxy_pass http://{{.Listen}};
+		proxy_set_header Host $host;
+		proxy_set_header X-Forwarded-For $remote_addr;
+	}
+	location / { return 404; }
+}
+{{end}}
 # The panel. ` + "`listen … http2`" + ` rather than ` + "`http2 on`" + `: Debian 12 ships nginx 1.22.
 server {
-	listen 127.0.0.1:8443 ssl http2 proxy_protocol{{if not .Separate}} default_server{{end}};
+	listen 127.0.0.1:8443 ssl http2 proxy_protocol{{if or (not .Separate) .PanelIP}} default_server{{end}};
 	server_name {{.Panel}};
 
 	set_real_ip_from 127.0.0.1;
@@ -88,8 +102,8 @@ server {
 {{if .Separate}}
 # Everything else the node hands over (probes of {{.Node}}): a plain site.
 server {
-	listen 127.0.0.1:8443 ssl http2 proxy_protocol default_server;
-	server_name _;
+	listen 127.0.0.1:8443 ssl http2 proxy_protocol{{if not .PanelIP}} default_server{{end}};
+	server_name {{if .PanelIP}}{{.Node}}{{else}}_{{end}};
 
 	set_real_ip_from 127.0.0.1;
 	real_ip_header proxy_protocol;
@@ -109,7 +123,9 @@ server {
 
 // Site is what the template needs.
 type Site struct {
+	HasDefault          bool // Debian's sites-enabled/default owns the HTTP default
 	Node, Panel         string
+	ChallengeZone       string // managed names, HTTP-01 only
 	PanelPort           int    // external HTTPS port, zero for the standard port
 	Listen              string // the panel's HTTP address
 	NodeCert, NodeKey   string
@@ -119,6 +135,10 @@ type Site struct {
 // Separate reports whether the panel has its own name, different from the
 // node's, and so gets its own server block and certificate.
 func (s Site) Separate() bool { return s.Panel != "" && s.Panel != s.Node }
+
+// Browsers do not send SNI for a literal IP. Serve the IP certificate
+// before nginx can see the HTTP Host, even with a separate node name.
+func (s Site) PanelIP() bool { return net.ParseIP(s.Panel) != nil }
 
 // Names80 is the server_name list for the plain-HTTP block on port 80.
 func (s Site) Names80() string {
@@ -153,11 +173,15 @@ func (o *Ops) currentSite() (Site, error) {
 	}
 	s := Site{Node: in.Host, Listen: "127.0.0.1:8091",
 		NodeCert: filepath.Join(o.tlsDir(), "fullchain.pem"), NodeKey: filepath.Join(o.tlsDir(), "privkey.pem")}
+	s.HasDefault = o.NginxEnabled != "" && exists(filepath.Join(filepath.Dir(o.NginxEnabled), "default"))
 	if p, _, _ := strings.Cut(in.Panel, ","); strings.TrimSpace(p) != "" {
 		s.Panel = strings.TrimSpace(p)
 	}
 	if b, err := os.ReadFile(o.panelEnv()); err == nil {
 		for _, ln := range strings.Split(string(b), "\n") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(ln), "PANEL_NAMES_ZONE="); ok && s.PanelIP() && ValidDomain(v) && len(v) <= 220 {
+				s.ChallengeZone = strings.ToLower(v)
+			}
 			if v, ok := strings.CutPrefix(strings.TrimSpace(ln), "PANEL_LISTEN="); ok && v != "" {
 				s.Listen = v
 			}

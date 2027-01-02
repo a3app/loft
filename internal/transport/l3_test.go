@@ -22,6 +22,21 @@ import (
 )
 
 func TestL3GatewayPing(t *testing.T) {
+	testL3GatewayPing(t, "go", "", false)
+}
+
+// An IP endpoint with the node's DNS name as SNI must consume TLS 1.3
+// session tickets in TLS, before the HTTP/2 SETTINGS frame.
+func TestL3GatewayPingWithServerName(t *testing.T) {
+	for _, cached := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cached=%v", cached), func(t *testing.T) {
+			testL3GatewayPing(t, "chrome", "example.com", cached)
+		})
+	}
+}
+
+func testL3GatewayPing(t *testing.T, fingerprint, sni string, cached bool) {
+	t.Helper()
 	withOverlay(t)
 	EnableHTTP2ExtendedConnect()
 	const token = "l3-test-token"
@@ -30,9 +45,17 @@ func TestL3GatewayPing(t *testing.T) {
 		Path: "/api/v1/tunnel",
 	}
 	url := startH2L3(t, h2s)
+	if cached {
+		u, err := parseURL(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		RememberDecoy(u.Host, []string{sni + ":443"})
+		t.Cleanup(func() { RememberDecoy(u.Host, nil) })
+	}
 	l := NewL3(token, config.Outbound{
 		Type: "l3", URL: url, Path: "/api/v1/tunnel",
-		Fingerprint: "go", Insecure: true,
+		Fingerprint: fingerprint, SNI: sni, Insecure: true,
 	}, wire.CapL3)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
@@ -202,10 +225,9 @@ func startH2L3(t *testing.T, h http.Handler) string {
 	certs := dummy.TLS.Certificates
 	dummy.Close()
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
-		Certificates:           certs,
-		NextProtos:             []string{http2.NextProtoTLS},
-		MinVersion:             tls.VersionTLS13,
-		SessionTicketsDisabled: true,
+		Certificates: certs,
+		NextProtos:   []string{http2.NextProtoTLS},
+		MinVersion:   tls.VersionTLS13,
 	})
 	if err != nil {
 		t.Fatal(err)

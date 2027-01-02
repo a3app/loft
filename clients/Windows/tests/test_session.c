@@ -418,8 +418,52 @@ static void test_session_rates(void) {
     assert(rate_redraws == 3); /* Uptime still advances at idle. */
 }
 
+static void test_profile_reconnect(void) {
+    init();
+    strcpy(g.prof[0].name, "and-book");
+    uint32_t old = open_tun(0);
+    session_on_status(old, UP);
+    reply_to(TC_APPLY, old, 0, 1, 0);
+    Sess *s = session_primary();
+    assert(s && s->phase == PH_ON && starts == 1);
+    strcpy(g.prof[0].name, "w7home");
+    s->profile_changed = 1;
+    g.active = 1;
+    /* Saving alone leaves the old attempt and its label intact. */
+    assert(!strcmp(s->running_name, "and-book") && s->id == old);
+    assert(!session_reconnect(0, old + 1) && !session_reconnect(1, old));
+    assert(session_reconnect(0, old) && last.op == TC_CLOSE);
+    assert(s->want_spawn && starts == 1 && g.active == 1);
+    session_on_exit(old);
+    assert(last.op == TC_OPEN && last.id != old && !s->profile_changed);
+    uint32_t current = last.id;
+    reply_to(TC_OPEN, current, 0, 0, 0);
+    session_on_status(current, UP);
+    reply_to(TC_APPLY, current, 0, 1, 0);
+    assert(starts == 2 && s->phase == PH_ON && s->owns_tun && !strcmp(s->running_name, "w7home"));
+    assert(!session_reconnect(0, old));
+    session_disconnect_active();
+    assert(!session_reconnect(0, current));
+
+    /* Refreshing a second connection must not take over the tunnel. */
+    init();
+    g.prefs.multi = 1;
+    g.prof[1].tun = 0;
+    old = open_tun(0);
+    session_connect(1);
+    Sess *other = session_for(1);
+    assert(other && !other->owns_tun);
+    current = other->id;
+    session_on_status(current, "STATUS state=on ip=10.4.0.3 tun=0 msg=");
+    assert(session_reconnect(1, current));
+    session_on_exit(current);
+    assert(other->id != current && !other->owns_tun);
+    assert(session_primary()->id == old && session_primary()->owns_tun);
+}
+
 int main(void) {
     test_session_rates();
+    test_profile_reconnect();
     test_update_resume();
     routing_edits();
     test_service_settings();

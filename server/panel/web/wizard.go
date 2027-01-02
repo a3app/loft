@@ -27,15 +27,20 @@ import (
 
 // wizardJSON is what the wizard needs to resume on any step.
 type wizardJSON struct {
-	Done      bool               `json:"done"`
-	Domain    string             `json:"domain"`
-	Node      *admproto.NodeInfo `json:"node,omitempty"`
-	ServerIPs []string           `json:"server_ips"`
-	CertUntil *time.Time         `json:"cert_until,omitempty"`
-	Panel     string             `json:"panel_domain,omitempty"`
-	PanelCert *time.Time         `json:"panel_cert_until,omitempty"`
-	Email     string             `json:"email,omitempty"`
-	Members   int                `json:"members"`
+	Done        bool               `json:"done"`
+	Domain      string             `json:"domain"`
+	Node        *admproto.NodeInfo `json:"node,omitempty"`
+	ServerIPs   []string           `json:"server_ips"`
+	CertUntil   *time.Time         `json:"cert_until,omitempty"`
+	Panel       string             `json:"panel_domain,omitempty"`
+	PanelCert   *time.Time         `json:"panel_cert_until,omitempty"`
+	Email       string             `json:"email,omitempty"`
+	Members     int                `json:"members"`
+	InstallIP   string             `json:"install_ip,omitempty"`
+	FreeZone    string             `json:"free_zone,omitempty"`
+	FreeName    string             `json:"free_name,omitempty"`
+	FreeRetryAt int64              `json:"free_retry_at,omitempty"`
+	FreeUntil   int64              `json:"free_until,omitempty"`
 }
 
 // wizard returns the state the wizard resumes from: saved settings, this
@@ -63,7 +68,17 @@ func (s *Server) wizard(w http.ResponseWriter, r *http.Request) {
 	var in admproto.NodeInfo
 	if err := a.Call(r.Context(), admproto.OpNodeInfo, nil, &in); err == nil {
 		out.Node = &in
-		if out.Domain == "" && adm.ValidDomain(in.Host) {
+		if PublicIPv4(s.AutoIP) && in.Panel == s.AutoIP {
+			out.InstallIP = s.AutoIP
+			if s.Names != nil {
+				out.FreeZone = s.Names.zone
+				out.FreeName, out.FreeUntil = s.Names.status()
+				if st.FreePending != "" && st.FreePending == out.FreeName && out.FreeUntil > time.Now().Unix() && st.Domain == s.AutoIP {
+					out.FreeRetryAt = st.FreeRetryAt
+				}
+			}
+		}
+		if out.Domain == "" && (adm.ValidDomain(in.Host) || PublicIPv4(in.Host)) {
 			out.Domain = in.Host
 		}
 	}
@@ -141,30 +156,105 @@ func (s *Server) domainSet(w http.ResponseWriter, r *http.Request) {
 	}
 	by := userOf(r).Login
 	s.startJob(w, by, func(ctx context.Context) (any, error) {
-		var info admproto.NodeInfo
-		if err := s.Adm(by).Call(ctx, admproto.OpDomainSet, in, &info); err != nil {
-			return nil, admErr(err)
-		}
-		panel := ""
-		if p := strings.TrimSpace(info.Panel); p != "" && p != info.Host {
-			panel = p
-		}
-		s.addHost(info.Host)
-		s.addHost(panel)
-		if _, err := s.Settings.Update(func(st *store.Settings) {
-			if st.Domain != info.Host {
-				st.CertUntil = time.Time{} // the old certificate does not cover the new name
-			}
-			if st.PanelDomain != panel {
-				st.PanelCertUntil = time.Time{}
-			}
-			st.Domain, st.PanelDomain = info.Host, panel
-		}); err != nil {
+		s.certMu.Lock()
+		defer s.certMu.Unlock()
+		in.Name = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(in.Name)), ".")
+		in.Panel = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(in.Panel)), ".")
+		st, err := s.Settings.Get()
+		if err != nil {
 			return nil, err
 		}
-		s.logf("domain set to %s by %s", info.Host, by)
-		return info, nil
+		managed := false
+		if s.Names != nil {
+			suffix := "." + s.Names.zone
+			if strings.HasSuffix(in.Name, suffix) || strings.HasSuffix(in.Panel, suffix) {
+				reserved, until := s.Names.status()
+				if in.Name != reserved || until <= time.Now().Unix() || in.Panel != s.AutoIP {
+					return nil, fmt.Errorf("a valid subdomain lease and the original panel IP are required")
+				}
+				if st.Domain != s.AutoIP && st.Domain != reserved {
+					return nil, fmt.Errorf("switch to the installation IP before activating a free subdomain")
+				}
+				managed = true
+			}
+		}
+		if net.ParseIP(in.Name) != nil || net.ParseIP(in.Panel) != nil {
+			if !PublicIPv4(s.AutoIP) || firstOf(in.Panel, in.Name) != s.AutoIP ||
+				firstOf(st.PanelDomain, st.Domain) != s.AutoIP || (st.PanelDomain == "" && time.Until(st.CertUntil) <= 0) {
+				return nil, fmt.Errorf("first install a trusted certificate for the panel IP")
+			}
+		}
+		if managed {
+			return s.activateFreeName(ctx, by, in.Name, st)
+		}
+		// Selecting IP again while queued is an explicit cancellation,
+		// even when the node's advertised address did not change.
+		if st.FreePending != "" && in.Name == st.Domain && firstOf(in.Panel, in.Name) == s.AutoIP {
+			if err := s.cancelFreeName(); err != nil {
+				return nil, err
+			}
+			var info admproto.NodeInfo
+			err := s.Adm(by).Call(ctx, admproto.OpNodeInfo, nil, &info)
+			return info, err
+		}
+		return s.applyAddress(ctx, by, in)
 	})
+}
+
+// applyAddress updates the helper and the saved certificate roles together.
+// Caller holds certMu across the address change and any ACME or recovery job.
+func (s *Server) applyAddress(ctx context.Context, by string, in admproto.DomainSet) (admproto.NodeInfo, error) {
+	return s.applyAddressWithCert(ctx, by, in, nil)
+}
+
+func (s *Server) applyAddressWithCert(ctx context.Context, by string, in admproto.DomainSet, cert *Issued) (admproto.NodeInfo, error) {
+	var info admproto.NodeInfo
+	op, body := admproto.OpDomainSet, any(in)
+	if cert != nil {
+		op, body = admproto.OpDomainActivate, admproto.DomainActivate{DomainSet: in, Fullchain: cert.Fullchain, Key: cert.Key}
+	}
+	if err := s.Adm(by).Call(ctx, op, body, &info); err != nil {
+		return info, admErr(err)
+	}
+	panel := ""
+	if p := strings.TrimSpace(info.Panel); p != "" && p != info.Host {
+		panel = p
+	}
+	s.addHost(firstOf(panel, info.Host))
+	if _, err := s.Settings.Update(func(st *store.Settings) {
+		old := *st
+		if st.Domain != info.Host {
+			st.CertUntil = time.Time{} // the old certificate does not cover the new name
+			st.NodeCertNames, st.NodeCertMethod = nil, ""
+		}
+		if st.PanelDomain != panel {
+			st.PanelCertUntil = time.Time{}
+			st.PanelCertNames, st.PanelCertMethod = nil, ""
+		}
+		if PublicIPv4(panel) && panel == old.Domain {
+			st.PanelCertUntil, st.PanelCertNames, st.PanelCertMethod = old.CertUntil, old.NodeCertNames, old.NodeCertMethod
+		}
+		if PublicIPv4(info.Host) && info.Host == old.PanelDomain {
+			st.CertUntil, st.NodeCertNames, st.NodeCertMethod = old.PanelCertUntil, old.PanelCertNames, old.PanelCertMethod
+		}
+		if cert != nil {
+			st.CertUntil, st.NodeCertNames, st.NodeCertMethod = cert.NotAfter, []string{info.Host}, "http-01"
+		}
+		st.Domain, st.PanelDomain = info.Host, panel
+		st.FreePending, st.FreeRetryAt = "", 0
+	}); err != nil {
+		if cert != nil {
+			restore, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
+			defer cancel()
+			back := admproto.DomainSet{Name: s.AutoIP, Panel: s.AutoIP}
+			if rb := s.Adm(by).Call(restore, admproto.OpDomainSet, back, nil); rb != nil {
+				return info, fmt.Errorf("saving subdomain: %w, IP restore failed: %v", err, rb)
+			}
+		}
+		return info, err
+	}
+	s.logf("domain set to %s by %s", info.Host, by)
+	return info, nil
 }
 
 // certIssue gets a Let's Encrypt certificate for the server name and installs it.
@@ -194,6 +284,11 @@ func (s *Server) certIssue(w http.ResponseWriter, r *http.Request) {
 		}
 		out := map[string]any{"name": name, "until": until}
 		if st, _ := s.Settings.Get(); st.PanelDomain != "" {
+			if PublicIPv4(st.PanelDomain) && time.Until(st.PanelCertUntil) > 0 &&
+				!certDue(st.PanelDomain, st.PanelCertMethod, st.PanelCertUntil) {
+				out["panel"], out["panel_until"] = st.PanelDomain, st.PanelCertUntil
+				return out, nil
+			}
 			pu, err := s.issueAndInstall(ctx, by, st.PanelDomain, in.Email, "panel")
 			if err != nil {
 				return nil, fmt.Errorf("the node's certificate is in place; the panel's (%s): %w", st.PanelDomain, err)
@@ -204,8 +299,7 @@ func (s *Server) certIssue(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// serverName is the server's DNS name: the saved domain, or else the node's
-// advertised host if that is a real DNS name.
+// serverName is the saved name or the node's advertised DNS name or IPv4.
 func (s *Server) serverName(ctx context.Context, by string) (string, error) {
 	st, err := s.Settings.Get()
 	if err != nil {
@@ -218,8 +312,8 @@ func (s *Server) serverName(ctx context.Context, by string) (string, error) {
 	if err := s.Adm(by).Call(ctx, admproto.OpNodeInfo, nil, &info); err != nil {
 		return "", admErr(err)
 	}
-	if !adm.ValidDomain(info.Host) {
-		return "", fmt.Errorf("the server has no DNS name yet (advertise %q): set one first", info.Advertise)
+	if !adm.ValidDomain(info.Host) && !PublicIPv4(info.Host) {
+		return "", fmt.Errorf("the server has no public IPv4 or DNS name (advertise %q)", info.Advertise)
 	}
 	return info.Host, nil
 }
@@ -230,51 +324,77 @@ func (s *Server) serverName(ctx context.Context, by string) (string, error) {
 // a TXT record through the provider.) The e-mail is saved for renewals.
 func (s *Server) issueAndInstall(ctx context.Context, by, name, email, target string) (time.Time, error) {
 	method := "http-01"
-	if _, err := s.dns01For([]string{name}); err == nil {
+	if _, err := s.dns01For([]string{name}); !PublicIPv4(name) && err == nil {
 		method = "dns-01"
 	}
 	until, err := s.issueCert(ctx, by, []string{name}, method, target, email, "")
 	if err != nil {
 		return time.Time{}, err
 	}
-	s.Settings.Update(func(st *store.Settings) {
-		if email != "" {
-			st.ACMEEmail = email
-		}
-		if target == "node" && st.Domain == "" {
-			st.Domain = name
-		}
-	})
-	return until, nil
+	if email != "" {
+		_, err = s.Settings.Update(func(st *store.Settings) { st.ACMEEmail = email })
+	}
+	return until, err
 }
 
-// Renew keeps the certificate fresh: every 12 h, 30 days before expiry.
-func (s *Server) Renew(ctx context.Context) {
-	t := time.NewTicker(12 * time.Hour)
-	defer t.Stop()
-	for {
-		st, err := s.Settings.Get()
-		due := func(t time.Time) bool { return !t.IsZero() && time.Until(t) < 30*24*time.Hour }
-		// The names and check the certificate was last issued with (Domains
-		// may have added names or switched it to DNS-01).
-		renew := func(names []string, method, target string) {
-			cctx, cancel := context.WithTimeout(ctx, jobTimeout)
-			defer cancel()
-			if _, err := s.issueCert(cctx, "renewal", names, firstOf(method, "http-01"), target, st.ACMEEmail, ""); err != nil {
-				s.logf("certificate renewal for %s failed: %v", strings.Join(names, ", "), err)
-				s.sysEvent("cert-failed", strings.Join(names, ", "))
+const ipRenewBefore = 72 * time.Hour
+
+// DNS keeps the existing 30-day window. An IP leaf is only valid for 160h.
+func certDue(name, method string, expires time.Time) bool {
+	if expires.IsZero() || method == "upload" {
+		return false
+	}
+	if PublicIPv4(name) {
+		return time.Until(expires) <= ipRenewBefore
+	}
+	return time.Until(expires) <= 30*24*time.Hour
+}
+
+// renewOnce also handles first boot before an owner has been created. Only
+// the address set by the installer can trigger unattended initial issuance.
+func (s *Server) renewOnce(ctx context.Context) time.Duration {
+	st, err := s.Settings.Get()
+	if err != nil {
+		s.logf("certificate settings: %v", err)
+		return time.Hour
+	}
+	name := st.Domain
+	initial := PublicIPv4(s.AutoIP) && (name == "" || name == s.AutoIP) &&
+		st.CertUntil.IsZero() && st.NodeCertMethod == "" && st.PanelDomain == "" && s.hostOK(s.AutoIP)
+	if initial {
+		name = s.AutoIP
+	}
+	check := 12 * time.Hour
+	if PublicIPv4(name) || PublicIPv4(st.PanelDomain) {
+		check = time.Hour
+	}
+	renew := func(names []string, method, target string) {
+		cctx, cancel := context.WithTimeout(ctx, jobTimeout)
+		defer cancel()
+		if _, err := s.issueCert(cctx, "renewal", names, firstOf(method, "http-01"), target, st.ACMEEmail, ""); err != nil {
+			s.logf("certificate for %s failed: %v", strings.Join(names, ", "), err)
+			s.sysEvent("cert-failed", strings.Join(names, ", "))
+			if initial {
+				check = 15 * time.Minute
 			}
 		}
-		if err == nil && st.Domain != "" && due(st.CertUntil) {
-			renew(firstNames(st.NodeCertNames, st.Domain), st.NodeCertMethod, "node")
-		}
-		if err == nil && st.PanelDomain != "" && st.PanelDomain != st.Domain && due(st.PanelCertUntil) {
-			renew(firstNames(st.PanelCertNames, st.PanelDomain), st.PanelCertMethod, "panel")
-		}
+	}
+	if initial || (name != "" && certDue(name, st.NodeCertMethod, st.CertUntil)) {
+		renew(firstNames(st.NodeCertNames, name), st.NodeCertMethod, "node")
+	}
+	if st.PanelDomain != "" && st.PanelDomain != name && certDue(st.PanelDomain, st.PanelCertMethod, st.PanelCertUntil) {
+		renew(firstNames(st.PanelCertNames, st.PanelDomain), st.PanelCertMethod, "panel")
+	}
+	return check
+}
+
+func (s *Server) Renew(ctx context.Context) {
+	for {
+		check := s.renewOnce(ctx)
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-time.After(check):
 		}
 	}
 }

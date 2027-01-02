@@ -2,61 +2,61 @@
 
 **English** · [Русский](DESIGN_ru.md) · [中文](DESIGN_zh.md)
 
-Interactive mock: [`index.html`](index.html). Brand: [`brand/`](../../../docs/brand/). Integration: [docs/ndms.md](../../../docs/ndms.md).
+Interactive prototype: [`index.html`](index.html). Brand: [`brand/`](../../../docs/brand/). Integration: [docs/ndms.md](../../../docs/ndms.md).
 
-The panel is a small LAN site. Keenetic keeps Connection Priorities, policies, and DNS-based routes. This UI only keeps loft, VLESS and Trojan sessions up and writes their YAML.
+The local web panel manages loft, VLESS and Trojan sessions and saves their settings in YAML. Use the Keenetic interface to configure connection priorities, policies and DNS routes.
 
 ---
 
 ## 1. Product
 
-Several named connections. Each one is its own OpkgTun and its own row in Keenetic: loft profiles, VLESS and Trojan alike. Every enabled connection keeps its session up at the same time; Keenetic priorities and policies decide which one carries traffic and what to fall back to.
+Each named connection has its own OpkgTun interface and appears separately in Keenetic. Multiple loft, VLESS and Trojan connections can run at once. Keenetic uses priorities and policies to choose the active route and a fallback if the connection fails.
 
-The operator:
+**Setup steps**
 
-1. Logs into Keenetic web admin.
-2. Opens `http://<lan-ip>:8090/` (cookie already valid, or stock login then return).
-3. Adds a connection: a `loft://`, `vless://` or `trojan://` link, manual fields, or an imported file.
-4. In Keenetic: **Network rules → Connection priorities** puts the connection into a policy; **DNS-based routes** send domain lists to it.
+1. Sign in to the Keenetic web interface as an administrator.
+2. Open `http://<lan-ip>:8090/`. If the session has expired, sign in to Keenetic again. The browser will return to the panel.
+3. Add a connection using a `loft://`, `vless://` or `trojan://` link, manual fields, or an imported file.
+4. In Keenetic, open **Network rules → Connection priorities** and assign the connection to a policy. Use **DNS-based routes** to direct traffic for selected domains through it.
 
-No second password. No SSTP form: SSTP stays the stock Keenetic client.
+The panel uses your existing administrator password. Configure SSTP in Keenetic’s built-in client.
 
 ## 2. Screens
 
-| Screen | What |
+| Screen | Contents |
 |--------|------|
 | Gate | Checking Keenetic session. 401 → stock `/` with `return=`. |
 | Connections | List: lamp, name, kind · front · OpkgTunN, state tag (up / error / off), on/off switch. Buttons: Import, Add. When a newer package is out, an “Available X · Update” strip on top opens Package. |
 | Status | Per connection: state, overlay IP / gateway, MTU, node (with “N more in reserve” from the roster), live front, agreed QUIC mode, bytes. Stop, Fronts (opens the connection on Advanced), “Keenetic priorities”. |
 | Connection · loft | Name; type segment loft / VLESS / Trojan; mode segment **Link / Manual** as in the desktop clients. Link: `loft://` address. Manual: access key, host and port, how to connect (GET · WS · H2 · QUIC · H3 · L3), path. Tab **Advanced**: fronts get / ws / h2 / quic / h3 / l3 as on/off ticks (loft picks the try order, `select: auto`), **QUIC mode** for quic, h3 and l3 (Off / BBR / Fixed rate with ↑ and ↓ Mbit/s; the node agrees in Status), live front and intersection with `caps`. Save, Back, Delete. |
-| Connection · VLESS | Same frame. Link: `vless://`. Manual: UUID, host and port, security TLS / REALITY, transport TCP / XHTTP, TLS host name, TLS fingerprint, public key, short ID, Vision. |
-| Connection · Trojan | Same frame. Link: `trojan://`. Manual: password, host and port, security TLS / REALITY, transport TCP / XHTTP, TLS host name, TLS fingerprint, public key, short ID. |
+| Connection · VLESS | The same form accepts a link or manual settings. Link: `vless://`. Manual: UUID, host and port, security TLS / REALITY, transport TCP / XHTTP, TLS host name, TLS fingerprint, public key, short ID, Vision. |
+| Connection · Trojan | The same form accepts a link or manual settings. Link: `trojan://`. Manual: password, host and port, security TLS / REALITY, transport TCP / XHTTP, TLS host name, TLS fingerprint, public key, short ID. |
 | Import | Drop or pick one or more files (`client.yaml`, `.loft`, `.vpn`, a QR picture) or paste text. Creates a new connection with the next free OpkgTun. |
 | Journal | Last 80 lines from all connections, prefixed by name. Keys are shortened. |
-| Package | Version, architecture, latest. “Install updates on its own” installs a newer package from the channel baked in at build time. “Check” and “Update” use that same channel: download the `.ipk` for this architecture, check SHA256, install with opkg; sessions restart. |
+| Package | Shows the architecture and the installed and available versions. Automatic and manual updates use the channel selected at build time. The panel downloads the matching `.ipk`, verifies its SHA-256 checksum, installs it with `opkg` and restarts the sessions. |
 
-## 3. Keenetic chrome
+## 3. Keenetic interface
 
-Do not restyle Keenetic `:80`. The mock shows two of *their* pages:
+The prototype shows two pages of the standard Keenetic interface on port `:80`.
 
-- **Other connections:** one WAN-like row per connection (Loft Home = OpkgTun0, VLESS NL = OpkgTun1). The toggle is NDM `up`, not our Start. Our Start brings the session up and then `ndmc` sets `up`.
+- **Other connections** lists each connection separately (Loft Home = OpkgTun0, VLESS NL = OpkgTun1). The switch sets the NDM interface state to `up`. The panel’s Start button starts the session first, then `ndmc` sets the interface to `up`.
 - **Priorities:** example policies (“Laptops”: Loft Home → VLESS NL, ISP off; “TV”: VLESS NL → ISP), plus a note that split routing lives in DNS-based routes.
 
 The panel never writes priorities, policies, or DNS-based routes. Node route profiles are not applied on the router.
 
-Optional later: a dashboard *card* that is only a link to `:8090`. Versioned inject, never the settings form.
+A future version may add a dashboard card linking to `:8090`. The link can vary by firmware version. Settings remain in the local panel.
 
 ## 4. Page
 
-The page is shared `lanui` v2 (`clients/go/lanui`): connection list, import, loft / VLESS / Trojan editing, journal, package update. Platform blocks: Keenetic shows OpkgTun names and the priorities link; MikroTik keeps its uplink and `uplink.rsc`. Login on Keenetic is the web-admin session only.
+The prototype follows the `lanui` v2 design for connections, imports, editing loft, VLESS and Trojan profiles, logs and updates. Keenetic has its own page (`web/index.html`) with OpkgTun names and a link to connection priorities. It uses the Keenetic administrator session. The MikroTik page (`clients/go/lanui`) includes the WAN interface and `uplink.rsc`.
 
-## 5. Visual
+## 5. Visual design
 
-Same loft tokens as macOS: Ink `#1A1714`, Lamp `#E8B84A`, Paper `#E8DFD2`, Avenir Next. The Keenetic frame in the mock is light (their admin), so the operator sees both worlds.
+The prototype uses the macOS app’s palette and typeface (Ink #1A1714, Lamp #E8B84A, Paper #E8DFD2 and Avenir Next). The Keenetic interface retains its light background.
 
 Type: headings Demi, body Regular, keys SF Mono. Connected = lamp on. Error = red lamp. Off = stone.
 
-Language is a select: English, Русский, 中文. The mock select is English / Русский.
+The language menu offers English, Russian and Chinese. The prototype supports English and Russian.
 
 Listen address shown in the footer: `http://192.168.1.1:8090/` — LAN only.
 
@@ -64,38 +64,40 @@ Listen address shown in the footer: `http://192.168.1.1:8090/` — LAN only.
 
 Field names come from the desktop clients (`clients/macOS/lang`).
 
-| EN | RU |
-|----|----|
-| Checking Keenetic session… | Проверяем сессию Keenetic… |
-| Connections | Подключения |
-| Link / Manual | Ссылка / Вручную |
-| loft:// address | Адрес loft:// |
-| Access key | Ключ доступа |
-| How to connect | Как подключаться |
-| vless:// link | Ссылка vless:// |
-| Every enabled connection keeps its session up. Keenetic priorities pick which one carries traffic. | Включённые подключения держат сессию все сразу. Какое из них использовать, решают приоритеты Keenetic. |
-| Split routing and fallback live in Keenetic | Раздельная маршрутизация и запасной канал — в Keenetic |
-| SSTP is the stock Keenetic client | SSTP — штатный клиент Keenetic |
+| EN | RU | 中文 |
+|----|----|----|
+| Checking Keenetic session… | Проверяем сессию Keenetic… | 正在检查 Keenetic 会话… |
+| Connections | Подключения | 连接 |
+| Link / Manual | Ссылка / Вручную | 链接 / 手动 |
+| loft:// address | Адрес loft:// | loft:// 地址 |
+| Access key | Ключ доступа | 访问密钥 |
+| How to connect | Как подключаться | 连接方式 |
+| vless:// link | Ссылка vless:// | vless:// 链接 |
+| Every enabled connection keeps its session up. Keenetic priorities pick which one carries traffic. | Все включённые подключения остаются активными. Выбор маршрута зависит от приоритетов Keenetic. | 所有已启用的连接都会保持在线。Keenetic 根据优先级决定使用哪条连接传输流量。 |
+| Split routing and fallback live in Keenetic | Раздельная маршрутизация и запасной канал — в Keenetic | 分流和故障转移由 Keenetic 管理 |
+| SSTP is the stock Keenetic client | SSTP — штатный клиент Keenetic | SSTP 使用 Keenetic 自带的客户端 |
 
 ## 7. Desktop installer
 
-Mock: [`install.html`](install.html). A program on the operator's computer. Not the `:8090` page and not a Keenetic component.
+This section describes the prototype. The [Mac setup wizard](../README.md) includes the installation packages and offers both web and SSH installation.
 
-It finds a Keenetic on the LAN, signs in with the web-admin password, and installs the Entware `.ipk` for that router's arch (`aarch64-3.10`, `armv7-3.2` soft-float, `mipsel-3.4` soft-float) from the latest `a3app/loft` release after the `.sha256` check.
+Prototype: [`install.html`](install.html). The installer runs on the administrator’s computer, independently of Keenetic and the web panel on `:8090`.
+
+It finds a Keenetic on the LAN, signs in with the web-admin password, and installs the Entware `.ipk` for that router’s architecture (`aarch64-3.10`, `armv7-3.2` soft-float, `mipsel-3.4` soft-float) from the latest `a3app/loft` release after the `.sha256` check.
 
 It does not download Keenetic firmware components. If OPKG or TUN/TAP is off, the screen says to turn them on in the component set and come back. If Entware is missing, the operator picks NAND or an EXT4 disk Keenetic has already prepared. The installer does not partition disks and does not write connection priorities. An upgrade leaves OpkgTun0…OpkgTun15 in place.
 
-| Screen | What |
+| Screen | Contents |
 |--------|------|
 | Start | loft 1.0.72. KeeneticOS 5.0+, OPKG, TUN/TAP, one LAN. |
-| Router | Model, LAN address, KeeneticOS, arch. A 4.x row is refused. Manual address. |
+| Router | Model, LAN address, KeeneticOS, arch. Version 4.x is unsupported. Users can enter the address manually. |
 | Password | Web-admin password. Guest is refused. No second loft password. |
 | Check | OS, OPKG, TUN/TAP, Entware, ipk name. |
 | Where Entware | Only when the OPKG component is on and Entware is absent. NAND or USB EXT4. |
 | Install | Fetch the ipk and `.sha256`, check the digest, `opkg install`, `S99loft`. |
 | Done | Open `http://<lan>:8090/`. Priorities stay in Keenetic. |
 | Not on the LAN | Same network, or type the address. |
-| Password refused | Administrator, not a guest. |
+| Password refused | An administrator account is required. |
 | Component missing | OPKG or TUN/TAP off. |
 | KeeneticOS 4 | OpkgTun in policies needs 5.0. |
 | Already installed | 1.0.35 → 1.0.72, interfaces kept. |

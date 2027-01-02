@@ -5,7 +5,10 @@
 #
 # POSIX /bin/sh (dash on a fresh netinst). bash is not required.
 #
+#   ./install.sh                     # public IPv4 + automatic Let's Encrypt
+#   ./install.sh --host "$VPS_IP"  # select one of several local public IPv4s
 #   ./install.sh --host panel.example.net
+#   ./install.sh --names-zone n.example.org  # optional managed DNS registry
 #   ./install.sh --dry-run
 #   ./install.sh --unattended --host panel.example.net
 #   ./install.sh --no-nginx          # bring your own reverse proxy
@@ -40,6 +43,7 @@ LOG="/var/log/loft-panel-install.log"
 
 DRY=0; UNATTENDED=0; UNINSTALL=0; PURGE=0; NO_NGINX=0; NO_NODE=0
 HOST=""
+NAMES_ZONE=""
 LISTEN="127.0.0.1:8091"
 
 while [ $# -gt 0 ]; do
@@ -51,14 +55,16 @@ while [ $# -gt 0 ]; do
 		--remove) UNINSTALL=1; PURGE=1 ;;
 		--no-nginx) NO_NGINX=1 ;;
 		--no-node) NO_NODE=1 ;;
-		--host|--listen)
+		--host|--listen|--names-zone)
 			[ $# -gt 0 ] || { echo "$a needs a value" >&2; exit 2; }
 			v=$1; shift
 			case "$a" in
 				--host) HOST=$v ;;
+				--names-zone) NAMES_ZONE=$v ;;
 				--listen) LISTEN=$v ;;
 			esac ;;
 		--host=*) HOST="${a#--host=}" ;;
+		--names-zone=*) NAMES_ZONE="${a#--names-zone=}" ;;
 		--listen=*) LISTEN="${a#--listen=}" ;;
 		--help|-h)
 			awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"
@@ -69,8 +75,17 @@ done
 
 if [ -n "$HOST" ]; then
 	case "$HOST" in
-		*[!A-Za-z0-9.-]*|.*|*.|*..*) echo "--host must be a DNS name, e.g. panel.example.net" >&2; exit 2 ;;
+		*[!A-Za-z0-9.-]*|.*|*.|*..*) echo "--host must be a DNS name or IPv4 address" >&2; exit 2 ;;
 	esac
+fi
+if [ -n "$NAMES_ZONE" ]; then
+	case "$NAMES_ZONE" in
+		*[!A-Za-z0-9.-]*) echo "invalid --names-zone" >&2; exit 2 ;;
+	esac
+	if [ "${#NAMES_ZONE}" -gt 220 ] || ! printf '%s\n' "$NAMES_ZONE" | grep -Eq '^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$'; then
+		echo "--names-zone requires a DNS suffix, e.g. n.example.org" >&2
+		exit 2
+	fi
 fi
 case "$LISTEN" in
 	127.0.0.1:[0-9]*|localhost:[0-9]*|\[::1\]:[0-9]*) ;;
@@ -232,6 +247,32 @@ for b in loft-panel loft-panel-adm; do
 done
 ok "binaries next to install.sh"
 
+# Only new, nginx-managed installations opt in to an unattended ACME order.
+# A re-run must never replace a custom certificate or change the address.
+AUTO_IP=""
+if [ "$NODE_FRESH" = 1 ] && [ "$NO_NGINX" = 0 ] && [ ! -f "$PANEL_ENV" ] &&
+	[ ! -e "$NODE_CONF" ] && [ ! -e /etc/loft/node.yaml ] && [ ! -e "$PANEL_HOME/settings.json" ] &&
+	[ ! -e /etc/loft/tls/fullchain.pem ] && [ ! -e /etc/loft/tls/privkey.pem ]; then
+	case "$HOST" in
+		*[a-zA-Z]*) ;;
+		*)
+			if [ "$DRY" = 1 ]; then
+				ok "would select a local public IPv4 and request a Let's Encrypt certificate via 80/tcp"
+			else
+				if [ -n "$HOST" ]; then
+					AUTO_IP=$("$HERE/loft-panel" public-ip "$HOST") || die "check --host"
+				else
+					AUTO_IP=$("$HERE/loft-panel" public-ip) || die "specify --host"
+				fi
+				HOST=$AUTO_IP
+				ok "public IPv4 $HOST — Let's Encrypt HTTP-01 requires inbound 80/tcp"
+			fi ;;
+	esac
+fi
+if [ -n "$NAMES_ZONE" ] && [ -z "$AUTO_IP" ] && [ "$DRY" = 0 ]; then
+	die "--names-zone requires a new IP installation; for an existing IP panel set PANEL_NAMES_ZONE in $PANEL_ENV"
+fi
+
 # ── 1b. node, when missing ───────────────────────────────────────────────
 if [ "$NODE_FRESH" = 1 ] || [ "$NODE_UPGRADE" = 1 ]; then
 	step "loft-node"
@@ -255,8 +296,8 @@ fi
 if [ -z "$HOST" ] && [ -f "$NODE_CONF" ]; then
 	HOST=$(awk '$1=="advertise"{print $2; exit}' "$NODE_CONF" 2>/dev/null | sed -e 's|^[a-zA-Z][a-zA-Z0-9+.-]*://||' -e 's|/.*||' -e 's|:.*||')
 	case "$HOST" in
-		*[a-zA-Z]*) ok "panel name from node advertise: $HOST" ;;
-		*) HOST="" ;; # an IP: nginx needs a name
+		*[!A-Za-z0-9.-]*|.*|*.|*..*) HOST="" ;;
+		?*) ok "panel address from node advertise: $HOST" ;;
 	esac
 fi
 if [ -z "$HOST" ]; then
@@ -266,7 +307,7 @@ fi
 
 # ── 2. packages ──────────────────────────────────────────────────────────
 step "Packages"
-PKGS="adduser"
+PKGS="adduser ca-certificates"
 [ "$NO_NGINX" = 1 ] || PKGS="$PKGS nginx"
 NEED=""
 for p in $PKGS; do
@@ -309,6 +350,8 @@ else
 PANEL_LISTEN=$LISTEN
 # Names the panel answers to; other Host headers get 421.
 PANEL_HOSTS=$HOST
+PANEL_AUTO_IP=$AUTO_IP
+PANEL_NAMES_ZONE=$NAMES_ZONE
 EOF
 	[ "$DRY" = 1 ] || chown root:"$PANEL_USER" "$PANEL_ENV"
 	ok "wrote $PANEL_ENV"
@@ -390,6 +433,25 @@ if [ "$DRY" = 0 ]; then
 	done
 fi
 
+# Verify the same HTTPS entry point the browser will use. A blocked
+# challenge must leave renewal running and must not look like success.
+HTTPS_READY=0
+if [ -n "$AUTO_IP" ]; then
+	step "Waiting for trusted HTTPS on $AUTO_IP"
+	end=$(( $(date +%s) + 75 ))
+	while [ "$(date +%s)" -lt "$end" ]; do
+		if curl --noproxy '*' --fail --silent --max-time 4 "https://$AUTO_IP/api/state" >/dev/null; then
+			HTTPS_READY=1
+			ok "https://$AUTO_IP/ is ready"
+			break
+		fi
+		sleep 3
+	done
+	if [ "$HTTPS_READY" = 0 ]; then
+		warn "HTTPS pending. Check inbound TCP 80 and 443 and journalctl -u loft-panel. The panel retries automatically."
+	fi
+fi
+
 # ── 8. done ──────────────────────────────────────────────────────────────
 step "Done"
 CODE=""
@@ -399,12 +461,17 @@ fi
 say ""
 say "  panel       https://$PANEL_NAME/"
 if [ -n "$CODE" ]; then
-	say "  setup code  ${C_B}$CODE${C_0}   (first owner; also in $PANEL_HOME/setup.code)"
+	printf '  setup code  %s%s%s   (first owner; also in %s/setup.code)\n' "$C_B" "$CODE" "$C_0" "$PANEL_HOME"
 else
 	say "  sign in     with an existing panel user; reset: sudo loft-panel passwd LOGIN"
 fi
 say "  logs        journalctl -u loft-panel -u loft-panel-adm -f"
-if [ -n "$CODE" ]; then
+if [ -n "$AUTO_IP" ] && [ "$HTTPS_READY" = 0 ]; then
+	say "  next        waiting for Let's Encrypt: only sign in once https://$AUTO_IP/ has a trusted certificate"
+elif [ -n "$AUTO_IP" ]; then
+	say "  next        sign in to the panel by IP; adding a domain is optional"
+elif [ -n "$CODE" ]; then
 	say "  next        the wizard asks for the server names and issues Let's Encrypt certificates"
 fi
+[ -z "$AUTO_IP" ] || say "              keep 80/tcp open for automatic renewal"
 say ""

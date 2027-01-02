@@ -134,6 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         sparkTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             self.engine.notePath()
+            if ControlStatus.needsRetry { self.scheduleRefresh() }
             let st = self.engine.state
             let live = st == .on || st == .connecting || st == .disconnecting || self.engine.anyOn
             let reconnect = self.engine.reconnectLeft != nil
@@ -184,7 +185,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if updatePhase == .restarting {
             engine.store.saveUpdateConnections { engine.state(of: $0) == .on }
         }
-        engine.halt { NSApp.reply(toApplicationShouldTerminate: true) }
+        engine.halt {
+            if ControlStatus.enabled { ControlStatus.publish(.disconnected) }
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
         return .terminateLater
     }
 
@@ -549,6 +553,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let err = engine.store.multi
             ? (engine.anyError || engine.holdArmed)
             : (engine.state == .error || engine.holdArmed)
+        if ControlStatus.enabled {
+            let connecting = engine.store.profiles.contains { engine.state(of: $0.id) == .connecting }
+            ControlStatus.publish(on ? .connected : connecting ? .connecting : err ? .error : .disconnected)
+        }
         if lastIconOn != on || lastIconErr != err {
             item.button?.image = Palette.menuIcon(on: on, err: err)
             item.button?.image?.isTemplate = false

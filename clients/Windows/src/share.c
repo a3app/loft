@@ -125,7 +125,7 @@ int loft_normalize(LoftParsed *d) {
     if (loft_streq(p->kind, "loft")) strcpy(p->kind, "get");
     /* Earlier desktop writers also listed the single foreign protocol as
        a mux front. Accept that format without propagating it on export. */
-    if (!strcmp(p->kind, "sstp") || !strcmp(p->kind, "trojan") || !strcmp(p->kind, "vless")) {
+    if (loft_starts(p->kind, "loft-") || !strcmp(p->kind, "sstp") || !strcmp(p->kind, "trojan") || !strcmp(p->kind, "vless")) {
         if (*p->fronts && strcmp(p->fronts, p->kind)) return 0;
         p->fronts[0] = 0;
     } else if (strstr(p->fronts, "sstp") || strstr(p->fronts, "trojan") || strstr(p->fronts, "vless")) return 0;

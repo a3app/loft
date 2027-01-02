@@ -1,7 +1,7 @@
 title: loft
 description: >-
-  HTTPS overlay for operators. Secure admin session that holds
-  through short disconnects and packet loss. Protocol loft/1.0.
+  The loft/1.0 protocol and deployment guides for private networks over TLS.
+  Learn how clients resume sessions after brief network outages.
 url: https://a3app.github.io
 baseurl: /loft
 theme: jekyll-theme-primer

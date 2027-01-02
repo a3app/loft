@@ -65,6 +65,7 @@ type l3Sink interface {
 // listen and p2pPub it lets other members try a direct P2P connection.
 type ovPeer struct {
 	proxy    *ProxySession
+	carrier  string // authenticated Loft mux over a proxy
 	rawUDP   bool
 	tagged   []wire.VLANAddress
 	root     *ovPeer         // non-nil on additional addresses
@@ -162,6 +163,10 @@ func (o *Overlay) BindL3(st *wire.Status, hello wire.Hello, sink l3Sink, remote 
 }
 
 func (o *Overlay) bind(st *wire.Status, h wire.Hello, sess *mux.Session, sink l3Sink, remote net.Addr, proxy *ProxySession) {
+	o.bindMember(st, h, sess, sink, remote, proxy, "")
+}
+
+func (o *Overlay) bindMember(st *wire.Status, h wire.Hello, sess *mux.Session, sink l3Sink, remote net.Addr, proxy *ProxySession, expectedHash string) {
 	if o == nil {
 		return
 	}
@@ -170,6 +175,10 @@ func (o *Overlay) bind(st *wire.Status, h wire.Hello, sess *mux.Session, sink l3
 	n := o.N()
 	member := h.MemberID
 	m := n.MemberByID(member)
+	if expectedHash != "" && (m == nil || !m.Authorized || m.KeySHA256 != expectedHash || !n.Enabled) {
+		st.Code = wire.AuthNotAuthorized
+		return
+	}
 	if proxy == nil && strings.HasPrefix(h.InstanceID, proxyPrefix) || proxy != nil && (m == nil || !m.Authorized || proxy.keyHash != m.KeySHA256) {
 		st.Code = wire.AuthNotAuthorized
 		return

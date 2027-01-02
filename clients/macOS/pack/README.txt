@@ -1,58 +1,63 @@
 Loft
 ====
 
-Menu-bar client. Overlay inside TLS, protocol loft/1.0.
-macOS 10.13 or later.
+Loft runs in the macOS menu bar and connects to a private network
+over TLS using the loft/1.0 protocol. Requires macOS 10.13 or later.
 
-Install
-  Drag Loft onto Applications.
-  Open Loft from Applications. It lives in the menu bar (top right).
+Installation
+  Drag Loft to the Applications folder. Open Loft from Applications.
+  Its icon appears on the right side of the menu bar.
 
-First connect
-  macOS asks for an administrator password so Loft can create the
-  tunnel and, if you turn Hold on, take the default route.
-  Reset routes restores the original default.
+First connection
+  macOS asks for an administrator password to create the tunnel.
+  If you enable “No internet without the VPN”, Loft also manages the default route.
+  Choose Reset routes to restore the original default route.
 
 Profiles
-  Menu → Open Loft… to import a .loft file or client.yaml.
+  Choose Open Loft from the menu to import a .loft file or client.yaml.
 
-If macOS says the app is from an unidentified developer
-  Control-click Loft → Open. Signed Developer ID builds skip this.
+If macOS cannot verify the developer
+  Control-click Loft and choose Open. Builds signed with a Developer ID
+  normally open without this step.
 
 ---
 
-Клиент в строке меню. macOS 10.13+.
+Loft работает в строке меню macOS и подключается к частной сети
+поверх TLS по протоколу loft/1.0. Требуется macOS 10.13 или новее.
 
 Установка
-  Перетащите Loft на Applications.
-  Откройте Loft из Applications — значок в правой части строки меню.
+  Перетащите Loft в папку «Программы» и запустите его оттуда.
+  Значок Loft появится в правой части строки меню.
 
 Первое подключение
-  Система спросит пароль администратора (туннель и маршрут).
-  Hold держит маршрут, пока Loft жив. Reset routes возвращает как было.
+  Для создания туннеля macOS запросит пароль администратора.
+  Если включить «Без VPN — без интернета», Loft будет управлять маршрутом по умолчанию.
+  Чтобы восстановить исходный маршрут, выберите «Сбросить маршруты».
 
 Профили
-  Меню → Open Loft… — импорт .loft / client.yaml.
+  Выберите в меню «Открыть Loft» и импортируйте файл .loft или client.yaml.
 
-Если Gatekeeper ругается (локальная ad-hoc сборка)
-  Control-клик по Loft → Открыть.
+Если macOS не удаётся проверить разработчика
+  Удерживая Control, нажмите значок Loft и выберите «Открыть».
+  Для сборок с подписью Developer ID этот шаг обычно не требуется.
 
 ---
 
-菜单栏客户端。TLS 里的覆盖网，协议 loft/1.0。
-macOS 10.13 或更新。
+Loft 在 macOS 菜单栏中运行，通过 TLS 使用 loft/1.0 协议连接私有网络。
+需要 macOS 10.13 或更高版本。
 
 安装
-  把 Loft 拖进 Applications。
-  从 Applications 打开 Loft。它住在菜单栏右侧。
+  将 Loft 拖入“应用程序”文件夹并从该文件夹启动。
+  Loft 图标会出现在菜单栏右侧。
 
-第一次打开
-  系统会要管理员密码，好让 Loft 建隧道；
-  若打开 Hold，还会拿走默认路由。
-  Reset routes 把原来的默认路由还回去。
+首次连接
+  macOS 会要求输入管理员密码以创建隧道。
+  启用“没有 VPN 就不上网”后，Loft 还会管理默认路由。
+  选择“重置路由”可恢复原来的默认路由。
 
 配置
-  菜单 → 打开 Loft… 导入 .loft 或 client.yaml。
+  在菜单中选择“打开 Loft”，导入 .loft 文件或 client.yaml。
 
-若 macOS 说开发者未经识别（本地 ad-hoc 包）
-  Control-点击 Loft → 打开。Developer ID 签名的包不会问。
+如果 macOS 无法验证开发者身份
+  按住 Control 键点按 Loft，然后选择“打开”。
+  使用 Developer ID 签名的版本通常无需此步骤。

@@ -388,19 +388,22 @@ func (s *Server) notify(ctx context.Context, st store.Settings, subject, body st
 }
 
 // watchCerts writes when the node's or the panel's certificate ends within
-// 14 days (renewal starts at 30, so it has been failing), once per
-// certificate.
+// 14 days for DNS or 36 hours for short-lived IP certificates, once per leaf.
 func (s *Server) watchCerts(ctx context.Context, st store.Settings) {
 	if !eventOn(st, EventCert) {
 		return
 	}
 	for name, until := range map[string]time.Time{st.Domain: st.CertUntil, st.PanelDomain: st.PanelCertUntil} {
-		if name == "" || until.IsZero() || time.Until(until) > 14*24*time.Hour || st.Notify.SentCert[name].Equal(until) {
+		warn := 14 * 24 * time.Hour
+		if PublicIPv4(name) {
+			warn = 36 * time.Hour
+		}
+		if name == "" || until.IsZero() || time.Until(until) > warn || st.Notify.SentCert[name].Equal(until) {
 			continue
 		}
 		name, until := name, until
 		s.notify(ctx, st, "Certificate for "+name+" ends "+until.Format("2006-01-02"),
-			fmt.Sprintf("The Let's Encrypt certificate for %s ends on %s.\nThe panel renews it 30 days ahead; renewal has not succeeded yet. Check that %s points at this server and port 80 is open.", name, until.Format("2006-01-02 15:04 MST"), name),
+			fmt.Sprintf("The certificate for %s expires on %s. Check the panel logs, the server address and access to port 80 for HTTP-01.", name, until.Format("2006-01-02 15:04 MST")),
 			func(n *store.Notify) {
 				if n.SentCert == nil {
 					n.SentCert = map[string]time.Time{}

@@ -235,6 +235,8 @@ L10N_PACKS["vi"] = {
   "log.tun_icmp": "TUN ICMP dest=%@ src=%@",
   "log.tun_udp": "TUN UDP dest=%@ src=%@ n=%@",
   "log.tun_up": "TUN up %@",
+  "control_status": "Trạng thái trong Trung tâm điều khiển",
+  "control_status_d": "Thử nghiệm. Thêm Loft theo cách thủ công.",
   "login": "Mở khi đăng nhập",
   "login_d": "Login item, không mở cửa sổ",
   "manual": "Nhập tay",

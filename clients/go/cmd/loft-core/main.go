@@ -87,7 +87,7 @@ func main() {
 	}
 	token := flag.String("token", "", "member key")
 	rawURL := flag.String("url", "", "front URL")
-	kind := flag.String("type", "auto", "get | ws | h2 | quic | h3 | l3 | all | get,ws,h2 | sstp | vless | trojan | auto")
+	kind := flag.String("type", "auto", "get | ws | h2 | quic | h3 | l3 | all | get,ws,h2 | loft-vless | loft-trojan | loft-ss | sstp | vless | trojan | auto")
 	helloFronts := flag.String("fronts", "", "Hello mux fronts; empty = outbound types. Comma -type still rotates.")
 	path := flag.String("path", "", "GET path; empty get is "+config.DefaultGETPath)
 	wsPath := flag.String("ws-path", "", "WS path; empty is "+config.DefaultWSPath)
@@ -727,6 +727,8 @@ func outboundFor(raw, kind, path, cdnName string) config.Outbound {
 		}
 	}
 	switch kind {
+	case "loft-vless", "loft-trojan", "loft-ss":
+		o.Insecure = false
 	case "get":
 		o.URL = httpOrigin(raw)
 		if o.Path == "" {

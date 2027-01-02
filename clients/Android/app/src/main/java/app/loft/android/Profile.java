@@ -27,9 +27,9 @@ final class Profile {
     // DEF_* are the default URL paths a front uses when none is given.
 
     /** Every loft front name, lowercase, in the order the UI shows them. */
-    static final String[] FRONTS = {"get", "ws", "h2", "quic", "h3", "l3"};
+    static final String[] FRONTS = {"get", "ws", "h2", "quic", "h3", "l3", "loft-vless", "loft-trojan", "loft-ss"};
     /** Display titles for FRONTS, same positions. */
-    static final String[] FRONT_TITLES = {"GET", "WS", "H2", "QUIC", "H3", "L3"};
+    static final String[] FRONT_TITLES = {"GET", "WS", "H2", "QUIC", "H3", "L3", "VLESS", "Trojan", "SS"};
     /** Fronts that carry the mux and can be combined in one session (all except L3). */
     static final String[] MUX_ORDER = {"get", "ws", "h2", "quic", "h3"};
     /** Default URL path of the GET front. */
@@ -201,7 +201,7 @@ final class Profile {
      */
     String[] muxFronts() {
         String k = kind == null ? "get" : kind.toLowerCase();
-        if (isSSTP() || isVLESS() || isTrojan() || "l3".equals(k)) {
+        if (isSSTP() || isVLESS() || isTrojan() || "l3".equals(k) || k.startsWith("loft-")) {
             return new String[]{k};
         }
         // An explicit list wins: keep known mux names, each once, in list order.

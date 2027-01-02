@@ -16,6 +16,9 @@ typedef struct {
 typedef struct Sess {
     EndpointIPs ips;
     int used, profile, phase, owns_tun;
+    /* A saved profile can change while its old core is still connected. */
+    char running_name[LOFT_NAME];
+    int profile_changed;
     int routed, user_stop, want_spawn, want_tun, tun_wait;
     int configuring, dirty, checking, shared, failed;
     uint32_t id, priority;
@@ -83,6 +86,7 @@ void session_snapshot(SessionSnapshot *out);
 void session_startup(const SessionSnapshot *saved);
 
 void session_profile_changed(const LoftProfile *profile, unsigned op);
+int session_reconnect(int profile, uint32_t attempt);
 void session_connect(int profile);
 void session_disconnect_slot(int slot);
 void session_disconnect_active(void);

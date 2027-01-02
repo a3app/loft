@@ -1844,6 +1844,7 @@ outbounds:
         const tabBtn = (id, label) => `<button type="button" class="${setTab === id ? "on" : ""}" data-settab="${id}">${label}</button>`;
         const gen = `
             <div class="pref"><div><div class="n">${t("login")}</div><div class="d">${t("login_d")}</div></div><div class="toggle on"><i></i></div></div>
+            <div class="pref"><div><div class="n">${t("control_status")}</div><div class="d">${t("control_status_d")}</div></div><div class="toggle"><i></i></div></div>
             <div class="pref"><div><div class="n">${t("dock")}</div><div class="d">${t("dock_d")}</div></div><select class="loft-select" data-dock>${["always","window","never"].map((id) => `<option value="${id}" ${dockMode === id ? "selected" : ""}>${t("dock_" + id)}</option>`).join("")}</select></div>
             <div class="pref"><div><div class="n">${t("simple")}</div><div class="d">${t("simple_d")}</div></div><div class="toggle ${simpleOn ? "on" : ""}" data-simple><i></i></div></div>
             <div class="pref"><div><div class="n">${t("rate_unit")}</div><div class="d">${t("rate_unit_d")}</div></div><div class="rate-bits"><button type="button" class="on">${t("u_kbit")}</button><button type="button">${t("u_kb")}</button></div></div>

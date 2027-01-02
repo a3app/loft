@@ -2,7 +2,7 @@
 
 **English** · [Русский](README_ru.md) · [中文](README_zh.md)
 
-Menu-bar agent. Minimum OS: **macOS 10.13**. UX: [`design/DESIGN.md`](design/DESIGN.md). Mock: [`design/index.html`](design/index.html).
+Loft runs in the menu bar and requires **macOS 10.13** or later. Interface design: [`design/DESIGN.md`](design/DESIGN.md). Prototype: [`design/index.html`](design/index.html).
 
 ```
 make app          # ../../dist/clients/macOS/Loft.app  (version patch +1)
@@ -18,11 +18,13 @@ make shot         # window PNGs → /tmp/loft-shots
 make front-probe  # one loft-front handshake, no TUN
 ```
 
-From the repo root: `make macos` / `make macos-dmg`.
+Experimental Control Center status (Xcode 26+, macOS 26+). Build with `make app BUMP=0 LOFT_CONTROL=1`. The app is in `dist/clients/macOS/control/Loft.app`. Enable status in General and add Loft in Control Center. Switching it off hides the status. Remove the tile in Control Center. The tile cannot change connections.
 
-The DMG has `Loft.app`, an **Applications** symlink (drag to install), and [`pack/README.txt`](pack/README.txt).
+Build from the repository root with `make macos` / `make macos-dmg`.
 
-Signing is ad-hoc until a Developer ID is in the keychain:
+The disk image contains `Loft.app`, an **Applications** symlink (drag to install), and [`pack/README.txt`](pack/README.txt).
+
+The default signature is ad hoc. Set `CODESIGN_IDENTITY=auto` to use the first Developer ID Application certificate in the keychain. If none is available, the build falls back to ad hoc signing.
 
 ```bash
 # local
@@ -38,20 +40,20 @@ CODESIGN_IDENTITY="Developer ID Application: Name (TEAMID)" make dmg
 CODESIGN_IDENTITY=auto NOTARY_PROFILE=loft make dmg
 ```
 
-`pack/sign.sh` signs `loft-priv`, `loft-front`, Swift dylibs, then the bundle. Entitlements: [`pack/entitlements.plist`](pack/entitlements.plist) (network + unsigned executable memory for `loft-front`). No App Sandbox — TUN and the setuid helper need it off.
+`pack/sign.sh` signs the Swift libraries, the optional Control Center extension, `loft-priv`, `loft-front`, the main executable and finally the app bundle. Only the extension uses `Control/entitlements.plist`. The script then verifies the bundle.
 
-`.o` and `test_aead` land in `dist/clients/macOS/obj/<arch>/` next to the app. The AEAD test source is [`tests/test_aead.c`](tests/test_aead.c). `--probe` and `--shot` stay on the app binary because they need AppKit.
+The build writes `.o` files and `test_aead` to `dist/clients/macOS/obj/<arch>/` next to the app. The AEAD test source is [`tests/test_aead.c`](tests/test_aead.c). `--probe` and `--shot` stay on the app binary because they need AppKit.
 
-Each `make app` raises the patch in [`VERSION`](VERSION) (`1.0.0` → `0.9.1` → `0.9.2`) and stamps `Info.plist`. About reads that string. Protocol software stays the repo-root `VERSION`. `BUMP=0` stamps the current file and does not write it. The DMG Dist names are `loft-macos-<ver>-arm64.dmg` and `loft-macos-<ver>-amd64.dmg`. `ARCH` (`arm64` / `x86_64`) is the slice, default `uname -m`. CI (`make macos-dmgs BUMP=0`) builds both on the Apple Silicon runner: native arm64 and `ARCH=x86_64` cross.
+By default, `make app` increments the patch number in [`VERSION`](VERSION) (for example, `1.0.0` → `1.0.1` → `1.0.2`) and writes it to `Info.plist`. The About window displays this version. The version sent during the handshake comes from the repository’s root `VERSION` file. Set `BUMP=0` to reuse the current app version. The two disk images are `loft-macos-<ver>-arm64.dmg` and `loft-macos-<ver>-amd64.dmg`. The `ARCH` setting (`arm64` or `x86_64`) defaults to `uname -m`. CI runs `make macos-dmgs BUMP=0` on Apple silicon, building arm64 natively and cross-compiling the Intel version with `ARCH=x86_64`.
 
-The UI binary is Swift 5 + AppKit (in-process Go cannot target 10.13 after Go 1.20). Swift stdlib is copied into `Contents/Frameworks`. The overlay session is **`loft-front`** (Go) in `Contents/MacOS/` next to `loft`. [`gooverlay/`](gooverlay/) replaces stdlib `crypto/x509` Darwin verify so dyld does not need macOS 12 Security symbols. `loft-front` speaks GET, WS, H2, QUIC and H3, mux, clockless auth, mask, CmdLeave, overlay ICMP as Dgram `:1`. Hello offers the profile’s mux fronts (GET plus `ws` / `h2` / `quic` / `h3`) so 0x04 can attach. `l3` is its own session. Hello caps come from the Go client, not from `GETFront.swift`.
+The interface uses Swift 5 and AppKit. Go versions after 1.20 cannot target macOS 10.13 in the app process, so **`loft-front`** runs the overlay session in a separate Go process. The build copies the Swift standard library to `Contents/Frameworks` and places the Go executable next to `loft` in `Contents/MacOS/`. [`gooverlay/`](gooverlay/) replaces the Darwin certificate verifier in `crypto/x509` so dyld can load the program without Security symbols introduced in macOS 12. `loft-front` supports GET, WS, H2, QUIC, H3, multiplexing, clockless authentication, mask and CmdLeave. It carries overlay ICMP packets in Dgram frames on `:1`. Hello advertises the profile’s multiplexed transports (GET, `ws`, `h2`, `quic` and `h3`) so another connection can join the session with 0x04. `l3` uses a separate session. The Go client supplies the Hello capabilities.
 
-| Local | On the wire |
+| Local interface | Network protocol |
 |-------|-------------|
 | TUN (utun, default route) via loft-front | One connection, mux fronts GET/WS/H2/QUIC/H3, protocol 1.0 |
 | SSTP | PPP over HTTPS to a Windows/accel-ppp SSTP server |
 
-First Open asks for an administrator password (`ifconfig` / `route`). Hold closes the native default when Loft dies. **Reset routes** puts it back.
+On the first connection, macOS asks for an administrator password to run `ifconfig` and `route`. If Hold is enabled, the default route stays disabled after the tunnel disconnects. Choose **Reset routes** to restore it.
 
 Use **Open Loft…** to import, export or edit profiles. Under `~/Library/Application Support/loft/`, Loft stores each profile as `profiles/<UUID>.yaml` and its session as `sessions/<UUID>.instance`. On startup Loft migrates legacy names and updates the selection in `active`. Changing a display name keeps the same UUID. An exported `.loft` file contains the access key.
 

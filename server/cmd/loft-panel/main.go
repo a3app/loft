@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -48,15 +49,38 @@ func main() {
 		err = passwd(args)
 	case "users":
 		err = users(args)
+	case "public-ip":
+		err = publicIP(args, web.ServerIPs())
 	case "version":
 		fmt.Println("loft-panel", version.Version)
 	default:
-		err = fmt.Errorf("unknown command %q (serve, passwd, users, version)", cmd)
+		err = fmt.Errorf("unknown command %q (serve, passwd, users, public-ip, version)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "loft-panel:", err)
 		os.Exit(1)
 	}
+}
+
+// Never pick an arbitrary address on a multi-homed VPS or use a NAT
+// gateway's address. The installer can pass the actual SSH destination.
+func publicIP(args []string, ips []net.IP) error {
+	var selected string
+	for _, addr := range ips {
+		ip := addr.String()
+		if !web.PublicIPv4(ip) || (len(args) > 0 && args[0] != ip) {
+			continue
+		}
+		if selected != "" && selected != ip {
+			return errors.New("multiple public IPv4 addresses: specify --host with the desired address")
+		}
+		selected = ip
+	}
+	if selected == "" || len(args) > 1 {
+		return errors.New("no matching local public IPv4 address: specify --host with a DNS name")
+	}
+	fmt.Println(selected)
+	return nil
 }
 
 // serve runs the panel's web server until SIGINT or SIGTERM. It opens the
@@ -104,9 +128,16 @@ func serve(args []string) error {
 	// 2. Build the web server. Each request that changes the node goes to
 	// loft-panel-adm, signed with the login of the user who asked (by).
 	srv := &web.Server{Store: st, Sessions: sess, Limit: auth.NewLimiter(), UIDir: *ui, Log: lg,
+		AutoIP:   os.Getenv("PANEL_AUTO_IP"),
 		Settings: settings, Audit: store.OpenAudit(*data), ACME: &web.ACME{Dir: *data, URL: *acmeDir},
 		Adm: func(by string) web.Adm { return admproto.Client{Path: *sock, By: by} }}
 	srv.SetSeenFile(*data)
+	if zone := os.Getenv("PANEL_NAMES_ZONE"); zone != "" {
+		srv.Names, err = web.NewFreeNames(*data, zone, srv.AutoIP)
+		if err != nil {
+			lg.Printf("free subdomains disabled: %v", err)
+		}
+	}
 	srv.SetDomainsFile(*data)
 	srv.SetBackupDir(*data)
 	srv.LoadGuard()
@@ -141,8 +172,16 @@ func serve(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	errc := make(chan error, 1)
-	go func() { errc <- hs.ListenAndServe() }()
+	// HTTP-01 self-checks can begin as soon as the renewal worker starts.
+	ln, err := net.Listen("tcp", hs.Addr)
+	if err != nil {
+		return err
+	}
+	go func() { errc <- hs.Serve(ln) }()
 	go srv.Renew(ctx)
+	if srv.Names != nil {
+		go srv.FollowNames(ctx)
+	}
 	go srv.FollowReleases(ctx)
 	go srv.Watch(ctx)
 	lg.Printf("loft-panel %s on %s", version.Version, *listen)

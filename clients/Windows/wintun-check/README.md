@@ -4,7 +4,7 @@
 
 Checks that the Wintun driver works on Windows 7 SP1 (x86 and x64). The client in [`../`](../) uses the same 0.14.1 driver. See [`../design/DESIGN.md`](../design/DESIGN.md) §10.
 
-The program installs Wintun 0.14.1, creates the adapter `LoftTest` with `10.255.0.1/24`, pings `10.255.0.2` and answers the ping itself through the adapter, so both directions are tested. At the end it removes the adapter and the driver. Everything goes to `loft-wintun-check.txt` next to the exe, including Wintun's own log lines. Screen output is in Russian.
+The utility installs Wintun 0.14.1 and creates the `LoftTest` adapter with address `10.255.0.1/24`. It tests both directions by sending a ping to `10.255.0.2` and replying through the adapter. After the test, it removes the adapter and driver. The log file `loft-wintun-check.txt` appears alongside the executable and includes Wintun’s own messages. The console displays messages in Russian.
 
 ## Build
 

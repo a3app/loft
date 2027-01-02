@@ -13,6 +13,18 @@ import static org.junit.Assert.assertTrue;
 
 /** Tests for turning a Profile into engine YAML and loft:// links, and reading it back. */
 public final class YamlBuilderTest {
+    @Test
+    public void memberTransport() {
+        for (String type : new String[]{"loft-vless", "loft-trojan", "loft-ss"}) {
+            Profile p = Profile.fromYaml("kind: loft\ntoken: lm1.example\noutbounds:\n  - name: lab\n    type: " + type
+                    + "\n    url: https://lab.test:4433\n");
+            assertTrue(p.isLoft() && type.equals(p.kind));
+            assertTrue(YamlBuilder.from(p).contains("type: " + type));
+            assertTrue(YamlBuilder.emitLoft(p).contains("type=" + type));
+            assertTrue(p.muxFronts().length == 1 && type.equals(p.muxFronts()[0]));
+        }
+    }
+
     /** A GET-front profile writes kind loft, type get and a path, keeps mux on, and parses back. */
     @Test
     public void loftGet() {

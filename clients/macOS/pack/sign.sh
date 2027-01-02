@@ -50,6 +50,11 @@ if [ -d "$APP/Contents/Frameworks" ]; then
 		done
 fi
 
+control="$APP/Contents/PlugIns/LoftControl.appex"
+if [ -d "$control" ]; then
+    codesign --force --sign "$CODESIGN_ID" --entitlements "$PACK/../Control/entitlements.plist" --options runtime "$control"
+    codesign --verify --strict "$control"
+fi
 if [ -x "$APP/Contents/MacOS/loft-priv" ]; then
 	sign app.loft.macos.priv "$APP/Contents/MacOS/loft-priv"
 fi

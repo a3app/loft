@@ -6,7 +6,7 @@ Architecture: @ARCH@
 Maintainer: loft
 Depends: adduser, openssl, ca-certificates, systemd
 Recommends: curl, iproute2
-Description: loft overlay node (controller or relay)
+Description: loft overlay node (controller, relay or replica)
  loft occupies the same place as ordinary HTTPS: TLS 1.3 on port 443.
  This package is the node binary, a systemd unit, and Debian layout
  under /etc/loft and /var/lib/loft.

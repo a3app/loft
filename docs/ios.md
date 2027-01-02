@@ -2,50 +2,50 @@
 
 **English** · [Русский](ios_ru.md) · [中文](ios_zh.md)
 
-How loft runs on iPhone, later Apple TV (tvOS 17+). Catalog: [clients/iOS/](../clients/iOS/). Plan: [clients/iOS/PLAN.md](../clients/iOS/PLAN.md) (Apple TV is phase 6). Mock: [clients/iOS/design/index.html](../clients/iOS/design/index.html). Protocol: [protocol.md](protocol.md). Import URI: [share.md](share.md).
+This guide describes the iPhone client and planned support for Apple TV (tvOS 17+). Catalog: [clients/iOS/](../clients/iOS/). Plan: [clients/iOS/PLAN.md](../clients/iOS/PLAN.md) (Apple TV is phase 6). Prototype: [clients/iOS/design/index.html](../clients/iOS/design/index.html). Protocol: [protocol.md](protocol.md). Import URI: [share.md](share.md).
 
-Container: [`clients/iOS/`](../clients/iOS/). `make ios` writes macOS `dist/clients/iOS/loft.app` (double-click boots Simulator `loft-ios`) and unsigned `iphonesimulator/loft.app`. Device IPA needs the Packet Tunnel entitlement.
+The app source is in [`clients/iOS/`](../clients/iOS/). Run `make ios` to build the macOS launcher (`dist/clients/iOS/loft.app`) and the unsigned simulator app (`iphonesimulator/loft.app`). Double-click the launcher to start the `loft-ios` simulator. An IPA for a physical device requires the Packet Tunnel entitlement.
 
 ---
 
 ## 1. Two processes
 
-iOS owns **when** the tunnel is allowed (Personal VPN, one at a time, On Demand). The Go engine owns **how** the tunnel looks on the wire.
+iOS controls when a Personal VPN tunnel can run, including On Demand connections. Only one tunnel can be active at a time. The Go engine implements the transport protocols.
 
 ```
 app (Safari, Mail, …)
   → UTUN owned by Network Extension
       → NEPacketTunnelProvider  (appex app.loft.ios.packet-tunnel)
           → clients/mobile
-              → loft  Holder (get|ws|h2|quic|h3)
+              → loft  (get|ws|h2|quic|h3|l3)
               → SSTP  TLS + PPP, IP from IPCP
-              → VLESS TCP+TLS
+              → VLESS / Trojan  (TCP / XHTTP)
                   → exclude server IP from the tunnel
 ```
 
-The container (`app.loft.ios`) does not speak the protocol. It writes YAML into the App Group and calls `startVPNTunnel`. loft, SSTP, and VLESS are outbounds of the same provider. IKEv2 stays the stock Settings client.
+The app (`app.loft.ios`) saves profiles in the shared App Group and calls `startVPNTunnel`. The extension handles loft, SSTP, VLESS and Trojan. For IKEv2, use the VPN client in Settings.
 
 ## 2. Packet Tunnel
 
-`NEPacketTunnelNetworkSettings` after a live session (loft Status, or SSTP IPCP):
+The provider builds `NEPacketTunnelNetworkSettings` from the engine’s `Snapshot`.
 
-| Status | Settings |
+| `Snapshot` | Network settings |
 |--------|----------|
-| `ip` / prefix | `NEIPv4Settings.addresses` |
-| overlay `gateway` | remote address for the default route |
-| `mtu` | `tunnelOverheadBytes` / MTU |
+| `ip` / prefix | `NEIPv4Settings` with the assigned address and subnet mask. An invalid prefix falls back to /24. |
+| overlay `gateway` | `tunnelRemoteAddress`, falling back to the assigned IP if the gateway is empty |
+| `mtu` | Set `settings.mtu` only for positive values. |
 | `dns` | `NEDNSSettings` |
-| `ip6` / `gateway6` | `NEIPv6Settings` when present |
+| `routes`, `frontIPs` | Additional IPv4 routes and endpoint addresses to exclude |
 
-Front IPs MUST be `excludedRoutes` so the session does not hairpin. Protocol lists map to `includedRoutes` (`via`) and `excludedRoutes` (`direct`). `drop` is a discard in the provider, not an OS route.
+The provider adds the IPv4 default route and valid prefixes from `routes` to `includedRoutes`. It adds each IPv4 address from `frontIPs` to `excludedRoutes` as a /32 so that connections to the servers stay outside the tunnel.
 
-Hold is `includeAllNetworks`: if the session dies, the phone has no cell/Wi-Fi path until Connect again or the user resets in Settings.
+Hold sets `includeAllNetworks`. During an interruption, the extension can install IPv4 and IPv6 default routes into the tunnel, discard packets and keep the last known server IPv4 addresses reachable for reconnection.
 
-## 3. Path change
+## 3. Switching networks
 
-Wi-Fi → LTE (and the reverse) is a new default path. The OS adapter calls `NotifyPathChange`. loft: close the live front and resume with a fresh `0x02` and the same `instance_id` (overlay IP stays). SSTP: redial TLS+PPP; apply settings again if IPCP issues a new IP. Inner TCP still RSTs.
+When switching between Wi-Fi and cellular data, the extension calls `NotifyPathChange`. GET recreates its HTTP/2 connection pool and keeps its session ID. Other standalone mux transports resume with a new `0x02` handshake and the same `instance_id`. SSTP, VLESS and Trojan reconnect. If IPCP assigns a new address, the provider reapplies the tunnel settings.
 
-This is the same contract as path change on macOS / CLI. It is not a new cap. `WatchPath` is not used inside the Packet Tunnel (egress would be the overlay).
+The macOS and command-line clients handle network changes the same way. No additional protocol capability is required. The Packet Tunnel extension skips `WatchPath` because it would see the overlay as the outbound network.
 
 ## 4. Identifiers
 
@@ -56,14 +56,14 @@ This is the same contract as path change on macOS / CLI. It is not a new cap. `W
 | App Group | `group.app.loft` |
 | VPN type | Personal VPN (Packet Tunnel) |
 
-Apple Developer portal: Network Extensions → Packet Tunnel, App Groups. TestFlight uses the same ids.
+Enable Network Extensions → Packet Tunnel and App Groups in the Apple Developer portal. TestFlight builds use the same identifiers.
 
-Engine (appex + `clients/mobile`): **iOS 15+**. SwiftUI container: **iOS 16+**. App Store upload: Xcode 26 and the iOS 26 SDK; 15 is the lowest deployment that toolchain still builds.
+The extension and `clients/mobile` require **iOS 15 or later**. The SwiftUI host app requires **iOS 16 or later**. App Store submissions use Xcode 26 and the iOS 26 SDK. The earliest deployment target this toolchain supports is iOS 15.
 
-URL scheme `loft` (import `loft://…`). Camera for QR. Photos / Files for an image or `.loft` (one or several connections). Detector: [share.md](share.md).
+The app registers the `loft` URL scheme for `loft://…` links. Scan a QR code with the camera, select an image in Photos or Files, or open a `.loft` file with one or more connections. See [Import formats](share.md).
 
-## 5. What this is not
+## 5. iOS limitations
 
-SOCKS5 on `127.0.0.1` is not the inbound. Other iOS apps cannot be pointed at a local SOCKS without the system VPN.
+Traffic from other apps goes through the system VPN. The iOS client has no local SOCKS5 listener.
 
-macOS `loft-front` + `loft-priv` do not ship in the IPA.
+The IPA omits the macOS components `loft-front` and `loft-priv`.

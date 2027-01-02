@@ -2,13 +2,13 @@
 
 **English** · [Русский](SUPPORT_ru.md) · [中文](SUPPORT_zh.md)
 
-Work on an open internet is not free. Sponsorship is accepted so that the protocol, the node, and the clients may be kept independent.
+Donations help fund independent development of the loft protocol, node and clients.
 
-Loft is licensed Apache License 2.0. Third-party implementations of loft/1.0 are permitted from the specification. The reference node, the macOS application, the CLI, and the remainder of this tree are built without a company budget.
+We develop the reference node, macOS app, command-line tools and other components without corporate funding. The code is available under the Apache License 2.0. Anyone can implement loft/1.0 from the specification.
 
 ## Wallets
 
-One address is used per chain. The row matching the asset to be sent is copied.
+Find the asset and network you want to use, then copy the address from that row.
 
 | Asset | Network | Address |
 |--|--|--|
@@ -20,6 +20,6 @@ One address is used per chain. The row matching the asset to be sent is copied.
 | Litecoin | Litecoin | `ltc1qq93zr9pjst9fy732qjuy0pltze4x4llcv30w79` |
 | Zcash | Zcash (transparent) | `t1RCtApkwLxjuG2dmR7SdnHSVR1Xrx2c6Bk` |
 
-ETH and USDT ERC-20 are received at the same Ethereum address. TRX and USDT TRC20 are received at the same TRON address. USDT must be sent on the network of that row. BSC, TON, and other USDT contracts use different addresses; those transfers do not arrive.
+ETH and USDT ERC-20 share an Ethereum address. TRX and USDT TRC20 share a TRON address. We can only receive USDT on the networks listed here. Transfers over BSC, TON or other networks will not reach us.
 
-On-chain fees are paid by the sender. A small USDT transfer on Ethereum may be smaller than the gas. There is no minimum. A transfer does not buy invoices, membership, or extra protocol rights.
+There is no minimum donation. The sender pays the network fee, which can exceed the value of a small USDT transfer on Ethereum. We do not issue invoices for donations. Donations confer no membership or additional rights to the protocol.

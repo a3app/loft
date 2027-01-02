@@ -6,19 +6,19 @@
 #   ./install.sh
 #   ./install.sh --dry-run
 #   ./install.sh --unattended
-#   ./install.sh --role relay --controller wss://10.0.0.2/api/v1/sync --id ru1 \
+#   ./install.sh --advertise https://node.example --cert fullchain.pem --key privkey.pem
+#   ./install.sh --role relay --controller https://controller.example --id ru1 \
 #       --relay-key lt_… --controller-pub <64 hex>   (both from the controller's panel)
 #   ./install.sh --role replica …   (a standby controller; the same flags as a relay)
 #   ./install.sh --uninstall
 #   ./install.sh --remove
 #
-# Re-running is the upgrade path: the binary is replaced, existing token,
-# certificates, and config are left alone.
+# Upgrades reuse the node settings and keys. The installer repairs known
+# legacy template errors and leaves edited client profiles alone.
 
 set -eu
 
 HERE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
-ORIG_ARGS="$*"
 VERSION="1.0.0"
 if [ -f "$HERE/VERSION" ]; then
 	VERSION=$(tr -d ' \n' < "$HERE/VERSION")
@@ -32,6 +32,7 @@ LOFT_TLS="/etc/loft/tls"
 LOFT_BIN="/usr/local/bin/loft-node"
 LOFT_ENV="/etc/loft/loft.env"
 LOFT_YAML="/etc/loft/node.conf"
+CLIENT="/root/loft-client.yaml"
 LOFT_UNIT="/etc/systemd/system/loft-node.service"
 SYSCTL_D="/etc/sysctl.d/99-loft.conf"
 PING_D="/etc/sysctl.d/99-loft-ping.conf"
@@ -42,8 +43,9 @@ DRY=0; UNATTENDED=0; UNINSTALL=0; PURGE=0
 # the certificate and creates the first member, so the installer does neither.
 VIA_PANEL=${LOFT_VIA_PANEL:-0}
 NO_FIREWALL=0; NO_SYSCTL=0; MASK=0
-ROLE="controller"
+ROLE=""
 LISTEN=":443"
+GET_PATH="/static/v3/build"
 ADVERTISE=""
 CONTROLLER=""
 RELAY_ID=""
@@ -101,12 +103,44 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
+# Read top-level scalar settings without sourcing the operator's file.
+node_setting() {
+	awk -v key="$1" '
+		/^[[:space:]]/ { next }
+		{ sub(/#.*/, ""); sub(/[[:space:]]+$/, "") }
+		tolower($1) == key || $1 == key ":" { value = $2 }
+		END { gsub(/^["\047]|["\047]$/, "", value); print value }
+	' "$LOFT_YAML"
+}
+
+# On upgrade the service uses its existing configuration, even when the
+# operator runs install.sh without any of the original setup flags.
+if [ ! -f "$LOFT_YAML" ] && [ -f "$LOFT_ETC/node.yaml" ]; then
+	LOFT_YAML="$LOFT_ETC/node.yaml"
+fi
+if [ "$UNINSTALL" = 0 ] && [ -f "$LOFT_YAML" ]; then
+	saved_role=$(node_setting role)
+	saved_role=${saved_role:-controller}
+	if [ -n "$ROLE" ] && [ "$ROLE" != "$saved_role" ]; then
+		echo "$LOFT_YAML already defines role $saved_role. Change the configuration before switching roles." >&2
+		exit 2
+	fi
+	ROLE=$saved_role
+	saved_listen=$(node_setting listen)
+	LISTEN=${saved_listen:-$LISTEN}
+	saved_url=$(node_setting advertise)
+	ADVERTISE=${saved_url:-$ADVERTISE}
+fi
+ROLE=${ROLE:-controller}
 case "$ROLE" in controller|relay|replica) ;; *) echo "role must be controller, relay or replica" >&2; exit 2 ;; esac
 # A replica is a standby controller: installed like a relay, it also keeps a
 # copy of the controller's state and can take over (loft-node -promote).
 EDGE=0
 case "$ROLE" in relay|replica) EDGE=1 ;; esac
 case "$PEERS" in hub|mesh|vlan) ;; *) echo "peers must be hub, mesh, or vlan" >&2; exit 2 ;; esac
+if [ -n "$CERT" ] || [ -n "$KEY" ]; then
+	[ -n "$CERT" ] && [ -n "$KEY" ] || { echo "--cert and --key must be supplied together" >&2; exit 2; }
+fi
 
 # ── output ───────────────────────────────────────────────────────────────
 if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
@@ -116,7 +150,7 @@ else
 	C_R=''; C_G=''; C_Y=''; C_B=''; C_0=''
 fi
 
-if ! ( : >>"$LOG" ) 2>/dev/null; then LOG=/dev/null; fi
+if [ "$DRY" = 1 ] || ! ( umask 077; : >>"$LOG" ) 2>/dev/null; then LOG=/dev/null; fi
 # log appends a line to the install log.
 log()  { printf '%s\n' "$*" >>"$LOG" 2>/dev/null || true; }
 # say prints a line to stdout and the log.
@@ -157,6 +191,62 @@ ask() {
 
 # have reports whether a command is on PATH.
 have() { command -v "$1" >/dev/null 2>&1; }
+
+# Check the archive, not just uname. An emulator registered with binfmt_misc
+# can even make a binary for the wrong architecture appear to run normally.
+check_binary() {
+	BIN_SRC="$HERE/loft-node"
+	if [ ! -x "$BIN_SRC" ]; then BIN_SRC="$HERE/../../loft-node"; fi
+	[ -f "$BIN_SRC" ] && [ -x "$BIN_SRC" ] || die "loft-node is not next to install.sh. Build a dist tarball: make dist-debian"
+	# ELF64, little endian. e_machine is a 16-bit field at byte 18.
+	ident=$(od -An -tx1 -N6 "$BIN_SRC" | tr -d '[:space:]')
+	[ "$ident" = 7f454c460201 ] || die "expected a 64-bit Linux loft-node binary"
+	machine=$(od -An -tx1 -j18 -N2 "$BIN_SRC" | tr -d '[:space:]')
+	case "$ARCH:$machine" in
+		amd64:3e00|arm64:b700) ;;
+		*) die "loft-node architecture mismatch. Use the linux-$ARCH archive." ;;
+	esac
+	if [ "$DRY" = 0 ]; then
+		node_version=$("$BIN_SRC" --version) || die "cannot run $BIN_SRC --version"
+		case "$node_version" in
+			"loft-node "*) ok "$node_version" ;;
+			*) die "unexpected version output from $BIN_SRC" ;;
+		esac
+	fi
+}
+
+# An upgrade must never mint a new key over the remaining half of a pair.
+check_tls_pair() {
+	chain=${CERT:-"$LOFT_TLS/fullchain.pem"}
+	private=${KEY:-"$LOFT_TLS/privkey.pem"}
+	if [ -z "$CERT" ] && [ ! -e "$chain" ] && [ ! -L "$chain" ] &&
+	   [ ! -e "$private" ] && [ ! -L "$private" ]; then
+		return
+	fi
+	[ -f "$chain" ] && [ -s "$chain" ] || die "missing or empty TLS certificate: $chain"
+	[ -f "$private" ] && [ -s "$private" ] || die "missing or empty TLS private key: $private"
+	cert_pub=$(openssl x509 -in "$chain" -noout -pubkey 2>/dev/null) || die "cannot read TLS certificate: $chain"
+	key_pub=$(openssl pkey -in "$private" -passin pass: -pubout 2>/dev/null) || die "cannot read TLS private key: $private"
+	[ "$cert_pub" = "$key_pub" ] || die "TLS certificate and private key do not match"
+}
+
+# Type=simple becomes active before the node has even read its configuration.
+# A different process listening on the same port does not count as ready.
+wait_for_node() {
+	attempt=0
+	while [ "$attempt" -lt 15 ]; do
+		sleep 1
+		systemctl is-active --quiet loft-node || break
+		node_pid=$(systemctl show --property=MainPID --value loft-node) || break
+		if [ "${node_pid:-0}" -gt 0 ] &&
+		   ss -H -lntp "( sport = :$PORT )" | grep -Fq "pid=$node_pid,"; then
+			ok "loft-node is listening on TCP port $PORT"
+			return 0
+		fi
+		attempt=$((attempt + 1))
+	done
+	die "loft-node did not start listening on TCP port $PORT. Check journalctl -u loft-node"
+}
 
 # confirm_code requires typing a random 6-digit code (used by --remove).
 confirm_code() {
@@ -215,7 +305,39 @@ write_file() {
 
 printf '\n%sloft-node %s%s\n' "$C_B" "$VERSION" "$C_0"
 [ "$DRY" = 1 ] && say "dry run — nothing will be changed"
-log "--- $(date -u +%FT%TZ) install.sh $VERSION args:$ORIG_ARGS ---"
+# Older installers logged the command line, including --relay-key and --token.
+if [ "$DRY" = 0 ] && [ -f "$LOG" ]; then chmod 0600 "$LOG"; fi
+log "--- $(date -u +%FT%TZ) install.sh $VERSION role=$ROLE ---"
+
+# Validate both fresh installs and saved credentials before replacing the
+# running binary, creating a node secret or touching the service account.
+if [ "$UNINSTALL" = 0 ] && [ "$EDGE" = 1 ]; then
+	if [ -f "$LOFT_YAML" ]; then
+		CONTROLLER=$(node_setting controller)
+		CTL_PUB=$(node_setting controller_pub)
+		RELAY_ID=$(node_setting id)
+	fi
+	case "$CONTROLLER" in
+		*[![:space:]]*) ;;
+		*) die "$ROLE needs --controller=https://host" ;;
+	esac
+	[ -n "$RELAY_ID" ] || RELAY_ID=$(hostname -s 2>/dev/null || echo relay)
+	if [ -n "$RELAY_KEY" ]; then
+		case "$RELAY_KEY" in
+			*[![:space:]]*) ;;
+			*) die "--relay-key cannot be blank" ;;
+		esac
+	elif [ ! -f "$LOFT_HOME/relay.key" ] || ! grep -q '[^[:space:]]' "$LOFT_HOME/relay.key"; then
+		die "$ROLE needs --relay-key=lt_… from the controller's panel"
+	fi
+	# transport.ParseControllerPub accepts hex, raw URL-safe base64 and
+	# padded standard base64 for the 32-byte Ed25519 public key.
+	case "$CTL_PUB" in
+		*[[:space:]]*) die "invalid --controller-pub or saved controller_pub" ;;
+	esac
+	printf '%s\n' "$CTL_PUB" | LC_ALL=C grep -Eq '^([[:xdigit:]]{64}|[A-Za-z0-9_-]{43}|[A-Za-z0-9+/]{43}=)$' ||
+		die "$ROLE needs a valid --controller-pub (32-byte public key from the controller's panel)"
+fi
 
 # ── 1. operating system ──────────────────────────────────────────────────
 step "Operating system"
@@ -278,6 +400,7 @@ if [ "$UNINSTALL" = 0 ]; then
 
 step "Requirements"
 
+check_binary
 have systemctl || die "no systemd — loft-node is a system service"
 systemctl is-system-running >/dev/null 2>&1 || warn "systemd is in a degraded state; continuing"
 ok "systemd"
@@ -373,6 +496,8 @@ else
 	ok "already present"
 fi
 
+check_tls_pair
+
 # ── 5. user and directories ──────────────────────────────────────────────
 step "User and directories"
 if id "$LOFT_USER" >/dev/null 2>&1; then
@@ -392,20 +517,10 @@ ok "$LOFT_ETC  $LOFT_HOME"
 
 # ── 6. binary ────────────────────────────────────────────────────────────
 step "Binary"
-BIN_SRC=""
-if [ -x "$HERE/loft-node" ]; then
-	BIN_SRC="$HERE/loft-node"
-elif [ -x "$HERE/../../loft-node" ]; then
-	BIN_SRC="$HERE/../../loft-node"
-fi
-[ -n "$BIN_SRC" ] || die "loft-node is not next to install.sh. Build a dist tarball: make dist-debian"
 if [ "$DRY" = 0 ]; then
 	install -m 0755 "$BIN_SRC" "$LOFT_BIN"
 fi
 ok "$LOFT_BIN"
-if [ "$DRY" = 0 ] && [ -x "$LOFT_BIN" ]; then
-	ok "$($LOFT_BIN --version 2>/dev/null || echo loft-node)"
-fi
 
 # ── 7. token ─────────────────────────────────────────────────────────────
 step "Token"
@@ -426,51 +541,7 @@ EOF
 	ok "wrote $LOFT_ENV"
 fi
 
-# ── 8. TLS ───────────────────────────────────────────────────────────────
-step "TLS"
-if [ -n "$CERT" ] && [ -n "$KEY" ]; then
-	[ -f "$CERT" ] || die "cert not found: $CERT"
-	[ -f "$KEY" ] || die "key not found: $KEY"
-	if [ "$DRY" = 0 ]; then
-		cp "$CERT" "$LOFT_TLS/fullchain.pem"
-		cp "$KEY" "$LOFT_TLS/privkey.pem"
-		chown root:"$LOFT_USER" "$LOFT_TLS/fullchain.pem" "$LOFT_TLS/privkey.pem"
-		chmod 0640 "$LOFT_TLS/fullchain.pem" "$LOFT_TLS/privkey.pem"
-	fi
-	ok "installed operator certificate"
-elif [ -f "$LOFT_TLS/fullchain.pem" ] && [ -f "$LOFT_TLS/privkey.pem" ]; then
-	ok "certificate already present"
-else
-	CN="localhost"
-	SAN="DNS:localhost"
-	if [ -n "$ADVERTISE" ]; then
-		CN=$(printf '%s' "$ADVERTISE" | sed -e 's|^[a-zA-Z][a-zA-Z0-9+.-]*://||' -e 's|/.*||' -e 's|:.*||')
-	fi
-	if [ -z "$CN" ] || [ "$CN" = "controller.example" ]; then
-		CN=$(hostname -f 2>/dev/null || hostname)
-	fi
-	case "$CN" in
-		*[a-zA-Z]*) SAN="DNS:$CN" ;;
-		*) SAN="IP:$CN" ;;
-	esac
-	if [ "$DRY" = 0 ]; then
-		openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes \
-			-keyout "$LOFT_TLS/privkey.pem" \
-			-out "$LOFT_TLS/fullchain.pem" \
-			-subj "/CN=$CN" \
-			-addext "subjectAltName=$SAN" >>"$LOG" 2>&1 \
-			|| die "openssl failed to mint a certificate"
-		chown root:"$LOFT_USER" "$LOFT_TLS/fullchain.pem" "$LOFT_TLS/privkey.pem"
-		chmod 0640 "$LOFT_TLS/fullchain.pem" "$LOFT_TLS/privkey.pem"
-	fi
-	if [ "$VIA_PANEL" = 1 ]; then
-		ok "self-signed certificate for $CN for now — the panel wizard issues a public one"
-	else
-		warn "self-signed certificate for $CN — replace with a public one for production"
-	fi
-fi
-
-# ── 9. advertise / public name ───────────────────────────────────────────
+# ── 8. advertise / public name ───────────────────────────────────────────
 step "Public name"
 if [ -z "$ADVERTISE" ]; then
 	HOST=""
@@ -484,17 +555,65 @@ if [ -z "$ADVERTISE" ]; then
 	fi
 	[ -n "$HOST" ] || HOST=$(hostname -f 2>/dev/null || hostname)
 	ADVERTISE="https://$HOST"
+	if [ "$PORT" != 443 ]; then ADVERTISE="$ADVERTISE:$PORT"; fi
 fi
 ok "advertise $ADVERTISE"
 
 if [ "$EDGE" = 1 ]; then
-	[ -n "$CONTROLLER" ] || die "relay needs --controller=wss://host/api/v1/sync"
-	[ -n "$RELAY_ID" ] || RELAY_ID=$(hostname -s 2>/dev/null || echo relay)
-	# The controller issues one key per relay and signs this relay's settings
-	# with its own key; both come from the controller's panel (Relays).
-	[ -n "$RELAY_KEY" ] || [ -f "$LOFT_HOME/relay.key" ] || die "relay needs --relay-key=lt_… from the controller's panel"
-	[ -n "$CTL_PUB" ] || die "relay needs --controller-pub=<64 hex> from the controller's panel"
 	ok "relay id=$RELAY_ID controller=$CONTROLLER"
+fi
+
+# ── 9. TLS ───────────────────────────────────────────────────────────────
+step "TLS"
+# Only a certificate minted by this run needs the temporary client exception.
+CLIENT_SKIP_VERIFY=false
+if [ -n "$CERT" ] && [ -n "$KEY" ]; then
+	if [ "$DRY" = 0 ]; then
+		[ "$CERT" -ef "$LOFT_TLS/fullchain.pem" ] || cp "$CERT" "$LOFT_TLS/fullchain.pem"
+		[ "$KEY" -ef "$LOFT_TLS/privkey.pem" ] || cp "$KEY" "$LOFT_TLS/privkey.pem"
+		chown root:"$LOFT_USER" "$LOFT_TLS/fullchain.pem" "$LOFT_TLS/privkey.pem"
+		chmod 0640 "$LOFT_TLS/fullchain.pem" "$LOFT_TLS/privkey.pem"
+	fi
+	ok "installed operator certificate"
+elif [ -f "$LOFT_TLS/fullchain.pem" ] && [ -f "$LOFT_TLS/privkey.pem" ]; then
+	ok "certificate already present"
+else
+	CLIENT_SKIP_VERIFY=true
+	host=${ADVERTISE#*://}
+	host=${host%%/*}
+	case "$host" in
+		\[*\]*) CN=${host#\[}; CN=${CN%%\]*} ;;
+		*) CN=${host%%:*} ;;
+	esac
+	if [ -z "$CN" ] || [ "$CN" = "controller.example" ]; then
+		CN=$(hostname -f 2>/dev/null || hostname)
+	fi
+	case "$CN" in
+		*:*) SAN="IP:$CN" ;;
+		*[a-zA-Z]*) SAN="DNS:$CN" ;;
+		*) SAN="IP:$CN" ;;
+	esac
+	if [ "$DRY" = 0 ]; then
+		# Do not leave a partial key pair behind if OpenSSL fails.
+		tls_tmp=$(mktemp -d "$LOFT_TLS/.new.XXXXXX")
+		trap 'rm -rf "$tls_tmp"' EXIT
+		openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes \
+			-keyout "$tls_tmp/privkey.pem" \
+			-out "$tls_tmp/fullchain.pem" \
+			-subj "/CN=$CN" \
+			-addext "subjectAltName=$SAN" >>"$LOG" 2>&1 \
+			|| die "openssl failed to mint a certificate"
+		mv "$tls_tmp/fullchain.pem" "$tls_tmp/privkey.pem" "$LOFT_TLS/"
+		rmdir "$tls_tmp"
+		trap - EXIT
+		chown root:"$LOFT_USER" "$LOFT_TLS/fullchain.pem" "$LOFT_TLS/privkey.pem"
+		chmod 0640 "$LOFT_TLS/fullchain.pem" "$LOFT_TLS/privkey.pem"
+	fi
+	if [ "$VIA_PANEL" = 1 ]; then
+		ok "self-signed certificate for $CN for now — the panel wizard issues a public one"
+	else
+		warn "self-signed certificate for $CN — replace with a public one for production"
+	fi
 fi
 
 # ── 10. Config ───────────────────────────────────────────────────────────
@@ -561,14 +680,21 @@ if [ "$EDGE" = 1 ] && [ -n "$RELAY_KEY" ]; then
 	ok "wrote $LOFT_HOME/relay.key"
 fi
 
-if [ -f "$LOFT_YAML" ] || [ -f "/etc/loft/node.yaml" ]; then
-	ok "$LOFT_YAML already present — leaving it"
+if [ -f "$LOFT_YAML" ]; then
+	# Pre-fix installers lost the newline after a numeric port. Only split
+	# this exact malformed command, never a valid decoy or a YAML value.
+	if grep -Eq '^decoy [^[:space:]]+:[0-9]+mask (enable|disable)$' "$LOFT_YAML"; then
+		run sed -Ei '/^decoy [^[:space:]]+:[0-9]+mask (enable|disable)$/s/mask /\nmask /' "$LOFT_YAML"
+		ok "separated legacy decoy and mask directives in $LOFT_YAML"
+	else
+		ok "$LOFT_YAML already present — leaving it"
+	fi
 else
-	DECOY_BLOCK=""
-	MASK_LINE="mask disable"
+	DECOY_CONFIG="mask disable"
 	if [ -n "$DECOY" ]; then
-		DECOY_BLOCK=$(printf 'decoy %s\n' "$DECOY")
-		if [ "$MASK" = 1 ]; then MASK_LINE="mask enable"; fi
+		mask_state=disable
+		if [ "$MASK" = 1 ]; then mask_state=enable; fi
+		DECOY_CONFIG=$(printf 'decoy %s\nmask %s' "$DECOY" "$mask_state")
 	fi
 	if [ "$EDGE" = 1 ]; then
 		write_file "$LOFT_YAML" 0640 <<EOF
@@ -580,7 +706,7 @@ controller $CONTROLLER
 controller_pub $CTL_PUB
 cert $LOFT_TLS/fullchain.pem
 key $LOFT_TLS/privkey.pem
-${DECOY_BLOCK}${MASK_LINE}
+$DECOY_CONFIG
 fronts get
 EOF
 	else
@@ -590,7 +716,7 @@ listen $LISTEN
 cert $LOFT_TLS/fullchain.pem
 key $LOFT_TLS/privkey.pem
 fronts get
-get_path /static/v3/build
+get_path $GET_PATH
 ws_path /api/v1/sync
 h2_path /api/v1/tunnel
 h3_path /api/v1/tunnel
@@ -598,7 +724,7 @@ advertise $ADVERTISE
 roster_path /static/v3/manifest.json
 lists_path /static/v3/lists.json
 auth shared disable
-${DECOY_BLOCK}${MASK_LINE}
+$DECOY_CONFIG
 canary fat_hello enable
 canary split_hello disable
 canary pad 0
@@ -689,12 +815,7 @@ run systemctl daemon-reload
 run systemctl enable loft-node
 run systemctl restart loft-node
 if [ "$DRY" = 0 ]; then
-	sleep 1
-	if systemctl is-active --quiet loft-node; then
-		ok "loft-node is active"
-	else
-		warn "loft-node did not stay up — journalctl -u loft-node"
-	fi
+	wait_for_node
 fi
 
 # ── 13. firewall ─────────────────────────────────────────────────────────
@@ -710,29 +831,8 @@ if [ "$NO_FIREWALL" = 0 ]; then
 fi
 
 # ── 14. client snippet ───────────────────────────────────────────────────
-step "Done"
-PUB=""
-if [ "$DRY" = 0 ] && [ "$ROLE" = "controller" ]; then
-	TOKEN_VAL=$(awk -F= '/^LOFT_TOKEN=/{print substr($0,12); exit}' "$LOFT_ENV" 2>/dev/null || true)
-	if [ -z "$TOKEN_VAL" ]; then TOKEN_VAL=$TOKEN; fi
-	if have runuser; then
-		PUB=$(runuser -u "$LOFT_USER" -- "$LOFT_BIN" -dir "$LOFT_HOME" -print-pub 2>/dev/null || true)
-	else
-		PUB=$(su -s /bin/sh "$LOFT_USER" -c "'$LOFT_BIN' -dir '$LOFT_HOME' -print-pub" 2>/dev/null || true)
-	fi
-	TOKEN=$TOKEN_VAL
-fi
-HOST=$(printf '%s' "$ADVERTISE" | sed -e 's|^[a-zA-Z][a-zA-Z0-9+.-]*://||' -e 's|/.*||')
-CLIENT="/root/loft-client.yaml"
-CLIENT_TOKEN="$TOKEN"
-CLIENT_MEMBER=""
-if [ -n "$OP_KEY" ]; then
-	CLIENT_TOKEN=$OP_KEY
-	CLIENT_MEMBER="member_id: operator"
-fi
-if [ "$DRY" = 0 ] && [ "$ROLE" = "controller" ] && [ ! -f "$CLIENT" ] && [ "$VIA_PANEL" = 0 ]; then
-	umask 077
-	cat >"$CLIENT" <<EOF
+render_client_profile() {
+	cat <<EOF
 listen:
   socks5: 127.0.0.1:1080
 $CLIENT_MEMBER
@@ -744,12 +844,62 @@ outbounds:
   - name: node-get
     type: get
     url: $ADVERTISE
-    path: /static/js
+    path: $1
     fingerprint: chrome
-    insecure_skip_verify: true
+    insecure_skip_verify: $2
 EOF
-	chmod 0600 "$CLIENT"
+}
+
+write_client_profile() {
+	saved_path=$(node_setting get_path)
+	GET_PATH=${saved_path:-$GET_PATH}
+	CLIENT_TOKEN="$TOKEN"
+	CLIENT_MEMBER=""
+	if [ -n "$OP_KEY" ]; then
+		CLIENT_TOKEN=$OP_KEY
+		CLIENT_MEMBER="member_id: operator"
+	fi
+	if [ -e "$CLIENT" ] || [ -L "$CLIENT" ]; then
+		# Compare the entire generated file, including the member, address
+		# and public key. Do not edit profiles that the operator customized.
+		if [ -f "$CLIENT" ] && [ ! -L "$CLIENT" ] && [ -n "$OP_KEY" ] && [ -n "$PUB" ] &&
+			[ "$GET_PATH" != /static/js ] && render_client_profile /static/js true | cmp -s - "$CLIENT"; then
+			# Keep the old exception only for a self-signed leaf. Pass just
+			# the leaf as the trust anchor, even for a bundled chain.
+			leaf="$LOFT_TLS/fullchain.pem"
+			if [ -z "$CERT" ] && openssl x509 -in "$leaf" | openssl verify -check_ss_sig -trusted /dev/stdin "$leaf" >/dev/null 2>&1; then
+				CLIENT_SKIP_VERIFY=true
+			fi
+			ok "correcting the legacy GET path in $CLIENT"
+		else
+			ok "$CLIENT already present — leaving it. Check the GET path and TLS settings before connecting."
+			return
+		fi
+	fi
+	umask 077
+	tmp=$(mktemp "$CLIENT.XXXXXX")
+	render_client_profile "$GET_PATH" "$CLIENT_SKIP_VERIFY" >"$tmp"
+	mv "$tmp" "$CLIENT"
 	ok "wrote $CLIENT"
+	if [ "$CLIENT_SKIP_VERIFY" = true ]; then
+		warn "Set insecure_skip_verify to false in $CLIENT once the client trusts the certificate and the hostname matches."
+	fi
+}
+
+step "Done"
+PUB=""
+if [ "$DRY" = 0 ] && [ "$ROLE" = "controller" ]; then
+	TOKEN_VAL=$(awk -F= '/^LOFT_TOKEN=/{print substr($0,12); exit}' "$LOFT_ENV" 2>/dev/null || true)
+	if [ -z "$TOKEN_VAL" ]; then TOKEN_VAL=$TOKEN; fi
+	if have runuser; then
+		PUB=$(runuser -u "$LOFT_USER" -- "$LOFT_BIN" -dir "$LOFT_HOME" -print-pub 2>/dev/null || true)
+	else
+		PUB=$(su -s /bin/sh "$LOFT_USER" -c "'$LOFT_BIN' -dir '$LOFT_HOME' -print-pub" 2>/dev/null || true)
+	fi
+	TOKEN=$TOKEN_VAL
+	if [ "$VIA_PANEL" = 0 ]; then
+		write_client_profile
+	fi
 fi
 
 say ""
@@ -764,6 +914,5 @@ say "  data        $LOFT_HOME"
 say "  logs        journalctl -u loft-node -f"
 if [ "$ROLE" = "controller" ] && [ "$VIA_PANEL" = 0 ]; then
 	say "  client      $CLIENT"
-	say "  Replace insecure_skip_verify once the certificate is public."
 fi
 say ""

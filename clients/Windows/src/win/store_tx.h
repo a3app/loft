@@ -9,7 +9,8 @@ typedef struct {
 typedef struct {
     StoreEntry items[2 * LOFT_PROFILES + 1];
     unsigned count;
-    int adding; /* Imported or newly created IDs must still be free under the lock. */
+    /* In-memory only. A transaction can mix new and replaced profiles. */
+    unsigned char require_new[2 * LOFT_PROFILES + 1];
     HANDLE lock;
 } StoreTxn;
 int store_recover(void);

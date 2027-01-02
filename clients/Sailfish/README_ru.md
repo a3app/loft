@@ -2,37 +2,37 @@
 
 [English](README.md) · **Русский** · [中文](README_zh.md)
 
-Клиент Sailfish OS: одна сессия оверлея через **ConnMan**. Приложение QML отвечает за профили и лампу; `loft-front` — процесс сессии; `connman-vpnd` владеет tun.
+Клиент Sailfish OS использует **ConnMan** для управления одним VPN-подключением. Приложение на QML управляет профилями и показывает состояние подключения. За сеанс отвечает `loft-front`, а за интерфейс TUN — `connman-vpnd`.
 
-Для ОС Аврора это дерево упаковывается как пакет OMP: [`aurora/`](aurora/) (`app.loft.aurora`). RPM Sailfish: [`sailfish/`](sailfish/) (`harbour-loft`).
+Для ОС Аврора из тех же исходных файлов собирается пакет OMP: [`aurora/`](aurora/) (`app.loft.aurora`). RPM Sailfish: [`sailfish/`](sailfish/) (`harbour-loft`).
 
-Протокол: [docs/protocol_ru.md](../../docs/protocol_ru.md). Интеграция: [docs/sailfish_ru.md](../../docs/sailfish_ru.md). Вариант Авроры: [docs/aurora_ru.md](../../docs/aurora_ru.md). URI импорта: [docs/share_ru.md](../../docs/share_ru.md). План: [PLAN.md](PLAN.md). UX: [design/DESIGN_ru.md](design/DESIGN_ru.md). Макет: [design/index.html](design/index.html).
+Протокол: [docs/protocol_ru.md](../../docs/protocol_ru.md). Интеграция: [docs/sailfish_ru.md](../../docs/sailfish_ru.md). Вариант Авроры: [docs/aurora_ru.md](../../docs/aurora_ru.md). Ссылки для импорта: [docs/share_ru.md](../../docs/share_ru.md). План: [PLAN.md](PLAN.md). UX: [design/DESIGN_ru.md](design/DESIGN_ru.md). Макет: [design/index.html](design/index.html). [Модуль ConnMan](connman/README_ru.md).
 
-Тонкий хост QML находится в этом дереве. Кросс-сборка помощника: `make front`.
+В этом каталоге находится приложение на QML. Для кросс-компиляции вспомогательной программы выполните `make front`.
 
-## Рамки
+## Поддерживаемые протоколы
 
 | На телефоне | Роль |
 |-------------|------|
-| loft (get / ws / h2 / quic / h3 / l3) | оверлей loft. Одна строка ConnMan. |
-| SSTP | Та же строка, когда будет подключён. TLS + PPP, IP из IPCP. Go `internal/sstp`. |
-| VLESS | Та же строка, когда loft фильтруют. Импорт — QR `vless://`. |
-| Trojan | Та же строка, когда loft фильтруют. Импорт — QR `trojan://`. Go `internal/trojan`. |
-| SOCKS5 как вход продукта | На Sailfish нет. Чужие приложения в локальный SOCKS не ходят. Вход — TUN ConnMan. |
-| OpenVPN, IPsec, WireGuard в этом приложении | Нет. Это штатные типы Настроек. |
+| loft (get / ws / h2 / quic / h3 / l3) | Одно подключение ConnMan к оверлейной сети loft. |
+| SSTP | SSTP передаёт PPP через TLS и получает IP-адрес по IPCP. См. `internal/sstp`. |
+| VLESS | Вставьте ссылку `vless://`. |
+| Trojan | Вставьте ссылку `trojan://`. См. `internal/trojan`. |
+| Локальный прокси SOCKS5 | При подключении через ConnMan SOCKS5 отключён. Если запустить сеанс ConnMan не удалось, приложение пробует запустить `loft-front` с SOCKS5 на `127.0.0.1:1080`. |
+| OpenVPN, IPsec, WireGuard | Эти протоколы настраиваются в системном разделе «Настройки» → VPN. |
 
-ConnMan допускает только **одну** активную строку VPN. Несколько профилей loft — это переключатель, а не параллельные TUN-сессии.
+В ConnMan одновременно может быть активно одно VPN-подключение. Вы можете сохранить несколько профилей loft и переключаться между ними.
 
-Плагин должен направлять IP фронтов мимо tun, чтобы сессия не зациклилась.
+Чтобы избежать петли маршрутизации, клиент направляет трафик к адресам транспортных узлов в обход туннеля.
 
-## Дерево
+## Структура проекта
 
 ```
 clients/Sailfish/
   README.md          этот файл
-  PLAN.md            фазы сборки
+  PLAN.md            этапы разработки
   design/            спецификация UX и HTML-макет
-  qml/               GUI Silica (тонкий хост вставки)
+  qml/               GUI Silica (ввод конфигурации из буфера обмена)
   src/               C++ QProcess → loft-front
   connman/           плагин VPN, loft-connman, скрипт notify
   settings/          тип Loft в Настройках → Сеть
@@ -42,19 +42,19 @@ clients/Sailfish/
   ../go/cmd/loft-core
 ```
 
-Сессию ведёт [`loft-front`](../go/cmd/loft-core/) — тот же помощник, который запускает приложение macOS. gomobile bind не используется. iOS/Android по-прежнему работают через `clients/mobile`.
+Сеансом управляет [`loft-front`](../go/cmd/loft-core/) — тот же вспомогательный процесс, который запускает приложение macOS. gomobile bind не используется. iOS/Android по-прежнему работают через `clients/mobile`.
 
-## Нужно
+## Требования
 
 | | Sailfish | Аврора |
 |--|----------|--------|
 | ОС | Sailfish OS 4.x / 5.x | ОС Аврора 5.x |
 | GUI | Qt 5 / QML Silica, Sailfish SDK | Qt 5 / QML Silica, Аврора SDK |
 | Id | `harbour-loft` | `app.loft.aurora` |
-| Помощник | `loft-front` `linux/arm64` (`make front`) | тот же бинарник; пересобрать, если glibc другой |
+| Вспомогательный процесс | `loft-front` `linux/arm64` (`make front`) | тот же исполняемый файл; при другой версии glibc требуется повторная сборка |
 | CMake | `-DLOFT_OS=sailfish` | `-DLOFT_OS=aurora` (автоматически, если найден `auroraapp`) |
 
-Архитектуры: в первую очередь aarch64, armv7hl — если этого требует устройство. Эмулятор — i486/x86_64, только для QML.
+`make front` собирает вспомогательный процесс только для Linux arm64. Для других архитектур нужна отдельная сборка. Эмулятор i486/x86_64 предназначен только для проверки QML.
 
 ## Сборка
 

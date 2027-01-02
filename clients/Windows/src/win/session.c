@@ -113,7 +113,11 @@ const char *session_socks_label(const Sess *s) {
 static int spawn_core(Sess *s, int with_tun) {
     socks_arg(s, s->socks, sizeof s->socks);
     s->shared = g.prefs.socks_share && auto_socks(s) && strcmp(s->socks, "off");
-    return core_start(s, s->socks, with_tun);
+    if (!core_start(s, s->socks, with_tun)) return 0;
+    /* The profile may have been edited while the service was opening TUN. */
+    loft_strlcpy(s->running_name, sizeof s->running_name, g.prof[s->profile].name);
+    s->profile_changed = 0;
+    return 1;
 }
 
 /* Only a successful TC_APPLY can mark a TUN session connected. */
@@ -331,6 +335,7 @@ static void start_attempt(Sess *s) {
     s->id = next_id();
     s->priority = tun ? (priority ? priority : s->id) : 0;
     s->shared = shared;
+    loft_strlcpy(s->running_name, sizeof s->running_name, g.prof[profile].name);
     s->started = GetTickCount();
     s->socks_slot = (int)(s - g.sess);
     s->phase = PH_CONNECTING;
@@ -369,6 +374,23 @@ static void restart_as(Sess *s, int tun) {
     s->user_stop = s->failed = s->retry_n = 0;
     s->phase = PH_CONNECTING;
     if (s->proc) TerminateProcess(s->proc, 0);
+}
+
+/* A prompt runs a nested message loop. Only restart the attempt the
+   user actually confirmed. Do not steal TUN from another active profile. */
+int session_reconnect(int profile, uint32_t attempt) {
+    Sess *s = session_for(profile);
+    if (!s || s->id != attempt || s->user_stop || s->want_spawn ||
+        (s->phase != PH_ON && s->phase != PH_CONNECTING)) return 0;
+    int tun = g.prof[profile].tun;
+#ifdef LOFT_STORE
+    tun = 0;
+#endif
+    if (tun && g.service_busy) { journal_add(loft_t("svc.busy")); return 0; }
+    restart_as(s, tun);
+    start_pending();
+    refresh();
+    return 1;
 }
 
 void session_connect(int profile) {

@@ -258,6 +258,18 @@ static void test_share(void) {
 }
 
 static void test_import_regressions(void) {
+    const char *member_kinds[] = {"loft-vless", "loft-trojan", "loft-ss"};
+    for (int i = 0; i < 3; i++) {
+        char link[512], file[4096];
+        LoftParsed profile, parsed;
+        snprintf(link, sizeof link, "loft://lm1.example@loft.test:4433/?type=%s#Member", member_kinds[i]);
+        expect(loft_parse_share(link, NULL, &profile, 1) == 1 &&
+               !strcmp(profile.p.kind, member_kinds[i]) && !strcmp(profile.key, "lm1.example") &&
+               !strstr(profile.p.url, "lm1."), "member link protected");
+        expect(loft_profile_yaml(&profile.p, profile.key, file, sizeof file) &&
+               loft_parse_share(file, NULL, &parsed, 1) == 1 && !strcmp(parsed.p.kind, member_kinds[i]) &&
+               !strcmp(parsed.key, profile.key), "member file roundtrip");
+    }
     LoftParsed p[4], saved;
     char yaml[16384];
     const char *profiles =

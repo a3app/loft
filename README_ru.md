@@ -7,7 +7,7 @@
 
 # loft
 
-**Оверлей внутри TLS. VLESS, Trojan, SSTP и loft поверх обычного HTTPS — для macOS, Windows, Android и Linux.**
+**Частная сеть поверх TLS для macOS, Windows, Android и Linux**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/a3app/loft/test.yml?label=ci)](https://github.com/a3app/loft/actions/workflows/test.yml)
 [![Release](https://img.shields.io/github/v/release/a3app/loft)](https://github.com/a3app/loft/releases)
@@ -53,15 +53,15 @@
 
 ---
 
-**loft** — оверлей внутри TLS. Приложение подключается по популярным протоколам поверх обычного HTTPS — VLESS, Trojan и SSTP — и по собственному протоколу loft.
+**loft** объединяет устройства и локальные сети через TLS. Клиенты поддерживают VLESS, Trojan, SSTP и собственный протокол loft.
 
-loft рассчитан на сети, где обычные VPN-протоколы работают плохо или не работают вовсе: связь нестабильна, наружу открыт только HTTPS, а трафик проходит через прокси, CDN и системы инспекции (DPI). Снаружи рукопожатие выглядит как у браузера, сканер без ключа получает сайт, за которым стоит нода, а подключение переживает обрывы и смену сети.
+loft рассчитан на нестабильные соединения и сети, где разрешён только исходящий HTTPS или применяется глубокий анализ пакетов (DPI). Клиент может возобновить сеанс после кратковременного обрыва связи или смены сети.
 
-В протоколе loft потоки мультиплексируются поверх GET, WebSocket, HTTP/2, QUIC или HTTP/3, поэтому сессию пропускают CDN, обратные прокси и TLS-терминаторы.
+Протокол loft передаёт несколько потоков по одному соединению через GET, WebSocket, HTTP/2, QUIC или HTTP/3. В зависимости от выбранного транспорта перед узлом можно разместить CDN, обратный прокси или TLS-терминатор.
 
-Протокол **loft/1.0**. Ссылка **`loft://`**. В YAML `kind: loft`.
+Версия протокола — **loft/1.0**. Чтобы передать настройки подключения, используйте ссылку **`loft://`**. В конфигурации YAML укажите `kind: loft`.
 
-В этом репозитории лежат открытая спецификация, эталонная нода, веб-панель и клиенты (приложение для macOS, клиент в трее Windows, Android — телефон и TV, CLI для Linux и macOS). Версия ПО `1.0.72`. Свою реализацию можно писать по [docs/protocol_ru.md](docs/protocol_ru.md).
+В репозитории есть [спецификация протокола](docs/protocol_ru.md), эталонная реализация узла, веб-панель, приложения для macOS, Windows и Android, а также утилиты командной строки для Linux и macOS. Версия ПО — `1.0.72`.
 
 ## Содержание
 
@@ -77,11 +77,11 @@ loft рассчитан на сети, где обычные VPN-протоко�
 
 ## Для операторов
 
-Типичные задачи: доступ в сеть лаборатории снаружи, парк серверов, связь двух площадок. Участники предъявляют ClientHello такой же формы, как у браузера. Если промежуточный узел переписывает рукопожатие, сессия не поднимается.
+С помощью loft можно удалённо подключаться к лабораторной сети, управлять группой серверов или связывать сети двух площадок. Клиент отправляет сообщение TLS ClientHello, похожее на сообщение браузера. Если посредник изменит параметры рукопожатия, соединение установить не удастся. На запрос без действительного ключа участника отвечает настроенный веб-сайт.
 
 ## Скачать
 
-Сборки опубликованы в [последнем релизе](https://github.com/a3app/loft/releases/latest). В имени файла указана версия (`loft-macos-1.0.72-arm64.dmg`).
+Скачайте нужную сборку со [страницы последнего выпуска](https://github.com/a3app/loft/releases/latest). Номер версии входит в имя файла, например `loft-macos-1.0.72-arm64.dmg`.
 
 ### Клиенты
 
@@ -90,10 +90,10 @@ loft рассчитан на сети, где обычные VPN-протоко�
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/platforms/macos-on-dark.svg"><img src="docs/brand/platforms/macos.svg" width="20" height="20" align="absmiddle" alt=""></picture> macOS, приложение | [DMG](https://github.com/a3app/loft/releases/download/v1.0.72/loft-macos-1.0.72-arm64.dmg) | [DMG](https://github.com/a3app/loft/releases/download/v1.0.72/loft-macos-1.0.72-amd64.dmg) |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/platforms/macos-on-dark.svg"><img src="docs/brand/platforms/macos.svg" width="20" height="20" align="absmiddle" alt=""></picture> macOS, CLI | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-clients-1.0.72-darwin-arm64.tar.gz) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-clients-1.0.72-darwin-amd64.tar.gz) |
 | <img src="docs/brand/platforms/linux.svg" width="20" height="20" align="absmiddle" alt=""> Linux, CLI | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-clients-1.0.72-linux-arm64.tar.gz) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-clients-1.0.72-linux-amd64.tar.gz) |
-| <img src="docs/brand/platforms/android.svg" width="20" height="20" align="absmiddle" alt=""> Android | [APK телефона](https://github.com/a3app/loft/releases/download/v1.0.72/loft-android-1.0.72.apk) · [APK TV](https://github.com/a3app/loft/releases/download/v1.0.72/loft-androidtv-1.0.72.apk) | те же fat APK |
+| <img src="docs/brand/platforms/android.svg" width="20" height="20" align="absmiddle" alt=""> Android | [APK для телефона](https://github.com/a3app/loft/releases/download/v1.0.72/loft-android-1.0.72.apk) · [APK для ТВ](https://github.com/a3app/loft/releases/download/v1.0.72/loft-androidtv-1.0.72.apk) | Те же универсальные APK |
 | <img src="docs/brand/platforms/windows.svg" width="20" height="20" align="absmiddle" alt=""> Windows | [arm64 zip](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-arm64-portable.zip) | [x86-64 zip](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-amd64-portable.zip) · [x86 zip](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-386-portable.zip) |
-| <img src="docs/brand/platforms/windows.svg" width="20" height="20" align="absmiddle" alt=""> Установка Windows | — | [x64](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-x64-setup.exe) · [x86](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-x86-setup.exe) |
-| iOS | только исходники ([clients/iOS/](clients/iOS/)); in .dev | в Dist нет |
+| <img src="docs/brand/platforms/windows.svg" width="20" height="20" align="absmiddle" alt=""> Установщик для Windows | — | [x64](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-x64-setup.exe) · [x86](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-x86-setup.exe) |
+| iOS | [Исходный код](clients/iOS/) (в разработке) | Готовой сборки нет |
 
 ### Роутеры
 
@@ -102,7 +102,7 @@ loft рассчитан на сети, где обычные VPN-протоко�
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/platforms/mikrotik-on-dark.svg"><img src="docs/brand/platforms/mikrotik.svg" width="20" height="20" align="absmiddle" alt=""></picture> MikroTik | [arm64 tar](https://github.com/a3app/loft/releases/download/v1.0.72/loft-mikrotik-1.0.72-arm64.tar) · [armv7 tar](https://github.com/a3app/loft/releases/download/v1.0.72/loft-mikrotik-1.0.72-armv7.tar) | [amd64 tar](https://github.com/a3app/loft/releases/download/v1.0.72/loft-mikrotik-1.0.72-amd64.tar) |
 | <img src="docs/brand/platforms/keenetic.svg" width="20" height="20" align="absmiddle" alt=""> Keenetic | [aarch64 ipk](https://github.com/a3app/loft/releases/download/v1.0.72/loft-ndms-1.0.72-aarch64.ipk) · [armv7 ipk](https://github.com/a3app/loft/releases/download/v1.0.72/loft-ndms-1.0.72-armv7.ipk) | [mipsel ipk](https://github.com/a3app/loft/releases/download/v1.0.72/loft-ndms-1.0.72-mipsel.ipk) |
 
-### Нода
+### Серверный узел
 
 | | Apple Silicon / arm64 | Intel / amd64 |
 |--|--|--|
@@ -116,13 +116,13 @@ loft рассчитан на сети, где обычные VPN-протоко�
 
 ## Приложение
 
-Клиент для macOS работает из строки меню. В нём поднимают оверлей, хранят несколько именованных подключений, импортируют ссылку `loft://` или файл `.loft`. SOCKS5 и TUN остаются локальными.
+В macOS нажмите значок loft в строке меню, чтобы подключиться к сети, выбрать сохранённый профиль или импортировать настройки из ссылки `loft://` или файла `.loft`. Прокси SOCKS5 и интерфейс TUN работают на вашем компьютере.
 
 | Статус | Подключения |
 |:--:|:--:|
 | <img src="docs/img/macos/ru-status.png" alt="Окно статуса loft" width="400"> | <img src="docs/img/macos/ru-connections.png" alt="Список подключений" width="400"> |
 
-На телефоне Android клиент работает как системный VPN (`VpnService`). Поддерживаются именованные подключения, ссылка `loft://` и файл `.loft`; оверлей занимает одну строку VPN. APK с GitHub обновляются сами из Dist; в сборках для Play встроенного обновления нет. На Android TV — интерфейс Leanback и тот же движок.
+На Android loft использует `VpnService` и отображается в системных настройках как одно VPN-подключение. В приложении можно сохранить несколько профилей и импортировать настройки из ссылок `loft://` и файлов `.loft`. В сборках с GitHub есть встроенное обновление. Версии из Google Play обновляются через магазин. В приложении для Android TV используется то же ядро и интерфейс Leanback.
 
 | Главная | Подключения |
 |:--:|:--:|
@@ -130,11 +130,11 @@ loft рассчитан на сети, где обычные VPN-протоко�
 
 <img src="docs/img/android/ru-tv.png" alt="loft на Android TV" width="640">
 
-Клиент для Windows работает в трее на Windows 7 SP1 и новее (x86 и x64) и на Windows 10/11 для ARM. Для запуска без установщика распакуйте архив `-portable.zip` и откройте `loft-portable/loft.exe`. При первом подключении туннеля клиент предложит установить службу. Обновляйте клиент, ядро и службу вместе.
+Клиент для Windows работает в трее на Windows 7 SP1 и новее (x86 и x64) и на Windows 10/11 для ARM. Для запуска без установщика распакуйте архив `-portable.zip` и откройте `loft-portable/loft.exe`. Если служба туннеля не установлена, при подключении через TUN клиент предложит её установить. Обновляйте клиент, ядро и службу вместе.
 
 ## Панель
 
-Веб-панель одного сервера loft: нода, её сети и участники, IP-адреса и внешние каналы, домены с DNS-записями и сертификатами, почта, пакеты, пользователи панели. Цель — поставить и настроить сервер loft без ручной правки файлов. Спецификация: [server/panel](server/panel/).
+[Веб-панель](server/panel/) позволяет настроить один сервер loft без ручного редактирования файлов. В ней можно управлять узлом, сетями, участниками, IP-адресами и внешними подключениями, настраивать домены, DNS, сертификаты и почту, устанавливать пакеты и создавать учётные записи.
 
 <img src="docs/img/panel/ru-overview.png" alt="Обзор loft-panel" width="800">
 
@@ -150,80 +150,89 @@ flowchart LR
     end
     Front -->|"TLS 1.3 HTTPS"| Edge["CDN / обратный прокси"]
     Edge --> Node["loft-node"]
-    Node --> Dest["лаборатория · парк · площадки"]
+    Node --> Dest["локальная сеть · серверы · площадки"]
 ```
 
-1. Приложения ходят в локальный SOCKS5 или TUN. `Holder` держит этот слушатель, пока фронт меняется.
-2. Все потоки идут через один mux. Внутри TLS их можно дополнительно шифровать (ChaCha20-Poly1305, AES-256-GCM или AEGIS-128L); на `get` шифрование включено всегда.
-3. Снаружи это обычный HTTPS, поэтому перед нодой может стоять CDN или обратный прокси.
-4. При коротком обрыве mux паркуется на `gap_hold_ms` (по умолчанию 8 с). Для возобновления отправляется новый `0x02` с тем же `instance_id`; внутренний TCP при этом не рвётся.
+1. Приложения передают трафик через локальный прокси SOCKS5 или интерфейс TUN. При смене транспорта `Holder` сохраняет работу локального прокси и интерфейса TUN.
+2. Мультиплексор объединяет потоки в один сеанс. Помимо TLS, для шифрования кадров можно использовать ChaCha20-Poly1305, AES-256-GCM или AEGIS-128L. Транспорт `get` всегда использует ChaCha20-Poly1305.
+3. Если транспорт использует HTTPS, запросы к узлу можно передавать через CDN или обратный прокси.
+4. Если обе стороны согласовали `hold`, после обрыва связи узел хранит состояние сеанса в течение `gap_hold_ms` (по умолчанию 8 секунд). Если за это время клиент отправит новое сообщение `0x02` с прежним `instance_id`, он сможет возобновить передачу данных по уже открытым TCP-соединениям.
 
-| | |
+| Документ | Содержание |
 |--|--|
-| [docs/protocol_ru.md](docs/protocol_ru.md) | Спецификация. По ней можно написать свою реализацию. |
-| [docs/architecture_ru.md](docs/architecture_ru.md) | Как устроен репозиторий. |
-| [docs/code-tour_ru.md](docs/code-tour_ru.md) | Путеводитель по коду: с чего начать читать, путь соединения, словарь. |
-| [docs/guide_ru.md](docs/guide_ru.md) | Сборка, настройка, запуск, Debian. |
-| [docs/yandex-cdn_ru.md](docs/yandex-cdn_ru.md) | Yandex Cloud CDN: как подключить. |
+| [docs/protocol_ru.md](docs/protocol_ru.md) | Спецификация протокола для разработчиков клиентов и серверов. |
+| [docs/architecture_ru.md](docs/architecture_ru.md) | Структура репозитория и назначение компонентов. |
+| [docs/code-tour_ru.md](docs/code-tour_ru.md) | Путь соединения от приложения до сервера, ссылки на код и словарь терминов. |
+| [docs/guide_ru.md](docs/guide_ru.md) | Сборка, настройка, запуск и установка в Debian. |
+| [docs/panel-api.yaml](docs/panel-api.yaml) | HTTP API панели loft-panel (`/api/`, OpenAPI 3.1). Для авторизации используется токен Bearer с префиксом `lpt_`. |
+| [docs/panel-names_ru.md](docs/panel-names_ru.md) | Получение бесплатного поддомена, продление аренды и развёртывание реестра. |
+| [docs/yandex-cdn_ru.md](docs/yandex-cdn_ru.md) | Настройка Yandex Cloud CDN. |
 | [docs/ndms_ru.md](docs/ndms_ru.md) | Клиент KeeneticOS (Entware, OpkgTun). [clients/NDMS/](clients/NDMS/). |
-| [docs/mikrotik_ru.md](docs/mikrotik_ru.md) | Клиент RouterOS 7 (контейнер). Каталог: [clients/MikroTik/](clients/MikroTik/). |
-| [docs/ios_ru.md](docs/ios_ru.md) | Клиент iOS (Packet Tunnel). Каталог: [clients/iOS/](clients/iOS/). |
-| [docs/android_ru.md](docs/android_ru.md) | Клиент Android (VpnService). Каталог: [clients/Android/](clients/Android/). |
-| [docs/sailfish_ru.md](docs/sailfish_ru.md) | Клиент Sailfish OS (ConnMan). Каталог: [clients/Sailfish/](clients/Sailfish/). ОС Аврора — пакет OMP. |
+| [docs/mikrotik_ru.md](docs/mikrotik_ru.md) | Клиент RouterOS 7 (контейнер). Исходный код: [clients/MikroTik/](clients/MikroTik/). |
+| [docs/ios_ru.md](docs/ios_ru.md) | Клиент iOS (Packet Tunnel). Исходный код: [clients/iOS/](clients/iOS/). |
+| [docs/android_ru.md](docs/android_ru.md) | Клиент Android (VpnService). Исходный код: [clients/Android/](clients/Android/). |
+| [docs/sailfish_ru.md](docs/sailfish_ru.md) | Клиент Sailfish OS (ConnMan). Исходный код: [clients/Sailfish/](clients/Sailfish/). Для ОС «Аврора» предусмотрен пакет OMP. |
+| [docs/aurora_ru.md](docs/aurora_ru.md) | Сборка пакета клиента Sailfish OS для ОС «Аврора». |
 | [docs/share_ru.md](docs/share_ru.md) | Ссылка импорта `loft://` и файлы `.loft` (одно или несколько подключений). |
-| [docs/codeql_ru.md](docs/codeql_ru.md) | Почему закрыты срабатывания CodeQL на SSTP/Trojan/mask/probe. |
+| [docs/codeql_ru.md](docs/codeql_ru.md) | Почему разработчики закрыли предупреждения CodeQL для SSTP, Trojan, mask и probe. |
 
 ## Репозиторий
 
 ```
-docs/             спецификация, архитектура, гайд
+docs/             спецификация, архитектура, руководство
 docs/brand        логотип и иконки
-internal/         протокол, mux, crypto, транспорт, оверлей
+internal/         протокол, мультиплексирование, шифрование, транспорты, оверлейная сеть
 server/           loft-node (controller или relay)
 server/panel      веб-панель loft-panel
 clients/go        loft, loft-front, loft-probe, loft-bench
-lab/              публичные отладочные стенды (panel-dev)
+lab/              тестовые среды (panel-dev)
 clients/macOS     приложение в строке меню (запускает loft-front)
 clients/NDMS      Entware / OpkgTun (loft-ndms)
 clients/MikroTik  контейнер RouterOS 7 (образ + .rsc)
-clients/iOS       Packet Tunnel (хост + appex)
-clients/Android   VpnService (хост на Java)
+clients/iOS       Packet Tunnel (приложение и расширение)
+clients/Android   VpnService (приложение на Java)
 clients/Windows   клиент в трее (Win7 SP1+, Win32 + loft-service)
-clients/Sailfish  оверлей ConnMan (Silica; Аврора — RPM OMP)
+clients/Sailfish  оверлейная сеть под управлением ConnMan (Silica; Аврора — RPM OMP)
 clients/mobile    общий движок на Go (gomobile bind)
 ```
 
 ## Сборка
 
-Go 1.24+. Из корня репозитория:
+Для сборки нужен Go 1.26.0 или новее. Выполняйте команды из корневого каталога репозитория.
 
 ```bash
 make test
 make node       # ./loft-node
 make client     # dist/clients/go/loft
-make macos      # dist/clients/macOS/Loft.app
-make macos-dmg  # dist/clients/macOS/loft-macos-<ver>-{arm64,amd64}.dmg
-make macos-dmgs # оба DMG, arm и intel (CI)
+make macos BUMP=0  # dist/clients/macOS/Loft.app
+make macos-dmg BUMP=0  # dist/clients/macOS/loft-macos-<ver>-{arm64,amd64}.dmg
+make macos-dmgs BUMP=0  # оба DMG, arm и intel (CI)
 make android    # dist/clients/Android/loft.app + loft-tv.app + loft-gtv.app + APKs
 make ios        # dist/clients/iOS/loft.app (macOS) + iphonesimulator/loft.app
 make windows    # dist/clients/Windows/x64 и x86
-make dist       # tarball/.deb ноды + архивы CLI
+make dist       # архив и пакет .deb для сервера + архивы CLI
 ```
 
-Тег `vX.Y.Z` (как в `VERSION`) запускает GitHub Actions: тесты, `make dist`, DMG arm и intel (подпись ad-hoc), Windows portable zip (x86-64 и x86 на Win7 SP1+, arm64 на Windows 10/11 ARM), пакет Entware Keenetic (aarch64, armv7, mipsel), Release и пинг pkg.go.dev. Вручную: Actions → Dist.
+При отправке тега `vX.Y.Z`, совпадающего с `VERSION`, запускается процесс Dist. Он выполняет тесты и публикует в GitHub Releases пакеты узла и панели для Linux, архивы консольных утилит, образы DMG с подписью ad hoc для macOS, установщики и ZIP-архивы для Windows, образы MikroTik и пакеты Entware для Keenetic. Для выпуска APK для Android и Android TV нужны оба секрета подписи. Dist также запрашивает обновление документации на pkg.go.dev. При ручном запуске без тега выпуска файлы сохраняются только как артефакты сборки.
+
+Файлы в `server/configs/` и `clients/go/configs/` служат шаблонами. Сначала [настройте сеть, ключи участников и TLS](docs/guide_ru.md). Для запуска контроллера задайте секрет узла в `LOFT_TOKEN` и подготовьте каталог данных.
 
 ```bash
-export LOFT_TOKEN='change-me-long-random'
 ./loft-node -c server/configs/server.yaml -dir /var/lib/loft
+```
+
+На клиенте укажите в `token` ключ участника, задайте URL и путь исходящего подключения и выберите транспорт, включённый на узле. Для проверки только SOCKS5 уберите `listen.tun`. Команду curl выполните во втором терминале.
+
+```bash
 ./dist/clients/go/loft -c clients/go/configs/client.yaml
-ALL_PROXY=socks5://127.0.0.1:1080 curl https://example.com
+curl --proxy socks5h://127.0.0.1:1080 https://example.com
 ```
 
 Пакет Debian и установщик: [server/debian/README_ru.md](server/debian/README_ru.md).
 
 ## Поддержка
 
-Работа над свободным интернетом не бесплатна. Ваше спонсорство помогает сохранять протокол, ноду и клиенты независимыми.
+Пожертвования помогают нам независимо развивать протокол loft, сервер и клиентские приложения.
 
 | | Сеть | Адрес |
 |--|--|--|
@@ -233,12 +242,12 @@ ALL_PROXY=socks5://127.0.0.1:1080 curl https://example.com
 | TRON | TRON | `TQq2CGEZ7rTE7RqA6rhh2H8j24qdUqd5Jx` |
 | Tether | TRON (USDT TRC20) | `TQq2CGEZ7rTE7RqA6rhh2H8j24qdUqd5Jx` |
 | Litecoin | Litecoin | `ltc1qq93zr9pjst9fy732qjuy0pltze4x4llcv30w79` |
-| Zcash | Zcash (прозрачный) | `t1RCtApkwLxjuG2dmR7SdnHSVR1Xrx2c6Bk` |
+| Zcash | Zcash (прозрачный адрес) | `t1RCtApkwLxjuG2dmR7SdnHSVR1Xrx2c6Bk` |
 
-ETH и USDT ERC-20 — один адрес Ethereum. TRX и USDT TRC20 — один адрес TRON. USDT отправляйте в сети, указанной в той же строке. Подробности: [SUPPORT_ru.md](SUPPORT_ru.md).
+У ETH и USDT ERC-20 общий адрес в сети Ethereum, у TRX и USDT TRC20 — в сети TRON. Перед отправкой USDT сверьте сеть с таблицей. Подробнее о переводах читайте в [SUPPORT_ru.md](SUPPORT_ru.md).
 
 ## Лицензия
 
-[Apache License 2.0](LICENSE). Сторонние реализации протокола loft/1.0 допускаются по спецификации [docs/protocol_ru.md](docs/protocol_ru.md).
+[Apache License 2.0](LICENSE). По [спецификации](docs/protocol_ru.md) можно разработать собственную реализацию loft/1.0.
 
 macOS, iOS, App Store, Android, Google TV, Windows, Linux, MikroTik, Keenetic и Sailfish — товарные знаки их владельцев. Linux® — зарегистрированный товарный знак Линуса Торвальдса в США и других странах. loft с ними не связан.

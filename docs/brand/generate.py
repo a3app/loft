@@ -617,86 +617,6 @@ def make_app_pixel(size: int) -> Image.Image:
     return img
 
 
-def write_readme() -> None:
-    """Write brand/README.md with palette, type, and file rules."""
-    write(
-        ROOT / "README.md",
-        f"""# loft · brand
-
-Марка протокола — **L-крыша с лампой**. Буква L (Loft) + чердак overlay над HTTPS + тёплое окно (туннель жив).
-
-Для статичного знака и иконок в трее используем сплошную заливку. Лёгкое свечение окна допускается на иконке приложения и в анимациях.
-
-## Palette
-
-| Token | Hex | Use |
-|-------|-----|-----|
-| Ink | `{INK}` | фон app icon, марка на светлом |
-| Stone | `{STONE}` | тело L на тёмном app icon |
-| Copper | `{COPPER}` | Windows tray |
-| Lamp | `{LAMP}` | окно, connected |
-| Lamp hi | `{LAMP_HI}` | блик окна на app icon |
-| Snow | `{SNOW}` | марка на тёмном, tray on dark |
-| Paper | `{PAPER}` | поля, превью |
-| Mute | `{MUTE}` | подписи |
-
-## Type
-
-Фирменный шрифт — **Avenir Next** (Linotype, Adrian Frutiger / Akira Kobayashi, 2004). Геометрический гуманистический гротеск: круглая «o» рифмуется с окном-лампой, ровная насыщенность — с L-крышей.
-
-| Роль | Начертание | Правило |
-|------|------------|---------|
-| Wordmark / lockup | Demi 600 | lowercase `loft`, tracking −0.04em |
-| Заголовки UI | Demi 600 | sentence case, tracking −0.02em |
-| Кнопки, табы | Medium 500 | без капса, кроме коротких статусов |
-| Текст, доки | Regular 400 | интерлиньяж 1.45 |
-| Код, ключи `lt_…` | SF Mono / Menlo / Consolas | Avenir не ставим |
-
-Не используем Ultra Light, Heavy и курсив в lockup.
-
-Стек: `"Avenir Next", Avenir, "Helvetica Neue", "Segoe UI", ui-sans-serif, system-ui, sans-serif`.
-
-На macOS шрифт системный, кириллица полная. На Windows для пиксель-идентичного wordmark — контуры в SVG или поставленный файл шрифта.
-
-## Анимации
-
-[Открыть галерею](https://a3app.github.io/loft/brand/animations/?lang=ru) можно и локально через [animations/index.html](animations/index.html). Каждый SVG работает самостоятельно. Если в системе включено уменьшение движения, сразу виден готовый знак.
-
-- **[Короткие линии](animations/short-lines.svg)** — анимация загрузки панели. Цикл длится 2,58 секунды. Панель открывается сразу по готовности, даже в середине цикла.
-- Ещё четыре эскиза — [Одним штрихом](animations/one-stroke.svg), [Архитектурный штрих](animations/blueprint.svg), [Контакт](animations/contact.svg) и [Один байт](animations/one-byte.svg).
-
-## Files
-
-| File | Use |
-|------|-----|
-| `svg/loft-mark.svg` | протокол, README, сайт |
-| `svg/loft-lockup.svg` | марка + слово *loft* |
-| `png/type-specimen.png` | таблица фирменного шрифта |
-| `svg/loft-icon.svg` | иконка приложения (тёмная) |
-| `svg/loft-icon-light.svg` | иконка на светлом |
-| `svg/loft-favicon.svg` | 32px |
-| `svg/loft-menubar-template.svg` | macOS `NSStatusItem` template |
-| `app/loft.icns` | macOS bundle |
-| `app/loft.ico` | Windows app |
-| `tray/loft-tray-16.png` | Windows notify icon, connected |
-| `tray/loft-tray-off-16.png` | Windows notify icon, disconnected |
-| `menubar/loftTemplate.png` (+ `@2x` `@3x`) | macOS menu bar, connected (окно-дырка) |
-| `menubar/loftTemplate-off-*.png` | macOS menu bar, disconnected (без выреза окна) |
-
-## Rules
-
-1. Крыша покрывает только стойку L, «нога» торчит вправо — это L, не домик.
-2. ≤16px: пиксельная сетка `PIX16` в `generate.py`, не даунскейл с 1024.
-3. macOS menu bar — **template image** (чёрный + альфа). Цвет система красит сама.
-4. Windows tray по умолчанию **copper + lamp** (видно на тёмном таскбаре Win11).
-5. Connected = лампа горит. Disconnected = то же L, окно выключено (macOS: без выреза).
-6. Слово *loft* — lowercase, Avenir Next Demi, tracking −0.04em. См. § Type.
-
-Пересборка: `/tmp/loft-brand/bin/python generate.py`
-""",
-    )
-
-
 def composite(src: Path, bg, out: Path) -> None:
     """Flatten src onto a solid background and save as RGB PNG."""
     im = Image.open(src).convert("RGBA")
@@ -981,7 +901,7 @@ def build_windows() -> None:
         save(badge_img(s, "gear"), WIN / "png" / f"loft-service-{s}.png")
         save(badge_img(s, "arrows"), WIN / "png" / f"loft-core-{s}.png")
 
-    # Tray: default snow (Win7, dark taskbar), light = ink body for a light taskbar.
+    # Tray: default snow (dark taskbar), light = ink body for a light taskbar.
     tray_sizes = (16, 20, 24, 32, 40, 48)
     for theme, body in (("", TRAY_BODY), ("-light", INK)):
         for state, lamp in (("", LAMP), ("-off", body), ("-err", ERR)):
@@ -1024,7 +944,6 @@ def main() -> None:
     build_icns_ico()
     build_windows()
     write_previews()
-    write_readme()
     print("brand kit →", ROOT)
 
 

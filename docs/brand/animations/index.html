@@ -67,7 +67,7 @@
       <a href="?lang=zh" lang="zh">中文</a>
     </div>
   </header>
-  <h1 data-ru="Анимации знака" data-zh="标志动画">Logo motion</h1>
+  <h1 data-ru="Анимации знака" data-zh="标志动画">Logo animations</h1>
   <main>
     <figure>
       <div class="stage">
@@ -83,31 +83,31 @@
       </div>
       <figcaption aria-live="polite">
         <h2>Short lines</h2>
-        <span>Two short lines trace the mark and meet at the window.</span>
+        <span>Two short lines trace the mark and meet at the window. A thin band of light expands to fill it.</span>
       </figcaption>
     </figure>
     <nav>
       <p data-ru="Загрузка панели" data-zh="面板启动">Panel startup</p>
       <a href="short-lines.svg" aria-current="true" data-units="120" data-duration="2.58"
          data-ru="Короткие линии" data-zh="短线"
-         data-about="Two short lines trace the mark and meet at the window."
-         data-about-ru="Две короткие линии обводят знак и сходятся в окне. Из тонкой полоски раскрывается тёплый свет."
-         data-about-zh="两条短线勾勒出标志，在窗口相遇。一线暖光随之展开。">Short lines</a>
+         data-about="Two short lines trace the mark and meet at the window. A thin band of light expands to fill it."
+         data-about-ru="Две короткие линии обводят знак и сходятся в окне. Тонкая полоска света расширяется и заполняет окно."
+         data-about-zh="两条短线勾勒出标志，在窗口相遇。一道暖光随之扩散，照亮整个窗口。">Short lines</a>
       <p data-ru="Эскизы" data-zh="设计草案">Studies</p>
       <a href="one-stroke.svg" data-units="148" data-duration="2.56"
          data-ru="Одним штрихом" data-zh="一笔成形"
          data-about="One continuous stroke draws the outline from the lower left. The window lights up as the mark fills in."
-         data-about-ru="Один штрих ведёт контур от левого нижнего угла. Знак набирает цвет, в окне загорается свет."
+         data-about-ru="Линия обводит знак одним штрихом от левого нижнего угла. По мере заливки знака в окне загорается свет."
          data-about-zh="从左下角起笔，一笔勾出轮廓。标志填色时，窗口亮起。">One stroke</a>
       <a href="blueprint.svg" data-units="148" data-duration="2.56"
          data-ru="Архитектурный штрих" data-zh="建筑制图"
-         data-about="Fine construction lines set the angle of the roof and the height of the window, then fade away."
+         data-about="Fine construction lines set the angle of the roof and the height of the window, then fade as the outline closes."
          data-about-ru="Тонкие направляющие задают наклон крыши и высоту окна. Когда контур замыкается, они исчезают."
          data-about-zh="细辅助线定出屋顶的角度与窗口的高度，轮廓闭合后逐渐隐去。">Blueprint</a>
       <a href="contact.svg" data-units="136" data-duration="2.98"
          data-ru="Контакт" data-zh="接通"
-         data-about="Two signals arrive along opposite lines. A slit of light opens where they meet."
-         data-about-ru="Два сигнала приходят с разных сторон. В точке их встречи загорается узкая полоска света и раскрывается окно."
+         data-about="Two signals arrive along opposite lines. A sliver of light appears where they meet and spreads across the window."
+         data-about-ru="Два сигнала приходят с разных сторон. В точке их встречи появляется узкая полоска света и постепенно заполняет окно."
          data-about-zh="两个信号从两侧传来，交汇处亮起一道细光，随后铺满窗口。">Contact</a>
       <a href="one-byte.svg" data-units="136" data-duration="2.98"
          data-ru="Один байт" data-zh="一个字节"
@@ -120,6 +120,7 @@
     const language = new URLSearchParams(location.search).get('lang') || navigator.language.split('-')[0];
     const lang = ['ru', 'zh'].includes(language) ? language : 'en';
     document.documentElement.lang = lang;
+    document.querySelector('header > a').href = '../index.html?lang=' + lang + '#motion';
     document.querySelectorAll('[data-' + lang + ']').forEach(el => el.textContent = el.dataset[lang]);
     document.title = 'loft · ' + document.querySelector('h1').textContent;
     document.querySelector('.languages [lang="' + lang + '"]').setAttribute('aria-current', 'true');

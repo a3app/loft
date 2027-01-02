@@ -2,60 +2,69 @@
 
 [English](DESIGN.md) · [Русский](DESIGN_ru.md) · **中文**
 
-交互模型：[`index.html`](index.html)。品牌：[`brand/`](../../../docs/brand/)。对接：[docs/mikrotik_zh.md](../../../docs/mikrotik_zh.md)。
+交互原型：[`index.html`](index.html)。品牌：[`brand/`](../../../docs/brand/)。集成说明：[docs/mikrotik_zh.md](../../../docs/mikrotik_zh.md)。
 
-模型是运营方在 Winbox / New Terminal 里的路径，加上 LAN 页 `http://172.31.20.2:8090/`。mangle、路由表、address-list 仍在 RouterOS。loft 是扛会话的容器。
+原型展示了在 Winbox → New Terminal 中配置客户端的步骤，以及位于 `http://172.31.20.2:8090/` 的局域网管理页面。RouterOS 管理 mangle 规则、路由表和地址列表，loft 容器负责维护会话。
 
-YAML 仍在磁盘上。页面会写它。
+管理页面将配置更改保存到本地 YAML 文件。
 
 ---
 
 ## 1. 产品
 
-一个名叫 `loft` 的容器。一条 veth `172.31.20.2/24`。第一次启动就是 SOCKS5。只有日志出现 `tun up` 才当 LAN 网关。
+`loft` 容器使用一个虚拟以太网接口（`172.31.20.2/24`）。首次启动时即可使用 SOCKS5。请等日志中出现 `tun up` 后再启用局域网网关。
 
-运营方：
+**配置步骤**
 
 1. 在 New Terminal 粘贴 `check.rsc`。
 2. 把 `loft.tar` 和 `client.yaml` 放到磁盘。
 3. 粘贴 `install.rsc`，等到 `stopped`，启动容器。
 4. 打开 `http://172.31.20.2:8090/` — 成员密钥、节点 URL、**RouterOS 出口**（`ether1`、`lte1`、`pppoe-out1`）。
 5. 若改了出口：在 New Terminal `/import disk1/loft/data/uplink.rsc`。
-6. 笔记本指向 SOCKS `172.31.20.2:1080`。
-7. 日志有 `tun up` 再粘贴 `policy.rsc`，给一份 LAN 列表。
+6. 将笔记本电脑的 SOCKS 代理设为 `172.31.20.2:1080`。
+7. 日志中出现 `tun up` 后，运行 `policy.rsc` 为局域网地址列表应用路由策略。
 
-没有厂商 `.npk`。Winbox「接口 / VPN」不加新行。SSTP 和 WireGuard 仍是 RouterOS 原装客户端。
+客户端在容器中运行，无需单独的 `.npk` 软件包，也不会在 Winbox 的“接口 / VPN”中添加条目。SSTP 和 WireGuard 仍由 RouterOS 提供。
 
 ## 2. 屏幕
 
 | 屏幕 | 内容 |
 |--------|------|
-| 检查 | 主机名、版本、`architecture-name`、额外包 `container`、`device-mode`、磁盘。任何一项失败就不要 install。 |
+| 检查 | 主机名、版本、`architecture-name`、额外包 `container`、`device-mode`、磁盘。如有任何一项检查失败，请暂停安装。 |
 | 文件 | `<disk>/loft/loft.tar` 和 `<disk>/loft/data/client.yaml`。密钥和节点 URL 在 YAML 里。 |
 | 容器 | 名称 `loft`、veth-loft、`start-on-boot`、日志。状态 `running`。 |
-| SOCKS | 日志有 `socks5` 即可。浏览器和 SSH 走 `172.31.20.2:1080`。 |
-| 面板 :8090 | 状态、密钥、URL、前置、**出口**。写 `client.yaml` 和 `uplink.rsc`。可选 `listen.http_pass`。 |
-| 网关 | `policy.rsc`：表 `loft`，0/0 经 172.31.20.2，列表 `loft-lan`，mangle 跳过 `172.31.20.0/24`。没有 `tun up` 就藏着。 |
-| 日志 | `/log print where topics~"container"` 的尾。没有密钥材料。 |
+| SOCKS | 启用 SOCKS5 后，等日志中出现 `socks5`，再将浏览器或 SSH 客户端的代理设为 `172.31.20.2:1080`。 |
+| 面板 :8090 | 状态、密钥、URL、传输方式、**出口**。写 `client.yaml` 和 `uplink.rsc`。可选 `listen.http_pass`。 |
+| 网关 | `policy.rsc`：表 `loft`，0/0 经 172.31.20.2，列表 `loft-lan`，mangle 跳过 `172.31.20.0/24`。日志中出现 `tun up` 后才显示。 |
+| 日志 | `/log print where topics~"container"` 的最后几行。日志不包含密钥。 |
 
 简化界面（默认）：检查 → 文件 → 容器 → 面板。网关在第二组。
 
-出口是 RouterOS 的 WAN 名。容器绑定仍是 `veth-loft`。空出口 = 默认表。
+出口设置填写 RouterOS 的 WAN 接口名称。留空时使用默认路由表。容器内的客户端根据网关地址选择虚拟以太网接口 `veth-loft`。
 
-## 3. RouterOS 外壳
+## 3. RouterOS 界面
 
-不要改 Winbox 的样子。模型只说明 **loft** 在 *他们* 的 Container、Files、New Terminal 里长什么样：一个有名字的容器、一条 veth、一张运营方自己粘贴的路由表。
+原型保留 Winbox 的标准布局。Container、Files 和 New Terminal 页面展示了 loft 容器、虚拟以太网接口和路由表配置。
 
-Winbox「VPN」（SSTP、WireGuard、IPsec、L2TP）是原装。loft 不进那一行。
+Winbox 的 VPN 页面列出系统自带的 SSTP、WireGuard、IPsec 和 L2TP，不显示 loft。
 
-## 4. 视觉
+## 4. 视觉设计
 
-跟 macOS 同一套 loft 记号：Ink `#1A1714`，Lamp `#E8B84A`，Paper `#E8DFD2`，Avenir Next。模型里的 Winbox 框是浅灰（他们的管理界面），好让运营方看见两边。
+界面沿用 macOS 版的配色（Ink #1A1714、Lamp #E8B84A、Paper #E8DFD2）和 Avenir Next 字体。Winbox 窗口保留浅灰色背景。
 
-字体：标题 Demi，正文 Regular，密钥 SF Mono。L 标和 macOS 同一条 96×96 路径：石色本体，slate 窗关，灯窗开。运行中 = 灯窗亮。已停止 = 灯灭，石头色 L。
+标题使用 Demi，正文使用 Regular，密钥使用 SF Mono。L 标志与 macOS 版相同，尺寸为 96 × 96，主体颜色为 Stone。容器启动时，指示灯由 Slate 变为 Lamp。
 
-底栏显示活路径：LAN 页是 `http://172.31.20.2:8090/`，SOCKS 是 `SOCKS 172.31.20.2:1080`，连接页是 `/data/client.yaml · /data/uplink.rsc`。
+底栏显示当前地址或文件路径：LAN 页是 `http://172.31.20.2:8090/`，SOCKS 是 `SOCKS 172.31.20.2:1080`，连接页是 `/data/client.yaml · /data/uplink.rsc`。
 
 ## 5. 文案
 
-见 [DESIGN.md](DESIGN.md) 的表。
+| EN | RU | 中文 |
+|----|----|----|
+| Loft | Loft | Loft |
+| Check this board | Проверка платы | 检查这款设备 |
+| Extra packages are vendor-only; loft ships as a container image | Дополнительные пакеты выпускает MikroTik. Клиент loft поставляется в виде образа контейнера | 附加软件包只能由 MikroTik 发布。loft 以容器镜像提供。 |
+| SOCKS is ready | SOCKS готов | SOCKS 已就绪 |
+| RouterOS uplink interface | Исходящий интерфейс RouterOS | RouterOS 上行接口 |
+| Gateway after tun up | Шлюз после tun up | TUN 启动后启用网关 |
+| Do not run policy.rsc without TUN | Не запускайте policy.rsc без TUN | 未启用 TUN 时，请勿运行 policy.rsc |
+| SSTP is the stock RouterOS client | SSTP — штатный клиент RouterOS | SSTP 使用 RouterOS 自带的客户端 |

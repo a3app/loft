@@ -2,23 +2,23 @@
 
 [English](README.md) · [Русский](README_ru.md) · **中文**
 
-共用的 Go 会话，给 **iOS Packet Tunnel** 和 **Android VpnService**（手机和电视 flavor，同一个 AAR）。后面同一个 bind 可以再出 tvOS 切片（Apple TV，iOS PLAN 第 6 阶段）。没有 GUI。没有 `loft-front`。协议 1.0 不变。
+本软件包为 **iOS Packet Tunnel** 和 **Android VpnService** 提供共用的 Go 会话管理模块。Android 手机和电视版使用同一个 AAR。iOS 开发计划第 6 阶段考虑增加适用于 Apple TV 的 tvOS 构建。该模块使用协议 1.0，无需图形界面或独立的 `loft-front` 进程。
 
-iOS 产品目录：[../iOS/](../iOS/)。Android 产品目录：[../Android/](../Android/)。导入 URI：[docs/share_zh.md](../../docs/share_zh.md)。
+iOS 源码目录：[../iOS/](../iOS/)。Android 源码目录：[../Android/](../Android/)。导入链接：[docs/share_zh.md](../../docs/share_zh.md)。
 
 ## 出站
 
-一个进程，系统里一条 VPN。YAML `outbounds[].type` 选路径：
+每个进程管理一个系统 VPN 连接。YAML 中的 `outbounds[].type` 字段指定传输方式。
 
-| type | 线上 | 内层 IP | 包 |
+| type | 传输协议 | 内层 IP 地址 | 数据包处理 |
 |------|------|----------|---------|
-| `get` `ws` `h2` `quic` `h3` | loft mux | Status 里的覆盖网 | gVisor → `Holder.Open` |
-| `l3` | loft IP | Status 里的覆盖网 | H2 CONNECT IP 泵 |
-| `sstp` | TLS + PPP（`internal/sstp`） | IPCP | L3 泵进 `sstp.Session` |
-| `vless` | VLESS TCP+TLS / REALITY / XHTTP（`internal/vless`） | 合成 / 栈 | gVisor → VLESS 拨号 |
-| `trojan` | Trojan TCP+TLS / REALITY / XHTTP（`internal/trojan`） | 合成 / 栈 | gVisor → Trojan 拨号 |
+| `get` `ws` `h2` `quic` `h3` | loft mux | Status 中的覆盖网络地址 | gVisor → `Holder.Open` |
+| `l3` | loft IP | Status 中的覆盖网络地址 | 通过 H2 CONNECT 传输 IP 数据包 |
+| `sstp` | TLS + PPP（`internal/sstp`） | IPCP | 将 IP 数据包交给 `sstp.Session` |
+| `vless` | VLESS TCP+TLS / REALITY / XHTTP（`internal/vless`） | 由协议栈分配 | gVisor → VLESS 拨号 |
+| `trojan` | Trojan TCP+TLS / REALITY / XHTTP（`internal/trojan`） | 由协议栈分配 | gVisor → Trojan 拨号 |
 
-IKEv2 还是系统自带客户端。WireGuard 不在这个包里。
+IKEv2 使用系统内置客户端。本软件包不包含 WireGuard。
 
 ## API
 
@@ -35,11 +35,11 @@ ParseShare(s) (yaml, error) // loft://, sstp://, vless://, trojan://, YAML, .lof
 ParseShareAll(s) (yaml, error) // 同样，每条连接用 --- 拼接
 ```
 
-整条隧道里不要跑 `WatchPath`（出口会变成覆盖网）。系统适配器调用 `NotifyPathChange`。GET 重绑 HTTP/2 池（同一个 sid）。其它 loft 前置 Park，再用新的 `0x02` 和同一个 `instance_id`。额外 mux 前置用 `0x04` 挂到活着的 GET（路径来自 Status）。SSTP/VLESS/Trojan 重拨；IPCP 可能发新 IP，适配器再套一遍隧道设置。GET 默认 `inflight` 为 8，与 loft-front 相同。
+全局隧道模式下，`WatchPath` 会将覆盖网络识别为出口，因此系统适配器改用 `NotifyPathChange` 通知网络变化。GET 重建 HTTP/2 连接池并保留会话标识。其他独立运行的 loft 传输方式进入 Park 状态，随后用新的 `0x02` 消息和原来的 `instance_id` 恢复会话。附加连接通过 `0x04` 和 Status 中的路径加入现有 GET 会话。SSTP、VLESS 和 Trojan 会重新连接。若 IPCP 分配了新的 IP 地址，适配器会重新应用隧道设置。GET 默认允许 8 个并发请求（`inflight`），与 loft-front 一致。
 
-前置 / SSTP / VLESS 服务器 IP 在 `Snapshot.FrontIPs`（逗号分隔），适配器把它们排除出去（不要发夹）。
+`Snapshot.FrontIPs` 列出边缘主机和所有出站服务器（包括 SSTP、VLESS 和 Trojan）的地址，各地址用逗号分隔。直接指定的 IP 地址会原样加入列表，域名解析结果只保留 IPv4 地址。适配器从隧道路由中排除这些地址，以避免路由环路。
 
-## Bind
+## 语言绑定
 
 ```bash
 make ios        # build/Mobile.xcframework   (Xcode, iOS 15)
@@ -49,7 +49,7 @@ make ios HIAE=1     # 同上，带 HiAE 内部密码（`-tags hiae`）
 
 从仓库根目录：`make mobile-ios` / `make mobile-android`。
 
-Swift `PacketTunnelProvider` 和 Java `VpnService` 泵包，并从 `Snapshot()` 装路由/DNS。Android 调 `SetProtector`（`VpnService.protect`）。iOS 在 `NEPacketTunnelNetworkSettings` 里排除前置 IP。
+Swift `PacketTunnelProvider` 和 Java `VpnService` 负责收发数据包，并根据 `Snapshot()` 配置路由和 DNS。Android 调 `SetProtector`（`VpnService.protect`）。iOS 在 `NEPacketTunnelNetworkSettings` 里排除传输端点的 IP 地址。
 
 ## 系统最低版本
 
@@ -58,6 +58,6 @@ Swift `PacketTunnelProvider` 和 Java `VpnService` 泵包，并从 `Snapshot()` 
 | iOS | **15+** | **16+** | Xcode 26，iOS 26 SDK |
 | Android | **API 24**（7.0） | **API 26**（8.0） | `targetSdk` **36**（Android 16） |
 
-Play 不定 `minSdk`。2026 年 8 月 31 日起，新的手机/平板应用必须 **target** API 36。Always-on VPN 是 API 24。通知渠道（VpnService 前台）是 API 26。arm64 的原生 `.so` 必须兼容 16 KiB 页（Play 对 `targetSdk` 35+ 的规定）。
+应用分别设置 `minSdk` 和 `targetSdk`。始终开启的 VPN 需要 API 24，前台服务 `VpnService` 的通知渠道需要 API 26。自 2026 年 8 月 31 日起，[Google Play](https://support.google.com/googleplay/android-developer/answer/11926878?hl=zh-Hans) 要求新发布的手机和平板应用将目标 API 级别设为 36 或更高。目标 API 级别为 35 或更高时，arm64 原生 `.so` 库必须支持 [16 KiB 内存页](https://developer.android.com/guide/practices/page-sizes)。
 
-源码：`engine.go`（会话），`packets.go`（IP 管道），`share.go`（二维码 / 粘贴），`yaml.go`，`split.go`（发夹主机）。只 bind 这个包；GUI 不从这里出。
+源码：`engine.go`（会话），`packets.go`（IP 管道），`share.go`（二维码 / 粘贴），`yaml.go`，`split.go`（排除传输端点以避免路由环路）。本软件包用于生成语言绑定，图形界面单独构建。

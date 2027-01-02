@@ -1,23 +1,23 @@
 # Plan · loft on KeeneticOS
 
-Software 1.0.0. Protocol 1.0. This plan does not raise either version.
+This plan targets software version 1.0.0 and protocol version 1.0.
 
 ## Goal
 
-A routed loft client on Keenetic where every connection (loft profile, VLESS or Trojan) shows up as **its own connection** in Connection Priorities and split routing. Operators set token and fronts on a LAN page gated by the Keenetic web-admin session.
+Each loft, VLESS or Trojan profile should appear as a separate connection in Keenetic’s Connection Priorities and routing policies. Administrators configure tokens and transports on a local web page using their Keenetic administrator session.
 
 ## Out of scope
 
 - Native “Add loft” type next to WireGuard in KeeneticOS (needs an NDM component from Keenetic).
 - Patching stock `:80` JS as the settings form.
 - SSTP / WireGuard / OpenVPN in this package.
-- loft named lists and node route profiles as the router’s split brain. Keenetic DNS-based routes and policies do that; the panel never writes them.
+- Using named lists and node routing profiles for split routing. KeeneticOS already manages DNS-based routes and policies. The panel leaves them unchanged.
 
 ## Phases
 
-### 0. Catalog — this tree
+### 0. Documentation and prototype
 
-Docs, plan, HTML mock. No daemon.
+Prepare the documentation, implementation plan and HTML prototype. The daemon is scheduled for a later phase.
 
 ### 1. Session on TUN
 
@@ -28,7 +28,7 @@ Cross-compile `loft` for linux `aarch64` / `armv7` / `mipsel` (`CGO_ENABLED=0`).
 - Host routes for outbound IPs via the ISP interface (no hairpin).
 - Stop: that `OpkgTunN` down, its session gone.
 
-Smoke: ping overlay gateway; Keenetic shows Loft in priorities.
+Smoke test — ping overlay gateway; Keenetic shows Loft in priorities.
 
 ### 2. Panel + Keenetic session
 
@@ -45,7 +45,7 @@ UI: shared `lanui` v2. Connection list with on/off per connection; add by link (
 
 ### 3. Package
 
-`.ipk` for the three Entware arches. Each connection takes the next free OpkgTunN when it is created; deleting it removes the interface. `prerm` removes all of them. The panel can update the package: GitHub latest `a3app/loft`, the `.ipk` for this arch, SHA256 check, `opkg install`, sessions restart. README with OPKG/TUN/TAP and KeeneticOS 5.0+. Optional GitHub Actions job later; not in the first tag.
+`.ipk` for the three supported Entware architectures. Each connection takes the next free OpkgTunN when it is created; deleting it removes the interface. `prerm` removes all of them. The panel can update the package: GitHub latest `a3app/loft`, the `.ipk` for this arch, SHA256 check, `opkg install`, sessions restart. README with OPKG/TUN/TAP and KeeneticOS 5.0+. Optional GitHub Actions job later; not in the first tag.
 
 ### 4. VLESS and Trojan
 
@@ -69,6 +69,6 @@ Trojan is the same: link `trojan://` or manual (password, host, port, TLS / REAL
 | Firmware UI redesign | Panel does not patch `:80`. A dashboard *link* is optional and versioned. |
 | Hairpin | Pin front IPs on ISP before `0/0` via OpkgTun. |
 
-## Done when
+## Acceptance criteria
 
 An operator on KeeneticOS 5.x with Entware installs the ipk, pastes a member key, sees **Loft** in priorities, assigns a policy, and LAN devices in that policy exit through loft.

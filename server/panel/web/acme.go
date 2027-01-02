@@ -21,10 +21,12 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -91,11 +93,32 @@ func (a *ACME) drop(tok string) {
 // acmeName is a public DNS name: labels, a dot, no address, no port, no URL.
 var acmeName = regexp.MustCompile(`^(?i)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
 
+// PublicIPv4 validates a literal for the default VPS installation. Global
+// unicast alone also includes shared, documentation and reserved ranges.
+func PublicIPv4(host string) bool {
+	ip, err := netip.ParseAddr(host)
+	if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return false
+	}
+	for _, block := range []string{"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24",
+		"198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4"} {
+		if netip.MustParsePrefix(block).Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
 // Preflight checks what Let's Encrypt will check, with clearer errors: the
 // name points at this server, and http://name/.well-known/… reaches the panel.
 func (a *ACME) Preflight(ctx context.Context, name string) error {
+	return a.preflight(ctx, name, "")
+}
+
+func (a *ACME) preflight(ctx context.Context, name, requiredIP string) error {
 	name = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
-	if len(name) == 0 || len(name) > 253 || !acmeName.MatchString(name) {
+	literal := PublicIPv4(name)
+	if len(name) == 0 || len(name) > 253 || (!literal && !acmeName.MatchString(name)) {
 		return fmt.Errorf("%s is not a DNS name", name)
 	}
 	// 1. The name must resolve to at least one public address, and one of
@@ -105,7 +128,13 @@ func (a *ACME) Preflight(ctx context.Context, name string) error {
 	if lookup == nil {
 		lookup = net.DefaultResolver.LookupIPAddr
 	}
-	ips, err := lookup(ctx, name)
+	var ips []net.IPAddr
+	var err error
+	if literal {
+		ips = []net.IPAddr{{IP: net.ParseIP(name)}}
+	} else {
+		ips, err = lookup(ctx, name)
+	}
 	if err != nil || len(ips) == 0 {
 		return fmt.Errorf("%s does not resolve yet: add an A record for this server and wait a few minutes", name)
 	}
@@ -121,7 +150,13 @@ func (a *ACME) Preflight(ctx context.Context, name string) error {
 	if a.localIPs != nil {
 		local = a.localIPs()
 	}
-	if len(local) > 0 && !ipOverlap(pub, local) {
+	if requiredIP != "" {
+		required := []net.IP{net.ParseIP(requiredIP)}
+		if len(ips) != 1 || !ipOverlap(pub, required) || !ipOverlap(local, required) {
+			return fmt.Errorf("%s must point to the installed IP %s", name, requiredIP)
+		}
+	}
+	if (literal || len(local) > 0) && !ipOverlap(pub, local) {
 		return fmt.Errorf("%s points at %s, this server is %s", name, ipList(pub), ipList(local))
 	}
 	// 2. Publish a random probe token and fetch it back through the public
@@ -275,8 +310,61 @@ func (a *ACME) Issue(ctx context.Context, name, email string) (Issued, error) {
 // DNS-01 (needed for *.names and names that do not point here), else by
 // HTTP-01 through nginx on :80.
 func (a *ACME) IssueNames(ctx context.Context, names []string, email string, dns DNS01) (Issued, error) {
+	return a.issueNames(ctx, names, email, dns, false)
+}
+
+// A managed name has a persistent retry queue. Let that queue handle 429
+// instead of sleeping inside a short-lived wizard request with certMu held.
+func managedBackoff(n int, _ *http.Request, res *http.Response) time.Duration {
+	if res.StatusCode == http.StatusTooManyRequests || n > 3 {
+		return 0
+	}
+	return max(time.Second<<uint(n-1), retryDelay(res.Header))
+}
+
+func retryDelay(h http.Header) time.Duration {
+	v := strings.TrimSpace(h.Get("Retry-After"))
+	if seconds, err := strconv.ParseUint(v, 10, 32); err == nil {
+		return time.Duration(seconds) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return time.Until(t)
+	}
+	return 0
+}
+
+func acmeLimited(err error) (time.Duration, bool) {
+	var problem *acme.Error
+	if !errors.As(err, &problem) {
+		return 0, false
+	}
+	_, limited := acme.RateLimit(problem)
+	if !limited && problem.StatusCode != http.StatusTooManyRequests {
+		return 0, false
+	}
+	delay := retryDelay(problem.Header)
+	if delay <= 0 {
+		delay = time.Hour
+	}
+	return delay, true
+}
+
+func (a *ACME) issueNames(ctx context.Context, names []string, email string, dns DNS01, deferLimit bool) (Issued, error) {
 	if len(names) == 0 {
 		return Issued{}, errors.New("no names")
+	}
+	ids := acme.DomainIDs(names...)
+	request := &x509.CertificateRequest{DNSNames: names}
+	var opts []acme.OrderOption
+	for _, name := range names {
+		if ip := net.ParseIP(name); ip != nil {
+			if len(names) != 1 || !PublicIPv4(name) || dns != nil {
+				return Issued{}, errors.New("an IP certificate requires a single public IPv4 address and HTTP-01")
+			}
+			ids = acme.IPIDs(name)
+			opts = append(opts, acme.WithOrderIssuanceProfile("shortlived"))
+			request = &x509.CertificateRequest{IPAddresses: []net.IP{ip}}
+		}
 	}
 	// 1. Log in to the ACME server with this panel's account key. Register is
 	// safe to repeat: an existing account is simply reused.
@@ -289,6 +377,9 @@ func (a *ACME) IssueNames(ctx context.Context, names []string, email string, dns
 		dir = LetsEncrypt
 	}
 	c := &acme.Client{Key: key, DirectoryURL: dir, UserAgent: "loft-panel"}
+	if deferLimit {
+		c.RetryBackoff = managedBackoff
+	}
 	acct := &acme.Account{}
 	if email != "" {
 		acct.Contact = []string{"mailto:" + email}
@@ -298,7 +389,7 @@ func (a *ACME) IssueNames(ctx context.Context, names []string, email string, dns
 	}
 	// 2. Open an order and prove control of every name in it. Names the
 	// account has proved recently are already valid and are skipped.
-	o, err := c.AuthorizeOrder(ctx, acme.DomainIDs(names...))
+	o, err := c.AuthorizeOrder(ctx, ids, opts...)
 	if err != nil {
 		return Issued{}, fmt.Errorf("ACME order: %w", err)
 	}
@@ -368,7 +459,7 @@ func (a *ACME) IssueNames(ctx context.Context, names []string, email string, dns
 	if err != nil {
 		return Issued{}, err
 	}
-	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{DNSNames: names}, ck)
+	csr, err := x509.CreateCertificateRequest(rand.Reader, request, ck)
 	if err != nil {
 		return Issued{}, err
 	}
@@ -381,9 +472,17 @@ func (a *ACME) IssueNames(ctx context.Context, names []string, email string, dns
 	for _, d := range ders {
 		chain = append(chain, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: d})...)
 	}
+	if len(ders) == 0 {
+		return Issued{}, errors.New("ACME returned an empty certificate chain")
+	}
 	leaf, err := x509.ParseCertificate(ders[0])
 	if err != nil {
 		return Issued{}, err
+	}
+	for _, name := range names {
+		if err := leaf.VerifyHostname(name); err != nil {
+			return Issued{}, fmt.Errorf("ACME certificate does not cover %s: %w", name, err)
+		}
 	}
 	kd, err := x509.MarshalECPrivateKey(ck)
 	if err != nil {

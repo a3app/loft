@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/a3app/loft/internal/memberlink"
 	"github.com/a3app/loft/internal/transport"
 	"github.com/a3app/loft/internal/trojan"
 )
@@ -32,6 +33,10 @@ type lease struct {
 	last    time.Time
 	account Account
 }
+type grant struct {
+	key     string
+	account Account
+}
 type Bridge struct {
 	overlay  *transport.Overlay
 	dial     transport.PeerDial
@@ -39,10 +44,11 @@ type Bridge struct {
 	accounts Accounts
 	live     map[string]*lease
 	slots    chan struct{}
+	tunnels  map[net.Conn]grant
 }
 
 func New(o *transport.Overlay, dial transport.PeerDial) *Bridge {
-	return &Bridge{overlay: o, dial: dial, live: map[string]*lease{}, slots: make(chan struct{}, 2048)}
+	return &Bridge{overlay: o, dial: dial, live: map[string]*lease{}, tunnels: make(map[net.Conn]grant), slots: make(chan struct{}, 2048)}
 }
 
 // Fail closed per protocol. A damaged table must not revoke healthy
@@ -90,6 +96,12 @@ func (b *Bridge) refresh(accounts Accounts, now time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.accounts = accounts
+	for c, g := range b.tunnels {
+		if accounts[g.key] != g.account {
+			delete(b.tunnels, c)
+			c.Close()
+		}
+	}
 	for k, l := range b.live {
 		if accounts[k] != l.account || (l.users == 0 && now.Sub(l.last) > 30*time.Second) {
 			delete(b.live, k)
@@ -189,6 +201,23 @@ func (b *Bridge) handle(c net.Conn) {
 		return
 	}
 	c.SetReadDeadline(time.Time{})
+	// Register the lifetime before authenticating. Profile withdrawal
+	// closes even an idle member connection. A carrier never acquires
+	// the synthetic per-protocol lease used by ordinary proxy traffic.
+	if !udp && target == memberlink.Target {
+		b.mu.Lock()
+		account, ok := b.accounts[key]
+		if ok {
+			b.tunnels[c] = grant{key, account}
+		}
+		b.mu.Unlock()
+		if !ok {
+			return
+		}
+		defer func() { b.mu.Lock(); delete(b.tunnels, c); b.mu.Unlock() }()
+		b.overlay.ServeMemberStream(c, account.Member, account.Protocol, account.KeyHash)
+		return
+	}
 	l := b.acquire(key)
 	if l == nil {
 		return

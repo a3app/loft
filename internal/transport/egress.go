@@ -140,6 +140,7 @@ func (o *Overlay) Peers() []Peer {
 		if p.platform != "" {
 			peer.Device, peer.Platform = p.inst, p.platform
 		}
+		peer.Front = p.carrier
 		if p.l3 != nil {
 			peer.Front = wire.FrontL3
 		}
@@ -157,7 +158,9 @@ func (o *Overlay) Peers() []Peer {
 
 	for i, sess := range sessions {
 		if sess != nil {
-			out[i].Front = sessionBulkFront(sess)
+			if out[i].Front == "" {
+				out[i].Front = sessionBulkFront(sess)
+			}
 			out[i].Tx, out[i].Rx = sess.Bytes()
 		}
 	}

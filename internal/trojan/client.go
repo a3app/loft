@@ -95,10 +95,17 @@ func (c *Client) Probe(ctx context.Context) error {
 
 // Open dials the server and starts a Trojan TCP stream to target (host:port).
 func (c *Client) Open(target string) (net.Conn, error) {
-	conn, err := c.dial(context.Background())
+	return c.OpenContext(context.Background(), target)
+}
+
+// OpenContext uses the caller's connection budget for the outer stream.
+func (c *Client) OpenContext(ctx context.Context, target string) (net.Conn, error) {
+	conn, err := c.dial(ctx)
 	if err != nil {
 		return nil, err
 	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
 	if err := writeRequest(conn, c.ep.Password, target, false); err != nil {
 		conn.Close()
 		return nil, err

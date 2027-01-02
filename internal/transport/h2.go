@@ -145,8 +145,8 @@ func dialH2CONNECT(ctx context.Context, cfg config.Outbound, token []byte) (pare
 	}
 	// Own SNI stays on uTLS even after Status cached mask_pub. DialMask
 	// checks the leaf serial; the node certificate is not that leaf.
-	// dialTLS enters mask only when SNI is the decoy (maskOnDecoySNI).
-	c, err := dialTLSContext(ctx, addr, sni, cfg.Fingerprint, insecure, token)
+	// Only an explicit decoy selects a different TLS mode.
+	c, err := dialFrontTLS(ctx, addr, sni, cfg, insecure, token, nil)
 	if err != nil {
 		return nil, nil, "", "", err
 	}

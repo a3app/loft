@@ -2,27 +2,29 @@
 
 [English](README.md) · **Русский** · [中文](README_zh.md)
 
-Агент в строке меню. Минимальная версия ОС: **macOS 10.13**. UX: [`design/DESIGN_ru.md`](design/DESIGN_ru.md). Макет: [`design/index.html`](design/index.html).
+Клиент работает в строке меню macOS. Требуется **macOS 10.13** или новее. Интерфейс: [`design/DESIGN_ru.md`](design/DESIGN_ru.md). Макет: [`design/index.html`](design/index.html).
 
 ```
-make app          # ../../dist/clients/macOS/Loft.app  (patch версии +1)
+make app          # ../../dist/clients/macOS/Loft.app  (увеличить номер исправления на 1)
 make app HIAE=1      # то же, loft-front с HiAE (`-tags hiae`)
 make dmg          # ../../dist/clients/macOS/loft-macos-<ver>-{arm64,amd64}.dmg
-make dmg BUMP=0   # тот же DMG, VERSION не трогать (CI)
-make dmg ARCH=x86_64 BUMP=0   # срез Intel (кросс с Apple Silicon)
-make dmg ARCH=arm64 BUMP=0    # срез Apple Silicon (кросс с Intel)
-make dmgs         # оба DMG; первый может поднять VERSION, второй оставляет
+make dmg BUMP=0   # тот же DMG, без изменения VERSION (CI)
+make dmg ARCH=x86_64 BUMP=0   # сборка для Intel на Mac с чипом Apple
+make dmg ARCH=arm64 BUMP=0    # сборка для Apple Silicon на Mac с процессором Intel
+make dmgs         # два образа DMG, VERSION может измениться только при сборке первого
 make run
 make test-crypto  # вектор RFC 8439 → dist/clients/macOS/obj/<arch>/test_aead
 make shot         # PNG окон → /tmp/loft-shots
 make front-probe  # одно рукопожатие loft-front, без TUN
 ```
 
+Экспериментальная плитка Пункта управления (Xcode 26+, macOS 26+). Команда `make app BUMP=0 LOFT_CONTROL=1` создаёт `dist/clients/macOS/control/Loft.app`. Включите «Статус в Пункте управления» в общих настройках и добавьте Loft в Пункте управления. Выключатель скрывает статус. Удалить саму плитку можно в Пункте управления. Управлять подключениями с плитки нельзя.
+
 Из корня репозитория: `make macos` / `make macos-dmg`.
 
-В DMG лежат `Loft.app`, симлинк **Applications** (перетащить для установки) и [`pack/README.txt`](pack/README.txt).
+Образ DMG содержит `Loft.app`, символическую ссылку на **Applications** (для установки перетащите на неё приложение) и [`pack/README.txt`](pack/README.txt).
 
-Пока в связке ключей нет Developer ID, приложение подписывается ad-hoc:
+По умолчанию используется подпись ad hoc. С параметром `CODESIGN_IDENTITY=auto` сборка выбирает первый сертификат Developer ID Application из Связки ключей. Если его нет, используется подпись ad hoc.
 
 ```bash
 # локально
@@ -38,24 +40,24 @@ CODESIGN_IDENTITY="Developer ID Application: Name (TEAMID)" make dmg
 CODESIGN_IDENTITY=auto NOTARY_PROFILE=loft make dmg
 ```
 
-`pack/sign.sh` подписывает `loft-priv`, `loft-front`, Swift dylibs, а затем сам бандл. Entitlements: [`pack/entitlements.plist`](pack/entitlements.plist) (сеть + unsigned executable memory для `loft-front`). App Sandbox отключён: он мешает TUN и setuid-помощнику.
+Скрипт `pack/sign.sh` подписывает библиотеки Swift, расширение Пункта управления (если оно собрано), `loft-priv`, `loft-front`, основной исполняемый файл и в конце сам пакет приложения. Файл `Control/entitlements.plist` используется только для расширения. Затем скрипт проверяет подпись пакета.
 
-`.o` и `test_aead` складываются в `dist/clients/macOS/obj/<arch>/` рядом с приложением. Исходник AEAD-теста: [`tests/test_aead.c`](tests/test_aead.c). `--probe` и `--shot` остаются в бинарнике приложения, потому что им нужен AppKit.
+`.o` и `test_aead` сохраняются в `dist/clients/macOS/obj/<arch>/` рядом с приложением. Исходный код теста AEAD: [`tests/test_aead.c`](tests/test_aead.c). `--probe` и `--shot` остаются в исполняемом файле приложения, потому что им нужен AppKit.
 
-Каждый `make app` поднимает patch-версию в [`VERSION`](VERSION) (`1.0.0` → `0.9.1` → `0.9.2`) и прописывает её в `Info.plist`. Окно About показывает эту строку. Версия ПО протокола по-прежнему берётся из корневого `VERSION`. С `BUMP=0` в `Info.plist` попадает текущая версия, а сам файл не перезаписывается. Имена DMG в Dist: `loft-macos-<ver>-arm64.dmg` и `loft-macos-<ver>-amd64.dmg`. `ARCH` (`arm64` / `x86_64`) — срез, по умолчанию `uname -m`. CI (`make macos-dmgs BUMP=0`) собирает оба DMG на раннере Apple Silicon: arm64 нативно, `ARCH=x86_64` кросс-сборкой.
+По умолчанию команда `make app` увеличивает последнюю часть номера версии в файле [`VERSION`](VERSION) на единицу (например, `1.0.0` → `1.0.1` → `1.0.2`) и записывает результат в `Info.plist`. Эта версия отображается в окне «О программе». При рукопожатии передаётся версия ПО из файла `VERSION` в корне репозитория. Чтобы собрать приложение без изменения его версии, укажите `BUMP=0`. Образы дисков называются `loft-macos-<ver>-arm64.dmg` и `loft-macos-<ver>-amd64.dmg`. Целевую архитектуру задаёт параметр `ARCH` (`arm64` или `x86_64`). По умолчанию используется результат `uname -m`. В CI команда `make macos-dmgs BUMP=0` собирает оба образа на Apple Silicon, для Intel используется кросс-компиляция с `ARCH=x86_64`.
 
-Интерфейс написан на Swift 5 + AppKit (Go внутри процесса не годится: начиная с Go 1.20 он не поддерживает 10.13). Swift stdlib копируется в `Contents/Frameworks`. Сессию оверлея ведёт **`loft-front`** (Go), он лежит в `Contents/MacOS/` рядом с `loft`. [`gooverlay/`](gooverlay/) подменяет Darwin-проверку сертификатов в `crypto/x509`, чтобы dyld не требовал символов Security из macOS 12. `loft-front` поддерживает GET, WS, H2, QUIC и H3, mux, clockless auth, mask, CmdLeave, ICMP оверлея как Dgram `:1`. В Hello передаются mux-фронты профиля (GET плюс `ws` / `h2` / `quic` / `h3`), чтобы к сессии можно было прикрепиться через 0x04. `l3` работает отдельной сессией. Hello-caps берутся из Go-клиента, не из `GETFront.swift`.
+Интерфейс написан на Swift 5 с использованием AppKit. Версии Go после 1.20 не позволяют встроить код на Go в процесс приложения для macOS 10.13. Поэтому сеанс оверлейной сети обслуживает отдельный процесс **`loft-front`** на Go. При сборке стандартная библиотека Swift копируется в `Contents/Frameworks`, а исполняемый файл на Go — в `Contents/MacOS/` рядом с `loft`. [`gooverlay/`](gooverlay/) заменяет реализацию проверки сертификатов для Darwin в `crypto/x509`, чтобы dyld мог загрузить программу без символов библиотеки Security, появившихся в macOS 12. `loft-front` поддерживает GET, WS, H2, QUIC, H3, мультиплексирование, аутентификацию без синхронизации часов, mask и CmdLeave. Пакеты ICMP оверлейной сети передаются в кадрах Dgram на `:1`. В Hello клиент указывает транспорты профиля с поддержкой мультиплексирования (GET, `ws`, `h2`, `quic` и `h3`). Это позволяет добавить соединение к сеансу с помощью команды 0x04. Для `l3` открывается отдельный сеанс. Набор возможностей в Hello задаёт клиент на Go.
 
-| Локально | В канале |
+| Локальный интерфейс | Сетевой протокол |
 |----------|------------|
-| TUN (utun, маршрут по умолчанию) через loft-front | одно подключение, mux-фронты GET/WS/H2/QUIC/H3, протокол 1.0 |
+| TUN (utun, маршрут по умолчанию) через loft-front | одно подключение, mux-транспорты GET/WS/H2/QUIC/H3, протокол 1.0 |
 | SSTP | PPP поверх HTTPS к SSTP-серверу Windows/accel-ppp |
 
-При первом Open запрашивается пароль администратора (для `ifconfig` / `route`). Если Loft падает, Hold перекрывает нативный маршрут по умолчанию. **Reset routes** возвращает его.
+При первом подключении macOS запросит пароль администратора для запуска `ifconfig` и `route`. Если включено удержание маршрута, после отключения туннеля системный маршрут по умолчанию останется заблокированным. Чтобы восстановить его, выберите **Сбросить маршруты**.
 
-Импорт, экспорт и редактирование профилей доступны в **Open Loft…**. В каталоге `~/Library/Application Support/loft/` клиент хранит профиль в `profiles/<UUID>.yaml`, а его сессию в `sessions/<UUID>.instance`. При запуске Loft переименовывает старые файлы и обновляет выбор профиля в `active`. Изменение названия в интерфейсе сохраняет UUID. Экспортированный файл `.loft` содержит ключ доступа.
+Импорт, экспорт и редактирование профилей доступны в **Открыть Loft…**. В каталоге `~/Library/Application Support/loft/` клиент хранит профиль в `profiles/<UUID>.yaml`, а его сеанс — в `sessions/<UUID>.instance`. При запуске Loft переименовывает старые файлы и обновляет выбор профиля в `active`. Изменение названия в интерфейсе сохраняет UUID. Экспортированный файл `.loft` содержит ключ доступа.
 
-В редакторе подключения или в контекстном меню выберите **При запуске Loft**. По умолчанию новые и импортированные подключения запускаются вручную. Перечёркнутая молния означает «Не подключать», молния — «Подключать всегда», молния с буквой A — «Запоминать состояние». Ручное отключение отменяет восстановление. Обрыв сети сохраняет его. Настройка хранится только на этом Mac.
+В редакторе подключения или в контекстном меню выберите **При запуске Loft**. По умолчанию новые и импортированные подключения запускаются вручную. Перечёркнутая молния означает «Не подключать», молния — «Подключать всегда», молния с буквой A — «Запоминать состояние». После ручного отключения Loft не восстанавливает соединение автоматически. При обрыве связи автоматическое восстановление остаётся включённым. Настройка хранится только на этом Mac.
 
 В режиме «Несколько исходящих» Loft запускает все подходящие подключения. В одиночном режиме приоритет получает последнее запомненное подключение, затем выбранное с режимом «Подключать всегда», затем первое в списке с этим режимом.
 
@@ -63,4 +65,4 @@ CODESIGN_IDENTITY=auto NOTARY_PROFILE=loft make dmg
 
 Чтобы при запуске один раз подключить выбранный профиль, закройте Loft и выполните `open -a Loft --args --connect`. Настройка автоматического подключения останется прежней.
 
-Иконки: `../../docs/brand/` (`app/loft.icns`, `menubar/loftTemplate.png`). Знак, палитра, шрифт: [`brand/README_ru.md`](../../docs/brand/README_ru.md).
+Значки: `../../docs/brand/` (`app/loft.icns`, `menubar/loftTemplate.png`). Знак, палитра, шрифт: [`brand/README_ru.md`](../../docs/brand/README_ru.md).

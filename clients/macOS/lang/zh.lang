@@ -235,6 +235,8 @@ L10N_PACKS["zh"] = {
   "log.tun_icmp": "TUN ICMP dest=%@ src=%@",
   "log.tun_udp": "TUN UDP dest=%@ src=%@ n=%@",
   "log.tun_up": "TUN up %@",
+  "control_status": "在控制中心显示状态",
+  "control_status_d": "实验功能。请手动添加 Loft 控件。",
   "login": "登录时打开",
   "login_d": "登录项，不打开窗口",
   "manual": "手动",

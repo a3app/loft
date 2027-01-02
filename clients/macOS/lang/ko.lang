@@ -235,6 +235,8 @@ L10N_PACKS["ko"] = {
   "log.tun_icmp": "TUN ICMP dest=%@ src=%@",
   "log.tun_udp": "TUN UDP dest=%@ src=%@ n=%@",
   "log.tun_up": "TUN up %@",
+  "control_status": "제어 센터에 상태 표시",
+  "control_status_d": "실험 기능. Loft를 직접 추가하세요.",
   "login": "로그인 시 열기",
   "login_d": "로그인 항목, 창 없음",
   "manual": "수동",

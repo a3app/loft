@@ -1,112 +1,114 @@
-# 导入 URI
+# 导入链接和配置文件
 
 [English](share.md) · [Русский](share_ru.md) · **中文**
 
-客户端导入串。这**不是** loft/1.0 的线能力，也不抬协议版本。节点看不到这个 URL。
+导入链接由客户端在本地解析。导入操作不会建立会话，也不会将 URL 发送给节点。链接格式不影响 loft/1.0 通信协议的版本。
 
-loft 地址是 `loft://`：类型加传输写在一串里。Query 键 `get` `ws` `h2` `h3` `quic` 列出**一条连接**的前置。没有这些键时，一条 URI 一个出站（`type` 加 URI 路径）。`.loft` YAML 文件装着**一条或多条连接**，**可以**混用所有支持的类型（`loft`、`sstp`、`vless`、`trojan`）。文件格式：[§8](#8-loft-文件)。
+一条 `loft://` 链接描述一个连接，查询参数 `get`、`ws`、`h2`、`h3` 和 `quic` 指定该连接可用的传输方式。如果没有这些参数，客户端会根据 `type` 和 URI 路径生成一个出站配置。扩展名为 `.loft` 的 YAML 文件可包含多个连接，也可以同时包含不同类型的连接（`loft`、`sstp`、`vless`、`trojan`）。文件格式见 [§8](#8-loft-文件)。
 
 协议：[protocol_zh.md](protocol_zh.md)。iOS UX：[clients/iOS/design/DESIGN_zh.md](../clients/iOS/design/DESIGN_zh.md)。Android UX：[clients/Android/design/DESIGN_zh.md](../clients/Android/design/DESIGN_zh.md)。macOS UX：[clients/macOS/design/DESIGN_zh.md](../clients/macOS/design/DESIGN_zh.md)。Sailfish UX：[clients/Sailfish/design/DESIGN_zh.md](../clients/Sailfish/design/DESIGN_zh.md)。
 
 ---
 
-## 1. 检测器
+## 1. 识别导入格式
 
-能接二维码、粘贴、照片或文件的客户端，按这个顺序试：
+从二维码、剪贴板、图片或文件导入时，客户端按以下顺序检查内容。
 
-1. 去掉 UTF-8 首尾空白。去掉开头的 UTF-8 BOM。
-2. `loft://routes/` → 路由配置文件（[§9](#9-路由配置文件)），不是连接。列表里的导入走这条路径。
+1. 移除首尾空白字符和开头的 UTF-8 字节顺序标记（BOM）。
+2. `loft://routes/` 链接用于在“列表”中导入路由配置文件（[§9](#9-路由配置文件)）。
 3. `loft://` → [§2](#2-loft)。
-4. `vless://` → VLESS 分享串（[§5](#5-vless)）。
-5. `trojan://` → Trojan 分享串（[§6](#6-trojan)）。
-6. `sstp://` → SSTP 分享串（[§7](#7-sstp)）。
+4. `vless://` → VLESS 分享链接（[§5](#5-vless)）。
+5. `trojan://` → Trojan 分享链接（[§6](#6-trojan)）。
+6. `sstp://` → SSTP 分享链接（[§7](#7-sstp)）。
 7. 带 `token:` / `password:` / `outbounds:` / `connections:` 的 YAML → 当 `.loft` 导入（[§8](#8-loft-文件)）。YAML `kind: routes` 是 [§9](#9-路由配置文件)，不是连接。
-8. 否则拒绝。
+8. 如果以上格式均不匹配，则拒绝导入。
 
-同一个检测器：摄像头二维码、照片或文件里的图、`.txt` / `.loft` / YAML 文件、粘贴栏。
+客户端使用相同的规则识别相机扫描的二维码、从“照片”或“文件”中选取的图片、`.txt`、`.loft` 或 YAML 文件，以及粘贴的文本。
 
-二维码载荷是 UTF-8 的 URI（或 YAML）。纠错 **M** 就够。普通 `loft://` 能塞进 QR 版本 10。多条连接的包可能塞不进二维码；那就用文件。
+二维码使用 UTF-8 编码的 URI 或 YAML，纠错等级 **M** 即可。常见的 `loft://` 链接可以用版本 10 的二维码表示。如果多个配置超出二维码容量，请改用文件分享。
 
 ---
 
 ## 2. loft://
 
-规范 loft 地址：
+loft 地址的标准格式
 
 ```
 loft://<token>@<host>[:port][/path][?query][#name]
 ```
 
-客户端发出并接受 `loft://`。
+客户端可以生成和解析以 `loft://` 开头的链接。
 
-RFC 3986。`token` 和 `name` 要百分号编码（fragment 不能用 `application/x-www-form-urlencoded`）。默认端口 **443**。IPv6 主机加方括号。
+按 RFC 3986 对 `token` 和 `name` 进行百分号编码。URI 的片段部分不能使用 `application/x-www-form-urlencoded` 编码。默认端口为 443。IPv6 地址需用方括号括起来。
 
-scheme **本身就是**连接类型（`loft`）。主机:端口是 authority（`example.com:443`）。前置路径是 query 键。Query `type` 只在旧形式里表示传输。列表行：`loft · get · cdn.example.com`。
+URI 方案指定连接类型（`loft`）。主机名和端口属于 URI 的 authority 部分，例如 `example.com:443`。各传输方式的路径由查询参数指定。只有旧格式使用 `type` 选择传输方式。连接在列表中的显示示例为 `loft · get · cdn.example.com`。
 
-| 部分 | 对应到 `client.yaml` |
+| URI 组成部分 | 对应的配置文件 `client.yaml` |
 |------|----------------------|
 | scheme `loft` | `kind: loft` |
 | `token`（userinfo） | `token`（`lt_…`） |
-| `host`[:`port`] | 节点主机。前置拨它。`edge` 是唯一例外，且只用于第一次 GET |
-| `/path` | 旧形式：出站 `path`。有 `get=` / `ws=` / `h2=` 时忽略 |
+| `host`[:`port`] | 节点地址。GET 也可使用 `edge` 指定的 CDN。 |
+| `/path` | 旧格式中的出站路径 `path`。存在 `get=` / `ws=` / `h2=` 时忽略 |
 | `#name` | 连接显示名；空则用 `host` |
 
-### Query
+### 查询参数
 
 | 键 | 取值 | 默认 | YAML |
 |----|------|------|------|
-| `get` | HTTP 路径 | 键在且为空时 `/static/v3/build` | GET 出站 |
-| `ws` | HTTP 路径 | 键在且为空时 `/api/v1/sync` | WS 出站 |
-| `h2` | HTTP 路径 | 键在且为空时 `/api/v1/tunnel` | H2 出站 |
-| `h3` | HTTP 路径 | 键在且为空时 `/api/v1/tunnel` | H3 出站 |
-| `quic` | 空标志 | — | QUIC 出站（无路径） |
-| `type` | `get` `ws` `h2` `quic` `h3` `l3` | `get` | 仅当没有 `get`/`ws`/`h2`/`h3`/`quic` 时，一个出站 |
-| `cdn` | 配置名（`yandex`，…） | 不写 | 出站 `cdn` |
-| `edge` | 绝对 `http` 或 `https` URL | 不写 | 客户端 `edge`。仅 GET |
+| `get` | HTTP 路径 | 参数存在但值为空时使用 `/static/v3/build` | GET 出站 |
+| `ws` | HTTP 路径 | 参数存在但值为空时使用 `/api/v1/sync` | WS 出站 |
+| `h2` | HTTP 路径 | 参数存在但值为空时使用 `/api/v1/tunnel` | H2 出站 |
+| `h3` | HTTP 路径 | 参数存在但值为空时使用 `/api/v1/tunnel` | H3 出站 |
+| `quic` | 无值标志 | — | QUIC 出站（无路径） |
+| `type` | `get` `ws` `h2` `quic` `h3` `l3` | `get` | 仅当没有 `get`/`ws`/`h2`/`h3`/`quic` 时用于指定单一传输方式 |
+| `cdn` | 配置名（`yandex`，…） | 省略 |出站 `cdn` |
+| `edge` | HTTP 或 HTTPS 网址，也可只填主机名（默认 HTTPS） | 省略 | 客户端 `edge`，仅适用于 GET |
 | `fp` | TLS 指纹（`chrome`，…） | `chrome` | 出站 `fingerprint` |
-| `scheme` | `https` `http` `wss` `ws` | 随前置 | `url` 的 scheme |
-| `pbk` | 节点 X25519 公钥，base64url 或 hex，32 字节 | 不写 | 出站 `mask_pub` |
+| `scheme` | `https` `http` `wss` `ws` | 随传输方式 | `url` 的 scheme |
+| `pbk` | 节点 X25519 公钥，base64url 或 hex，32 字节 | 省略 |出站 `mask_pub` |
 
-出现 `get` / `ws` / `h2` / `h3` / `quic` 就启用该前置。空 `get=` 是默认 GET 路径。多个这样的键是**一条**连接的多个出站（`select: auto`）。Status 之后节点前置地图是权威。
+指定 `get`、`ws`、`h2`、`h3` 或 `quic` 即可启用相应的传输方式。`get=` 的值为空时使用默认 GET 路径。指定多个参数时，客户端会为同一连接生成多个出站配置并自动选择传输方式（`select: auto`）。收到 Status 后，以节点返回的传输方式列表为准。
 
 默认 `scheme`：`ws` → `wss`；其余 → `https`。
 
-每个出站 URL 拼成 `{scheme}://{host}:{port}` 加上该前置的路径。
+WebSocket 的路径写在 `url` 中。对于 GET、H2 和 H3，请在 `url` 中填写源站地址，将路径单独写入 `path`。QUIC 忽略路径。导入 HTTPS 和 WSS 时会省略端口 443。
 
-`edge` 若给出，是绝对 `http` 或 `https` URL。第一次 GET 拨它。路径用该 URL 的路径（不是 `/` 时）；否则用 `get=`。下一次 GET 以及 `ws` / `h2` / `quic` / `h3` 拨 `host`。没有 `edge` 时每个前置都拨 `host`。`cdn` 仍是旧的配置名，不是这个 URL。节点配置 `edge: plain|tight` 是 Status 预设，不是这个参数。不认识 `edge` 的客户端忽略它并拨 `host`。
+`edge` 指定优先使用的 GET 地址，原节点地址保留作为备用。若边缘地址没有路径或路径为 `/`，客户端沿用原连接的 GET 路径。其他传输方式的网址保持不变。没有 GET 出站连接时，`edge` 不生效。
 
-不要放 `insecure_skip_verify`、`header_budget` 和 `inflight`。客户端用自己的默认值。访问密钥不要放进 query 参数。
+`cdn` 指定旧格式中的配置名称。节点配置中的 `edge: plain|tight` 是另一项设置，用于选择通过 Status 公布的 GET 配置。不支持 `edge` 的客户端会忽略该参数并连接到 `host`。
 
-未知 query 键必须忽略（向前兼容）。未知 `type` 是错误。
+URI 中请省略 `insecure_skip_verify`、`header_budget` 和 `inflight`，让客户端使用默认值。请勿将成员密钥放入查询参数。
 
-### 例子
+为兼容后续版本，客户端必须忽略未知的查询参数。如果 `type` 的值无法识别，则返回错误。
 
-一条连接、多个前置：
+### 示例
 
-```
-loft://lt_change-me-long-random@example.com:443/?get=/static/v3/build&ws=/api/v1/sync&h2=/api/v1/tunnel&quic&fp=chrome#bob
-```
-
-节点主机，CDN 只给 GET：
+一条连接、多种传输方式：
 
 ```
-loft://lt_change-me-long-random@loft.example.com:444/?get=/static/v3/build&ws=/api/v1/sync&h2=/api/v1/tunnel&quic&edge=https://cdn.example.com#Home
+loft://lt_REPLACE_WITH_MEMBER_KEY@example.com:443/?get=/static/v3/build&ws=/api/v1/sync&h2=/api/v1/tunnel&quic&fp=chrome#bob
 ```
 
-`url` 仍是 `https://loft.example.com:444`。拨号时客户端把指向 `https://cdn.example.com` 的 GET（路径 `/static/v3/build`）插在节点 GET 之前。`ws`、`h2` 和 `quic` 仍在 `loft.example.com:444`。
+GET 优先使用 CDN，失败时回退到节点。
+
+```
+loft://lt_REPLACE_WITH_MEMBER_KEY@loft.example.com:444/?get=/static/v3/build&ws=/api/v1/sync&h2=/api/v1/tunnel&quic&edge=https://cdn.example.com#Home
+```
+
+客户端先尝试 `https://cdn.example.com`，路径为 `/static/v3/build`。备用 GET 地址为 `https://loft.example.com:444`。`ws`、`h2` 和 `quic` 始终使用 `loft.example.com:444`。
 
 CDN 上的 GET（旧形式，仍接受）：
 
 ```
-loft://lt_change-me-long-random@cdn.example.com/static/v3/build?type=get&cdn=yandex&fp=chrome#Home
+loft://lt_REPLACE_WITH_MEMBER_KEY@cdn.example.com/static/v3/build?type=get&cdn=yandex&fp=chrome#Home
 ```
 
-变成：
+对应的 YAML 配置如下
 
 ```yaml
 name: Home
 kind: loft
-token: "lt_change-me-long-random"
+token: "lt_REPLACE_WITH_MEMBER_KEY"
 select: auto
 outbounds:
   - name: Home
@@ -120,7 +122,7 @@ outbounds:
 WebSocket：
 
 ```
-loft://lt_change-me-long-random@app.example.com/api/v1/sync?type=ws&fp=chrome#Office
+loft://lt_REPLACE_WITH_MEMBER_KEY@app.example.com/api/v1/sync?type=ws&fp=chrome#Office
 ```
 
 → `url: wss://app.example.com/api/v1/sync`。
@@ -128,14 +130,14 @@ loft://lt_change-me-long-random@app.example.com/api/v1/sync?type=ws&fp=chrome#Of
 QUIC，没有路径：
 
 ```
-loft://lt_change-me-long-random@app.example.com:443?type=quic#Fast
+loft://lt_REPLACE_WITH_MEMBER_KEY@app.example.com:443?type=quic#Fast
 ```
 
 → `url: https://app.example.com:443`。
 
 ### 导出
 
-会分享的客户端，给**当前选中**连接发 `loft://`（query 键列出每个 loft 前置）。多条连接或混用类型：导出 `.loft`（[§8](#8-loft-文件)）。URI 是秘密：里面有访问密钥。在设备上显示；不要写进日志。
+分享选中的连接时，客户端会生成 `loft://` 链接，每种 loft 传输方式对应一个查询参数。如需分享多个连接或不同类型的连接，请导出 `.loft` 文件（[§8](#8-loft-文件)）。链接含有成员密钥，仅限在设备上显示，切勿写入日志。
 
 iOS 注册 URL scheme `loft`。Android 注册同样的 intent filter。Sailfish（以及 Aurora）注册 `x-scheme-handler/loft`。在信息里点 `loft://…` 会打开应用并提示导入。
 
@@ -146,57 +148,57 @@ iOS 注册 URL scheme `loft`。Android 注册同样的 intent filter。Sailfish�
 | 来源 | API |
 |------|-----|
 | 实时二维码（iOS） | `AVCaptureMetadataOutput`，类型 QR。`NSCameraUsageDescription`。 |
-| 照片 | iOS：`PHPicker`。Android：Photo Picker。macOS：打开面板。静态图上的二维码。 |
-| 文件 | 图片、`public.plain-text`、YAML、`.loft`、`.vpn`。从静态图解码二维码；否则按 §1 当字节处理。 |
+| 照片 | 客户端从所选图片中识别二维码。iOS 使用 `PHPicker`，Android 使用 Photo Picker，macOS 使用文件选择对话框。 |
+| 文件 | 客户端从图片中识别二维码。其他文件（`public.plain-text`、YAML、`.loft`、`.vpn`）按第 1 节的规则解析。 |
 
-命中之后：确认屏显示**名称**、**类型**、**传输**、**主机**。令牌藏着。保存写入 Keychain + App Group YAML。打开是另一次点击。
+识别链接后，客户端会显示**名称**、**连接类型**、**传输方式**和**主机**供您确认。令牌不会显示。保存时，凭据写入钥匙串（Keychain），YAML 配置写入 App Group。点击连接按钮后才会建立会话。
 
 ---
 
-## 4. 这不是什么
+## 4. 导入行为
 
-不是 Hello/Status 能力。不是新的 mux 命令。不是替代 `.loft`。不是客户端去轮询的订阅 URL。
+导入链接与 `.loft` 文件均可用于分享配置，无需新增 Hello 或 Status 能力标志或 mux 命令。客户端仅在导入时读取链接，不会定期轮询订阅更新。
 
 ---
 
 ## 5. VLESS
 
-现有 VLESS 客户端用的标准分享串。类型 `vless`。传输是 VLESS 的 `type` / `security`。支持：TCP+TLS、REALITY、Vision（`xtls-rprx-vision`）、XHTTP。列表副标题：`vless · reality · host.example.com`。
+现有 VLESS 客户端用的标准分享链接。类型 `vless`。传输是 VLESS 的 `type` / `security`。支持：TCP+TLS、REALITY、Vision（`xtls-rprx-vision`）、XHTTP。列表副标题：`vless · reality · host.example.com`。
 
 ```
 vless://<uuid>@<host>[:port]?security=…&sni=…&type=…&flow=…&pbk=…&sid=…&fp=…#Name
 ```
 
-解析规则和 `internal/vless`（`ParseURL`）一样：`security` `tls` / `xtls` / `reality`，`type`（`tcp`、`xhttp`），`flow` 里带 `vision`，`pbk` / `sid` 表示 Reality。默认端口 443。
+解析规则和 `internal/vless`（`ParseURL`）一样：`security` `tls` / `xtls` / `reality`，`type`（`tcp`、`xhttp`），`flow` 包含 `vision`，`pbk` / `sid` 表示 Reality。默认端口 443。
 
-编辑器对同一条分享串有两种视图，和 v2rayN / NekoBox / Hiddify / 3x-ui 一样：
+编辑器对同一条分享链接有两种视图，和 v2rayN / NekoBox / Hiddify / 3x-ui 一样：
 
 - **链接** — 一行 `vless://`（从面板或 Telegram 粘贴）。
-- **手动** — 地址、端口、UUID、TLS/REALITY、TCP/XHTTP，然后这个模式要的字段（SNI、指纹、`pbk` / `sid`、Vision、XHTTP 路径/Host）。
+- **手动** — 地址、端口、UUID、TLS/REALITY、TCP/XHTTP，以及所选模式需要的字段（SNI、指纹、`pbk` / `sid`、Vision、XHTTP 路径/Host）。
 
-手动会拼出 `vless://`。粘贴进来的链接若这版不支持（`ws`、`grpc`、`kcp`），原样留着，直到切到手动。
+手动模式会根据输入的参数生成 `vless://` 链接。如果粘贴的链接使用了当前版本不支持的传输方式（`ws`、`grpc` 或 `kcp`），应用会保留原始链接，直到用户切换到手动模式。
 
-在 iOS / Android 上，这是同一条系统 VPN 上的 loft 连接（计划第 5 阶段）。不是第二条 VPN 行。
+在 iOS 和 Android 上，VLESS 与 loft 共用系统 VPN 配置。共享引擎在 `clients/mobile/engine.go` 中启动 VLESS 客户端。
 
 ---
 
 ## 6. Trojan
 
-现有 Trojan 客户端（trojan-gfw / Xray）用的标准分享串。类型 `trojan`。密码是 URI 的 userinfo。支持：TCP+TLS、REALITY、XHTTP stream-one、UDP ASSOCIATE。没有 WS / gRPC / kcp。列表副标题：`trojan · reality · host.example.com`。
+现有 Trojan 客户端（trojan-gfw / Xray）用的标准分享链接。类型 `trojan`。密码是 URI 的 userinfo。支持：TCP+TLS、REALITY、XHTTP stream-one、UDP ASSOCIATE。不支持 WS、gRPC 或 kcp。列表副标题：`trojan · reality · host.example.com`。
 
 ```
 trojan://<password>@<host>[:port]?security=…&sni=…&type=…&pbk=…&sid=…&fp=…#Name
 ```
 
-解析规则和 `internal/trojan`（`ParseURL`）一样：`security` `tls` / `reality`，`type`（`tcp`、`xhttp`），`pbk` / `sid` 表示 Reality，`allowInsecure=1` 跳过 dest 证书校验。默认端口 443。Vision 只有 VLESS 才有。
+解析规则和 `internal/trojan`（`ParseURL`）一样：`security` `tls` / `reality`，`type`（`tcp`、`xhttp`），`pbk` / `sid` 表示 Reality，`allowInsecure=1` 跳过目标服务器的证书验证。默认端口 443。仅 VLESS 支持 Vision。
 
-在 iOS / Android 上，这和 loft 走同一条系统 VPN。代码：`internal/trojan`。
+在 iOS / Android 上，这与 loft 共用同一系统 VPN 配置。代码：`internal/trojan`。
 
 ---
 
 ## 7. SSTP
 
-和 loft 走同一条系统 VPN。类型 `sstp`。传输是 TLS + PPP。列表副标题：`sstp · tls · vpn.example.com`。代码：`internal/sstp`。不是 loft/1.0 能力。
+与 loft 共用同一系统 VPN 配置。类型 `sstp`。传输是 TLS + PPP。列表副标题：`sstp · tls · vpn.example.com`。代码：`internal/sstp`。SSTP 支持独立于 loft/1.0 的能力协商。
 
 ```
 sstp://<user>:<password>@<host>[:port][/path]?sni=…&pap=1#Name
@@ -217,24 +219,24 @@ outbounds:
     url: https://vpn.example.com
 ```
 
-已有 host / user / password 的 `.vpn` JSON 也当成这条连接。路径切换会重拨；IPCP 可能发新 IP。
+客户端也支持导入包含 host、user 和 password 字段的 `.vpn` 格式 JSON 文件。切换网络后，客户端会重新连接，IPCP 可能会分配新的 IP 地址。
 
 ---
 
 ## 8. `.loft` 文件
 
-所有 loft 应用的全系格式（iOS、Android、macOS、Sailfish，以后还有 TV）。YAML。文件**本身就是**秘密。
+iOS、Android、macOS 和 Sailfish 客户端使用相同的 YAML 格式。**文件中包含连接凭据，请妥善保管。**
 
-两种形态。都合法。
+客户端支持以下两种文件结构。
 
 ### 一条连接
 
-就是现在的 `client.yaml`，加上可选的 `kind`。不写 `kind` 就从 `outbounds[].type` 推断（`get`/`ws`/`h2`/`quic`/`h3`/`l3` → `loft`，`sstp` → `sstp`，`vless` → `vless`，`trojan` → `trojan`）。
+文件沿用 `client.yaml` 的结构，并增加可选字段 `kind`。如果省略 `kind`，客户端会根据 `outbounds[].type` 推断（`get`/`ws`/`h2`/`quic`/`h3`/`l3` → `loft`，`sstp` → `sstp`，`vless` → `vless`，`trojan` → `trojan`）。
 
 ```yaml
 name: Home
 kind: loft
-token: "lt_change-me-long-random"
+token: "lt_REPLACE_WITH_MEMBER_KEY"
 select: auto
 outbounds:
   - name: cdn
@@ -251,7 +253,7 @@ outbounds:
 connections:
   - name: Home
     kind: loft
-    token: "lt_change-me-long-random"
+    token: "lt_REPLACE_WITH_MEMBER_KEY"
     select: auto
     outbounds:
       - name: cdn
@@ -271,38 +273,38 @@ connections:
     outbounds:
       - name: Travel
         type: vless
-        url: vless://uuid@de1.example.com:443?security=reality&sni=www.example.com
+        url: vless://11111111-2222-4333-8444-555555555555@de1.example.com:443?security=tls&sni=de1.example.com
   - name: Edge
     kind: trojan
     password: secret
     outbounds:
       - name: Edge
         type: trojan
-        url: trojan://secret@de1.example.com:443?security=reality&sni=www.example.com
+        url: trojan://secret@de1.example.com:443?security=tls&sni=de1.example.com
 ```
 
 文档**不得**把顶层 `token:` / `outbounds:` 和非空 `connections:` 写在一起。
 
-导入：列表每项变成磁盘上的一个配置。手机应用仍然同时只跑**一条**隧道。macOS 可以同时挂几条会话。
+导入时，客户端会将列表中的每个连接单独保存为一个配置文件。手机上一次只能启用一个隧道，macOS 则支持多个会话同时运行。
 
 ### 导出
 
-| 选中什么 | 文件 |
+| 选择范围 | 文件 |
 |----------|------|
-| 一条连接，一个前置 | 二维码 / 粘贴 `loft://`（或 `sstp://` / `vless://` / `trojan://`） |
-| 一条连接，多个前置 | `Name.loft`（一份文档） |
+| 一条连接，一种传输方式 | 二维码 / 粘贴 `loft://`（或 `sstp://` / `vless://` / `trojan://`） |
+| 一条连接，多种传输方式 | `Name.loft`（一份文档） |
 | 当前选中的连接 | `Name.loft`（一份文档） |
 | 多条 / 全部连接 | `Family.loft`（`connections:`） |
 
-导出当前连接是列表动作（iOS/Android：灯那一行上的芯片；长按；macOS：行的上下文菜单）。设置里**可以**仍导出全部。
+在 iOS 或 Android 上，点击状态指示灯旁的按钮或长按列表中的连接即可导出。在 macOS 上，使用该连接的上下文菜单。在“设置”中还可以导出全部连接。
 
-连接在界面上的描述是 **类型 · 传输 · 主机**，从不只写传输。
+连接列表按**类型 · 传输方式 · 主机**显示每个连接。
 
 ---
 
 ## 9. 路由配置文件
 
-已签名的列表 blob（§10.3）映射成 SplitStore JSON（`src=op`）。分享这份文档是**路由配置文件**，不是 loft 连接。连接检测器必须拒绝它（`loft://routes` 没有 token，否则会变成名为 `routes` 的连接）。
+客户端将已签名的地址列表（§10.3）保存为 SplitStore JSON 文档（`src=op`）。该文档表示**路由配置文件**。导入连接时，客户端必须拒绝该文档，否则可能将令牌为空的 `loft://routes` 误识别为名为 `routes` 的连接。
 
 ```
 loft://routes/<base64url(SplitJSON)>
@@ -315,8 +317,17 @@ kind: routes
 name: RU 直连
 dns: 77.88.8.8
 src: op
-zones: […]
-services: […]
+zones:
+  - id: local
+    name: Local
+    builtin: true
+services:
+  - id: ru
+    name: Russia
+    zone: local
+    src: op
+    cidrs: ["5.255.255.0/24"]
+    domains: ["yandex.ru"]
 ```
 
-或者 `kind: routes` 加上 `profile:`，里面是同一段 base64url。列表里的 **+ 导入配置文件** 把它加入目录；当前生效的配置文件不动。会话内下发的运营方配置文件（`lists_inline`）覆盖 `op` 槽，并且只读。
+另一种 YAML 写法是指定 `kind: routes`，并在 `profile:` 字段中写入同样的 base64url 编码数据。在“列表”中选择 **+ 导入配置文件** 即可将配置文件添加到目录，当前生效的配置不会改变。会话中收到的管理员配置（`lists_inline`）会替换只读的 `op` 条目。

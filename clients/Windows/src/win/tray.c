@@ -100,7 +100,7 @@ static void tip_set(void) {
     name[0] = 0;
     if (s && s->profile >= 0 && s->profile < g.nprof && ph != PH_HELD) {
         const LoftProfile *p = &g.prof[s->profile];
-        widen(p->name[0] ? p->name : p->id, name, LOFT_NAME);
+        widen(*s->running_name ? s->running_name : (p->name[0] ? p->name : p->id), name, LOFT_NAME);
     }
     wchar_t line[256];
     swprintf(line, 256, L"Loft \x2014 %ls%ls%ls", label, name[0] ? L" " : L"", name);

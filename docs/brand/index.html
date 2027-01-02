@@ -142,90 +142,100 @@
     .motion:hover { border-color: var(--copper); }
     .motion p { margin: 6px 0 12px; max-width: 46ch; }
     .motion u { text-underline-offset: 4px; text-decoration-color: var(--copper); }
+    .languages { float: right; display: flex; gap: 14px; padding-top: 6px; font-size: .9rem; }
+    .languages a { color: inherit; text-underline-offset: 4px; }
+    .languages a[aria-current] { text-decoration-color: var(--copper); text-decoration-thickness: 2px; font-weight: 600; }
+    .card header { flex-wrap: wrap; overflow-wrap: anywhere; }
+    .rules { overflow-wrap: anywhere; }
   </style>
 </head>
 <body>
+  <nav class="languages" aria-label="Language" data-label-ru="Язык" data-label-zh="语言">
+    <a href="?lang=en" lang="en">EN</a>
+    <a href="?lang=ru" lang="ru">RU</a>
+    <a href="?lang=zh" lang="zh">中文</a>
+  </nav>
   <h1>loft</h1>
-  <p class="sub">The mark is an L-roof with a lamp: the letter L, and a window that is lit when the tunnel is up.</p>
+  <p class="sub" data-ru="В знаке loft буква L сочетается с крышей и окном. Когда туннель подключён, в окне загорается свет." data-zh="loft 的标志由字母 L、屋顶和窗户组成。隧道连接后，窗口会亮起。">The logo combines the letter L with a roof and a window. The window lights up when the tunnel connects.</p>
 
-  <h2>Protocol mark</h2>
+  <h2 data-ru="Знак протокола" data-zh="协议标志">Protocol mark</h2>
   <div class="grid">
     <div class="card">
-      <header><h3>Mark</h3><span class="tag">svg/loft-mark.svg</span></header>
-      <div class="stage"><img src="svg/loft-mark.svg" alt="loft mark" /></div>
+      <header><h3 data-ru="Знак" data-zh="图形标志">Mark</h3><span class="tag">svg/loft-mark.svg</span></header>
+      <div class="stage"><img src="svg/loft-mark.svg" alt="loft mark" data-alt-ru="Знак loft" data-alt-zh="loft 标志" /></div>
     </div>
     <div class="card dark">
-      <header><h3>On dark</h3><span class="tag">loft-mark-on-dark.svg</span></header>
-      <div class="stage"><img src="svg/loft-mark-on-dark.svg" alt="loft mark dark" /></div>
+      <header><h3 data-ru="На тёмном фоне" data-zh="深色背景">On dark</h3><span class="tag">loft-mark-on-dark.svg</span></header>
+      <div class="stage"><img src="svg/loft-mark-on-dark.svg" alt="loft mark dark" data-alt-ru="Знак loft на тёмном фоне" data-alt-zh="深色背景上的 loft 标志" /></div>
     </div>
     <div class="card">
-      <header><h3>Lockup</h3><span class="tag">loft-lockup.svg</span></header>
-      <div class="stage"><img src="svg/loft-lockup.svg" alt="loft lockup" style="max-width:90%" /></div>
+      <header><h3 data-ru="Знак с названием" data-zh="图文组合标志">Lockup</h3><span class="tag">loft-lockup.svg</span></header>
+      <div class="stage"><img src="svg/loft-lockup.svg" alt="loft lockup" data-alt-ru="Знак с названием loft" data-alt-zh="loft 组合标志" style="max-width:90%" /></div>
     </div>
     <div class="card dark">
-      <header><h3>Lockup on dark</h3><span class="tag">loft-lockup-on-dark.svg</span></header>
-      <div class="stage"><img src="svg/loft-lockup-on-dark.svg" alt="loft lockup dark" style="max-width:90%" /></div>
+      <header><h3 data-ru="Знак с названием на тёмном фоне" data-zh="深色背景上的组合标志">Lockup on dark</h3><span class="tag">loft-lockup-on-dark.svg</span></header>
+      <div class="stage"><img src="svg/loft-lockup-on-dark.svg" alt="loft lockup dark" data-alt-ru="Знак с названием loft на тёмном фоне" data-alt-zh="深色背景上的 loft 组合标志" style="max-width:90%" /></div>
     </div>
     <div class="card">
-      <header><h3>README lockup</h3><span class="tag">loft-lockup-readme.svg</span></header>
+      <header><h3 data-ru="Логотип для README" data-zh="README 组合标志">README lockup</h3><span class="tag">loft-lockup-readme.svg</span></header>
       <div class="stage"><img src="svg/loft-lockup-readme.svg" alt="loft — Loft Overlay For TLS" style="max-width:92%" /></div>
     </div>
     <div class="card dark">
-      <header><h3>README on dark</h3><span class="tag">loft-lockup-readme-on-dark.svg</span></header>
+      <header><h3 data-ru="README на тёмном фоне" data-zh="深色背景上的 README 标志">README on dark</h3><span class="tag">loft-lockup-readme-on-dark.svg</span></header>
       <div class="stage"><img src="svg/loft-lockup-readme-on-dark.svg" alt="loft — Loft Overlay For TLS" style="max-width:92%" /></div>
     </div>
     <div class="card dark" style="grid-column:1/-1">
-      <header><h3>GitHub social preview</h3><span class="tag">svg/loft-og.svg · png/github-social-preview.png</span></header>
+      <header><h3 data-ru="Превью ссылки на GitHub" data-zh="GitHub 分享预览">GitHub social preview</h3><span class="tag">svg/loft-og.svg · png/github-social-preview.png</span></header>
       <div class="stage bleed"><img src="png/github-social-preview.png" alt="loft — Loft Overlay For TLS" /></div>
     </div>
     <div class="card">
-      <header><h3>Mono / hole</h3><span class="tag">loft-mark-mono.svg</span></header>
-      <div class="stage"><img src="svg/loft-mark-mono.svg" alt="mono" /></div>
+      <header><h3 data-ru="Одноцветный знак с вырезом" data-zh="镂空单色标志">Monochrome with cutout</h3><span class="tag">loft-mark-mono.svg</span></header>
+      <div class="stage"><img src="svg/loft-mark-mono.svg" alt="mono" data-alt-ru="Одноцветный знак" data-alt-zh="单色标志" /></div>
     </div>
     <div class="card">
-      <header><h3>Wordmark</h3><span class="tag">Avenir Next Demi</span></header>
+      <header><h3 data-ru="Начертание названия" data-zh="文字标志">Wordmark</h3><span class="tag">Avenir Next Demi</span></header>
       <div class="stage"><img src="svg/loft-wordmark.svg" alt="loft" style="max-width:70%" /></div>
     </div>
   </div>
 
-  <h2 id="motion">Motion</h2>
+  <h2 id="motion" data-ru="Анимация" data-zh="动画">Motion</h2>
   <a class="card motion" href="animations/index.html">
     <div class="stage"><img src="animations/short-lines.svg" alt="" /></div>
     <div>
-      <h3>Short lines · Panel startup</h3>
-      <p>Two strokes trace the mark and light the window. The panel opens as soon as it’s ready.</p>
-      <u>Explore all five animations →</u>
+      <h3 data-ru="Короткие линии · Загрузка панели" data-zh="短线 · 面板启动">Short lines · Panel startup</h3>
+      <p data-ru="Два штриха обводят знак, и в окне загорается свет. Панель открывается сразу после загрузки." data-zh="两条线勾勒出标志，窗口随之亮起。面板加载完成后立即打开。">Two strokes trace the mark and light the window. The panel opens as soon as it’s ready.</p>
+      <u data-ru="Посмотреть все пять анимаций →" data-zh="查看全部五种动画 →">Explore all five animations →</u>
     </div>
   </a>
 
-  <h2>Type</h2>
-  <p class="sub" style="margin-top:-8px">The face is <strong>Avenir Next</strong>. Geometric humanist sans: the round “o” rhymes with the lamp window; even weight rhymes with the L-roof.</p>
+  <h2 data-ru="Типографика" data-zh="字体排印">Type</h2>
+  <p class="sub" style="margin-top:-8px"><span data-ru="Для названия выбран шрифт " data-zh="文字标志采用 ">The wordmark uses </span><strong>Avenir Next</strong><span data-ru=". Строчная «o» повторяет форму окна, а ровные штрихи перекликаются с линией крыши." data-zh="。圆润的小写字母“o”呼应窗户的形状，均匀的笔画与屋顶线条相配。">. The round lowercase “o” echoes the window, and the even strokes match the roofline.</span></p>
   <div class="grid">
     <div class="card type-hero">
       <header><h3>Avenir Next</h3><span class="tag">Linotype · Frutiger / Kobayashi · 2004</span></header>
       <div class="stage">
         <div class="specimen">Avenir Next</div>
-        <p class="meta">A reworking of Avenir (1988). Geometric humanist sans: loft architecture. On macOS it is a system font. Cyrillic is complete.</p>
+        <p class="meta" data-ru="Avenir Next — переработанная версия Avenir (1988). Шрифт входит в macOS и поддерживает кириллицу." data-zh="Avenir Next 是 Avenir（1988 年）的修订版，随 macOS 提供，支持西里尔字母。">Avenir Next is a revision of Avenir (1988). It comes with macOS and supports Cyrillic.</p>
       </div>
     </div>
     <div class="card">
-      <header><h3>Cuts</h3><span class="tag">four working</span></header>
+      <header> <h3 data-ru="Насыщенность" data-zh="字重">Weights</h3><span class="tag" data-ru="Четыре начертания" data-zh="使用四种字重">Four in use</span></header>
       <div class="weights">
-        <div class="w"><div class="name">Regular 400 · body</div><div class="sample" style="font-weight:400">loft overlay</div></div>
-        <div class="w"><div class="name">Medium 500 · UI, captions</div><div class="sample" style="font-weight:500">loft overlay</div></div>
-        <div class="w"><div class="name">Demi 600 · wordmark, h1</div><div class="sample" style="font-weight:600">loft overlay</div></div>
-        <div class="w"><div class="name">Bold 700 · emphasis</div><div class="sample" style="font-weight:700">loft overlay</div></div>
+        <div class="w"><div class="name" data-ru="Regular 400 · основной текст" data-zh="Regular 400 · 正文">Regular 400 · body</div><div class="sample" style="font-weight:400">loft overlay</div></div>
+        <div class="w"><div class="name" data-ru="Medium 500 · интерфейс, подписи" data-zh="Medium 500 · 界面和图注">Medium 500 · UI, captions</div><div class="sample" style="font-weight:500">loft overlay</div></div>
+        <div class="w"><div class="name" data-ru="Demi 600 · название, h1" data-zh="Demi 600 · 文字标志和 h1">Demi 600 · wordmark, h1</div><div class="sample" style="font-weight:600">loft overlay</div></div>
+        <div class="w"><div class="name" data-ru="Bold 700 · выделение" data-zh="Bold 700 · 强调">Bold 700 · emphasis</div><div class="sample" style="font-weight:700">loft overlay</div></div>
       </div>
     </div>
     <div class="card">
-      <header><h3>Wordmark</h3><span class="tag">Demi only</span></header>
+      <header><h3 data-ru="Начертание названия" data-zh="文字标志">Wordmark</h3><span class="tag" data-ru="Только Demi" data-zh="仅用 Demi">Demi only</span></header>
       <div class="stage" style="min-height:0;display:block;padding:20px 18px">
         <div style="font-size:3rem;font-weight:600;letter-spacing:-0.04em;line-height:1">loft</div>
-        <p class="meta" style="margin-top:10px">lowercase, tracking −0.04em, Demi Bold. No caps, italic, Heavy, or Ultra Light. Lockup is live text; pixel-identical Windows rendering uses SVG outlines or an installed font file.</p>
+        <p class="meta" style="margin-top:10px" data-ru="Набирайте название строчными буквами шрифтом Avenir Next Demi с трекингом −0.04em. В логотипе название хранится как текст. Для точного отображения в Windows установите шрифт или переведите текст в кривые SVG." data-zh="名称使用小写字母，字体为 Avenir Next Demi，字距为 −0.04em。组合标志中的文字可编辑。为确保在 Windows 上显示一致，请安装该字体或将文字转换为 SVG 轮廓。">Set the name in lowercase Avenir Next Demi with −0.04em tracking. The lockup uses live text. For an exact match on Windows, install the font or convert the text to SVG outlines.</p>
       </div>
     </div>
     <div class="card" style="grid-column:1/-1">
-      <header><h3>Alphabet</h3><span class="tag">Latin · Cyrillic · figures</span></header>
+      <header><h3 data-ru="Алфавит" data-zh="字符样本">Alphabet</h3><span class="tag" data-ru="Латиница · кириллица · цифры" data-zh="拉丁字母 · 西里尔字母 · 数字">Latin · Cyrillic · figures</span></header>
       <div class="stage" style="min-height:0;display:block;padding:18px 20px;text-align:left">
         <div class="alpha" style="font-weight:600">A B C D E F G H I J K L M N O P Q R S T U V W X Y Z</div>
         <div class="alpha" style="font-weight:400">a b c d e f g h i j k l m n o p q r s t u v w x y z</div>
@@ -235,47 +245,47 @@
       </div>
     </div>
     <div class="card" style="grid-column:1/-1">
-      <header><h3>Roles and rules</h3><span class="tag">CSS stack below</span></header>
+      <header><h3 data-ru="Применение шрифтов" data-zh="字体使用规范">Roles and rules</h3><span class="tag" data-ru="Список шрифтов CSS приведён ниже" data-zh="下方列出 CSS 字体栈">CSS stack below</span></header>
       <table class="rules">
-        <tr><th>Where</th><th>Cut</th><th>Rule</th></tr>
-        <tr><td>Wordmark / lockup</td><td>Demi 600</td><td><code>loft</code> lowercase only, tracking −0.04em</td></tr>
-        <tr><td>Tagline</td><td>Regular 400</td><td><em>Loft Overlay For TLS</em> (recursive LOFT), title case, tracking −0.02em</td></tr>
-        <tr><td>UI headings</td><td>Demi 600</td><td>sentence case, tracking −0.02em</td></tr>
-        <tr><td>Buttons, tabs, navigation</td><td>Medium 500</td><td>no all-caps except short statuses (ON / OFF)</td></tr>
-        <tr><td>Body, README, docs</td><td>Regular 400</td><td>line-height 1.45, measure about 66 characters</td></tr>
-        <tr><td>Code, keys <code>lt_…</code>, YAML</td><td>SF Mono / Menlo / Consolas</td><td>never Avenir</td></tr>
-        <tr><td>Omit</td><td>Ultra Light, Heavy, italic in the lockup</td><td>Ultra Light vanishes on screen; Heavy breaks the mark’s geometry</td></tr>
+        <tr><th data-ru="Элемент" data-zh="用途">Where</th><th data-ru="Начертание" data-zh="字形">Cut</th><th data-ru="Правило" data-zh="规范">Rule</th></tr>
+        <tr><td data-ru="Название и логотип" data-zh="文字标志和组合标志">Wordmark / lockup</td><td>Demi 600</td><td><code>loft</code><span data-ru=" только строчными, трекинг −0.04em" data-zh=" 仅用小写，字距 −0.04em"> lowercase only, tracking −0.04em</span></td></tr>
+        <tr><td data-ru="Слоган" data-zh="标语">Tagline</td><td>Regular 400</td><td><em>Loft Overlay For TLS</em><span data-ru=" (рекурсивная аббревиатура LOFT), каждое слово с прописной буквы, трекинг −0.02em" data-zh="（递归缩写 LOFT），每个单词首字母大写，字距 −0.02em"> (recursive LOFT), title case, tracking −0.02em</span></td></tr>
+        <tr><td data-ru="Заголовки в интерфейсе" data-zh="界面标题">UI headings</td><td>Demi 600</td><td data-ru="с прописной буквы, как в предложении, трекинг −0.02em" data-zh="按句子大小写规则排印，字距 −0.02em">sentence case, tracking −0.02em</td></tr>
+        <tr><td data-ru="Кнопки, вкладки, меню" data-zh="按钮、选项卡和导航">Buttons, tabs, navigation</td><td>Medium 500</td><td data-ru="только короткие статусы (ON / OFF) целиком прописными" data-zh="仅短状态（ON / OFF）可全部使用大写">no all-caps except short statuses (ON / OFF)</td></tr>
+        <tr><td data-ru="Основной текст, README, документация" data-zh="正文、README 和文档">Body, README, docs</td><td>Regular 400</td><td data-ru="межстрочный интервал 1,45, около 66 знаков в строке" data-zh="行高 1.45，每行约 66 个字符">line-height 1.45, measure about 66 characters</td></tr>
+        <tr><td><span data-ru="Код, ключи " data-zh="代码、密钥 ">Code, keys </span><code>lt_…</code><span data-ru=", YAML" data-zh="、YAML">, YAML</span></td><td>SF Mono / Menlo / Consolas</td><td data-ru="не использовать Avenir" data-zh="不用 Avenir">never Avenir</td></tr>
+        <tr><td data-ru="Исключить" data-zh="避免使用">Omit</td><td data-ru="Ultra Light, Heavy и курсив в логотипе" data-zh="组合标志中的 Ultra Light、Heavy 和斜体">Ultra Light, Heavy, italic in the lockup</td><td data-ru="При небольшом размере Ultra Light трудно читать. Heavy меняет пропорции знака." data-zh="小字号的 Ultra Light 难以辨认。Heavy 会改变标志的比例。">Ultra Light is hard to read at small sizes. Heavy changes the proportions of the mark.</td></tr>
       </table>
       <p class="stack" style="padding:12px 10px 4px">font-family: "Avenir Next", Avenir, "Helvetica Neue", "Segoe UI", ui-sans-serif, system-ui, sans-serif;</p>
     </div>
   </div>
 
-  <h2>Application icon</h2>
+  <h2 data-ru="Значок приложения" data-zh="应用图标">Application icon</h2>
   <div class="grid">
     <div class="card">
-      <header><h3>App icon</h3><span class="tag">svg/loft-icon.svg · icns/ico</span></header>
-      <div class="stage bleed"><img src="svg/loft-icon.svg" alt="app icon" /></div>
+      <header><h3 data-ru="Основной значок" data-zh="默认图标">App icon</h3><span class="tag">svg/loft-icon.svg · icns/ico</span></header>
+      <div class="stage bleed"><img src="svg/loft-icon.svg" alt="app icon" data-alt-ru="Значок приложения" data-alt-zh="应用图标" /></div>
     </div>
     <div class="card dark">
-      <header><h3>Light icon</h3><span class="tag">loft-icon-light.svg</span></header>
-      <div class="stage bleed"><img src="svg/loft-icon-light.svg" alt="app icon light" /></div>
+      <header><h3 data-ru="Светлый значок" data-zh="浅色图标">Light icon</h3><span class="tag">loft-icon-light.svg</span></header>
+      <div class="stage bleed"><img src="svg/loft-icon-light.svg" alt="app icon light" data-alt-ru="Светлый значок приложения" data-alt-zh="浅色应用图标" /></div>
     </div>
   </div>
 
-  <h2>Windows tray</h2>
+  <h2 data-ru="Область уведомлений Windows" data-zh="Windows 系统托盘">Windows tray</h2>
   <div class="grid">
     <div class="card">
-      <header><h3>Connected 16px</h3><span class="tag">copper + lamp</span></header>
-      <div class="stage"><img src="tray/loft-tray-16.png" width="64" height="64" alt="tray 16" /></div>
-      <div class="bar win"><img src="tray/loft-tray-16.png" alt="" /> loft · connected <span class="clock">21:14</span></div>
+      <header><h3 data-ru="Подключено, 16 пикселей" data-zh="已连接，16 像素">Connected 16px</h3><span class="tag" data-ru="Snow и Lamp" data-zh="Snow 和 Lamp">snow + lamp</span></header>
+      <div class="stage"><img src="tray/loft-tray-16.png" width="64" height="64" alt="tray 16" data-alt-ru="Подключено, 16 пикселей" data-alt-zh="已连接，16 像素" /></div>
+      <div class="bar win"><img src="tray/loft-tray-16.png" alt="" /><span data-ru=" loft · подключено " data-zh=" loft · 已连接 "> loft · connected </span><span class="clock">21:14</span></div>
     </div>
     <div class="card">
-      <header><h3>Disconnected 16px</h3><span class="tag">lamp off</span></header>
-      <div class="stage"><img src="tray/loft-tray-off-16.png" width="64" height="64" alt="tray off" /></div>
-      <div class="bar win"><img src="tray/loft-tray-off-16.png" alt="" /> loft · off <span class="clock">21:14</span></div>
+      <header><h3 data-ru="Отключено, 16 пикселей" data-zh="已断开，16 像素">Disconnected 16px</h3><span class="tag" data-ru="окно погашено" data-zh="窗口熄灭">lamp off</span></header>
+      <div class="stage"><img src="tray/loft-tray-off-16.png" width="64" height="64" alt="tray off" data-alt-ru="Отключено" data-alt-zh="已断开" /></div>
+      <div class="bar win"><img src="tray/loft-tray-off-16.png" alt="" /><span data-ru=" loft · отключено " data-zh=" loft · 已断开 "> loft · off </span><span class="clock">21:14</span></div>
     </div>
     <div class="card">
-      <header><h3>Sizes</h3><span class="tag">16 / 20 / 24 / 32</span></header>
+      <header><h3 data-ru="Размеры" data-zh="尺寸">Sizes</h3><span class="tag">16 / 20 / 24 / 32</span></header>
       <div class="stage">
         <div class="sizes">
           <figure><img src="tray/loft-tray-16.png" width="16" height="16" /><figcaption>16</figcaption></figure>
@@ -287,22 +297,22 @@
     </div>
   </div>
 
-  <h2>macOS menu bar</h2>
-  <p class="sub" style="margin-top:-8px">Template image: black plus alpha. The system tints it for a light or dark bar. The window is a cut-out; its “light” is the menu-bar colour.</p>
+  <h2 data-ru="Строка меню macOS" data-zh="macOS 菜单栏">macOS menu bar</h2>
+  <p class="sub" style="margin-top:-8px" data-ru="macOS подбирает цвет значка под цвет строки меню. В качестве шаблона используется чёрное изображение с альфа-каналом. Через прозрачное окно виден фон строки меню." data-zh="macOS 根据菜单栏调整图标颜色。模板为带 Alpha 通道的黑色图像。透过透明的窗口可以看到菜单栏背景。">macOS adjusts the color of the icon to suit the menu bar. The template is black with an alpha channel. The transparent window shows the menu bar underneath.</p>
   <div class="grid">
     <div class="card">
-      <header><h3>Light menu bar</h3><span class="tag">loftTemplate.png</span></header>
-      <div class="bar mac">Loft <img src="menubar/loftTemplate-22.png" alt="" style="filter:none; image-rendering:auto" /> Wi-Fi 🔋 <span class="clock">Thu 21:14</span></div>
-      <div class="bar mac">off <img src="menubar/loftTemplate-off-22.png" alt="" style="image-rendering:auto" /> Wi-Fi 🔋 <span class="clock">Thu 21:14</span></div>
+      <header><h3 data-ru="Светлая строка меню" data-zh="浅色菜单栏">Light menu bar</h3><span class="tag">loftTemplate.png</span></header>
+      <div class="bar mac">Loft <img src="menubar/loftTemplate-22.png" alt="" style="filter:none; image-rendering:auto" /> Wi-Fi 🔋 <span class="clock" data-ru="Чт 21:14" data-zh="周四 21:14">Thu 21:14</span></div>
+      <div class="bar mac"><span data-ru="выкл. " data-zh="已断开 ">off </span><img src="menubar/loftTemplate-off-22.png" alt="" style="image-rendering:auto" /> Wi-Fi 🔋 <span class="clock" data-ru="Чт 21:14" data-zh="周四 21:14">Thu 21:14</span></div>
     </div>
     <div class="card dark">
-      <header><h3>Dark menu bar</h3><span class="tag">template inverted</span></header>
-      <div class="bar mac-dark">Loft <img src="menubar/loftTemplate-22.png" alt="" style="filter:invert(1); image-rendering:auto" /> Wi-Fi 🔋 <span class="clock">Thu 21:14</span></div>
-      <div class="bar mac-dark">off <img src="menubar/loftTemplate-off-22.png" alt="" style="filter:invert(1); image-rendering:auto" /> Wi-Fi 🔋 <span class="clock">Thu 21:14</span></div>
+      <header><h3 data-ru="Тёмная строка меню" data-zh="深色菜单栏">Dark menu bar</h3><span class="tag" data-ru="инвертированный шаблон" data-zh="反色模板">template inverted</span></header>
+      <div class="bar mac-dark">Loft <img src="menubar/loftTemplate-22.png" alt="" style="filter:invert(1); image-rendering:auto" /> Wi-Fi 🔋 <span class="clock" data-ru="Чт 21:14" data-zh="周四 21:14">Thu 21:14</span></div>
+      <div class="bar mac-dark"><span data-ru="выкл. " data-zh="已断开 ">off </span><img src="menubar/loftTemplate-off-22.png" alt="" style="filter:invert(1); image-rendering:auto" /> Wi-Fi 🔋 <span class="clock" data-ru="Чт 21:14" data-zh="周四 21:14">Thu 21:14</span></div>
     </div>
   </div>
 
-  <h2>Palette</h2>
+  <h2 data-ru="Палитра" data-zh="配色">Palette</h2>
   <div class="swatches">
     <div class="sw"><div class="chip" style="background:#1A1714"></div><code>Ink #1A1714</code></div>
     <div class="sw"><div class="chip" style="background:#3A332E"></div><code>Slate #3A332E</code></div>
@@ -311,31 +321,31 @@
     <div class="sw"><div class="chip" style="background:#F3EDE4;border-color:#cfc4b6"></div><code>Snow #F3EDE4</code></div>
   </div>
 
-  <h2>Colophon · A³</h2>
-  <p class="sub" style="margin-top:-8px">Maker mark. English only. Pixel heart on a 7×6 grid (loft lamp). About line is the lockup; the square A³ is the GitHub avatar.</p>
+  <h2 data-ru="Подпись автора · A³" data-zh="作者署名 · A³">Colophon · A³</h2>
+  <p class="sub" style="margin-top:-8px" data-ru="В окне «О программе» подпись остаётся на английском. В ней используется сердце размером 7 × 6 пикселей цвета Lamp. Квадратный знак A³ служит аватаром на GitHub." data-zh="“关于”窗口保留英文署名，配以 Lamp 色的 7 × 6 像素心形图案。方形 A³ 标志用作 GitHub 头像。">The About window uses the English signature with a 7 × 6 pixel heart in Lamp. The square A³ mark is the GitHub avatar.</p>
   <div class="grid">
     <div class="card dark">
       <header><h3>A³</h3><span class="tag">png/a3-github-avatar.png</span></header>
       <div class="stage bleed"><img src="png/a3-github-avatar.png" alt="A³" /></div>
     </div>
     <div class="card dark">
-      <header><h3>A³ type</h3><span class="tag">svg/a3-mark.svg · Avenir Next Demi</span></header>
-      <div class="stage bleed"><img src="svg/a3-mark.svg" alt="A³ live type" /></div>
+      <header><h3 data-ru="Начертание A³" data-zh="A³ 字样">A³ type</h3><span class="tag">svg/a3-mark.svg · Avenir Next Demi</span></header>
+      <div class="stage bleed"><img src="svg/a3-mark.svg" alt="A³ live type" data-alt-ru="Текстовый знак A³" data-alt-zh="可编辑的 A³ 字样" /></div>
     </div>
     <div class="card">
-      <header><h3>Heart</h3><span class="tag">svg/a3-heart.svg · 7×6</span></header>
+      <header><h3 data-ru="Сердце" data-zh="心形">Heart</h3><span class="tag">svg/a3-heart.svg · 7×6</span></header>
       <div class="stage">
-        <img class="heart" src="svg/a3-heart.svg" alt="heart" width="84" height="72" />
+        <img class="heart" src="svg/a3-heart.svg" alt="heart" data-alt-ru="Сердце" data-alt-zh="心形" width="84" height="72" />
       </div>
     </div>
     <div class="card dark">
-      <header><h3>Heart on ink</h3><span class="tag">lamp on ink</span></header>
+      <header><h3 data-ru="Сердце на фоне Ink" data-zh="Ink 背景上的心形">Heart on ink</h3><span class="tag" data-ru="Lamp на фоне Ink" data-zh="Ink 底色上的 Lamp">lamp on ink</span></header>
       <div class="stage">
-        <img class="heart" src="svg/a3-heart.svg" alt="heart dark" width="84" height="72" />
+        <img class="heart" src="svg/a3-heart.svg" alt="heart dark" data-alt-ru="Сердце на тёмном фоне" data-alt-zh="深色背景上的心形" width="84" height="72" />
       </div>
     </div>
     <div class="card">
-      <header><h3>Heart sizes</h3><span class="tag">1× / 2× / 3× / 4×</span></header>
+      <header><h3 data-ru="Размеры сердца" data-zh="心形尺寸">Heart sizes</h3><span class="tag">1× / 2× / 3× / 4×</span></header>
       <div class="stage">
         <div class="heart-sizes">
           <figure><img class="heart" src="svg/a3-heart.svg" width="7" height="6" alt="" /><figcaption>7×6</figcaption></figure>
@@ -346,7 +356,7 @@
       </div>
     </div>
     <div class="card dark" style="grid-column:1/-1">
-      <header><h3>Made with love</h3><span class="tag">svg/a3-colophon.svg · About</span></header>
+      <header><h3>Made with love</h3><span class="tag" data-ru="svg/a3-colophon.svg · О программе" data-zh="svg/a3-colophon.svg · 关于">svg/a3-colophon.svg · About</span></header>
       <div class="stage" style="min-height:160px">
         <p class="made"><span>Made with love</span>
           <svg class="heart" viewBox="0 0 7 6" width="21" height="18" shape-rendering="crispEdges" aria-hidden="true">
@@ -360,11 +370,11 @@
       </div>
     </div>
     <div class="card dark">
-      <header><h3>Concept</h3><span class="tag">png/a3-colophon.png</span></header>
+      <header><h3 data-ru="Эскиз" data-zh="设计草案">Concept</h3><span class="tag">png/a3-colophon.png</span></header>
       <div class="stage bleed"><img src="png/a3-colophon.png" alt="Made with love by A³" /></div>
     </div>
     <div class="card">
-      <header><h3>On paper</h3><span class="tag">same line, snow ground</span></header>
+      <header><h3 data-ru="На светлом фоне" data-zh="浅色背景">On paper</h3><span class="tag" data-ru="та же подпись на фоне Snow" data-zh="Snow 背景上的同一行署名">same line, snow ground</span></header>
       <div class="stage">
         <p class="made" style="color:var(--mute)"><span>Made with love</span>
           <svg class="heart" viewBox="0 0 7 6" width="21" height="18" shape-rendering="crispEdges" aria-hidden="true">
@@ -388,5 +398,18 @@
       </g>
     </svg>
     <span>by A<sup>3</sup></span></p>
+  <script>
+    const language = new URLSearchParams(location.search).get('lang') || navigator.language.split('-')[0];
+    const lang = ['ru', 'zh'].includes(language) ? language : 'en';
+    document.documentElement.lang = lang;
+    document.title = {en: 'loft — brand', ru: 'loft — брендбук', zh: 'loft 品牌手册'}[lang];
+    document.querySelectorAll('[data-' + lang + ']').forEach(el => el.textContent = el.dataset[lang]);
+    for (const [prefix, attr] of [['alt', 'alt'], ['label', 'aria-label']]) {
+      const field = 'data-' + prefix + '-' + lang;
+      document.querySelectorAll('[' + field + ']').forEach(el => el.setAttribute(attr, el.getAttribute(field)));
+    }
+    document.querySelector('.languages [lang="' + lang + '"]').setAttribute('aria-current', 'true');
+    document.querySelector('.motion').href = 'animations/index.html?lang=' + lang;
+  </script>
 </body>
 </html>

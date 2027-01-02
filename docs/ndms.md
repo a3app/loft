@@ -2,15 +2,15 @@
 
 **English** · [Русский](ndms_ru.md) · [中文](ndms_zh.md)
 
-How loft runs on a Keenetic router. Client: [clients/NDMS/](../clients/NDMS/). Plan: [clients/NDMS/PLAN.md](../clients/NDMS/PLAN.md). Mock: [clients/NDMS/design/index.html](../clients/NDMS/design/index.html). Protocol: [protocol.md](protocol.md).
+This guide describes how the loft client integrates with KeeneticOS. Client: [clients/NDMS/](../clients/NDMS/). Plan: [clients/NDMS/PLAN.md](../clients/NDMS/PLAN.md). Prototype: [clients/NDMS/design/index.html](../clients/NDMS/design/index.html). Protocol: [protocol.md](protocol.md).
 
-Build `make -C clients/NDMS ipk` (aarch64) or `make -C clients/NDMS ipk-all`. Dist ships `loft-ndms-<version>-{aarch64,armv7,mipsel}.ipk` with a `.sha256` sidecar. Install with `opkg`. The page is `http://<lan>:8090/`. KeeneticOS 5.0+, components OPKG and TUN/TAP, Entware on NAND or USB EXT4.
+You need KeeneticOS 5.0 or later, the OPKG and TUN/TAP components, and Entware on NAND or an EXT4-formatted USB drive. Run `make -C clients/NDMS ipk` for aarch64 or `make -C clients/NDMS ipk-all` for all supported architectures. Each `loft-ndms-<version>-{aarch64,armv7,mipsel}.ipk` package comes with a `.sha256` checksum file. Install the package with `opkg` and open `http://<lan>:8090/`.
 
 ---
 
-## 1. Two planes
+## 1. Packet flow
 
-KeeneticOS owns **where** packets go (priorities, policies, DNS routes). loft owns **how** the tunnel looks on the wire (loft fronts).
+KeeneticOS routes packets according to connection priorities, policies and DNS routes. The loft client handles the tunnel transport.
 
 ```
 LAN host
@@ -21,49 +21,52 @@ LAN host
                   → TLS 1.3 → CDN or node
 ```
 
-Each connection (a loft profile, VLESS or Trojan) gets its own OpkgTun: OpkgTun0, OpkgTun1, … All enabled connections stay up; Keenetic priorities pick one. SSTP stays the stock Keenetic client.
+Each connection (loft, VLESS or Trojan) has a separate interface such as OpkgTun0 or OpkgTun1. All enabled connections remain active. Keenetic selects one according to the configured priorities. SSTP uses the built-in Keenetic client.
 
 ## 2. OpkgTun
 
 KeeneticOS 5.0+ maps Entware TUN/TAP into NDM (`OpkgTun` / `OpkgTap`) and allows those interfaces in connection policies and static routes.
 
-Sketch after a live Status:
+The example shows the `ndmc` commands for `OpkgTun0` with the default MTU. Replace `<overlay-ip>` with the assigned address. Before `up` the client also adds routes for the endpoints and any configured segments.
 
 ```
-interface OpkgTun0 type OpkgTun
-interface OpkgTun0 description Loft
+interface OpkgTun0
+interface OpkgTun0 description "Loft"
 interface OpkgTun0 security-level public
 interface OpkgTun0 ip address <overlay-ip> 255.255.255.255
+interface OpkgTun0 ip global auto
+interface OpkgTun0 ip mtu 1280
 interface OpkgTun0 ip tcp adjust-mss pmtu
 interface OpkgTun0 up
+system configuration save
 ```
 
-`ndmc` only. Never `ip route` from the shell — NDM rebuilds tables.
+Configure routes with `ndmc`. Avoid running `ip route` from the shell because NDM rebuilds the routing tables and overwrites manual changes.
 
-The loft process **must not** install `0/0` or a kill-switch. It opens a named `opkgtunN` and leaves the routing table to `ndmc`.
+The client first asks `ndmc` to create the persistent interface, then opens `opkgtunN`. NDM manages routing. Loft does not install a default route or enable the kill switch.
 
 ## 3. Split routing
 
-In the Keenetic UI:
+Configure split routing in the Keenetic web interface.
 
-- **Connection priorities** — put Loft in the main policy or a named policy.
-- **Policies on devices / segments** — phones via Loft, IoT via ISP.
-- **DNS routes** — domain list → gateway = Loft.
+- Under **Connection priorities**, add Loft to the main policy or a named policy.
+- Assign **policies to devices or segments**. For example, route phones through Loft and IoT devices through your ISP.
+- For **DNS routes**, select Loft as the gateway for the domain list.
 
-loft `use:` lists on the router are off by default. The controller may still publish lists; this client ignores them unless an operator turns that on later.
+By default, the router ignores the lists the controller publishes through `use:`. An operator can enable them explicitly.
 
-## 4. Hairpin
+## 4. Preventing routing loops
 
-A policy that sends `0/0` into Loft also sends the GET/WS to the CDN/node into the tunnel. Before `up`, pin outbound IPs on the ISP interface (same idea as a WireGuard endpoint). loft already excludes session hosts from TUN on desktops; Keenetic mode does the same via `ndmc` host routes.
+A `0/0` policy through Loft also sends GET/WS traffic to the CDN or node through the tunnel. Before the interface comes `up`, route the endpoint addresses through the ISP interface, as you would for a WireGuard endpoint. Desktop clients exclude these addresses from TUN. On Keenetic, loft uses `ndmc` to create host routes for them.
 
-## 5. Panel auth
+## 5. Panel authentication
 
-HTTP `http://<lan>:8090/`. The process forwards the browser `Cookie` to `127.0.0.1/auth`. 200 and an admin/configurator role → UI. 401 → redirect to the stock web admin.
+For direct access at `http://<lan>:8090/`, the daemon checks the browser’s session cookie at `/auth`. On KeeneticOS 5 and later it uses the router’s private IPv4 address. For older or unidentified firmware it uses the configured loopback URL (default `http://127.0.0.1/auth`).
 
-Cookie is host-only, `Path=/`, so `:80` and `:8090` share it. `localhost:79` (RCI without a password) stays daemon-only.
+The daemon accepts HTTP 200 even if the response omits the role. It rejects guest and read-only accounts. If the session has expired, sign in again through Keenetic. The RCI URL defaults to `http://127.0.0.1:79/rci/show/ip/route`.
 
-KeeneticOS 5.2 may advertise `x-ndw4-authenticate`; then the panel uses the one-shot redirect token.
+If KeeneticOS 5.2 returns the `x-ndw4-authenticate` header, the panel uses the one-time token supplied during redirection.
 
-## 6. What this file is not
+## 6. Integration with KeeneticOS
 
-Not a Keenetic component. Not a new row in “Add connection”. Not a patch of `/usr/share/htdocs_`. Those need Keenetic or a per-firmware inject; the panel does not depend on them.
+At startup, `S99loft` tries to add `/apps/loft/` to the generated nginx configuration. If successful, nginx checks the Keenetic session and proxies requests to `127.0.0.1:8090`. If the router regenerates the configuration, restart the service to restore the path. Direct access on port 8090 remains available.

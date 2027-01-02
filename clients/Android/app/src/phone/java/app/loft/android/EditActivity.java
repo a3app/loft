@@ -272,7 +272,7 @@ public final class EditActivity extends LoftActivity {
             }
             // Manual mode, or a link that did not parse: build the profile from the fields.
             int mi = Seg.selected(findViewById(R.id.method_seg));
-            String type = METHODS[mi];
+            String type = mi == 0 && p.kind.startsWith("loft-") ? p.kind : METHODS[mi];
             if ("auto".equals(type)) {
                 type = "get";
             }
@@ -282,7 +282,7 @@ public final class EditActivity extends LoftActivity {
             p.edge = text(R.id.edge);
             // Extra fronts (WS, H2, H3 paths and QUIC) only exist for stream fronts; L3
             // (raw IP packets) clears them all.
-            if (!"l3".equals(type)) {
+            if (!"l3".equals(type) && !type.startsWith("loft-")) {
                 p.wsPath = slash(text(R.id.ws_path));
                 p.h2Path = slash(text(R.id.h2_path));
                 p.h3Path = slash(text(R.id.h3_path));

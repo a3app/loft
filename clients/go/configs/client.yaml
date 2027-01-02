@@ -7,9 +7,10 @@ listen:
 
 # member_id: alice
 # instance_id is stored in client.instance next to this file.
-token: "change-me-long-random"
+# Replace with the member key issued by the controller, not its node secret.
+token: "lt_REPLACE_WITH_MEMBER_KEY"
 
-# auto tries in list order
+# auto selects from the configured outbounds.
 select: auto
 
 # inner: data-cipher ask. Empty or chacha omits the Hello byte.
@@ -20,7 +21,7 @@ select: auto
 
 # signed roster of this network (no member key in the file)
 # bootstrap: https://cdn.example.com/static/v3/manifest.json
-# controller_pub: # 64 hex chars of controller Ed25519 pub (required to fetch roster)
+# controller_pub: "<controller Ed25519 public key, 64 hex digits>"
 # tofu: false      # true = pin the first valid signer when controller_pub is empty
 # lists_url: https://cdn.example.com/static/v3/lists.json
 # p2p: false   # hub splice only; skip a direct (encrypted) TCP attempt to another member

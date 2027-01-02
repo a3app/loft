@@ -1,22 +1,24 @@
 # ConnMan plugin · loft
 
-**English** · [中文](README_zh.md) · this file is the contract.
+**English** · [Русский](README_ru.md) · [中文](README_zh.md)
 
-`connman-vpnd` owns the tun. This plugin registers type **loft**, starts `loft-connman`, and feeds overlay IP / DNS / MTU back through the notify script. `loft-front` attaches to the named tun (`-tun NAME -tun-noexec`) and does not configure addresses or routes.
+This guide covers the loft plugin’s ConnMan interface and installation paths.
 
-## Pieces
+`connman-vpnd` manages the TUN interface. This plugin registers type **loft**, starts `loft-connman`, and reports the overlay IP address, DNS settings and MTU through the notification script. `loft-front` attaches to the named TUN interface (`-tun NAME -tun-noexec`) and does not configure addresses or routes.
+
+## Components
 
 | File | Role | Install |
 |------|------|---------|
 | `loft-plugin.c` | ConnMan VPN driver. Type name `loft`. | `%{_libdir}/connman/plugins-vpn/loft.so` |
-| `loft-connman.c` | VPN client: spawn loft-front, map STATUS → script env. | `%{_libexecdir}/harbour-loft/loft-connman` (Aurora: `app.loft.aurora`) |
+| `loft-connman.c` | VPN client: spawn loft-front and pass STATUS fields to the script as environment variables. | `%{_libexecdir}/harbour-loft/loft-connman` (Aurora: `app.loft.aurora`) |
 | `loft-script.c` | D-Bus notify `ss a{ss}` (OpenVPN contract). | `%{_libdir}/connman/scripts/loft-script` |
 | `loft.conf` | `[VPNBinary]` User/Group. | `/etc/connman/vpn-plugin/loft.conf` |
 | `../settings/*.qml` | Settings → Networking type **Loft**. | `%{_datadir}/sailfish-vpn/loft/` |
 
-Provider properties: `Host`, `Name`, `Domain`, `Loft.Token`, `Loft.URL`, `Loft.Type`, `Loft.Path`, `Loft.CDN`, `Loft.User`, `Loft.SNI`, `Loft.Config`.
+The plugin passes `Host`, `Loft.Token`, `Loft.URL`, `Loft.Type`, `Loft.Path`, `Loft.CDN`, `Loft.User` and `Loft.SNI` to the helper. The helper accepts `Loft.Config` as `--config` but does not read the file.
 
-Hairpin: `Host` / `--host` becomes `trusted_ip` so ConnMan pins the front off the tun before the default route.
+To prevent a routing loop, ConnMan uses `Host` or `--host` as `trusted_ip` and routes traffic to that endpoint outside the tunnel before changing the default route.
 
 The GUI never opens `/dev/net/tun`. The `.so` compiles against the Sailfish or Aurora SDK (`connman-devel`). Dist does not build it on macOS.
 

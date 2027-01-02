@@ -12,7 +12,7 @@
 /* kinds lists the protocol kinds the edit window cycles through with its
    "Protocol" button. The first six are loft transports; sstp, vless and
    trojan are other protocols that loft-core also speaks. */
-static const char *kinds[9] = {"get", "ws", "h2", "quic", "h3", "l3", "sstp", "vless", "trojan"};
+static const char *kinds[] = {"get", "ws", "h2", "quic", "h3", "l3", "sstp", "vless", "trojan", "loft-vless", "loft-trojan", "loft-ss"};
 
 /* show_wnd brings a window to the front, restoring it if it is minimized. */
 static void show_wnd(HWND h) {
@@ -29,6 +29,26 @@ static void show_wnd(HWND h) {
 static const char *pname(int i) {
     if (i < 0 || i >= g.nprof) return "";
     return g.prof[i].name[0] ? g.prof[i].name : g.prof[i].id;
+}
+
+static const char *running_name(const Sess *s) {
+    return *s->running_name ? s->running_name : pname(s->profile);
+}
+
+void offer_reconnect(int profile) {
+    Sess *s = session_for(profile);
+    if (!s || s->user_stop || s->want_spawn ||
+        (s->phase != PH_ON && s->phase != PH_CONNECTING)) return;
+    uint32_t attempt = s->id;
+    s->profile_changed = 1;
+    wchar_t text[512], name[LOFT_NAME], message[768];
+    widen(pname(profile), name, ARRAYSIZE(name));
+    widen(loft_t("profile.reconnect"), text, ARRAYSIZE(text));
+    swprintf(message, ARRAYSIZE(message), L"%ls\n\n%ls", name, text);
+    if (MessageBoxW(GetActiveWindow(), message, L"Loft", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES)
+        session_reconnect(profile, attempt);
+    redraw_all();
+    tray_update();
 }
 
 /* ed_get reads the text of an edit box as trimmed UTF-8. */
@@ -106,7 +126,7 @@ static const char *action_name(void) {
     int ph = s ? s->phase : PH_OFF;
     if (ph == PH_ON) return loft_t("disconnect");
     if (ph == PH_CONNECTING) return loft_t("cancel");
-    if (ph == PH_ERR) return loft_t("retry");
+    if (ph == PH_ERR && (g.active < 0 || s->profile == g.active)) return loft_t("retry");
     return loft_t("connect");
 }
 
@@ -191,10 +211,12 @@ static void paragraph(int x, int *y, int width, const char *text, COLORREF ink, 
    mode, one row per other session. Moves *y down past the block. */
 static void layout_status(int x, int *y, int w, int compact) {
     Sess *s = session_primary();
-    char line[180], up[32];
+    char line[256], up[32];
     int ph = session_phase();
     int i;
-    snprintf(line, sizeof line, "%s", (s && s->profile >= 0) ? pname(s->profile) : (g.active >= 0 ? pname(g.active) : loft_t("pop_off")));
+    const char *shown = (s && s->profile >= 0) ? running_name(s) : (g.active >= 0 ? pname(g.active) : loft_t("pop_off"));
+    if (ph == PH_ON) snprintf(line, sizeof line, "%s · %s", loft_t("profile.online"), shown);
+    else loft_strlcpy(line, sizeof line, shown);
     ui_text(x, *y, w, sc(28), line, C_SNOW, g.f_title, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     *y += sc(28);
     fmt_up(up, (int)sizeof up, s);
@@ -203,6 +225,8 @@ static void layout_status(int x, int *y, int w, int compact) {
     *y += sc(22);
     if (s && (s->phase == PH_ON || s->phase == PH_CONNECTING)) rate_row(x, y, w, s);
     *y += sc(8);
+    if (s && s->profile_changed && (ph == PH_ON || ph == PH_CONNECTING))
+        paragraph(x, y, w, loft_t("profile.pending"), C_STONE, g.f_small, DT_LEFT);
     Sess *install = session_needs_service();
     if (install && install == s)
         ui_button(ID_INSTALL, x, *y, w, sc(36), loft_t(g.service_state == SVC_MIGRATE ? "svc.move" : "svc.install"), 1);
@@ -233,7 +257,7 @@ static void layout_status(int x, int *y, int w, int compact) {
 #endif
     /* Info rows; simple mode hides the technical ones. */
     int other = s && s->profile != g.active && g.active >= 0 && !session_for(g.active);
-    snprintf(line, sizeof line, "%s    %s", loft_t("profile.pick"), g.active >= 0 ? pname(g.active) : "");
+    snprintf(line, sizeof line, "%s    %s", loft_t(g.active >= 0 ? "profile.selected" : "profile.pick"), g.active >= 0 ? pname(g.active) : "");
     int action = other ? sc(108) : 0;
     ui_button(ID_CONN_ROW, x, *y, w - action, sc(32), line, 3);
     if (other) ui_button(ID_SELECTED, x + w - action, *y, action, sc(32), loft_t("connect"), 0);
@@ -263,7 +287,7 @@ static void layout_status(int x, int *y, int w, int compact) {
             if (!g.sess[i].used || g.sess[i].profile < 0 || !g.sess[i].phase || &g.sess[i] == s) continue;
             snprintf(line, sizeof line, "%s   %s   %s", loft_t(g.sess[i].phase == PH_ERR ? "retry" :
                      g.sess[i].phase == PH_CONNECTING ? "cancel" : "disconnect"),
-                     g.sess[i].owns_tun || g.sess[i].want_tun ? "TUN" : "SOCKS", pname(g.sess[i].profile));
+                     g.sess[i].owns_tun || g.sess[i].want_tun ? "TUN" : "SOCKS", running_name(&g.sess[i]));
             ui_button(ID_SESSION + i, x, *y, w, sc(24), line, 3);
             *y += sc(26);
             if (g.sess[i].phase == PH_ON) rate_row(x, y, w, &g.sess[i]);
@@ -368,7 +392,7 @@ static void layout_menu(int ww, HMENU menu) {
     char lab[200];
     const char *nm = g.active >= 0 ? pname(g.active) : "";
     Sess *s = session_primary();
-    if (s && s->profile >= 0) nm = pname(s->profile);
+    if (s && s->profile >= 0 && (s->phase != PH_ERR || g.active < 0)) nm = running_name(s);
     Sess *install = session_needs_service();
     if (!install || install != s) {
         snprintf(lab, sizeof lab, "%s   %s", action_name(), nm);
@@ -415,9 +439,11 @@ static void profile_rows(Win *w, int x, int *y, int width, const Sess *primary) 
         const char *action_label = profile_action(s);
         int name = width - edit - action;
         char label[256];
-        if (g.prefs.multi && s && (s->phase == PH_ON || s->phase == PH_CONNECTING))
-            snprintf(label, sizeof label, "%s · %s",
-                     s->primary ? "TUN ★" : s->owns_tun || s->want_tun ? "TUN" : "SOCKS", pname(i));
+        if (s && (s->phase == PH_ON || s->phase == PH_CONNECTING))
+            snprintf(label, sizeof label, "%s%s · %s", s->profile_changed ? loft_t("profile.previous") :
+                     s->phase == PH_ON ? loft_t("profile.online") : loft_t("connecting"),
+                     !g.prefs.multi ? "" : s->primary ? " · TUN ★" :
+                     s->owns_tun || s->want_tun ? " · TUN" : " · SOCKS", pname(i));
         else loft_strlcpy(label, sizeof label, pname(i));
         if (g.prefs.native_ui) {
             char rate[144] = "";
@@ -522,7 +548,7 @@ static int selected_option(Win *owner, int id) {
 
 void ui_combo(Win *w, int id, int x, int y, int width) {
     HWND combo = native_combo(w, id, x, y, width);
-    int count = id == ID_LANG ? LOFT_LANGS : id == ID_KIND ? 9 : id == ID_DOCK || id == ID_DNS_MODE ? 3 : 2;
+    int count = id == ID_LANG ? LOFT_LANGS : id == ID_KIND ? (int)ARRAYSIZE(kinds) : id == ID_DOCK || id == ID_DNS_MODE ? 3 : 2;
     int rows = 0;
     for (int i = 0; i < count; i++) {
         if (id == ID_LANG && !loft_lang_available(i)) continue;
@@ -537,7 +563,7 @@ static void layout_choices(Win *w, int ww) {
     int id = w->extra[0], y = sc(8) - draw_offset();
     if (id == ID_LANG) { layout_lang(ww, 0); return; }
     Win *owner = chrome_win(w->anchor);
-    int count = id == ID_KIND ? 9 : id == ID_DOCK ? 3 : 2;
+    int count = id == ID_KIND ? (int)ARRAYSIZE(kinds) : id == ID_DOCK ? 3 : 2;
     int selected = selected_option(owner, id);
     for (int i = 0; i < count; i++)
         ui_menu_row(ID_OPTION + i, ww, &y, option_label(id, i), selected == i ? MENU_CHECK : MENU_PLAIN);
@@ -668,7 +694,7 @@ static void layout_edit(HWND hwnd, Win *w, int ww, int hh) {
     int ki = w->extra[1];
     (void)hwnd;
     (void)hh;
-    if (ki < 0 || ki > 8) ki = 0;
+    if (ki < 0 || ki >= (int)ARRAYSIZE(kinds)) ki = 0;
     field(w->ed[0], x, &y, bw, loft_t("name"));
     field(w->ed[1], x, &y, bw, loft_t("url"));
     field(w->ed[2], x, &y, bw, loft_t("path"));
@@ -1080,7 +1106,7 @@ int ui_capture(Win *w) {
 
 void ui_choose(Win *owner, int id, int index) {
     if (!owner || index < 0 || selected_option(owner, id) == index) return;
-    if (owner->kind == WK_EDIT && id == ID_KIND && index < 9) {
+    if (owner->kind == WK_EDIT && id == ID_KIND && index >= 0 && index < (int)ARRAYSIZE(kinds)) {
         owner->extra[1] = index;
     } else if (owner->kind == WK_SET) {
         LoftPrefs prev = g.prefs;
@@ -1108,7 +1134,7 @@ static void run_profile(int profile) {
 static void do_connect(void) {
     Sess *s = session_primary();
     if (s && (s->phase == PH_ON || s->phase == PH_CONNECTING)) session_disconnect_active();
-    else run_profile(s ? s->profile : g.active);
+    else run_profile(g.active >= 0 || !s ? g.active : s->profile);
 }
 
 /* drop_profile deletes profile i after a confirmation. Its sessions are
@@ -1183,6 +1209,7 @@ static int save_edit(Win *w) {
         if (!loft_normalize(&ps)) error = "profile.invalid";
         else if (!ps.key[0] && (idx < 0 || !g.prof[idx].has_key)) error = "need_key";
     }
+    int updated_key = idx >= 0 && *ps.key;
     int renamed = idx >= 0 && !loft_streq(g.prof[idx].name, ps.p.name);
     if (!error) {
         if (idx < 0) idx = store_add_parsed(&ps);
@@ -1194,6 +1221,7 @@ static int save_edit(Win *w) {
     ed_set(w->ed[key_field], "");
     w->extra[0] = idx;
     if (renamed) session_profile_changed(&g.prof[idx], TC_RENAME);
+    if (updated_key) offer_reconnect(idx);
     tray_update();
     return 1;
 }
@@ -1635,7 +1663,7 @@ void open_edit(int profile) {
     w->extra[3] = 1;
     if (profile >= 0 && profile < g.nprof) {
         LoftProfile *p = &g.prof[profile];
-        for (i = 0; i < 9; i++)
+        for (i = 0; i < (int)ARRAYSIZE(kinds); i++)
             if (loft_streq(p->kind, kinds[i])) ki = i;
         w->extra[1] = ki;
         w->extra[2] = p->tun ? 1 : 0;

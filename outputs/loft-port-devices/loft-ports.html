@@ -1,0 +1,765 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>loft · Устройства на порту</title>
+<style>
+:root{
+  --ink:#1A1714; --menu:#211D19; --menu-hover:#2A2520; --menu-on:#3A332C; --menu-line:rgba(243,237,228,.1);
+  --menu-text:#D9CFC2; --menu-mute:#A69A8C; --lamp:#E8B84A; --snow:#F3EDE4;
+  --bg:#F3EDE4; --surface:#FBF8F3; --field:#FFFDF9; --th:#ECE4D8; --line:#E2D8CA; --line-soft:#EEE6DA; --stroke:#CFC4B6;
+  --text:#1A1714; --text-2:#3A332C; --mute:#6B6157; --link:#8A4E1C;
+  --ok-bg:#F6E7BF; --ok-fg:#5A430E; --warn-bg:#F3DCC6; --warn-fg:#7A3F12; --bad:#8A1F17; --off:#8A7E72;
+  --sans:"Avenir Next",Avenir,"Helvetica Neue","Segoe UI",ui-sans-serif,system-ui,sans-serif;
+  --mono:"SF Mono",Menlo,Consolas,ui-monospace,monospace;
+  --hdr:64px; --side:264px; --rail:72px;
+  color-scheme:light;
+}
+/* своя страница, без внешнего каркаса: сброс отступов и прокрутка только в .main */
+html,body{height:100%;margin:0;padding:0;overflow:hidden}
+img{max-width:100%}
+body{background:var(--bg);color:var(--text);font:400 14px/22px var(--sans);-webkit-font-smoothing:antialiased}
+*{box-sizing:border-box}
+a{color:var(--link)}
+button{font:inherit}
+:focus-visible{outline:2px solid var(--lamp);outline-offset:2px}
+.mono{font-family:var(--mono);font-size:13px}
+.mute{color:var(--mute)}
+.num{font-variant-numeric:tabular-nums}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:12px;min-width:92px;height:40px;padding:0 20px;border:1px solid var(--ink);border-radius:4px;background:transparent;color:var(--ink);font-size:14px;font-weight:500;cursor:pointer;white-space:nowrap;text-decoration:none}
+.btn:hover{background:var(--th)}
+.btn.pri{background:var(--ink);color:var(--snow)}
+.btn.pri:hover{background:#2E2822}
+.btn.sm{height:32px;padding:0 14px;gap:8px;min-width:0;font-size:13px}
+.btn.ghost{border-color:transparent}
+.btn.danger{border-color:var(--bad);color:var(--bad)}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.sw{position:relative;display:inline-flex;align-items:center;gap:10px;cursor:pointer}
+.sw input{position:absolute;opacity:0;width:1px;height:1px}
+.sw i{width:36px;height:20px;border-radius:10px;background:var(--stroke);position:relative;flex:0 0 36px;transition:background .15s}
+.sw i::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:8px;background:#fff;transition:transform .15s}
+.sw input:checked+i{background:var(--ink)}
+.sw input:checked+i::after{transform:translateX(16px)}
+.sw input:focus-visible+i{outline:2px solid var(--lamp);outline-offset:2px}
+.fld{position:relative;margin-top:8px}
+.fld label{position:absolute;top:-9px;left:10px;padding:0 4px;background:var(--surface);font-size:12px;line-height:16px;color:var(--mute);pointer-events:none}
+.fld input,.fld select{width:100%;height:44px;border:1px solid var(--stroke);border-radius:4px;padding:0 44px 0 14px;background:var(--surface);color:var(--text);font:inherit;font-size:15px}
+.fld input:focus,.fld select:focus{outline:none;border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+:root{--menu-line-strong:#5A5047;--diff-a:#E4EED8;--diff-r:#F6DCD6;--bad-bg:#F6DCD6;--led-link:#5E9E4C;--led-act:#E8B84A;--led-warn:#D08A2A}
+.face{--edge:20px;container-type:inline-size;background:#524A42;color:var(--snow);border-radius:6px;padding:16px var(--edge) 14px;box-shadow:inset 0 -3px 0 #2A2520}
+.face-id{display:flex;align-items:center;gap:10px;margin-bottom:14px;font-size:13px}
+.face-id>span:nth-child(2){display:flex;flex-direction:column;line-height:16px}
+.face-id .mono{font-size:11px;color:var(--menu-mute)}
+.face-st{margin-left:auto;color:var(--menu-mute);font-size:12px}
+.ports{display:flex;flex-wrap:wrap;gap:10px 8px}
+.port{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;width:64px;padding:0;border:0;background:transparent;color:var(--menu-text);cursor:pointer;font:inherit}
+.port:not(.leds-in){padding-top:14px}
+.port .jack{position:relative;width:44px;height:40px;display:flex;align-items:center;justify-content:center;padding-top:6px;border-radius:3px 3px 2px 2px;background:#2E2822;border-bottom:5px solid var(--vc,var(--menu-line-strong));box-shadow:inset 0 0 0 1px #1A1714,0 1px 0 #1A1714;font:600 12px/1 var(--sans);color:var(--snow);font-variant-numeric:tabular-nums;overflow:hidden}
+.port .jack::before{content:"";position:absolute;left:8px;right:8px;top:9px;bottom:6px;background:#0E0C0A;clip-path:polygon(22% 0,78% 0,78% 18%,100% 18%,100% 100%,0 100%,0 18%,22% 18%);pointer-events:none}
+/* contacts: background:repeating-linear-gradient(90deg,#C4A035 0 1.5px,#0E0C0A 1.5px 3px) 50% 88%/72% 6px no-repeat,#0E0C0A */
+.port .jnum{position:relative;z-index:1;text-shadow:0 0 4px #0E0C0A}
+.port .pn{max-width:64px;font-size:11px;line-height:14px;color:var(--menu-mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.port .led{position:absolute;top:2px;left:50%;margin-left:-3px;width:6px;height:6px;min-width:6px;min-height:6px;padding:0;border:0;display:block;flex:none;border-radius:3px;background:#1A1714}
+.port .leds{position:absolute;top:2px;left:50%;transform:translateX(-50%);display:flex;gap:4px;pointer-events:none}
+.port .leds .led{position:static;margin:0}
+.port.leds-in .leds{top:3px;left:3px;right:3px;transform:none;justify-content:space-between}
+.port.leds-in .led{width:8px;height:5px;min-width:8px;min-height:5px;border-radius:1px}
+.led.on{background:var(--led-link);box-shadow:0 0 6px rgba(94,158,76,.7)}
+.led.on.warn{background:var(--led-warn);box-shadow:0 0 6px rgba(208,138,42,.75)}
+.led.act-on{background:var(--led-act);box-shadow:0 0 6px rgba(232,184,74,.7)}
+@keyframes led-act{0%,40%{background:var(--led-act);box-shadow:0 0 7px rgba(232,184,74,.85)}50%,100%{background:#1A1714;box-shadow:none}}
+.led.on.act{animation:led-act .4s steps(1,end) infinite}
+.port:hover .jack{box-shadow:inset 0 0 0 1px var(--menu-mute),0 1px 0 #1A1714}
+.port.sel .jack{box-shadow:0 0 0 2px var(--lamp)}
+.port.sel .pn{color:var(--snow)}
+.port.off .jack{opacity:.45}
+.port.off .pn{text-decoration:line-through}
+.port.gw{cursor:default;margin-right:12px}
+.port.gw .jack{background:#3A332C;border-bottom-color:var(--snow)}
+.port.add .jack{background:transparent;border:1px dashed var(--menu-mute);border-bottom-width:1px;box-shadow:none;color:var(--menu-mute)}
+.port.add .jack::before{background:#0E0C0A;opacity:.35}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:14px;padding-top:12px;border-top:1px solid var(--menu-line);font-size:12px;color:var(--menu-text)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:10px;height:10px;border-radius:2px;display:inline-block}
+.legend .led{width:6px;height:6px;min-width:6px;min-height:6px;padding:0;border-radius:3px;background:#2A2520}
+.legend .led.rect{width:8px;height:5px;min-width:8px;min-height:5px;border-radius:1px}
+.sg{display:grid;margin-right:calc(-1 * var(--edge));grid-template-columns:fit-content(clamp(82px,18%,148px)) minmax(0,1fr) clamp(64px,10%,80px);--row:40px;--pitch:68px}
+.sg.compact .sg-side{display:none}
+.sg.compact .sg-wrap{grid-column:span 2}
+.sg-side,.sg-ports{display:grid;align-content:start;align-items:center;grid-auto-rows:var(--row);grid-template-rows:auto;row-gap:8px}
+.sg-side{grid-template-columns:minmax(0,1fr);margin-left:calc(-1 * var(--edge));padding-inline:16px;box-shadow:inset -1px 0 var(--menu-line)}
+.sg-lab{display:flex;flex-direction:column;justify-content:center;align-items:center;min-width:0;color:var(--snow)}
+.sg-lab b,.sg-lab .sub{max-width:100%}
+.sg-lab b{font-size:14px;font-weight:600;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sg-lab .sub{font-size:12px;line-height:16px;color:var(--menu-mute)}
+/* Leave room inside the scroll clip for the top edge of the port highlight. */
+.sg-wrap{min-width:0;margin-top:-2px;padding-top:2px;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory}
+.sg-wrap.moving{scroll-snap-type:none}
+.sg-wrap.ready{scrollbar-width:none}
+.sg-wrap.ready::-webkit-scrollbar{display:none}
+.sg-ports{grid-template-columns:repeat(var(--count),var(--pitch));width:max-content}
+.sg-ports .port{scroll-snap-align:start}
+.sg .port{width:100%;min-width:0}
+.sg .port .pn{max-width:calc(100% - 4px);color:var(--menu-text)}
+.sg-ports .port .pn{font-size:clamp(10px,calc(var(--pitch) / 6),11px)}
+.sg .port:focus-visible{outline-offset:-2px;border-radius:4px}
+.sg .port.gw{margin-right:0}
+.sg-add{box-shadow:inset 1px 0 var(--menu-line)}
+.sg-add .jack{padding-top:0}
+.sg-add .jack::before{top:7px;bottom:7px}
+.sg-add .jack .jnum{font-size:20px;font-weight:400;line-height:1}
+.sg-add .port:hover .jack{border-color:var(--lamp);color:var(--lamp)}
+.sg-nav{display:flex;align-items:center;gap:12px;margin:8px 0 -6px}
+.sg-nav[hidden]{display:none}
+.sg-nav button{flex:none;display:grid;place-items:center;width:36px;height:36px;padding:0;background:transparent;border:1px solid rgba(243,237,228,.22);color:var(--snow);border-radius:6px;cursor:pointer;touch-action:manipulation}
+.sg-nav button:hover:enabled{background:var(--menu-line);border-color:var(--menu-mute)}
+.sg-nav button:active:enabled{background:rgba(232,184,74,.16);border-color:var(--lamp);color:var(--lamp)}
+@media (prefers-reduced-motion:no-preference){
+ .sg-nav button{transition:transform .18s ease-out,background-color .16s,border-color .16s,color .16s,opacity .16s}
+ .sg-nav button:active:enabled{transform:translateY(1px) scale(.93);transition-duration:.06s}
+}
+.sg-nav button:disabled{opacity:.35;cursor:default}
+.sg-nav button:first-child svg{transform:rotate(180deg)}
+.sg-nav input{appearance:none;min-width:0;flex:1;margin:0;height:36px;cursor:pointer;background:transparent;--track:#362F29}
+.sg-nav input::-webkit-slider-runnable-track{height:8px;border-radius:5px;background:var(--track)}
+.sg-nav input::-moz-range-track{height:8px;border-radius:5px;background:var(--track)}
+.sg-nav input::-webkit-slider-thumb{appearance:none;width:var(--thumb);height:8px;border-radius:5px;background:var(--lamp);cursor:grab}
+.sg-nav input::-moz-range-thumb{width:var(--thumb);height:8px;border:0;border-radius:5px;background:var(--lamp);cursor:grab}
+.sg-nav input:is(:active,:hover){--lamp:#FACF6A}
+.sg-nav input:focus-visible{outline-offset:-2px}
+.face .legend{overflow-wrap:anywhere}
+.face .legend i{flex:none}
+@container (max-width:440px){
+ .sg-side{padding-inline:12px}
+ .sg-lab b{font-size:13px}.sg-lab .sub{font-size:11px}
+ .sg .port .jack{width:40px}.sg .port .pn{font-size:10px}
+}
+.pj{width:40px;height:36px;margin:0 auto;display:inline-flex;align-items:center;justify-content:center;gap:3px;border:1px solid rgba(243,237,228,.22);border-radius:5px;background:transparent;color:var(--snow);cursor:pointer;font:inherit;padding:0}
+.pj.in{background:var(--menu-line);border-color:rgba(243,237,228,.34)}
+.pj:hover{border-color:var(--menu-mute)}
+.pj.on{border-color:var(--lamp);box-shadow:0 0 0 1px var(--lamp)}
+.pj .pj-ico{font-size:14px;font-weight:700;line-height:1;width:12px;text-align:center}
+.pj .chev{width:0;height:0;border-left:3px solid transparent;border-right:3px solid transparent;border-top:4px solid currentColor;opacity:.55;margin-top:1px}
+.pj.on .chev{transform:rotate(180deg);margin-top:0;margin-bottom:1px}
+.pj-menu{position:fixed;z-index:80;min-width:248px;padding:6px 0;background:var(--menu);border:1px solid #3A332C;border-radius:6px;box-shadow:0 12px 28px rgba(0,0,0,.35)}
+.pj-menu button{display:flex;align-items:center;gap:10px;width:100%;padding:10px 16px;border:0;background:none;color:var(--snow);font:inherit;font-size:14px;text-align:left;cursor:pointer}
+.pj-menu button:hover{background:var(--menu-hover)}
+.pj-menu button[aria-checked="true"]{background:var(--menu-on)}
+.pj-menu button:disabled{opacity:.45;cursor:not-allowed}
+.pj-menu button:disabled:hover{background:none}
+.pj-menu .pj-ico{width:16px;flex:0 0 16px;text-align:center;font-weight:700}
+.sg-lab .sub{display:flex;align-items:center;gap:5px;color:#d7cbbb}
+.swatch{width:8px;height:8px;border-radius:2px;display:inline-block;background:var(--swatch);flex:none}
+.sg .sg-ports .port .jack{border-bottom:0;padding:1px 0 0}
+.sg .sg-ports .port .jack::before{bottom:11px}
+.stripe{position:absolute;display:flex;inset:auto 0 0;height:5px;gap:1px;background:#28221c}
+.stripe i{flex:1}
+.sg-ports .port:hover .jack{box-shadow:0 0 0 1px var(--lamp)}
+.sg-ports .port:active .jack{transform:translateY(1px)}
+.sg-ports .pj{width:44px;height:36px;border-radius:6px;gap:5px;touch-action:manipulation}
+.pj.out{color:#d1c6b8;border-color:#ffffff30}
+.pj.in{background:#ffffff24;border-color:#ffffff69;color:white}
+.pj.tag{color:#ffda79;border-color:#e4b450b5;background:#d998181d}
+.pj:hover{border-color:var(--snow);background:#ffffff24}
+.pj.on{border-color:var(--lamp)}
+.face .legend{display:flex;align-items:center;justify-content:center;gap:8px 26px;color:#efe7dc;margin-top:12px;padding-top:12px}
+.legend b{width:18px;height:18px;display:inline-grid;place-items:center;line-height:1;color:#f8f2e8;font-size:13px;font-weight:650}
+.pj.tag .pj-ico,.legend .tag,.pj-menu .tag .pj-ico{color:#ffda79;font-weight:400}
+html{overflow:auto}body{overflow:visible;height:auto}body:has(dialog[open]){overflow:hidden}html:has(dialog[open]){overflow:hidden}
+:root{--green:#417341;--text-muted:#776b5e;--gold:#ffda79}
+h1,h2,h3,p{margin:0}b,strong,h1,h2,h3{font-weight:600}button,select{cursor:pointer}button{color:inherit}button svg,a svg,.inline svg{flex:none;vertical-align:middle}
+button:disabled{cursor:default}input[type=radio],input[type=checkbox]{accent-color:var(--ink)}[hidden]{display:none!important}
+.shell{max-width:1076px;padding:0 32px;margin:auto}
+header{background:var(--ink);color:var(--snow)}
+header .shell,.brand,.tools,nav,nav a,.demo,.inline,.titlebar,.rowtop,.stat,.operations,.split,.reset,.iconbtn,.text-action,.member,.trail,.networks,.detailtitle,.statusbtn,.faceFoot,.route,.chip,.close,.section-label{display:flex;align-items:center}
+header .shell{height:64px;gap:40px}
+.brand{gap:9px;color:inherit;text-decoration:none}.brand b{font-size:23px;letter-spacing:-.05em}
+nav{height:100%;gap:27px}nav a{height:100%;font-weight:500;position:relative;text-decoration:none;color:#c0b5a7}
+nav a:hover,nav a[aria-current]{color:var(--snow)}nav a[aria-current]::after{content:'';position:absolute;inset:auto 0 0;height:3px;background:var(--lamp)}
+.tools{margin-left:auto;gap:14px}.demo{font-size:12px;gap:7px;color:var(--menu-text)}.demo i{width:7px;height:7px;border-radius:50%;background:var(--lamp)}
+.iconbtn,.reset,.close,.text-action,.chip,.statusbtn,.smallink,.aslink{border:0;background:transparent;padding:0;justify-content:center;line-height:1.35}
+.reset,.iconbtn,.close{width:34px;height:34px;flex:none;border-radius:5px;color:var(--mute)}
+.reset{color:var(--menu-text);margin-right:-8px}.reset:hover{background:#ffffff18;color:var(--lamp)}
+.iconbtn:hover,.close:hover{background:var(--th);color:var(--ink)}.text-action,.smallink,.aslink{gap:6px;color:var(--link);font-weight:500;font-size:13px}
+.text-action:hover,.smallink:hover,.aslink:hover{text-decoration:underline}
+main.shell{padding-top:30px;padding-bottom:38px}
+.titlebar,.rowtop,.section-label,.split,.faceFoot{justify-content:space-between;gap:12px}
+h1{font-size:28px;line-height:36px;letter-spacing:-.025em}h2{font-size:20px;line-height:28px;letter-spacing:-.016em}
+.titlebar{margin-bottom:20px}
+.mode{display:flex;gap:3px;background:#e8dfd1;padding:3px;border-radius:6px}
+.mode button{border:0;background:none;color:var(--mute);padding:6px 12px;border-radius:4px;font-size:13px;font-weight:500;line-height:20px}
+.mode .active{color:var(--snow);background:var(--ink)}
+.face{padding-top:22px;padding-bottom:16px;border-radius:9px;--pitch:84px}
+.sg{grid-template-columns:fit-content(135px) minmax(0,1fr) clamp(70px,9%,84px);--row:36px}
+.sg-side,.sg-ports{row-gap:11px}.sg-side{padding-inline:19px}.sg-lab{gap:1px}
+.sg-wrap{padding-top:6px;margin-top:-6px}
+.sg-ports .port[aria-pressed=true] .jack{box-shadow:0 0 0 2px var(--lamp)}
+.sg-ports .port[aria-pressed=true] .pn{color:var(--gold);font-weight:600}
+.sg-ports .port .pn,.sg .pn{font-size:12px;line-height:17px}
+.port{gap:7px}.sg-ports .port:focus-visible{outline-offset:-1px}
+.counter,.legend .counter{display:grid;place-items:center;background:var(--gold);font:600 11px/1 var(--sans);color:var(--ink);min-width:17px;height:17px;padding:0 3px;border-radius:10px;font-variant-numeric:tabular-nums}
+.port .counter{position:absolute;left:calc(50% + 12px);top:11px;box-shadow:0 0 0 2px #524A42;pointer-events:none}
+.port:not(.leds-in) .counter{top:25px}
+.sg-ports .pj{cursor:default;height:30px;width:42px}
+.sg-ports .pj.out{border-color:transparent;background:transparent;color:#c8bfb4}
+.sg-ports .pj.in{background:#ffffff16;border:1px solid #ffffff53}
+.sg-ports .pj.tag{background:#e8b84a14;border-color:#e8b84a80}
+.faceFoot{margin-top:17px;padding-top:13px;border-top:1px solid #ffffff1c}
+.faceFoot .legend{border:0;justify-content:flex-start;gap:10px 22px;padding:0;margin:0;font-size:12px}
+.faceFoot .legend span{gap:7px}.faceFoot .legend b:not(.counter){width:auto}
+.faceFoot .text-action{color:var(--gold);white-space:nowrap;font-size:12px}.faceFoot svg{transform:rotate(90deg)}
+.faceFoot .expanded svg{transform:rotate(-90deg)}
+.slot{margin-top:28px}.rowtop{margin:0 0 14px}.detailtitle{gap:12px;flex-wrap:wrap}
+.countertext{color:var(--mute);font-size:13px;white-space:nowrap}
+.detailtitle h2{overflow-wrap:anywhere;min-width:0}.detailtitle .sep{color:#978677;padding-inline:3px}
+.btn{gap:8px;font-weight:500;padding:0 16px}
+.sheet{border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface)}
+.line{display:grid;align-items:center;gap:12px;padding:15px 20px;min-height:74px}
+.line+.line{border-top:1px solid var(--line-soft)}
+.line.device{grid-template-columns:minmax(200px,1.35fr) minmax(148px,.92fr) minmax(145px,.95fr) minmax(194px,1.05fr) 32px}
+.line.rule{grid-template-columns:minmax(145px,.9fr) minmax(117px,.8fr) minmax(190px,1.18fr) minmax(192px,1.12fr) 72px}
+.line.heading{background:var(--th);padding-block:10px;min-height:40px;color:var(--text-2);font-size:12px;font-weight:600}
+.line:not(.heading):hover{background:#fffcf6}
+.member{min-width:0;gap:13px}.member>div{min-width:0}.member b{display:block;color:var(--ink);overflow-wrap:anywhere;font-size:15px}
+.member small,.line small{display:block;color:var(--mute);font-size:12px;line-height:18px;margin-top:1px}
+.device-icon{color:#5d4c38;flex:none;height:38px;width:38px;display:grid;place-items:center;background:#f1e9dd;border-radius:9px}
+.statusbtn{display:inline-flex;gap:7px;padding:6px 8px;margin-left:-8px;border-radius:5px;font-size:13px}
+.statusbtn:hover,.statusbtn:focus-visible{background:var(--th)}
+.online{color:var(--green)}.offline{color:var(--mute)}
+.statusbtn svg{transform:rotate(90deg);opacity:.72}
+.stat{gap:7px;font-size:13px}
+.stat::before,.statusbtn::before{content:'';width:7px;height:7px;border-radius:50%;flex:none;background:var(--led-link)}
+.offline::before{background:#b3a797}
+.waiting{color:#955619}.waiting::before{background:#cc862c}
+.ip{display:flex;align-items:center;gap:7px;font-size:13px;white-space:nowrap}.ip svg{color:#956827}
+.chip{background:#efe7d9;border:1px solid #e8ddcb;border-radius:5px;gap:6px;max-width:100%;font-size:12px;font-weight:500;padding:6px 8px;color:var(--text-2);font-variant-numeric:tabular-nums}
+.chip:hover{background:#e8dbc1}.chip svg{opacity:.7}.rulelinks{display:flex;align-items:flex-start;flex-direction:column;gap:5px}
+.waitingline .chip{background:transparent;border-style:dashed;border-color:var(--stroke)}.rulelinks .waiting,.line .waiting{color:#945414}
+.tailnote{margin:15px 2px 0;color:var(--mute);display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:20px}
+.tailnote svg{margin-top:2px;flex:none}.operations{gap:4px;justify-content:flex-end}
+.linkline{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.linkline>a,.line a{color:var(--link);font-size:12px;text-decoration:none}.line a:hover{text-decoration:underline}
+.empty{padding:42px 12px;text-align:center;color:var(--mute)}
+#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);border-radius:6px;background:var(--ink);color:var(--snow);max-width:calc(100% - 24px);width:max-content;padding:11px 20px;box-shadow:0 5px 15px #1a171426;font-size:13px;z-index:20;pointer-events:none}
+#toast:empty{display:none}
+dialog{background:var(--surface);color:var(--text);border:none;margin:auto;padding:0;border-radius:10px;box-shadow:0 16px 70px #10090055;width:544px;max-width:calc(100vw - 28px);max-height:calc(100dvh - 38px)}
+dialog::backdrop{background:#1a171480}
+dialog form{display:flex;flex-direction:column;max-height:calc(100dvh - 38px)}
+.modalHead,.modalFoot{flex:none;display:flex;align-items:center;gap:10px;padding:20px 26px}
+.modalHead{padding-bottom:10px;justify-content:space-between}.modalHead h2{font-size:22px}.close{margin-right:-7px}
+.modalFoot{border-top:1px solid var(--line);padding-block:15px}.modalFoot .spacer{flex:1}
+.modalBody{padding:8px 26px 22px;overflow:auto;display:flex;flex-direction:column;gap:16px;min-height:0}
+.modalBody>*{flex-shrink:0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.grid>*{min-width:0}
+.fld select,.fld input{padding:0 10px}.fld select{padding-right:22px}
+.fld label{background:var(--surface)}
+.modalBody h3,.modalBody legend{font-size:14px;font-weight:600;padding:0;line-height:20px;margin-bottom:8px}
+.modalBody fieldset{margin:0;border:0;padding:0;min-width:0}
+.opts{border:1px solid var(--line);overflow:hidden;border-radius:7px;background:var(--field)}
+label.choice{display:grid;align-items:center;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;padding:10px 12px;cursor:pointer;min-height:56px}
+label.choice+label.choice{border-top:1px solid var(--line-soft)}
+.choice:hover{background:#faf4ea}.choice:has(:checked){background:#faf1d8;box-shadow:inset 0 0 0 1px #b48b36;border-radius:5px}
+.choice input{width:16px;height:16px;margin:0;accent-color:var(--ink)}
+.choice .device-icon{background:transparent;width:24px;height:28px}.choice .member{gap:9px}
+.choice .member b{font-size:14px}.choice small{font-size:12px;color:var(--mute);display:block;line-height:16px}
+.route{flex-wrap:wrap;gap:5px 10px;border-radius:6px;background:var(--th);padding:10px 13px;font-size:13px}
+.route .mono{font-size:12px}.route .to{color:var(--link);font-weight:600}.route b{overflow-wrap:anywhere}
+.hint{color:var(--mute);font-size:13px;line-height:19px}.warn{color:var(--warn-fg)}
+#problem:empty{display:none}#problem{color:var(--bad);font-size:13px}
+.checkbox{display:flex;align-items:center;gap:8px;cursor:pointer}.checkbox input{margin:0;width:16px;height:16px}
+.note-ids{padding:12px;background:var(--th);border-radius:6px;display:grid;gap:5px}
+.note-ids p{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.note-ids b{font-size:13px;font-weight:500}
+@media(min-width:900px){.line.device{grid-template-columns:minmax(180px,1.4fr) minmax(132px,1fr) minmax(110px,.9fr) minmax(166px,1fr) 32px}}
+@media(max-width:899px){
+.shell{padding-inline:20px}.line{padding:13px 15px;gap:8px}.device-icon{width:30px;height:34px}
+.line.device{grid-template-columns:minmax(150px,1.1fr) minmax(127px,.92fr) minmax(100px,.8fr) minmax(160px,1fr) 32px}
+.line.rule{grid-template-columns:minmax(105px,.86fr) minmax(95px,.68fr) minmax(130px,1fr) minmax(145px,1fr) 64px}
+.member{gap:9px}.face{--edge:14px}.sg-side{padding-inline:11px}.sg-ports .port .pn{font-size:10px}.sg .port .jack{width:40px}.port .counter{left:calc(50% + 9px)}
+}
+@media(max-width:745px){
+header .shell{height:auto;flex-wrap:wrap;gap:0;padding-top:12px}.brand b{font-size:21px}
+.tools{gap:10px}nav{width:100%;height:44px;order:3;gap:24px}.shell{padding-inline:15px}
+main.shell{padding-top:20px}.titlebar{flex-wrap:wrap;margin-bottom:15px}.titlebar h1{font-size:24px;line-height:31px}
+.line.heading{display:none}.line{padding:14px;gap:9px 5px}.line.device{grid-template-columns:minmax(130px,1fr) auto 30px}
+.line.device .member{grid-column:1/3;grid-row:1}.line.device .ip{grid-column:1;grid-row:2}.line.device .status{grid-column:2/4;grid-row:2;justify-self:end}
+.line.device .rulelinks{grid-column:1/4;grid-row:3;gap:5px;flex-direction:row;flex-wrap:wrap;align-items:center}.line.device .edit{grid-column:3;grid-row:1}
+.line.rule{grid-template-columns:1fr auto;gap:9px 6px}.line.rule .member{grid-column:1;grid-row:2}.line.rule .from{grid-column:2;grid-row:2;align-self:start}
+.line.rule .stat{grid-row:3;grid-column:1/3}.line.rule .operations{grid-row:1;grid-column:2}
+.detailtitle{display:block}.detailtitle h2{font-size:18px}
+.detailtitle .countertext{display:block}.rowtop{align-items:center;flex-wrap:wrap}
+.slot{margin-top:20px}.face{padding-block:16px 12px;--edge:12px}.sg{grid-template-columns:fit-content(94px) minmax(0,1fr) 63px}
+.sg-side{padding-inline:8px}.sg-lab b{font-size:12px}.sg-lab .sub{font-size:10px}.sg-ports .pj{width:38px}
+.faceFoot{flex-wrap:wrap;gap:10px;margin-top:13px;padding-top:10px}.faceFoot .legend{gap:7px 15px;font-size:11px}
+.sg .port .pn{font-size:10px}.btn{padding-inline:12px;font-size:13px;min-width:0;height:38px;gap:5px}
+.line.device .ip{font-size:12px}.statusbtn{font-size:12px}.sg .port .jack{width:40px}.line.rule .member b,.member b{font-size:14px}
+.line.rule .member small,.line.rule .from small{font-size:11px}.statusbtn{margin-right:-5px}.line.rule .member .device-icon{display:none}.line.device .status{margin-right:7px}
+}
+@media(max-width:520px){
+.mode button{font-size:12px;line-height:17px;padding:6px 10px}.modalHead,.modalFoot{padding:13px 15px}
+.modalHead{padding-bottom:6px}.modalHead h2{font-size:20px}.modalBody{padding:8px 15px 16px;gap:14px}
+.modalFoot{gap:8px}dialog{border-radius:8px;width:calc(100% - 16px);max-width:calc(100% - 16px);max-height:calc(100dvh - 16px)}dialog form{max-height:calc(100dvh - 16px)}
+.grid{gap:10px}.fld input,.fld select{font-size:14px;padding-inline:8px}.fld label{font-size:11px}
+.choice .member .device-icon{display:none}.choice .member b{font-size:13px;line-height:18px}label.choice{padding:10px;gap:8px}.choice .stat{font-size:11px;gap:4px}
+.route{gap:4px 8px}.route .mono{font-size:11px}input[type=checkbox]{flex-shrink:0}
+}
+@media(max-width:380px){.shell{padding-inline:10px}.rowtop .btn{font-size:12px;padding-inline:9px}.detailtitle h2{font-size:16px}.line{padding-inline:10px}.faceFoot .legend{gap:5px 10px}.modalBody{padding-inline:12px}.modalFoot{padding-inline:12px}.btn{padding-inline:10px}.modalFoot .sw{gap:6px;font-size:12px}}
+@media(prefers-reduced-motion:reduce){.led.on.act{animation:none;background:var(--led-act)}}
+
+@media(max-width:355px){.modalFoot{gap:4px;padding-inline:9px}.modalFoot .btn{padding-inline:7px;font-size:12px}.modalFoot .sw{font-size:11px;gap:4px}.choice .stat{font-size:10px}.grid{gap:8px}.grid select{font-size:12px}.choice .member small{font-size:11px}}
+@media(max-width:355px){.grid #fwKind{font-size:11px;padding-left:4px;padding-right:2px}}
+@media(max-height:635px) and (max-width:520px){
+ .modalHead{padding-block:7px 3px}.modalHead h2{font-size:18px}.modalFoot{padding-block:9px}
+ .modalBody{gap:11px;padding-bottom:10px}.choice .member b{line-height:16px}
+ .modalBody legend{margin-bottom:4px}label.choice{min-height:48px;padding-block:6px}
+ .choice .member small{margin-top:0}.route{padding:7px 9px}.hint{font-size:12px;line-height:17px}
+ .grid .fld input,.grid .fld select{height:39px}
+}
+
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-status" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="4.5" rx="1"/><rect x="13.5" y="10.5" width="7" height="10" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/></symbol>
+  <symbol id="i-loft" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M5 9 9.5 3.5 14 9v7h6v5H5Z"/><path d="M7.5 10h3v4h-3z"/></symbol>
+  <symbol id="i-net" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></symbol>
+  <symbol id="i-dom" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M4 20h16"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7 9l5-5 5 5M4 20h16"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M5.64 5.64l1.56 1.56M16.8 16.8l1.56 1.56M3.5 12h2.2M18.3 12h2.2M5.64 18.36l1.56-1.56M16.8 7.2l1.56-1.56"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></symbol><symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.6 5.1A10.7 10.7 0 0 1 12 5c6.4 0 10 7 10 7a17.4 17.4 0 0 1-2.9 3.9M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.8 9.8 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v1"/></symbol>
+</svg>
+
+
+<header><div class="shell">
+<a class="brand" href="#segments" aria-label="Loft, сегменты сети"><svg width="28" height="28" viewBox="0 0 96 96" aria-hidden="true"><path fill="#F3EDE4" d="M37.7640 6.7191 A0.9600 0.9600 0 0 1 39.0071 6.7437 L57.6000 29.5200 L57.6000 63.7600 A4.4000 4.4000 0 0 0 62.0000 68.1600 L84.8000 68.1600 A3.2000 3.2000 0 0 1 88.0000 71.3600 L88.0000 86.1600 A3.8400 3.8400 0 0 1 84.1600 90.0000 L21.4400 90.0000 A3.8400 3.8400 0 0 1 17.6000 86.1600 L17.6000 29.5200 Z"/><path fill="#E8B84A" d="M31.3600 36.2400 H43.8400 A2.5600 2.5600 0 0 1 46.4000 38.8000 V55.5200 A2.5600 2.5600 0 0 1 43.8400 58.0800 H31.3600 A2.5600 2.5600 0 0 1 28.8000 55.5200 V38.8000 A2.5600 2.5600 0 0 1 31.3600 36.2400 Z"/></svg><b>loft</b></a>
+<nav aria-label="Разделы"><a id="tab-segments" href="#segments">Сегменты сети</a><a id="tab-forward" href="#forward">Переадресация</a></nav>
+<div class="tools"><span class="demo"><i></i>Демоверсия</span><button type="button" class="reset" data-act="reset" title="Сбросить демо" aria-label="Сбросить демо"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg></button></div>
+</div></header>
+<main id="main" class="shell"></main>
+<dialog id="modal" aria-labelledby="modalName"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script>
+'use strict';
+const $=s=>document.querySelector(s), modal=$('#modal');
+const ic=(id,s=20)=>'<svg width="'+s+'" height="'+s+'" aria-hidden="true"><use href="#'+id+'"/></svg>';
+const portActOn=()=>state.dual;
+function portLeds(link,busy,warn){
+ if(portActOn()) return `<span class="leds"><i class="led${link?' on':''}${warn?' warn':''}"></i><i class="led act${busy?' on':''}"></i></span>`;
+ return `<i class="led${link?' on':''}${warn?' warn':''}"></i>`;
+}
+function portBody(num,link,busy,vc,warn,colors){
+ const stripe=colors?`<span class="stripe" aria-hidden="true">${colors.map(c=>`<i style="background:${c}"></i>`).join('')}</span>`:'';
+ const leds=portLeds(!!link,!!busy,!!warn);
+ if(portActOn()) return `<span class="jack"${vc?` style="--vc:${vc}"`:''}>${leds}<span class="jnum">${num}</span>${stripe}</span>`;
+ return `${num==='+'?'':leds}<span class="jack"${vc?` style="--vc:${vc}"`:''}><span class="jnum">${num}</span>${stripe}</span>`;
+}
+
+let portObserver;
+function setupPorts(previous){
+ const wrap=$('.sg-wrap');
+ if(!wrap||!window.ResizeObserver)return;
+ const count=wrap.querySelectorAll('.port').length;
+ if(!count)return;
+ const nav=$('.sg-nav'),[prev,range,next]=nav.children;
+ let frame=0,pitch=0,first=previous?Number(previous.dataset.first)||0:0;
+ let reveal = true;
+ function sync(index){
+  first=Math.max(0,Math.min(index,+range.max));
+  wrap.dataset.first=first;
+  range.value=first;
+  prev.disabled=first===0;
+  next.disabled=first===+range.max;
+ }
+ function stop(){
+  if(!frame)return;
+  cancelAnimationFrame(frame);
+  frame=0;
+  range.step='1';
+  wrap.classList.remove('moving');
+ }
+ function move(index,animate=false){
+  const start=wrap.scrollLeft;
+  sync(index);
+  const end=first*pitch;
+  if(!animate||matchMedia('(prefers-reduced-motion: reduce)').matches){
+   stop();
+   wrap.scrollLeft=end;
+   return;
+  }
+  // Keep the requested port for rapid clicks, but start each glide at the current pixel.
+  cancelAnimationFrame(frame);
+  wrap.classList.add('moving');
+  range.step='any';
+  range.value=start/pitch;
+  const begin=performance.now();
+  function glide(now){
+   const t=Math.max(0,Math.min(1,(now-begin)/220));
+   const left=end+(start-end)*(1-t)**3;
+   wrap.scrollLeft=left;
+   range.value=left/pitch;
+   if(t<1&&wrap.isConnected)frame=requestAnimationFrame(glide);
+   else stop();
+  }
+  frame=requestAnimationFrame(glide);
+ }
+ prev.onclick=()=>move(first-1,true);
+ next.onclick=()=>move(first+1,true);
+ wrap.onpointerdown=range.onpointerdown=range.onkeydown=stop;
+ wrap.addEventListener('wheel',stop,{passive:true});
+ range.oninput=()=>move(+range.value);
+ wrap.onscroll=()=>{
+
+  if(pitch&&!frame)sync(Math.round(wrap.scrollLeft/pitch));
+ };
+ // Fit whole ports between the fixed columns, even as the side menu changes width.
+ portObserver=new ResizeObserver(([entry])=>{
+  const width=entry.contentRect.width;
+  if(!width)return;
+  const visible=Math.min(count,Math.max(1,Math.floor(width/56)));
+  pitch=width/visible;
+  wrap.style.setProperty('--pitch',pitch+'px');
+  range.max=count-visible;
+  range.style.setProperty('--thumb',`max(32px,${100*visible/count}%)`);
+  nav.hidden=visible===count;
+  wrap.classList.add('ready');
+  const selected = ports.findIndex(p=>p.id===state.active);
+  if(reveal || width !== Number(wrap.dataset.prior)){
+   first = Math.max(selected-visible+1,Math.min(first,selected));
+   reveal=false;wrap.dataset.prior=width;
+  }
+  move(first);
+ });
+ portObserver.observe(wrap);
+}
+
+
+const paths={
+ desktop:'M3 4h18v12H3z M9 20h6 M12 16v4',
+ laptop:'M4 5h16v12H4z M2 19h20',
+ phone:'M8 2.5h8q2 0 2 2v15q0 2-2 2H8q-2 0-2-2v-15q0-2 2-2z M11 18.5h2',
+ server:'M3 4h18v6H3z M3 14h18v6H3z M6 7h1 M6 17h1 M17 7h1 M17 17h1',
+ pin:'m10 3 10 10M12 5l-6 7-3 1 8 8 1-3 7-6M7 17l-5 5',
+ arrow:'M3 12h17m-6-6 6 6-6 6',
+ info:'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18M12 11v5M12 7.6v.2',
+ remove:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+ network:'M3 6h18v12H3z M7 10v4m3-4v4m4-4v4m3-4v4'
+};
+const icon=(name,size=21)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
+const escapeMap={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
+const e=s=>String(s??'').replace(/[&<>"']/g,x=>escapeMap[x]);
+const device=(id,name,kind,ip,online=true,pinned=false)=>({id,name,kind,ip,online,pinned});
+const port=(id,groups,devices,multi=false)=>({id,groups,devices,multi});
+const fresh=()=>({
+ active:'w7home',dual:true,expanded:true,next:5,
+ ports:[
+  port('nas',[1,2],[device('NAS-01','Хранилище','server','10.10.0.10',true,true)]),
+  port('macbook',[1,0],[device('MBP-01','MacBook Pro','laptop','10.10.0.11')]),
+  port('mobile',[1,0],[device('IOS-01','Телефон','phone','10.10.0.12',false)]),
+  port('office',[2,1],[device('OFF-01','Рабочий ПК','desktop','10.20.0.10'),device('OFF-02','Ноутбук','laptop','10.20.0.11'),device('OFF-03','Сервер','server','10.20.0.12',true,true)],true),
+  port('elena-pc',[1,0],[device('ELENA-01','Компьютер Елены','desktop','10.10.0.13',false)]),
+  port('router',[2,1],[device('RTR-01','Роутер','network','10.20.0.14',true,true)]),
+  port('and-book',[1,0],[device('AND-01','Ноутбук Андрея','laptop','10.10.0.14')]),
+  port('w7home',[1,2],[device('HOME-PC','Домашний ПК','desktop','10.10.0.16',true,true),device('NOTE-07','Ноутбук','laptop','10.10.0.15'),device('MINI-SRV','Мини-сервер','server','10.10.0.17',false,true)],true)
+ ],
+ rules:[
+  {id:1,port:'w7home',device:'HOME-PC',service:'RDP',ext:13389,to:3389,on:true},
+  {id:2,port:'w7home',device:'MINI-SRV',service:'SSH',ext:2222,to:22,on:true},
+  {id:3,port:'nas',device:'NAS-01',service:'HTTPS',ext:8443,to:443,on:true},
+  {id:4,port:'office',device:'OFF-02',service:'RDP',ext:13392,to:3389,on:true}
+ ]
+});
+const key='loft-demo-device-forward-1';
+let state=fresh();
+try{const saved=JSON.parse(localStorage.getItem(key));if(saved?.ports?.length && saved.rules && saved.ports.some(p=>p.id===saved.active))state=saved}catch{}
+let ports=state.ports;
+const chosen=()=>ports.find(p=>p.id===state.active);
+const atPort=id=>ports.find(p=>p.id===id);
+const atDevice=(p,id)=>p?.devices.find(d=>d.id===id);
+const count=p=>p.devices.filter(d=>d.online).length;
+const number=p=>ports.indexOf(p)+1;
+const isRules=()=>location.hash==='#forward';
+const svgDevice=d=>`<span class="device-icon">${icon(d.kind)}</span>`;
+const titleDevice=(d,sub)=>`<div class="member" title="${e(d.id)}">${svgDevice(d)}<div><b>${e(d.name)}</b><small>${sub}</small></div></div>`;
+const status=(on,yes='В сети',no='Не в сети')=>`<span class="stat ${on?'online':'offline'}">${on?yes:no}</span>`;
+const arrow=icon('arrow',15);
+const plus=ic('i-plus',17);
+const servicePorts={RDP:3389,SSH:22,HTTPS:443,TCP:8080,UDP:51820};
+const proto=s=>s==='UDP'?'UDP':'TCP';
+let toastTimer;
+function notify(msg){clearTimeout(toastTimer);$('#toast').textContent=msg;toastTimer=setTimeout(()=>$('#toast').textContent='',2900)}
+function persist(){try{localStorage.setItem(key,JSON.stringify(state))}catch{}}
+function button(act,what,cls='btn',value='',name=''){
+ return `<button type="button" class="${cls}" data-act="${act}" data-id="${e(value)}"${name?` aria-label="${e(name)}" title="${e(name)}"`:''}>${what}</button>`
+}
+const addButton=()=>button('new',plus+'Добавить правило','btn pri');
+const modeName=['Не входит','Без тега','С тегом VLAN'];
+const paint=['#d18a3d','#85a5cc'];
+function switchView(){
+ const cls=state.dual?' leds-in':'';
+ const jacks=ports.map(p=>{
+  const n=count(p),name=`Порт ${number(p)} · ${p.id} · ${n} из ${p.devices.length} в сети`;
+  const colors=p.groups.map((m,i)=>m?paint[i]:null).filter(Boolean);
+  return `<button type="button" class="port${cls}" data-act="port" data-id="${e(p.id)}" aria-pressed="${p===chosen()}" id="port-${number(p)}" aria-label="${e(name)}" title="${e(name)}">
+     ${portBody(number(p),n>0,n>0&&[1,4,8].includes(number(p)),null,false,colors)}
+     ${n>1?`<span class="counter">${n}</span>`:''}<span class="pn">${e(p.id)}</span></button>`;
+ }).join('');
+ const rows=state.expanded?['Домашняя','Офис']:['Домашняя'];
+ const side=rows.map((n,i)=>`<div class="sg-lab"><b>${n}</b><span class="sub"><i class="swatch" style="--swatch:${paint[i]}"></i>VLAN ${(i+1)*10}</span></div>`).join('');
+ const cells=rows.map((n,i)=>ports.map(p=>{
+  const m=p.groups[i];
+  return `<span class="pj ${['out','in','tag'][m]}" title="${e(p.id)} · ${n} · ${modeName[m]}" aria-label="${n} · ${modeName[m]}"><span class="pj-ico">${['—','✓','T'][m]}</span></span>`;
+ }).join('')).join('');
+ return `<section class="face" aria-label="Свич">
+  <div class="sg${state.expanded?'':' compact'}">
+   <div class="sg-side"><div class="sg-wan port gw${cls}" title="Шлюз 10.10.0.1">${portBody('G',true,false)}<span class="pn">шлюз</span></div>${side}</div>
+   <div class="sg-wrap" id="sg-ports" data-net="home"><div class="sg-ports" style="--count:${ports.length}">${jacks}${cells}</div></div>
+   <div class="sg-add"><button type="button" class="port add${cls}" data-act="addPort" aria-label="Добавить порт">${portBody('+',false,false)}<span class="pn">добавить</span></button></div>
+  </div>
+  <div class="sg-nav" hidden><button type="button" aria-label="Предыдущий порт">${ic('i-next',18)}</button><input type="range" min="0" value="0" aria-label="Прокрутка портов"><button type="button" aria-label="Следующий порт">${ic('i-next',18)}</button></div>
+  <div class="faceFoot"><div class="legend"><span><b>✓</b>Без тега</span><span><b class="tag">T</b>С тегом VLAN</span><span><b>—</b>Не входит</span><span><b class="counter">2</b>Устройств в сети</span></div>
+   ${button('more',(state.expanded?'Скрыть другие сегменты':'Показать другие сегменты')+ic('i-next',15),'text-action'+(state.expanded?' expanded':''))}
+  </div></section>`;
+}
+function deviceRow(p,d){
+ const rules=state.rules.filter(r=>r.port===p.id&&r.device===d.id);
+ const links=rules.map(r=>`<div class="${!d.online?'waitingline':''}">${button('editRule',`${r.service} &nbsp;${r.ext} ${arrow} ${r.to}`,'chip',r.id,'Изменить правило для '+d.name)}
+  ${!r.on?'<small>Выключено</small>':!d.online?'<small class="waiting">Ожидает устройство</small>':''}</div>`).join('');
+ return `<div class="line device" data-device="${e(d.id)}">
+  ${titleDevice(d,e(d.id))}
+  <div class="ip mono">${e(d.ip)}${d.pinned?`<span class="inline" title="IP закреплён" aria-label="IP закреплён">${icon('pin',15)}</span>`:''}</div>
+  <div class="status">${button('connect',(d.online?'В сети':'Не в сети')+ic('i-next',14),'statusbtn '+(d.online?'online':'offline'),d.id,'Изменить подключение в демо · '+d.name)}</div>
+  <div class="rulelinks">${links||button('forDevice',plus+'Добавить','text-action',d.id,'Добавить правило для '+d.name)}</div>
+  ${button('editDevice',ic('i-edit',18),'edit iconbtn',d.id,'Настроить устройство · '+d.name)}</div>`;
+}
+function segmentPage(){
+ const p=chosen(),title=`Порт ${number(p)}<span class="sep"> · </span>${e(p.id)}`;
+ return `<div class="titlebar"><h1>Сегменты сети</h1>
+   <div class="mode" role="group" aria-label="Индикация портов">
+    <button class="${!state.dual?'active':''}" aria-pressed="${!state.dual}" data-act="single">Только линк</button>
+    <button class="${state.dual?'active':''}" aria-pressed="${state.dual}" data-act="dual">Линк и активность</button>
+   </div></div>
+   ${switchView()}
+   <section class="slot" id="portCard" aria-label="Устройства порта"><div class="rowtop">
+   <div class="detailtitle"><h2>${title}</h2><span class="countertext" aria-live="polite">${count(p)} из ${p.devices.length} в сети</span></div>
+   ${addButton()}</div>
+   <div class="sheet"><div class="line device heading"><span>Устройство</span><span>IP-адрес</span><span>Состояние</span><span>Переадресация</span><span></span></div>
+   ${p.devices.map(d=>deviceRow(p,d)).join('')}</div>
+   <p class="tailnote">${icon('info',16)}<span>Нажмите на состояние устройства, чтобы проверить отключение или возврат в сеть. Изменения действуют только в демо.</span></p>
+  </section>`;
+}
+function rulePage(){
+ const lines=state.rules.map(r=>{
+  const p=atPort(r.port),d=atDevice(p,r.device);
+  const label=!r.on?'Выключено':!d?.online?'Ожидает устройство':'Активно';
+  const pl=`<a href="#segments/${number(p)}">Порт ${number(p)} · ${e(p.id)}</a>`;
+  return `<div class="line rule" data-rule="${r.id}">
+   <div class="inline" style="gap:10px"><label class="sw"><input type="checkbox" data-enable="${r.id}" ${r.on?'checked':''} aria-label="Включить правило ${r.ext}"><i></i></label><div><b>${r.service}</b><small>${proto(r.service)}</small></div></div>
+   <div class="from"><b class="mono">US1:${r.ext}</b><small>Внешний порт</small></div>
+   ${titleDevice(d,`<span class="mono">${e(d.ip)}:${r.to}</span><br>${pl}`)}
+   <span class="stat ${!r.on?'offline':d?.online?'online':'waiting'}">${label}</span>
+   <div class="operations">${button('editRule',ic('i-edit',17),'iconbtn',r.id,'Изменить правило '+r.ext)}${button('delete',icon('remove',17),'iconbtn',r.id,'Удалить правило '+r.ext)}</div></div>`;
+ }).join('');
+ return `<div class="titlebar"><h1>Переадресация</h1>${addButton()}</div>
+   <div class="sheet"><div class="line rule heading"><span>Сервис</span><span>Снаружи</span><span>Получатель</span><span>Состояние</span><span></span></div>
+   ${lines||'<div class="empty">Добавьте первое правило для устройства.</div>'}</div>
+   <p class="tailnote">${icon('info',16)}<span>Правило закреплено за выбранным устройством. Если оно отключится, трафик не перейдёт к другому клиенту на том же порту.</span></p>`;
+}
+function render(){
+ const old=$('.sg-wrap'),current=isRules()?'forward':'segments';
+ portObserver?.disconnect();
+ for(const a of document.querySelectorAll('nav a')){
+  if(a.id==='tab-'+current)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');
+ }
+ $('#main').innerHTML=isRules()?rulePage():segmentPage();
+ if(!isRules())setupPorts(old);
+ persist();
+}
+
+
+let focusReturn;
+function show(title,body,save,submit,options={}){
+ focusReturn=document.activeElement;
+ modal.innerHTML=`<form id="form" autocomplete="off">
+  <div class="modalHead"><h2 id="modalName">${e(title)}</h2>${button('close',ic('i-x',21),'close','','Закрыть')}</div>
+  <div class="modalBody">${body}<p id="problem" role="alert"></p></div>
+  <div class="modalFoot">${options.left||''}<div class="spacer"></div>${button('close','Отмена','btn ghost')}<button type="submit" class="btn ${options.danger?'danger':'pri'}" id="save">${save}</button></div>
+ </form>`;
+ $('#form').onsubmit=evt=>{evt.preventDefault();submit()};
+ if(!modal.open)modal.showModal();
+}
+function closeDialog(){modal.close();if(focusReturn?.isConnected)focusReturn.focus({preventScroll:true});}
+function done(message,redirect=''){
+ closeDialog();
+ if(redirect && location.hash!==redirect){persist();location.hash=redirect}
+ else render();
+ notify(message);
+}
+function fail(message,id){$('#problem').textContent=message;if(id)$('#'+id).focus()}
+const input=(id,label,value,attrs='')=>`<div class="fld"><label for="${id}">${label}</label><input id="${id}" value="${e(value)}" ${attrs}></div>`;
+const select=(id,label,arr,value)=>`<div class="fld"><label for="${id}">${label}</label><select id="${id}">${arr.map(([k,t])=>`<option value="${e(k)}" ${k===value?'selected':''}>${e(t)}</option>`).join('')}</select></div>`;
+const text=id=>$('#'+id).value.trim();
+const ruleById=id=>state.rules.find(r=>r.id===Number(id));
+function suggest(service){
+ let n=({RDP:13389,SSH:2222,HTTPS:8443,TCP:8080,UDP:51820})[service];
+ while(state.rules.some(r=>r.ext===n&&proto(r.service)===proto(service)))++n;
+ return n
+}
+function editRule(id,preselect){
+ const edited=ruleById(id);
+ const r=edited||{port:state.active,device:preselect||'',ext:suggest('RDP'),to:3389,service:'RDP',on:true};
+ let pid=r.port,deviceId=r.device,service=r.service;
+ const valid='inputmode="numeric" pattern="[0-9]{1,5}" maxlength="5" required';
+ const data=`<div class="grid">
+  ${select('fwKind','Сервис',Object.keys(servicePorts).map(s=>[s,s==='RDP'?'RDP · Рабочий стол':s]),service)}
+  ${input('fwExt','Внешний порт',r.ext,valid)}</div>
+  <div class="grid">${select('fwTarget','Порт свича',ports.map(p=>[p.id,number(p)+' · '+p.id]),pid)}
+  ${input('fwTo','Внутренний порт',r.to,valid)}</div>
+  <div id="deviceList"></div>
+  <div id="preview" aria-live="polite"></div>
+  <p class="hint" id="explain"></p>`;
+ function preview(){
+  const p=atPort(pid),d=atDevice(p,deviceId);
+  const ext=+text('fwExt'),to=+text('fwTo');
+  const range=[ext,to].every(n=>Number.isInteger(n)&&n>=1&&n<=65535);
+  const conflict=state.rules.find(x=>x.id!==edited?.id&&x.ext===ext&&proto(x.service)===proto(service));
+  const ok=!!d&&range&&!conflict;
+  $('#save').disabled=!ok;
+  $('#problem').textContent=!range?'Номер порта должен быть от 1 до 65535.':conflict?`Внешний порт ${ext} уже занят для ${proto(service)}. Выберите другой.`:'';
+  $('#preview').innerHTML=`<div class="route"><span class="mono">US1:${e(text('fwExt')||'…')}</span>${arrow}${d?`<b>${e(d.name)}</b><span class="mono">${e(d.ip)}:${e(text('fwTo')||'…')}</span>`:'<span class="mute">Выберите устройство</span>'}</div>`;
+  $('#explain').textContent=!d?'На этом порту несколько устройств. Укажите, кому направлять трафик.':!d.online?'Устройство не в сети. Правило будет ждать его подключения.':'Правило сохранится при смене IP. Если устройство отключится, переадресация приостановится до его возвращения.';
+  $('#explain').className='hint'+(d&&!d.online?' warn':'');
+  return ok;
+ }
+ function choose(){
+  const p=atPort(pid);
+  if(!p.multi&&p.devices.length===1)deviceId=p.devices[0].id;
+  $('#deviceList').hidden=!p.multi;
+  $('#deviceList').innerHTML=!p.multi?'':`<fieldset><legend>Устройство</legend><div class="opts">${p.devices.map(d=>`<label class="choice">
+  <input type="radio" name="target" value="${e(d.id)}" ${d.id===deviceId?'checked':''}>
+  ${titleDevice(d,`<span class="mono">${e(d.ip)}</span> · ${e(d.id)}`)}
+  ${status(d.online)}</label>`).join('')}</div></fieldset>`;
+  preview()
+ }
+ show(edited?'Изменить правило':'Новое правило',data,'Сохранить',()=>{
+  if(!preview())return;
+  const obj={port:pid,device:deviceId,service,ext:+text('fwExt'),to:+text('fwTo'),on:$('#enabled').checked};
+  if(edited)Object.assign(edited,obj);else state.rules.push({...obj,id:state.next++});
+  state.active=pid;
+  done(edited?'Правило изменено':'Правило добавлено','#forward');
+ },{left:`<label class="sw"><input id="enabled" type="checkbox" ${r.on?'checked':''}><i></i>Включить</label>`});
+ $('#fwTarget').onchange=()=>{pid=text('fwTarget');deviceId=pid===r.port?r.device:'';choose()};
+ $('#fwKind').onchange=()=>{
+  const next=text('fwKind');
+  if(!edited&&+text('fwExt')===suggest(service))$('#fwExt').value=suggest(next);
+  if(+text('fwTo')===servicePorts[service])$('#fwTo').value=servicePorts[next];
+  service=next;preview();
+ };
+ $('#deviceList').onchange=evt=>{deviceId=evt.target.value;preview()};
+ $('#fwTo').oninput=$('#fwExt').oninput=preview;
+ choose();
+}
+function freeIP(prefix){
+ const used=ports.flatMap(p=>p.devices.map(d=>d.ip));
+ for(let last=10;last<=254;last++)if(!used.includes(prefix+last))return prefix+last;
+ return '';
+}
+const netPrefix=ip=>ip.slice(0,ip.lastIndexOf('.')+1);
+function editDevice(id){
+ const p=chosen(),d=atDevice(p,id),prefix=netPrefix(d.ip);
+ show('Настройки устройства',`<div class="note-ids"><p><span>Порт свича</span><b>${number(p)} · ${e(p.id)}</b></p><p><span>Идентификатор</span><b class="mono">${e(d.id)}</b></p></div>
+  ${input('deviceName','Имя устройства',d.name,'maxlength="36" required')}
+  <label class="checkbox"><input type="checkbox" id="pin" ${d.pinned?'checked':''}>Закрепить IP-адрес</label>
+  ${input('address','IP-адрес',d.ip,'inputmode="decimal" maxlength="15" class="mono"')}
+  <p id="ipHelp" class="hint"></p>`,'Сохранить',()=>{
+  const name=text('deviceName'),pin=$('#pin').checked,ip=pin?text('address'):d.ip;
+  if(!name)return fail('Укажите имя устройства.','deviceName');
+  const last=Number(ip.split('.').at(-1));
+  if(!Number.isInteger(last)||last<2||last>254||prefix+last!==ip)return fail('Введите адрес от '+prefix+'2 до '+prefix+'254.','address');
+  if(ports.some(p=>p.devices.some(other=>other!==d&&other.ip===ip)))return fail('Этот IP уже используется.','address');
+  d.ip=ip;d.pinned=pin;d.name=name;done('Настройки сохранены');
+ });
+ const refresh=()=>{
+  const pin=$('#pin').checked;$('#address').disabled=!pin;
+  if(!pin)$('#address').value=d.ip;
+  $('#ipHelp').textContent=pin?'Адрес сохранится при повторном подключении.':'В демо при следующем подключении устройство получит новый свободный IP. Переадресация сохранится.';
+ };
+ $('#pin').onchange=refresh;refresh()
+}
+function connection(id){
+ const p=chosen(),d=atDevice(p,id),online=d.online;
+ const nextIP=online||d.pinned?d.ip:freeIP(netPrefix(d.ip))||d.ip;
+ const affected=state.rules.some(r=>r.on&&r.port===p.id&&r.device===d.id);
+ const description=online?(affected?'Правила для этого устройства приостановятся до его возвращения. Остальные подключения сохранятся.':'Счётчик на свиче уменьшится. Остальные подключения сохранятся.'):
+    (nextIP===d.ip?'Устройство вернётся с закреплённым адресом.':`Новый адрес в демо — ${nextIP}.`)+(affected?' Переадресация возобновится автоматически.':'');
+ show(online?'Отключить устройство?':'Подключить устройство?',titleDevice(d,e(d.ip)+' · '+e(d.id))+`<p>${description}</p><p class="hint">Только в локальной демоверсии.</p>`,online?'Отключить':'Подключить',()=>{
+  d.online=!online;d.ip=nextIP;
+  done(d.online?'Устройство в сети':'Устройство отключено')
+ });
+}
+function newPort(){
+ show('Добавить порт',input('newPort','Имя порта','','required maxlength="15" placeholder="home-pc"')+input('newDevice','Устройство','','required maxlength="36" placeholder="Домашний ПК"')+'<p class="hint">В демо новый порт появится с одним устройством в сегменте «Домашняя».</p>', 'Добавить',()=>{
+  const id=text('newPort'),name=text('newDevice'),ip=freeIP('10.10.0.');
+  if(!/^[a-z0-9_-]{1,15}$/i.test(id)||ports.some(p=>p.id.toLowerCase()===id.toLowerCase()))return fail('Укажите уникальное имя латиницей без пробелов.','newPort');
+  if(!name)return fail('Укажите имя устройства.','newDevice');
+  if(!ip)return fail('В сегменте нет свободных адресов.');
+  ports.push(port(id,[1,0],[device('DEMO-'+(ports.length+1),name,'desktop',ip)]));
+  state.active=id;done('Порт добавлен');
+ })
+}
+function dispatch(b){
+ const id=b.dataset.id;
+ switch(b.dataset.act){
+  case 'port':state.active=id;render();$('#port-'+number(chosen())).focus({preventScroll:true});break;
+  case 'single':case 'dual':state.dual=b.dataset.act==='dual';render();break;
+  case 'more':state.expanded=!state.expanded;render();break;
+  case 'new':editRule();break;
+  case 'forDevice':editRule(null,id);break;
+  case 'editDevice':editDevice(id);break;
+  case 'connect':connection(id);break;
+  case 'addPort':newPort();break;
+  case 'editRule':editRule(id);break;
+  case 'delete':{
+   const r=ruleById(id),d=atDevice(atPort(r.port),r.device);
+   show('Удалить правило?',`<p>${e(r.service)} · US1:${r.ext} → ${e(d.name)} · ${e(d.ip)}:${r.to}</p>`,'Удалить',()=>{
+    state.rules=state.rules.filter(x=>x!==r);done('Правило удалено')
+   },{danger:true});break}
+  case 'reset':show('Сбросить демо?','<p>Восстановятся исходные порты, подключения и правила этой демоверсии.</p>','Сбросить',()=>{
+   state=fresh();ports=state.ports;done('Демо сброшено','#segments')
+  });break;
+  case 'close':closeDialog();break
+ }
+}
+document.addEventListener('click',evt=>{const b=evt.target.closest('button[data-act]');if(b)dispatch(b)});
+document.addEventListener('change',evt=>{
+ const id=evt.target.dataset.enable;
+ if(!id)return;
+ ruleById(id).on=evt.target.checked;render();
+});
+modal.addEventListener('click',evt=>{if(evt.target===modal)closeDialog()});
+modal.addEventListener('cancel',evt=>{evt.preventDefault();closeDialog()});
+function route(){
+ if(modal.open)closeDialog();
+ const m=location.hash.match(/^#segments\/(\d+)$/);
+ if(m&&ports[Number(m[1])-1]){state.active=ports[Number(m[1])-1].id;history.replaceState(null,'','#segments')}
+ render();scrollTo(0,0);
+}
+window.addEventListener('hashchange',route);
+route();
+
+
+</script>
+</body></html>

@@ -280,6 +280,12 @@ struct ProfileTests {
     }
 
     static func main() throws {
+        for kind in ["loft-vless", "loft-trojan", "loft-ss"] {
+            let link = "loft://lm1.example@loft.test:4433/?type=\(kind)#Member"
+            let p = ShareURI.loft(link, fileName: "profile")
+            precondition(p?.spawnType() == kind && p?.helloFrontsCSV() == "")
+            precondition(p?.token == "lm1.example" && p?.url == "https://loft.test:4433")
+        }
         try fixture(startup)
         try fixture(updateRestart)
         try fixture(migration)

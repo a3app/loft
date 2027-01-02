@@ -18,10 +18,26 @@ configure)
 	chmod 0700 "$PANEL_HOME"
 	chown root:"$PANEL_USER" "$PANEL_ETC"
 	chmod 0750 "$PANEL_ETC"
+	auto_ip=""
 	if [ ! -f "$PANEL_ETC/panel.env" ]; then
 		host=$(awk '$1=="advertise"{print $2; exit}' "$NODE_CONF" 2>/dev/null | sed -e 's|^[a-zA-Z][a-zA-Z0-9+.-]*://||' -e 's|/.*||' -e 's|:.*||')
-		[ -n "$host" ] || host=$(hostname -f 2>/dev/null || hostname)
-		printf '# loft-panel environment (systemd EnvironmentFile).\nPANEL_LISTEN=127.0.0.1:8091\nPANEL_HOSTS=%s\n' "$host" > "$PANEL_ETC/panel.env"
+		local_name=$(hostname -f 2>/dev/null || hostname)
+		[ -n "$host" ] || host=$local_name
+		# Match only a pristine controller written by the node dependency.
+		# Never rename a running, previously initialised or customised node.
+		if [ -z "${2:-}" ] && [ -d /etc/nginx/sites-available ] &&
+			[ ! -e /var/lib/loft/controller.seed ] && [ ! -e "$PANEL_HOME/settings.json" ] &&
+			[ -f /usr/share/loft-node/controller.conf ] && [ "$host" = "$local_name" ] &&
+			[ "$(openssl x509 -in /etc/loft/tls/fullchain.pem -noout -issuer -nameopt RFC2253 2>/dev/null)" = "issuer=CN=$local_name" ] &&
+			[ "$(openssl x509 -in /etc/loft/tls/fullchain.pem -noout -subject -nameopt RFC2253 2>/dev/null)" = "subject=CN=$local_name" ] &&
+			! systemctl is-active --quiet loft-node &&
+			sed "s|https://controller.example|https://$local_name|" /usr/share/loft-node/controller.conf | cmp -s - "$NODE_CONF" &&
+			ip=$(/usr/bin/loft-panel public-ip); then
+			host=$ip
+			auto_ip=$ip
+			sed -i "s|^advertise .*|advertise https://$ip|" "$NODE_CONF"
+		fi
+		printf '# loft-panel environment (systemd EnvironmentFile).\nPANEL_LISTEN=127.0.0.1:8091\nPANEL_HOSTS=%s\nPANEL_AUTO_IP=%s\n' "$host" "$auto_ip" > "$PANEL_ETC/panel.env"
 		chown root:"$PANEL_USER" "$PANEL_ETC/panel.env"
 		chmod 0640 "$PANEL_ETC/panel.env"
 	fi
@@ -50,13 +66,16 @@ configure)
 		systemctl daemon-reload || true
 		systemctl enable loft-panel-adm loft-panel loft-panel-net >/dev/null 2>&1 || true
 		systemctl restart loft-panel-adm loft-panel || true
-		if [ "$restart_node" = 1 ] && systemctl is-enabled --quiet loft-node 2>/dev/null; then
+		if [ -n "$auto_ip" ]; then
+			systemctl enable --now loft-node
+			echo "loft-panel: automatic Let's Encrypt for $auto_ip requires inbound TCP 80 and 443. Wait for trusted HTTPS before signing in."
+		elif [ "$restart_node" = 1 ] && systemctl is-enabled --quiet loft-node 2>/dev/null; then
 			systemctl restart loft-node || true
 		fi
 	fi
 	sleep 1
 	if [ -f "$PANEL_HOME/setup.code" ]; then
-		echo "loft-panel: open https://$(awk -F= '$1=="PANEL_HOSTS"{split($2,a,","); print a[1]}' "$PANEL_ETC/panel.env")/ — setup code $(tr -d ' \n' < "$PANEL_HOME/setup.code")"
+		echo "loft-panel: open https://$(awk -F= '$1=="PANEL_HOSTS"{split($2,a,","); print a[1]}' "$PANEL_ETC/panel.env")/ — read the setup code with sudo cat $PANEL_HOME/setup.code"
 	fi
 	;;
 esac

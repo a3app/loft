@@ -53,7 +53,7 @@ func (s *Server) Serve(ln net.Listener) error {
 // opDeadline is how long one op may run; apply restarts the node twice at worst.
 func opDeadline(op string) time.Duration {
 	switch op {
-	case admproto.OpNetworkApply, admproto.OpNodeRestart, admproto.OpDomainSet, admproto.OpCertInstall:
+	case admproto.OpNetworkApply, admproto.OpNodeRestart, admproto.OpDomainSet, admproto.OpDomainActivate, admproto.OpCertInstall:
 		return 90 * time.Second
 	case admproto.OpPackages, admproto.OpPackageUnit, admproto.OpMTProtoGet, admproto.OpMTProtoSet, admproto.OpVLESSGet, admproto.OpVLESSSet, admproto.OpVLESSClient, admproto.OpInboundSync, admproto.OpNetState, admproto.OpNetChange, admproto.OpChannels:
 		return 45 * time.Second
@@ -115,7 +115,7 @@ func (s *Server) serveConn(c net.Conn) {
 // on success; read-only ops would flood the log because the panel polls them.
 func mutating(op string) bool {
 	switch op {
-	case admproto.OpForwardApply, admproto.OpNetworkApply, admproto.OpMemberKey, admproto.OpNodeRestart, admproto.OpDomainSet, admproto.OpCertInstall,
+	case admproto.OpForwardApply, admproto.OpNetworkApply, admproto.OpMemberKey, admproto.OpNodeRestart, admproto.OpDomainSet, admproto.OpDomainActivate, admproto.OpCertInstall,
 		admproto.OpPackagesApply, admproto.OpPackageUnit, admproto.OpMTProtoSet, admproto.OpVLESSSet, admproto.OpVLESSClient, admproto.OpInboundSync, admproto.OpUpdateApply, admproto.OpTimezoneSet,
 		admproto.OpNetChange, admproto.OpNetConfirm, admproto.OpNetRevert,
 		admproto.OpChannelSave, admproto.OpChannelDelete, admproto.OpChannelSwitch, admproto.OpChannelRules,
@@ -173,6 +173,12 @@ func (s *Server) do(ctx context.Context, req admproto.Request) (any, error) {
 			return nil, err
 		}
 		return s.Ops.DomainSet(ctx, b)
+	case admproto.OpDomainActivate:
+		var b admproto.DomainActivate
+		if err := strict(req.Body, &b); err != nil {
+			return nil, err
+		}
+		return s.Ops.activateDomain(ctx, b)
 	case admproto.OpCertInstall:
 		var b admproto.CertInstall
 		if err := strict(req.Body, &b); err != nil {

@@ -5,7 +5,7 @@
 #include <gdiplus.h>
 #include <assert.h>
 #include "store_tx.h"
-int test_import_profiles(LoftParsed *ps, int n);
+#include "import.h"
 
 /* Link the real GUI with a private data directory, no registry integration
    and a deterministic notification area, including Explorer restart. */
@@ -125,6 +125,12 @@ static int key_matches(int i, const char *expected) {
     return ok;
 }
 
+static int import_choice;
+static int choose_test_profile(const LoftProfile *saved, const LoftProfile *incoming) {
+    assert(!strcmp(saved->name, incoming->name));
+    return import_choice;
+}
+
 static void test_profiles(void) {
     wchar_t temp[MAX_PATH], file[MAX_PATH];
     assert(GetTempPathW(MAX_PATH, temp));
@@ -185,11 +191,29 @@ static void test_profiles(void) {
     LoftParsed batch[3] = {0};
     const char *input = "loft://demo@one.test?ws=/socket#Alpha\nloft://demo@one.test?ws=/socket#Alpha\ntrojan://demo@two.test#Beta";
     assert(loft_parse_share(input, NULL, batch, 3) == 3);
-    int prior = g.active;
-    assert(test_import_profiles(batch, 3) == 2 && g.nprof == 4 && g.active == prior);
+    ImportPlan plan;
+    assert(!store_plan_import(batch, 3, &plan, choose_test_profile) && plan.count == 2);
+    assert(store_commit_import(batch, &plan) && g.nprof == 4 && g.active == 2);
     store_load();
-    assert(g.nprof == 4 && !strcmp(g.prof[g.active].name, "Office"));
-    assert(loft_parse_share(input, NULL, batch, 3) == 3 && !test_import_profiles(batch, 3));
+    assert(g.nprof == 4 && !strcmp(g.prof[g.active].name, "Alpha") && key_matches(g.active, "demo"));
+    assert(loft_parse_share(input, NULL, batch, 3) == 3);
+    assert(!store_plan_import(batch, 3, &plan, choose_test_profile) && !plan.count && plan.selected == g.active);
+    const char *change = "loft://different@one.test?ws=/socket#Alpha";
+    int original_profile = g.active;
+    assert(loft_parse_share(change, NULL, batch, 3) == 1);
+    import_choice = IMPORT_CANCEL;
+    const char *cancel = store_plan_import(batch, 1, &plan, choose_test_profile);
+    assert(cancel && !*cancel && key_matches(original_profile, "demo"));
+    import_choice = IMPORT_COPY;
+    assert(!store_plan_import(batch, 1, &plan, choose_test_profile) && store_commit_import(batch, &plan));
+    assert(g.nprof == 5 && !strcmp(g.prof[g.active].name, "Alpha (2)") && key_matches(g.active, "different"));
+    assert(key_matches(original_profile, "demo") && store_delete_profile(g.active));
+    assert(loft_parse_share(change, NULL, batch, 3) == 1);
+    import_choice = IMPORT_REPLACE;
+    assert(!store_plan_import(batch, 1, &plan, choose_test_profile) && plan.target[0] == original_profile);
+    assert(store_commit_import(batch, &plan) && g.active == original_profile && g.nprof == 4);
+    store_load();
+    assert(!strcmp(g.prof[g.active].id, "alpha") && key_matches(g.active, "different"));
     path_join(file, MAX_PATH, test_store, L"profiles\\beta.yaml");
     char *local = file_read(file);
     assert(local && !strstr(local, "demo"));
@@ -240,7 +264,7 @@ static void test_profiles(void) {
     assert(GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES);
     store_load();
     assert(!g.store_failed && g.nprof == 3 && !g.profiles_invalid && g.active >= 0);
-    assert(!strcmp(g.prof[g.active].name, "Office") && key_matches(g.active, "test-two"));
+    assert(!strcmp(g.prof[g.active].id, "alpha") && key_matches(g.active, "different"));
     while (g.nprof) assert(store_delete_profile(0));
     puts("Profile deletion: locked key rollback, YAML, DPAPI, session and legacy selection cleanup, survivor reload OK");
     path_join(file, MAX_PATH, test_store, L"sessions");

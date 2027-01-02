@@ -51,12 +51,16 @@ configure)
 
 	if [ ! -f "$LOFT_ETC/loft.env" ]; then
 		token="lt_$(openssl rand -hex 24)"
-		printf 'LOFT_TOKEN=%s\n' "$token" > "$LOFT_ETC/loft.env"
+		(umask 077; printf 'LOFT_TOKEN=%s\n' "$token" > "$LOFT_ETC/loft.env")
 		chown root:"$LOFT_USER" "$LOFT_ETC/loft.env"
 		chmod 0640 "$LOFT_ETC/loft.env"
 	fi
 
-	if [ ! -f "$LOFT_ETC/node.conf" ] && [ ! -f "$LOFT_ETC/node.yaml" ]; then
+	if [ ! -e "$LOFT_ETC/node.conf" ] && [ -f "$LOFT_ETC/node.yaml" ]; then
+		# The packaged unit always opens node.conf. The node detects YAML
+		# by content, so keep the operator's original file in place.
+		ln -s node.yaml "$LOFT_ETC/node.conf"
+	elif [ ! -f "$LOFT_ETC/node.conf" ]; then
 		host=$(hostname -f 2>/dev/null || hostname)
 		sed "s|https://controller.example|https://$host|" \
 			"$SHARE/controller.conf" > "$LOFT_ETC/node.conf"
@@ -70,17 +74,25 @@ configure)
 		chmod 0640 "$LOFT_HOME/network.conf"
 	fi
 
-	if [ ! -f "$LOFT_TLS/fullchain.pem" ] || [ ! -f "$LOFT_TLS/privkey.pem" ]; then
+	if [ ! -e "$LOFT_TLS/fullchain.pem" ] && [ ! -e "$LOFT_TLS/privkey.pem" ] &&
+	   [ ! -L "$LOFT_TLS/fullchain.pem" ] && [ ! -L "$LOFT_TLS/privkey.pem" ]; then
 		cn=$(hostname -f 2>/dev/null || hostname)
+		tmp=$(mktemp -d "$LOFT_TLS/.new.XXXXXX")
+		trap 'rm -f "$tmp/privkey.pem" "$tmp/fullchain.pem"; rmdir "$tmp"' EXIT
 		openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes \
-			-keyout "$LOFT_TLS/privkey.pem" \
-			-out "$LOFT_TLS/fullchain.pem" \
+			-keyout "$tmp/privkey.pem" \
+			-out "$tmp/fullchain.pem" \
 			-subj "/CN=$cn" \
-			-addext "subjectAltName=DNS:$cn" >/dev/null 2>&1 || true
-		if [ -f "$LOFT_TLS/fullchain.pem" ]; then
-			chown root:"$LOFT_USER" "$LOFT_TLS/fullchain.pem" "$LOFT_TLS/privkey.pem"
-			chmod 0640 "$LOFT_TLS/fullchain.pem" "$LOFT_TLS/privkey.pem"
-		fi
+			-addext "subjectAltName=DNS:$cn" >/dev/null 2>&1 || {
+				echo "loft-node: could not generate a TLS certificate for $cn" >&2
+				exit 1
+			}
+		chown root:"$LOFT_USER" "$tmp/fullchain.pem" "$tmp/privkey.pem"
+		chmod 0640 "$tmp/fullchain.pem" "$tmp/privkey.pem"
+		mv "$tmp/fullchain.pem" "$tmp/privkey.pem" "$LOFT_TLS/"
+	elif [ ! -s "$LOFT_TLS/fullchain.pem" ] || [ ! -s "$LOFT_TLS/privkey.pem" ]; then
+		echo "loft-node: incomplete TLS pair in $LOFT_TLS. Restore fullchain.pem and privkey.pem, then run dpkg --configure loft-node." >&2
+		exit 1
 	fi
 
 	if command -v sysctl >/dev/null 2>&1; then
@@ -101,10 +113,15 @@ configure)
 			sysctl -p /etc/sysctl.d/99-loft-ping.conf >/dev/null 2>&1 || true
 		fi
 	fi
-	if command -v systemctl >/dev/null 2>&1; then
-		systemctl daemon-reload || true
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload
+		if [ -n "${2:-}" ] && systemctl is-active --quiet loft-node.service; then
+			deb-systemd-invoke restart loft-node.service
+		fi
 	fi
-	echo "loft-node: edit $LOFT_ETC/node.conf, then: systemctl enable --now loft-node"
+	if [ -z "${2:-}" ]; then
+		echo "loft-node: edit $LOFT_ETC/node.conf, then: systemctl enable --now loft-node"
+	fi
 	;;
 esac
 

@@ -96,8 +96,8 @@ struct LoftProfile {
     }
 
     /// Loft fronts this GUI can open. `connect` is node-only; SSTP is a different VPN.
-    static let frontKinds = ["get", "ws", "h2", "quic", "h3", "l3"]
-    static let frontTitles = ["GET", "WS", "H2", "QUIC", "H3", "L3"]
+    static let frontKinds = ["get", "ws", "h2", "quic", "h3", "l3", "loft-vless", "loft-trojan", "loft-ss"]
+    static let frontTitles = ["GET", "WS", "H2", "QUIC", "H3", "L3", "VLESS", "Trojan", "SS"]
     /// Hello mux order. l3 and connect stay off this list.
     static let muxOrder = ["get", "ws", "h2", "quic", "h3"]
     static let defaultGETPath = "/static/v3/build"
@@ -138,7 +138,7 @@ struct LoftProfile {
     /// CDN GET with no list, and GET with no extras, stay GET-only.
     func muxFronts() -> [String] {
         let k = kind.lowercased()
-        if isSSTP || isVLESS || isTrojan || k == "l3" { return [k] }
+        if isSSTP || isVLESS || isTrojan || k == "l3" || k.hasPrefix("loft-") { return [k] }
         let allow = Set(Self.muxOrder)
         if !listedFronts.isEmpty {
             var out: [String] = []

@@ -2,131 +2,135 @@
 
 **English** · [Русский](DESIGN_ru.md) · [中文](DESIGN_zh.md)
 
-Phone app plus a Packet Tunnel. Mark, palette, and Avenir Next: [`brand/`](../../../docs/brand/). Interactive mock: [`index.html`](index.html); every state has its own link, e.g. `index.html#edit-sstp`, `#settings-route`, `#home-off` (the address changes as you click). Protocol: [docs/protocol.md](../../../docs/protocol.md). Import URI: [docs/share.md](../../../docs/share.md).
+The iPhone app uses a Packet Tunnel extension. Logo, color palette and typography: [`brand/`](../../../docs/brand/). Interactive prototype: [`index.html`](index.html); every state has its own link, e.g. `index.html#edit-sstp`, `#settings-route`, `#home-off` (the address changes as you click). Protocol: [docs/protocol.md](../../../docs/protocol.md). Import URI: [docs/share.md](../../../docs/share.md).
 
-The SwiftUI container lives in [`../App/`](../App/). Home is `HomeView` with Xcode Canvas `#Preview` (`Home · off` / `on` / `simple`; also connecting, ru, zh). Settings is `SettingsView` (`Settings` / `Settings · ru` / `About`): General / Route / Connection, language chips apply at once via `LoftPrefs`. A live session is Go inside the Network Extension, not `loft-front`. The YAML host `ContentView` stays until profiles.
+The SwiftUI app is in [`../App/`](../App/). Home is `HomeView` with Xcode Canvas `#Preview` (`Home · off` / `on` / `simple`; also connecting, ru, zh). Settings is `SettingsView` (`Settings` / `Settings · ru` / `About`): General / Route / Connection, language chips apply at once via `LoftPrefs`. The Go client runs inside the Network Extension and manages the session without a separate `loft-front` process. Until profile management is available, `ContentView` loads the YAML configuration.
 
-This mock follows the **shipping macOS GUI** (`clients/macOS`, `L10n.swift`, status / list / edit / settings / onboard / journal / about) on a phone. Copy, fields, and IA match that client. iOS keeps one Packet Tunnel, camera scan, swipe/long-press on the list, and the system VPN row. It does not grow SOCKS inbound, Dock, login item, or several simultaneous tunnels.
+The prototype adapts the **macOS interface** (`clients/macOS`, `L10n.swift`, status / list / edit / settings / onboard / journal / about) on a phone. The screens use the same labels, fields and navigation structure as the macOS app. iOS keeps one Packet Tunnel, camera scan, swipe/long-press on the list, and the system VPN row. The mobile app omits the SOCKS listener, Dock integration and login item. Only one tunnel can be active at a time.
 
 ---
 
-## 1. Product
+## 1. App features
 
 The inbound is the system VPN (Packet Tunnel). One profile at a time: loft (`lt_…`, no password), SSTP (user + password), or VLESS (`vless://`).
 
-v1: named connections on disk, import/export `.loft`, Connect / Disconnect, hold, split from protocol lists. `select: auto` inside loft YAML. One tunnel at a time.
+The first version saves named profiles locally, imports and exports `.loft` files, supports split routing with address lists and can block direct access if the tunnel disconnects. Users can connect and disconnect one tunnel at a time. The loft YAML configuration uses `select: auto`.
 
-A `.loft` file holds **one or several connections**. Kinds mix: `loft`, `sstp`, `vless`. The loft address string in the UI is `loft://`. Spec: [docs/share.md](../../../docs/share.md).
+A `.loft` file holds **one or more connections**. A single file can contain different connection types, including `loft`, `sstp`, `vless`. The loft address string in the UI is `loft://`. Spec: [docs/share.md](../../../docs/share.md).
 
 Share: scan a QR or load an image/file with `loft://`, `sstp://`, `vless://`, or a `.loft`.
 
-iOS Settings shows the same VPN row the app starts. The app does not replace Settings.
+The VPN connection created by the app appears in iOS settings.
 
-Apple TV (tvOS 17+) is the same Packet Tunnel after the iPhone GUI. [PLAN](../PLAN.md) phase 6. This mock is the phone.
+The [development plan](../PLAN.md) schedules Apple TV support (tvOS 17 and later) for phase 6, after the iPhone interface. Both versions use the same Packet Tunnel extension. This prototype shows the iPhone interface.
 
 ---
 
 ## 2. Screens
 
-Same rooms as the macOS windows, laid out for one column and a thumb.
+The phone uses the same screens as the macOS app, arranged in one column for one-handed use.
 
-| Screen | What |
+| Screen | Contents and actions |
 |--------|------|
-| Home | Status window. Mark, `loft`, status pill (tap → list), large Connect / Disconnect. Off: pill “Not connected · Home ›”, so it is clear what will open. Connecting: pill “Connecting: Home…”, a **Cancel** button, spark “handshake”. Cards follow the protocol — loft: **PROTOCOL** loft/1.0 · **FRONT** GET (“Auto” while off) · **OPTIONS** mux · mask; SSTP: **PROTOCOL** · **TRANSPORT** PPP · **AUTH** CHAP; VLESS: **PROTOCOL** · **TRANSPORT** TCP · **SECURITY** REALITY; Trojan: **PROTOCOL** · **TRANSPORT** TCP · **SECURITY** TLS. The speed chart for the last minute sits left, the current ↓ (lamp) and ↑ (stone) speeds are right-aligned to the window edge. Settings → **Speed chart**: **Lines** (default; smooth ↓ curve with a soft lamp fill, thin ↑ line, a dot on the latest value) or **Bars** (two rows of thin rounded bars, older ones fade to the left). Cards and spark are hidden in simplified interface; tapping the cards opens a **Details** sheet (loft network address, front, MTU, server). Below, while connected, rows **External IP**, **Overlay IP** and **Route** (the gateway), as in the macOS popover (not in simplified interface). Tab bar below. |
-| Connections | Title, `+`, subtitle “Each has its own key and address. One is active.” Row: compact Connect/Disconnect, name, **host** subtitle, side kind (`loft · get` / `sstp` / `vless`) and **active** on the live one. Tap opens the connection; only Connect switches the tunnel. **Leading swipe** Edit, **trailing swipe** Delete (with a sheet). **Long-press** context: Edit / Export `.loft` (selected only) / Delete. **`+`** opens a sheet: Scan QR · Paste link · From file · Manually. No gesture hint on the screen. Tab bar below. No “Several” toggle. |
-| Edit | Modal: **Cancel** on top returns to where it was opened. A new connection has the title “New connection”, the **VPN type** capsule loft / SSTP / VLESS / Trojan and **Scan** in the header. An existing one shows its type as one capsule (it cannot change: the fields differ), **Share** (QR) in the header and a red **Delete** at the end with a confirm sheet. loft and VLESS: capsule **Link / Manual** (icons: a chain link and a pencil). The link shows the server and hides only the key (`loft://lt_••••@cdn…`); Show reveals all of it. loft Manual is access key, host, port, method (**Auto**·GET·WS·H2·QUIC·H3·L3), path. Both write the same profile. VLESS Manual is UUID, host, port, TLS·REALITY, TCP·XHTTP, TLS hostname, fingerprint, and the fields that mode needs. Certificate check. No SOCKS field and no interface toggle: the tunnel is always Packet Tunnel. SSTP: user, password, server, cert check, PAP/CHAP. Trojan: password, `trojan://` server, cert check. A folding **More options**: mux (loft, “all connections share one session with the node”), DNS, DNS into the system; SSTP and Trojan keep the TLS hostname here, SSTP also “these addresses only”. Save. |
-| Onboard | Start: **Scan QR Code** and **Paste link** (a copied link is added at once); “Enter the key and address by hand” leads to the two macOS steps. **1 Access key** (`lt_…`) → Continue. **2 Address**: URL; **More options** hides how to connect (**Auto** first, then GET/WS/H2/QUIC/H3/L3) and the path (a placeholder, not a value) → Connect. Then iOS asks to allow the VPN once; the screen says to tap Allow. |
-| Settings | One list with groups **General / Route / Connection**. Header Reset routes. Links **Defaults \| Log \| About**; Defaults asks first. General: simplified interface, speed units (bits or bytes; the number moves to Mbit/s by itself), language, extended log. Route: default route, **No Internet without VPN**, split routing with a **Lists** button (no failover). Connection: **Connect at Launch**, **Reconnect on Disconnect**, **Connect On Demand** (cellular and untrusted Wi‑Fi) with a **Trusted Wi‑Fi** field, public IP. Skip Dock, login item, several outbounds, SOCKS. |
-| Log | Pushed from Settings: **‹ Settings** on top, tab bar stays. Front and session lines. The key is shortened. Copy / Share / Clear (with a confirm sheet). |
-| About | Pushed from Settings: **‹ Settings** on top. Mark, loft, `1.0.72`, protocols loft/1.0 · SSTP · VLESS · Trojan, blurb, “Made with love by A³”. |
+| Home | Status window. Mark, `loft`, status indicator (tap → list), large Connect / Disconnect. Off: the indicator reads “Not connected · Home ›”, so it is clear what will open. Connecting: the indicator reads “Connecting: Home…”, a **Cancel** button and a graph labeled “handshake”. Cards follow the protocol — loft: **PROTOCOL** loft/1.0 · **FRONT** GET (“Auto” while off) · **OPTIONS** mux · mask; SSTP: **PROTOCOL** · **TRANSPORT** PPP · **AUTH** CHAP; VLESS: **PROTOCOL** · **TRANSPORT** TCP · **SECURITY** REALITY; Trojan: **PROTOCOL** · **TRANSPORT** TCP · **SECURITY** TLS. The speed chart for the last minute sits left, the current ↓ (lamp) and ↑ (stone) speeds are right-aligned to the window edge. Settings → **Speed chart**: **Lines** (default; smooth ↓ curve with a soft lamp fill, thin ↑ line, a dot on the latest value) or **Bars** (two rows of thin rounded bars, older ones fade to the left). The simplified interface hides the cards and speed chart. In the full interface, tapping a card opens a **Details** sheet (loft network address, front, MTU, server). Below, while connected, rows **External IP**, **Overlay IP** and **Route** (the gateway), as in the macOS popover (not in simplified interface). Tab bar below. |
+| Connections | Each connection has its own key and address. The list shows a Connect or Disconnect button, name, host and type (`loft · get`, `sstp`, `vless`). The current connection is marked **active**. Tap a row to edit it or **Connect** to switch tunnels. Swipe right to edit or left to delete with confirmation. Press and hold for Edit, Export `.loft` (selected row only) and Delete. The `+` button opens the scanner, clipboard, file and manual entry options. The tab bar remains visible. Only one connection can be active. |
+| Edit | Tap **Cancel** at the top of the modal editor to return to the previous screen. **New connection** offers a **VPN type** selector (loft, SSTP, VLESS or Trojan) and **Scan**. For saved connections the type is fixed. Use **Share** in the header to share a QR code. **Delete** at the bottom asks for confirmation.<br><br>For loft and VLESS, choose **Link** or **Manual**. The link shows the server and masks the key (`loft://lt_••••@cdn…`). Tap **Show** to reveal the full link. Both modes save the same profile. Manual loft settings include the access key, host, port, transport (**Auto**, GET, WS, H2, QUIC, H3 or L3) and path. For VLESS, enter the UUID, host, port, TLS or REALITY settings, TCP or XHTTP transport, TLS hostname, fingerprint and mode-specific fields. SSTP uses a username, password, server and PAP or CHAP. Trojan uses a password and a `trojan://` server. Check certificate settings for the selected protocol. There is no SOCKS field or interface selector. The tunnel uses Packet Tunnel. Expand **More options** to configure loft multiplexing, DNS servers and system DNS. SSTP and Trojan also have a TLS hostname setting. SSTP supports limiting the tunnel to selected addresses. |
+| First launch | Choose **Scan QR Code** or **Paste link** to import a connection. For manual setup, enter the access key (`lt_…`), tap **Continue** and enter the server URL. **More options** lets you choose a transport (**Auto** by default, or GET, WS, H2, QUIC, H3 or L3) and specify a path. The path example is a placeholder. Tap **Connect**. The first connection prompts you to allow VPN access in iOS. Tap **Allow**. |
+| Settings | One list with groups **General / Route / Connection**. Header Reset routes. Links **Defaults \| Log \| About**; Defaults asks first. General: simplified interface, speed units (bits or bytes; the display automatically switches to Mbit/s), language, extended log. Route: default route, **No Internet without VPN**, split routing with a **Lists** button (no failover). Connection: **Connect at Launch**, **Reconnect on Disconnect**, **Connect On Demand** (cellular and untrusted Wi‑Fi) with a **Trusted Wi‑Fi** field, public IP. Dock integration, login items, simultaneous outbound connections and SOCKS are unavailable. |
+| Log | Open this screen from Settings. **‹ Settings** appears at the top, tab bar stays. Transport and session events. Only part of the key is visible. Copy / Share / Clear (with a confirmation sheet). |
+| About | Open this screen from Settings. **‹ Settings** appears at the top. Mark, loft, `1.0.72`, protocols loft/1.0 · SSTP · VLESS · Trojan, a short description, “Made with love by A³”. |
 | Scan | Modal: **Cancel** on top. Camera QR. From file / From Photos. Field “Or paste a link” (`loft://…, sstp://…, vless://…`), buttons **Paste** and **Add**. |
-| Share QR | Modal: **Close** on top. The QR and the `loft://` line, a warning that the link holds the key, **Share** and **Copy link**. Several fronts or connections are a `.loft` file from export. |
+| Share QR | Modal: **Close** on top. The page displays the QR code and `loft://` link with a warning that the link contains the access key. Available actions include **Share** and **Copy link**. Export a `.loft` file to share multiple transports or connections. |
 | iOS Settings → VPN | Stock list. loft Connected, type loft. Toggle is the system tunnel. |
 
-**Simplified interface** (Settings → General): Home is mark, pill, Connect / Disconnect, tab bar. Cards and spark hide. List still has Connect/Disconnect and name. Settings stay complete.
+**Simplified interface** (Settings → General): Home shows the logo, connection status and Connect / Disconnect button, tab bar. The cards and speed chart are hidden. List still has Connect/Disconnect and name. Settings stay complete.
 
-macOS-only chrome that this mock does not draw: menu-bar popover, SOCKS5 card and port, Dock icon, login item, several simultaneous outbounds, drag-and-drop plate.
+The following features are exclusive to macOS — menu-bar popover, SOCKS5 card and port, Dock icon, login item, several simultaneous outbounds, drag-and-drop plate.
 
 ### Split routing
 
-The macOS model (macOS DESIGN §5): a **zone** goes through loft or around it, a **service** (name + CIDRs) only belongs to a zone, an **exclusion** CIDR is never routed and survives list pulls. Built-in zones Local (bypass, LAN) and Global (through, `global.bat`); own zones come from the editor. On iOS “through loft” is the Packet Tunnel’s `includedRoutes` and “bypass” its `excludedRoutes`; with the tunnel off everything is direct anyway. There is no remembered direct hop as on macOS.
+As in the macOS design (section 5), each **service** groups named CIDR ranges in a **zone**. The zone determines how traffic is routed. An **exclusion** removes a network from the zone and survives list updates. Local sends LAN traffic directly. Global routes the networks in `global.bat` through loft. Users can create additional zones. On iOS, Packet Tunnel uses `includedRoutes` for tunnel traffic and `excludedRoutes` for direct traffic. When the tunnel is off, all traffic goes directly to its destination. The app does not cache a separate gateway for direct traffic.
 
-**Block zone.** A third built-in zone next to Local and Global, with no list by default. A zone’s direction is one of three: **Through loft / Bypass loft / Block**; any own zone can block too. The zone’s networks are routed into the tunnel and the client refuses them itself at once: TCP with a reset, the rest with ICMP “unreachable”. Apps don’t wait for a timeout. Blocking works only while the tunnel is up, like all split routing. A zone’s exclusions are not blocked. The policy line and the zone list say “Blocked”, with the line “While loft is on, connections to this zone’s networks are refused at once and its domains don’t resolve.”
+**Block zone.** A third built-in zone next to Local and Global, with no list by default. A zone’s direction is one of three: **Through loft / Bypass loft / Block**; any custom zone can block too. The zone’s networks are routed into the tunnel and the client refuses them itself at once: TCP with a reset, the rest with ICMP “unreachable”. Apps don’t wait for a timeout. Blocking works only while the tunnel is active, like all split routing. A zone’s exclusions are not blocked. The policy line and the zone list say “Blocked”, with the line “While loft is on, connections to this zone’s networks are refused at once and its domains don’t resolve.”
 
-**Domains and local DNS.** Besides networks a service has **Domains** (a domain covers its subdomains; a service may be domains only). The client answers DNS itself — a resolver in the tunnel that the OS gets instead of the node’s DNS: names from bypass zones go to the **local DNS** (the query goes around the tunnel), names from the Block zone (and any blocking zone) get NXDOMAIN at once, everything else goes to the node’s DNS. Settings → Route → **Local DNS**: **System** (the network’s DNS remembered before connecting; default), **Own address** (e.g. `77.88.8.8`) or **DoH** (a URL). Only while the tunnel is up. A service row reads “2 nets · 3 domains”; a domains-only service shows its first domains instead of CIDRs. In the Network editor the **Domains** field follows the networks; an exclusion has none.
+**Domains and local DNS.** A service can list networks, domains or both. Each domain includes its subdomains. While the tunnel is active, the system uses the client’s DNS resolver. It sends queries for bypass zones directly to the local DNS server, returns NXDOMAIN for blocked domains and forwards other queries to the node. Under Settings → Route → **Local DNS**, choose **System** (the network DNS server in use before connection, by default), **Own address** (for example `77.88.8.8`) or **DoH** (a URL). The service row shows counts such as “2 nets · 3 domains”. If a service has only domains, the first few appear in place of CIDR ranges. The Network editor shows **Domains** below the networks, except when editing an exclusion.
 
-**Route profiles.** Zones, services, exclusions and the local DNS together are a profile; one is active. At the top of Lists a row **Profile · RU direct ›** (the operator’s shows “operator” on the right) opens **Route profiles**: profile rows marked by source (“mine”, “from the operator · Home · updated today”, “from a link”) and “✓ active”; a tap makes a profile active. The operator’s profile comes from the node inside the session (protocol §10.3, `lists_inline`) and updates itself, so it is **read-only**: Lists has no add, delete, clear, import or zone editor, the editor fields are locked, and above the zones it says “The operator’s profile is read-only: it updates from the node” with **Make a copy**. The copy becomes the user’s own profile named “RU direct (copy)”, its services are “mine”, and it becomes active at once. **+ Import profile** takes a `loft://routes/…` link or a `.loft` file with a profile; it is added to the list and the user’s own rules are left alone.
+**Route profiles.** A profile groups routing zones, services, exclusions and local DNS settings. Only one profile is active at a time. In **Lists**, select **Profile · RU direct ›** to open **Route profiles**. Each row shows the source (“mine”, “from the operator · Home · updated today” or “from a link”). A check mark identifies the active profile. Select a row to activate it.
 
-Entry: Settings → Route → the toggle and the gold **Lists**. The screens open inside the Settings tab, with **‹ Settings** / **‹ Back** on top.
+The **operator** label identifies a profile supplied by the node during a session (protocol §10.3, `lists_inline`). The client updates this profile automatically. It is **read-only**. In **Lists**, the editing fields are locked and the controls for adding, removing, clearing, importing and editing zones are hidden. The notice above the zones reads “The operator’s profile is read-only: it updates from the node”.
 
-| Screen | What |
+Choose **Make a copy** to create and activate a personal profile named “RU direct (copy)”. Its services are marked “mine”. **+ Import profile** adds a profile from a `loft://routes/…` link or a `.loft` file and preserves your existing rules.
+
+Open Settings → Route to find the split routing switch and the gold **Lists** button. The screens open inside the Settings tab, with **‹ Settings** / **‹ Back** on top.
+
+| Screen | Contents and actions |
 |--------|------|
-| Lists | Title and the same toggle, a line (through goes into the tunnel, bypass stays direct). **Zone** + **Zones** → editor. Zone capsules with the service count. Quiet line `Global · Through loft`. Search. Rows: name, first CIDRs, network count, source (list / own); tap edits. A row **Exclusions · N ›**. **+ Add**. Bottom **Import · Export · Repository**. |
-| Network | Entry Route / Exclusion, network or address (one CIDR per line when editing), service, zone. Add / Save. |
-| Zones | Rows: name, network count · list file, direction, “Built-in”. **+ Add zone**. |
-| Zone | Name (locked on a built-in), direction Through loft / Bypass loft / Block, list address + **Lists**, auto-update, Save; an own zone has Delete zone (services → Global). A new zone has the same fields. |
-| Repository | List address of the open zone + **Lists**, auto-update, last pull, Update now. |
-| Catalog | loft-routes lists: World, Russia, China, Iran, Kazakhstan, Belarus; the current one is lit. A tap sets the address and goes back. |
-| Import | From file (iOS Files), detected format and line count, zone, Add. |
-| Export | All zones in one loft-routes file (the zone in `REM zone:`, the service name in a comment), a sample, Save (share sheet). |
+| Lists | The switch controls split routing. The zone tabs show service counts. Select **Zones** to edit a zone. Below the current direction (`Global · Through loft`) you can search by service. Each row shows the name, first CIDR ranges, network count and source. Tap to edit. Below the list are **Exclusions · N ›**, **+ Add**, **Import**, **Export** and **Repository**. |
+| Network | Select **Route** or **Exclusion**, enter an address or one CIDR range per line, then choose the service and zone. Tap **Add** or **Save**. |
+| Zones | Each row shows the zone name, network count, list file and routing action. Built-in zones are marked. Choose **+ Add zone** to create a zone. |
+| Zone | Choose how to handle traffic (through loft, direct or blocked). Enter a list URL or select **Lists**, set automatic updates and save. Built-in zone names are fixed. Deleting a custom zone moves its services to Global. |
+| Repository | View the current zone’s list URL and last update time. Choose **Lists** to change the source, enable automatic updates or select **Update now**. |
+| Catalog | The catalog lists World, Russia, China, Iran, Kazakhstan and Belarus. Selecting a list fills in its URL and returns to the previous screen. The current list is highlighted. |
+| Import | Select a file in Files, review the detected format and line count, choose the zone and tap **Add**. |
+| Export | Preview all zones in a single loft-routes file. Each `REM zone:` line identifies a zone. Comments identify services. Choose **Save** to open the system share menu. |
 
-**Clearing.** Removal takes effect at once. A snackbar at the bottom shows “Deleted: YouTube · **Undo**” for 5 s and puts everything back. There is no confirmation dialog, except for clearing a zone or its exclusions.
+**Deleting entries.** Deletions take effect immediately. A message such as “Deleted: YouTube · **Undo**” stays on screen for five seconds. Tap **Undo** to restore the entry. Only clearing a zone or its exclusions requires confirmation.
 
 - **Swipe left** on a service row reveals a red **Delete**.
 - **Touch and hold** a row to start selection. A bar replaces the header: **✕**, “N selected”, **All** (every service in the open zone; tap again to clear), **Delete**. Rows get a check circle; a tap toggles the row.
 - On the **Network** screen an existing entry has **Delete Service** at the bottom (**Delete Exclusion** for an exclusion). The screen closes and the snackbar appears.
 - **⋯** in the Lists nav bar: **Select** (the same selection mode) and **Clear Zone**. The dialog “Clear Global?” offers **Only Mine (N)** and **Everything, Including the List (M)**. “Everything” unlinks the zone’s list: its address and auto-update are turned off, or the services would come back on the next update. Exclusions stay. A zone with no list services shows one row, **Delete All**.
 
-A list service (source “list”) does not vanish without a trace: its networks move to the zone’s exclusions, or the next update would bring them back (macOS §5 rule). The snackbar says so: “… · list networks moved to exclusions”. Own services are deleted for good.
+When you remove a service imported from a list, its networks move to the zone’s exclusions. This prevents the next list update from adding them again (macOS design, section 5). The notification confirms the move. Removing a manually added service deletes it permanently.
 
-**Exclusions** have their own screen instead of sitting in the service list. Below the services is a row **Exclusions · N ›**. The screen “Global · Exclusions” (**‹ Back** on top): the line “These networks are never routed and don’t come back when the list updates”, CIDR rows (monospace) with the service name on the right; a tap edits it on the Network screen. **Swipe left** reveals **Restore**: the exclusion is deleted and the network returns with the next list update. **+ Add** opens Network with “Exclusion” selected. At the bottom, **Clear Exclusions** with a dialog.
+**Exclusions.** Select **Exclusions · N ›** below the services to open “Global · Exclusions”. Each row shows a CIDR range and the service name. Tap a row to edit it or swipe left and select **Restore** to remove the exclusion. The next list update restores the network. **+ Add** opens the Network editor with “Exclusion” selected. **Clear Exclusions** asks for confirmation. Use **‹ Back** to return.
 
 ---
 
-## 3. iOS chrome
+## 3. iOS system interface
 
-Do not restyle Settings → VPN. The mock shows how **loft** looks in *their* VPN list: status Connected, type loft, toggle is the system tunnel, not a second switch in our app.
+The prototype shows loft in the standard iOS VPN settings with the status **Connected** and type loft. The system switch controls the same tunnel as the app.
 
-Connect calls `NETunnelProviderManager`. If the user disables loft in Settings, the app shows down.
+Tapping **Connect** starts the tunnel through `NETunnelProviderManager`. Turning loft off in Settings also updates the connection status in the app.
 
-VPN permission is the stock sheet once. After that, Connect does not ask again.
+iOS asks for VPN permission on the first connection only.
 
-Camera permission is the stock sheet the first time Scan opens (`NSCameraUsageDescription`). Photos uses `PHPicker` (no full library access). Files picker accepts images, text, YAML, `.loft`.
+The first scan triggers the system camera permission dialog (`NSCameraUsageDescription`). `PHPicker` lets users choose photos without granting full library access. The file picker accepts images, text, YAML and `.loft` files.
 
-URL scheme `loft` so a tap on `loft://…` offers import.
+The app registers the `loft` URL scheme. Opening a `loft://…` link prompts you to import the connection.
 
 ### List gestures
 
-Mail / Files vocabulary on the phone. The macOS list uses a ghost Edit on the row; iOS adds swipe and long-press because there is no pointer.
+The list follows the conventions of Mail and Files. On iOS, users swipe or press and hold a row to access actions that appear on pointer hover in macOS.
 
 | Gesture | Action |
 |---------|--------|
-| Tap | Open the connection (Edit). Connecting is the compact Connect button; if another connection was up, it goes down first. |
-| Compact Connect / Disconnect | Same as the macOS list button (`Connect` / `Disconnect`). |
-| Swipe trailing (left) | Delete, with a confirm sheet. |
+| Tap | Tap a row to edit the connection. Use **Connect** to switch tunnels. The app disconnects the active tunnel first. |
+| Connection button | The button shows `Connect` or `Disconnect`, as it does in the macOS list. |
+| Swipe trailing (left) | Delete, with a confirmation sheet. |
 | Swipe leading (right) | Edit. |
 | Long-press | Context menu: Edit; Export `.loft` when this row is selected; Delete. |
-| Export on the selected row | Sheet: this connection as `Name.loft`; QR `loft://` of the live front; all connections as `Family.loft`. The sheet repeats the export warning. |
+| Export on the selected row | Export the selected connection as `Name.loft`, show a `loft://` QR code for its active transport or export all connections as `Family.loft`. The export screen warns that the file contains the access key. |
 
 ---
 
-## 4. Visual
+## 4. Visual design
 
-Same loft tokens as macOS: Ink `#1A1714`, Lamp `#E8B84A`, Paper `#E8DFD2`, Avenir Next. The phone chrome in the mock is loft (dark paper), not iOS grouped gray.
+The palette and typeface match macOS: Ink `#1A1714`, Lamp `#E8B84A`, Paper `#E8DFD2`, Avenir Next. The prototype uses loft’s dark background.
 
-Type: headings Demi, body Regular, keys SF Mono. Connected = lamp window on. Down = lamp off, stone L.
+Type: headings Demi, body Regular, keys SF Mono. The indicator lights up when connected. When disconnected, the light goes out and the L turns grey.
 
-Safe area: status bar + home indicator. One column. Thumb reach: Connect / Disconnect is the large control on Home. The tab bar **Home · Connections · Settings** sits on the home indicator, on Home, Connections, Settings and the screens pushed from it (Journal, About). Edit, Scanner and Share QR are modal without it; Onboarding is full screen.
+The single-column layout respects the status bar and home indicator. The main **Connect** or **Disconnect** button sits within thumb reach. The tab bar (**Home · Connections · Settings**) appears above the home indicator on these screens and on Log and About. The editor, scanner and QR sharing screen open as modal views without the tab bar. Onboarding fills the screen.
 
-Scan: dark finder, lamp-colored corner brackets, two actions under the finder (From file / From Photos).
+The scanner uses a dark viewfinder with gold corner marks. **From file** and **From Photos** appear below it.
 
-VPN type is a **capsule** (lamp fill on the selected kind), Main/Advanced and Settings tabs are the same segment as macOS.
+The VPN type selector highlights the selected option in gold. The Main and Advanced tabs and the Settings tabs use the same segmented controls as macOS.
 
 ---
 
 ## 5. Copy
 
-Shared strings — buttons, settings, routes — come from `clients/macOS/lang/*.lang` and read the same on macOS and iOS. iOS has its own lines only where macOS has no counterpart: the Home cards and Details sheet, **Connect On Demand** and **Trusted Wi‑Fi**, the onboarding start screen, the “+” sheet. The mock defaults to Russian (`?lang=en` or the RU/EN control). Home, onboarding and the list compact button use one word: **Connect**; while it runs, **Connecting…**. The key is **Access Key**, not Member key. Copy uses each language’s VPN/routing register (Apple Settings, operator Russian, 分流/按需连接 in Chinese).
+Button labels, settings and routing terms come from `clients/macOS/lang/*.lang`. iOS adds text for Home cards, Details, **Connect On Demand**, **Trusted Wi‑Fi**, onboarding and the **+** menu. The prototype opens in Russian. Choose English with `?lang=en` or the RU/EN selector. The main button reads **Connect**, then **Connecting…** while the connection is in progress. Use **Access Key** and the terminology of the iOS VPN settings.
 
 | id | EN | RU |
 |----|----|----|
@@ -162,7 +166,7 @@ Shared strings — buttons, settings, routes — come from `clients/macOS/lang/*
 | default_route | Default Route | Маршрут по умолчанию |
 | blurb | On the outside, ordinary HTTPS. Inside, a network of its own. | Снаружи — обычный HTTPS. Внутри — своя сеть. |
 
-Status cards follow the protocol (see Home); speeds are next to the spark bars in the chosen units. The loft network address and MTU are in the Details sheet on tap.
+Status cards follow the protocol (see Home); speeds are next to the speed chart bars in the chosen units. The loft network address and MTU are in the Details sheet on tap.
 
 ---
 

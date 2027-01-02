@@ -4,7 +4,7 @@ Section: net
 Priority: optional
 Architecture: @ARCH@
 Maintainer: loft
-Depends: loft-node, adduser, systemd
+Depends: loft-node, adduser, systemd, ca-certificates
 Recommends: nginx
 Description: web admin for a loft server
  Browser panel for one loft node: networks as a managed switch, members

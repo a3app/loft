@@ -24,6 +24,7 @@ import (
 	"github.com/a3app/loft/internal/cdn"
 	"github.com/a3app/loft/internal/config"
 	ecrypto "github.com/a3app/loft/internal/crypto"
+	"github.com/a3app/loft/internal/memberlink"
 	"github.com/a3app/loft/internal/mux"
 	"github.com/a3app/loft/internal/netconf"
 	"github.com/a3app/loft/internal/protect"
@@ -149,6 +150,9 @@ func startWithOffer(ctx context.Context, token string, o config.Outbound, offer 
 // the l3 front.
 func startFront(ctx context.Context, token string, o config.Outbound, offer wire.Cap) (Dialer, error) {
 	noteKEX("")
+	if memberlink.IsMember(o.Type) || strings.HasPrefix(token, memberlink.Prefix) {
+		return startMemberStream(ctx, token, o)
+	}
 	if o.CDN != "" {
 		if p, err := cdn.Lookup(o.CDN); err == nil && o.Type == "" {
 			o.Type = p.Front
@@ -304,9 +308,10 @@ func SuperviseOn(ctx context.Context, cfg *config.ClientConfig, path <-chan stru
 			continue
 		}
 		delay = 0
-		SetP2PClient(cfg.P2P == nil || *cfg.P2P)
+		p2p := !memberlink.IsMember(o.Type) && (cfg.P2P == nil || *cfg.P2P)
+		SetP2PClient(p2p)
 		acceptMember(d)
-		if cfg.P2P == nil || *cfg.P2P {
+		if p2p {
 			go announceP2P(d)
 		}
 		use(d, o)
@@ -396,6 +401,22 @@ func StartSelected(ctx context.Context, cfg *config.ClientConfig) (Dialer, confi
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 24*time.Second)
 		defer cancel()
+	}
+	// A protected member profile pins exactly one endpoint. Do not mix
+	// credentials with cached fronts, alternate nodes or direct failover.
+	if strings.HasPrefix(cfg.Token, memberlink.Prefix) {
+		if len(cfg.Outbounds) != 1 || !memberlink.IsMember(cfg.Outbounds[0].Type) {
+			return nil, config.Outbound{}, memberlink.ErrProfile
+		}
+		o := cfg.Outbounds[0]
+		addr, err := outboundAddr(o)
+		if err != nil || managed && !protect.PermittedEndpoint(addr) {
+			return nil, o, memberlink.ErrProfile
+		}
+		dial, cancel := context.WithTimeout(ctx, firstDialBudget)
+		defer cancel()
+		d, err := startMemberStream(dial, cfg.Token, o)
+		return d, o, err
 	}
 	BootstrapRoster(ctx, cfg)
 	BootstrapLists(ctx, cfg)

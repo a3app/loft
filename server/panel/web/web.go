@@ -36,6 +36,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -43,6 +44,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/a3app/loft/internal/memberlink"
 	"github.com/a3app/loft/internal/netconf"
 	"github.com/a3app/loft/internal/version"
 	"github.com/a3app/loft/server/panel/admproto"
@@ -74,8 +76,12 @@ type Server struct {
 	protocolMu sync.Mutex
 	hostsMu    sync.RWMutex
 	// Settings is the wizard's state; ACME issues certificates.
-	Settings     *store.SettingsFile
-	ACME         *ACME
+	Settings *store.SettingsFile
+	ACME     *ACME
+	Names    *FreeNames
+	// AutoIP is set only by a fresh managed installation. Never infer
+	// permission to replace existing certificates from a numeric Host header.
+	AutoIP       string
 	certMu       sync.Mutex
 	jobs         jobs
 	pres         presence
@@ -156,6 +162,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("POST /api/node/restart", s.need(area("node", store.Change), s.nodeRestart))
 	mux.HandleFunc("GET /api/jobs/{id}", s.need(anyone, s.jobGet))
 	mux.HandleFunc("GET /api/wizard", s.need(ownerOnly, s.wizard))
+	mux.HandleFunc("POST /api/wizard/subdomain", s.need(ownerOnly, s.freeName))
 	mux.HandleFunc("POST /api/domain/check", s.need(ownerOnly, s.domainCheck))
 	mux.HandleFunc("POST /api/domain/now", s.need(ownerOnly, s.dnsNow))
 	mux.HandleFunc("POST /api/domain", s.need(ownerOnly, s.domainSet))
@@ -873,7 +880,14 @@ func (s *Server) networkApply(w http.ResponseWriter, r *http.Request) {
 // memberKeyOut is a member's key plus the ready-made ways to hand it over:
 // an import link, a config file and the link as a QR code. vless/vless_qr
 // are set when the member's proto includes vless and the inbound has a UUID.
+type transportProfile struct {
+	Link string `json:"link"`
+	File string `json:"file"`
+	QR   string `json:"qr,omitempty"`
+}
+
 type memberKeyOut struct {
+	MemberProfiles map[string]transportProfile `json:"member_profiles,omitempty"`
 	admproto.IssuedKey
 	Link     string `json:"link,omitempty"`
 	File     string `json:"file,omitempty"`
@@ -934,6 +948,16 @@ func (s *Server) attachInbounds(ctx context.Context, a Adm, out *memberKeyOut, p
 			continue
 		}
 		qr, _ := qrSVG(link)
+		if token, endpoint, kind, e := memberlink.Pack(out.Key, link); e == nil && kind == "loft-"+p {
+			if out.MemberProfiles == nil {
+				out.MemberProfiles = make(map[string]transportProfile)
+			}
+			name := out.ID + "-" + p
+			share := "loft://" + token + "@" + endpoint + "/?type=" + kind + "#" + url.PathEscape(name)
+			file := fmt.Sprintf("name: %q\nkind: loft\ntoken: %q\nselect: auto\np2p: false\noutbounds:\n  - name: %q\n    type: %s\n    url: %q\n", name, token, name, kind, "https://"+endpoint)
+			svg, _ := s.profileQR(share)
+			out.MemberProfiles[p] = transportProfile{Link: share, File: file, QR: svg}
+		}
 		switch p {
 		case "vless":
 			out.VLESS, out.VLESSQR = link, qr

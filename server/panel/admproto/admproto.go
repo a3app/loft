@@ -28,16 +28,17 @@ const (
 
 // Ops.
 const (
-	OpPing         = "ping"          // → Ping
-	OpNetworkGet   = "network.get"   // → Network
-	OpNetworkApply = "network.apply" // NetworkApply → Network
-	OpMemberKey    = "member.key"    // MemberKey → IssuedKey
-	OpMemberGet    = "member.get"    // MemberKey → IssuedKey (plaintext already in members.keys)
-	OpNodeStatus   = "node.status"   // → NodeStatus
-	OpNodeRestart  = "node.restart"  // → NodeStatus
-	OpNodeInfo     = "node.info"     // → NodeInfo
-	OpDomainSet    = "domain.set"    // DomainSet → NodeInfo
-	OpCertInstall  = "cert.install"  // CertInstall → NodeStatus
+	OpPing           = "ping"            // → Ping
+	OpNetworkGet     = "network.get"     // → Network
+	OpNetworkApply   = "network.apply"   // NetworkApply → Network
+	OpMemberKey      = "member.key"      // MemberKey → IssuedKey
+	OpMemberGet      = "member.get"      // MemberKey → IssuedKey (plaintext already in members.keys)
+	OpNodeStatus     = "node.status"     // → NodeStatus
+	OpNodeRestart    = "node.restart"    // → NodeStatus
+	OpNodeInfo       = "node.info"       // → NodeInfo
+	OpDomainSet      = "domain.set"      // DomainSet → NodeInfo
+	OpDomainActivate = "domain.activate" // DomainActivate → NodeInfo, one restart
+	OpCertInstall    = "cert.install"    // CertInstall → NodeStatus
 
 	OpPackages      = "packages.state" // → []Package
 	OpPackagesApply = "packages.apply" // catalog.Plan → Job (started)
@@ -240,6 +241,14 @@ type NodeInfo struct {
 type DomainSet struct {
 	Name  string `json:"name"`
 	Panel string `json:"panel,omitempty"`
+}
+
+// DomainActivate is internal to the helper protocol. The browser can only
+// request a DomainSet. The panel supplies the result of its ACME order.
+type DomainActivate struct {
+	DomainSet
+	Fullchain string `json:"fullchain"`
+	Key       string `json:"key"`
 }
 
 // CertInstall replaces a certificate: Target "node" (default; nginx uses it

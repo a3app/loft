@@ -12,8 +12,9 @@ set -eu
 PACK=$(cd "$(dirname "$0")" && pwd)
 MACOS=$(cd "$PACK/.." && pwd)
 ROOT=$(cd "$MACOS/../.." && pwd)
-APP="$ROOT/dist/clients/macOS/Loft.app"
 OUTDIR="$ROOT/dist/clients/macOS"
+if [ "${LOFT_CONTROL:-0}" = 1 ]; then OUTDIR="$OUTDIR/control"; fi
+APP="$OUTDIR/Loft.app"
 VER=$(tr -d ' \n' < "$MACOS/VERSION")
 ARCH=${ARCH:-$(uname -m)}
 case "$ARCH" in

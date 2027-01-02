@@ -2,50 +2,51 @@
 
 [English](README.md) · **Русский** · [中文](README_zh.md)
 
-Клиент iOS: один **Packet Tunnel**, который система видит как Personal VPN. Приложение-контейнер отвечает за профили и лампу; Network Extension ведёт сессию Go (loft, SSTP или VLESS).
+Приложение для iOS управляет профилями и показывает состояние подключения. Одно расширение Packet Tunnel запускает модуль на Go для loft, SSTP, VLESS и Trojan.
 
-Протокол: [docs/protocol_ru.md](../../docs/protocol_ru.md). Интеграция: [docs/ios_ru.md](../../docs/ios_ru.md). URI импорта: [docs/share_ru.md](../../docs/share_ru.md). План: [PLAN.md](PLAN.md). UX: [design/DESIGN_ru.md](design/DESIGN_ru.md). Макет: [design/index.html](design/index.html).
+Протокол: [docs/protocol_ru.md](../../docs/protocol_ru.md). Интеграция: [docs/ios_ru.md](../../docs/ios_ru.md). Ссылки для импорта: [docs/share_ru.md](../../docs/share_ru.md). План: [PLAN.md](PLAN.md). UX: [design/DESIGN_ru.md](design/DESIGN_ru.md). Макет: [design/index.html](design/index.html).
 
-Home и Settings на SwiftUI (`HomeView`, `SettingsView`, Xcode Canvas `#Preview`) и Packet Tunnel находятся в этом дереве. Сначала соберите bind движка Go: `make -C ../mobile ios`. YAML-хост остаётся в `ContentView`.
+В этом каталоге находятся экраны SwiftUI (`HomeView` и `SettingsView` с `#Preview` для Xcode Canvas) и расширение Packet Tunnel. Сначала соберите библиотеку для вызова кода Go командой `make -C ../mobile ios`. За загрузку конфигурации YAML отвечает `ContentView`.
 
-## Рамки
+## Поддерживаемые протоколы
 
 | На телефоне | Роль |
 |-------------|------|
-| loft (get / ws / h2 / quic / h3 / l3) | оверлей loft. Один `NEPacketTunnelProvider`. |
+| loft (get / ws / h2 / quic / h3 / l3) | Оверлейная сеть loft использует один экземпляр `NEPacketTunnelProvider`. |
 | SSTP | Тот же туннель. TLS + PPP, IP из IPCP. Go `internal/sstp`. Импорт YAML `type: sstp` или `sstp://`. |
-| VLESS | Тот же туннель, когда loft режут. Импорт — QR `vless://` (камера или файл). |
-| SOCKS5 как вход продукта | На iOS нет. Чужие приложения не ходят в локальный SOCKS. Вход — системный VPN. |
-| IKEv2, WireGuard в этом приложении | Нет. IKEv2 остаётся в Настройки → VPN. |
+| VLESS | Если loft недоступен, тот же туннель поддерживает VLESS. Для импорта ссылки `vless://` отсканируйте QR-код камерой или откройте изображение из файла. |
+| Trojan | Импортируйте ссылку `trojan://` для подключения через то же расширение Packet Tunnel. |
+| Локальный прокси SOCKS5 | Приложения передают трафик через системное VPN-подключение. Локальный прокси не предусмотрен. |
+| IKEv2 и WireGuard | Приложение не поддерживает эти протоколы. IKEv2 можно настроить в разделе «Настройки» → VPN. |
 
-iOS допускает только **один** активный Personal VPN. Несколько профилей loft — это переключатель, а не параллельные TUN-сессии.
+В iOS одновременно может быть активно одно подключение Personal VPN. Вы можете сохранить несколько профилей loft и переключаться между ними.
 
-Расширение должно вынести IP фронтов из туннеля, чтобы сессия не зациклилась.
+Чтобы избежать петли маршрутизации, клиент направляет трафик к адресам транспортных узлов в обход туннеля.
 
 ## Структура
 
 ```
 clients/iOS/
   README.md          этот файл
-  PLAN.md            фазы сборки (Apple TV = фаза 6)
+  PLAN.md            этапы разработки (Apple TV = фаза 6)
   design/            спецификация UX и HTML-макет
   App/               хост SwiftUI: HomeView + SettingsView (Canvas Preview) + YAML ContentView
   PacketTunnel/      Network Extension → clients/mobile
   Loft.xcodeproj
-  ../mobile/         общий движок Go (iOS + Android)
+  ../mobile/         общее ядро на Go (iOS + Android)
 ```
 
-Сессию ведёт [`clients/mobile`](../mobile/) (`internal/` + inbound-стек), слинкованный в appex. Процесса `loft-front` нет. На macOS `loft-front` остаётся отдельным процессом, а на iOS сессия работает внутри процесса расширения.
+Сеансом управляет [`clients/mobile`](../mobile/) (`internal/` и обработка входящего трафика)в составе расширения Packet Tunnel. Процесса `loft-front` нет. На macOS `loft-front` остаётся отдельным процессом, а на iOS сеансом управляет само расширение.
 
 ## Требования
 
 | | Версия |
 |--|--|
-| Движок Go (`clients/mobile`) | **iOS 15+** (минимум Xcode 26 для загрузки в App Store) |
+| Ядро на Go (`clients/mobile`) | **iOS 15+** (минимум Xcode 26 для загрузки в App Store) |
 | Контейнер SwiftUI | **iOS 16+** (`NavigationStack`, макет) |
-| Загрузка в Store | Xcode 26+, iOS 26 SDK. Deployment 15 — минимум toolchain. |
+| Загрузка в Store | Xcode 26+, iOS 26 SDK. Минимальная целевая версия iOS для этого набора инструментов — 15. |
 
-Apple Developer Program нужна для entitlement Packet Tunnel. App group `group.app.loft` — для общих профилей приложения и appex. Архитектуры: arm64 на устройстве, arm64 в симуляторе.
+Для получения разрешения на использование Packet Tunnel требуется участие в Apple Developer Program. Приложение и расширение используют общие профили через группу приложений `group.app.loft`. Обе сборки, для устройства и симулятора, рассчитаны на arm64.
 
 ## Сборка
 
@@ -53,8 +54,8 @@ Apple Developer Program нужна для entitlement Packet Tunnel. App group `
 
 ```bash
 make ios                 # dist/clients/iOS/loft.app + iphonesimulator/loft.app
-make -C clients/iOS run  # открыть macOS-обёртку
 make -C clients/iOS sim  # один раз создать Simulator loft-ios
+make -C clients/iOS run  # открыть macOS-обёртку
 ```
 
-Собирает macOS-обёртку `loft.app` (двойной клик: boot `loft-ios`, install, launch) рядом с неподписанной сборкой для Simulator `iphonesimulator/loft.app`. Промежуточные файлы лежат в `dist/clients/iOS/`, а не в `clients/iOS/`. IPA для устройства / TestFlight — позже. Лог: `~/Library/Logs/loft-ios-simulator.log`.
+Сборка создаёт приложение запуска для macOS (`loft.app`) и неподписанное приложение для симулятора (`iphonesimulator/loft.app`). Дважды нажмите значок приложения запуска, чтобы запустить `loft-ios`, установить и открыть клиент. Промежуточные файлы сохраняются в `dist/clients/iOS/` за пределами каталога исходного кода `clients/iOS/`. Сборки IPA для устройств и публикация через TestFlight запланированы на более поздний этап. Журнал записывается в `~/Library/Logs/loft-ios-simulator.log`.

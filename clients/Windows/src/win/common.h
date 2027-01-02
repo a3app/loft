@@ -358,6 +358,7 @@ void open_about(void);
 void open_journal(void);
 void open_routes(void);
 void open_edit(int profile);
+void offer_reconnect(int profile);
 void open_first(void);
 void open_update(void);
 void import_dialog(HWND owner);

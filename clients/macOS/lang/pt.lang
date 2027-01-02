@@ -235,6 +235,8 @@ L10N_PACKS["pt"] = {
   "log.tun_icmp": "TUN ICMP dest=%@ src=%@",
   "log.tun_udp": "TUN UDP dest=%@ src=%@ n=%@",
   "log.tun_up": "TUN up %@",
+  "control_status": "Estado na Central de Controle",
+  "control_status_d": "Experimental. Adicione Loft manualmente.",
   "login": "Abrir ao entrar",
   "login_d": "Login item, sem janela",
   "manual": "Manual",

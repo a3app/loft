@@ -219,12 +219,34 @@ test('live panel against the real helper with simulated services', { timeout: 12
   await click(p, 'tr[onclick*=bob]');
   for (const proto of ['vless','trojan','ss']) await click(p, '[data-mp='+proto+']');
   await click(p, '#dlgRoot button[onclick*=saveMember]');
-  await p.waitForSelector('#sslink', { visible: true });
+  await p.waitForSelector('#dlgRoot [data-kind=ss]', { visible: true });
   const links = await get(p, 'members/key?id=bob');
-  for (const [proto,field] of [['vless','#vlink'],['trojan','#tlink'],['ss','#sslink']]) {
+  for (const proto of ['loft','vless','trojan','ss']) {
+    await click(p, '#dlgRoot [data-kind=' + proto + ']');
+    const k = proto === 'loft' ? links : links.member_profiles[proto];
+    assert(k.link.startsWith('loft://'));
+    assert(k.qr.includes('<svg'));
+    assert(k.file.includes('type: ' + (proto === 'loft' ? 'get' : 'loft-' + proto)));
+    assert(await p.$eval('#klink', (el, link) => el.textContent.includes(link), k.link));
+    assert(await p.$eval('#memberProfile .qr svg', el => !!el.viewBox.baseVal.width));
+    assert(await p.evaluate(({file,proto}) => {
+      const download = LIVE.download;
+      try {
+        let called = false;
+        LIVE.download = (name, data) => { called = name === (proto === 'loft' ? 'bob' : 'bob-' + proto) + '.loft' && file === data; };
+        document.querySelector('#memberProfile [data-profile-download]').click();
+        return called;
+      } finally { LIVE.download = download; }
+    }, { file: k.file, proto }));
+    if (proto === 'loft') continue;
     assert(links[proto].startsWith(proto + '://'));
-    assert(links[proto+'_qr'].includes('<svg'));
-    assert(await p.$eval(field, (el,link) => el.textContent.includes(link), links[proto]));
+    assert(links[proto + '_qr'].includes('<svg'));
+    await click(p, '#memberModes [data-mode=proxy]');
+    assert(await p.$eval('#klink', (el, link) => el.textContent.includes(link), links[proto]));
+    assert.equal(await p.$('#memberProfile [data-profile-download]'), null);
+    assert(await p.$eval('#memberProfile', (el, key) => !el.textContent.includes(key), links.key));
+    await click(p, '#memberModes [data-mode=member]');
+    assert(await p.$eval('#klink', (el, link) => el.textContent.includes(link), k.link));
   }
   await click(p, '.dlg-top button');
   await click(p, 'tr[onclick*=bob]');
@@ -232,7 +254,7 @@ test('live panel against the real helper with simulated services', { timeout: 12
   await click(p, '#dlgRoot button[onclick*=saveMember]');
   await p.waitForFunction(() => LIVE.mp?.bob?.join() === 'loft');
   const revoked = await get(p, 'members/key?id=bob');
-  assert(!revoked.vless && !revoked.trojan && !revoked.ss);
+  assert(!revoked.vless && !revoked.trojan && !revoked.ss && !revoked.member_profiles);
 
   // Test on the disposable helper. The stand has no live node and never opens WAN ports.
   await route(p, 'forward', 'button[onclick*="forwardEdit(-1)"]');
@@ -636,7 +658,7 @@ test('startup retries reads, never exposes demo data, and loads only the selecte
 // Two real GET clients and address reuse are exercised in server/ingress.
 async function checkDeviceTarget(p, nodeDir) {
   const devices = ['Windows','Android'].map((platform,i) => ({
-    member:'guest-01', device:'dv1-' + String(i+1).repeat(40),
+    member:'guest-01', front:i?'loft-trojan':'loft-vless', device:'dv1-' + String(i+1).repeat(40),
     inst:'test-' + i, platform, ip:'10.77.30.' + (40+i)
   }));
   function report(n) {
@@ -653,6 +675,7 @@ async function checkDeviceTarget(p, nodeDir) {
   assert.equal(await p.$eval(count,el=>el.innerText),'3');
   await click(p,port);
   assert(await p.$$eval('.conn-h',cards=>cards.some(el=>el.textContent.includes('Shadowsocks') && el.textContent.includes('10.77.30.42'))));
+  assert(await p.$$eval('.conn .meta', rows => rows.some(r => r.textContent.includes('Loft · Trojan')) && rows.some(r => r.textContent.includes('Loft · VLESS'))));
   // The proxy has a switch session but cannot receive a port forward.
   report(2);
   assert.equal(await p.$$eval('.conn-foot [data-device]',els=>els.length),2);

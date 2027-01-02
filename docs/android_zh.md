@@ -2,9 +2,9 @@
 
 [English](android.md) · [Русский](android_ru.md) · **中文**
 
-loft 在手机上怎么跑，然后是 Android TV / Google TV。目录：[clients/Android/](../clients/Android/)。引擎：[clients/mobile/](../clients/mobile/)。协议：[protocol_zh.md](protocol_zh.md)。导入 URI：[share_zh.md](share_zh.md)。UX：[clients/Android/design/DESIGN_zh.md](../clients/Android/design/DESIGN_zh.md)。手机模型：[clients/Android/design/index.html](../clients/Android/design/index.html)。电视模型：[clients/Android/design/tv/](../clients/Android/design/tv/)。
+本文介绍 loft 在 Android 手机、Android TV 和 Google TV 上的运行方式。目录：[clients/Android/](../clients/Android/)。引擎：[clients/mobile/](../clients/mobile/)。协议：[protocol_zh.md](protocol_zh.md)。导入链接：[share_zh.md](share_zh.md)。UX：[clients/Android/design/DESIGN_zh.md](../clients/Android/design/DESIGN_zh.md)。手机原型：[clients/Android/design/index.html](../clients/Android/design/index.html)。电视原型：[clients/Android/design/tv/](../clients/Android/design/tv/)。
 
-适配器是 Java 17 Views。会话是 Go。overlay 是 Android 上的一条网络（一条 VPN）：`protect(fd)`，`NetworkCallback` → `NotifyPathChange`，Snapshot 双栈。
+应用界面使用 Java 17 和 Android Views，会话由 Go 核心管理。Android 将 loft 显示为一个 VPN 连接。客户端对隧道套接字调用 `protect(fd)`，通过 `NotifyPathChange` 处理 `NetworkCallback` 事件，并从 Snapshot 读取 IPv4 和 IPv6 配置。
 
 ---
 
@@ -16,40 +16,40 @@ loft 在手机上怎么跑，然后是 Android TV / Google TV。目录：[client
       → LoftVpnService  (app.loft.android)
           → clients/mobile  (gomobile AAR)
               → loft / SSTP / VLESS / Trojan
-              → 前置套接字上 protect(fd)
+              → 对传输套接字调用 protect(fd)
 ```
 
-没有 `loft-front`。服务*就是*会话。以 `systemExempted` 前台服务类型启动（API 34+ 上的 VpnService）。
+服务直接管理会话，无需单独启动 `loft-front` 进程。它以 `systemExempted` 类型的前台服务运行（API 34 及以上版本的 VpnService）。
 
-## 2. Bind
+## 2. Java 绑定
 
-`make -C clients/mobile android` 写出 `clients/mobile/build/engine.aar`（`-androidapi 24`，16 KiB 页）。应用依赖这个文件。bind 需要 NDK。若 AAR 缺失或比所绑定的 Go 源码旧（`clients/mobile`、`internal/vless`、`internal/xtls`、`internal/protect`、`clients/go/inbound`），Gradle 拒绝打包。
+`make -C clients/mobile android` 生成 `clients/mobile/build/engine.aar`（`-androidapi 24`，16 KiB 页）。应用依赖这个文件。生成 Java 绑定需要 NDK。若 AAR 缺失或比所绑定的 Go 源码旧（`clients/mobile`、`internal/vless`、`internal/xtls`、`internal/protect`、`clients/go/inbound`），Gradle 拒绝打包。
 
 Java 包 `app.loft.engine`：`Engine`、`Snapshot`、`PacketSink`、`SocketProtector`、`Mobile.parseShare`、`Mobile.parseShareAll`。Snapshot 带 `IP` / `IP6`、`Prefix` / `Prefix6`、`Routes`、`FrontIPs`。
 
-## 3. 发夹和路径
+## 3. 防止路由环路与处理网络切换
 
-通过 `Engine.SetProtector` 调 `VpnService.protect(fd)`。前置 IP 从 TUN 路由里减去，API 33+ 再 `excludeRoute`。
+服务通过 `Engine.SetProtector` 注册 `VpnService.protect(fd)`，防止隧道套接字的流量再次进入 VPN。客户端会从 TUN 路由中排除传输端点的 IP 地址。在 API 33 及以上版本中，还会调用 `excludeRoute`。
 
-路径切换：默认网络上的 `ConnectivityManager.NetworkCallback`。服务先 `setUnderlyingNetworks`，再 `NotifyPathChange`。GET 重绑 HTTP/2 池（同一个 sid）。其它 loft 前置 Park，再用新的 `0x02` 和同一个 `instance_id`。overlay IP 不变。额外 mux 前置用 `0x04` 挂到 GET。SSTP/VLESS/Trojan 重拨；IPCP 若发新地址就重建 TUN。
+默认网络变化时，服务通过 `ConnectivityManager.NetworkCallback` 收到通知，依次调用 `setUnderlyingNetworks` 和 `NotifyPathChange`。GET 会将 HTTP/2 连接池重新绑定到新网络，并保留原来的 sid。其他 Loft 传输方式进入 Park 状态，随后使用新的 `0x02` 和原来的 `instance_id` 恢复会话。覆盖网络 IP 地址保持不变。其他多路复用传输方式通过 `0x04` 加入 GET 会话。SSTP、VLESS 和 Trojan 会重新连接。如果 IPCP 分配了不同的地址，服务将重新创建 TUN 接口。
 
-## 4. 门槛
+## 4. 系统要求
 
 | | |
 |--|--|
 | 引擎 AAR | API **24** |
 | 手机应用 | API **26**，target **36** |
 | 语言 | Java 17 |
-| Android TV / Google TV | 同一个 AAR；flavor `tv`（`app.loft.android.tv`）；十英尺 GUI [`design/tv/`](../clients/Android/design/tv/) |
-| 渠道 | `github`（Dist / 旁路安装，应用内更新）或 `store`（Play；更新代码不编进包） |
+| Android TV / Google TV | 同一个 AAR；flavor `tv`（`app.loft.android.tv`）；适合遥控器操作的电视界面 [`design/tv/`](../clients/Android/design/tv/) |
+| 渠道 | `github`（Dist / 手动安装，应用内更新）或 `store`（Play；不包含应用内更新模块） |
 
 ## 5. 模拟器
 
-`make android` 把 `loft.app`、`loft-tv.app`、`loft-gtv.app` 以及 `app-debug.apk`、`app-tv-debug.apk` 写到 [`dist/clients/Android/`](../dist/clients/Android/)。Gradle 中间文件在那里的 `gradle/`，不进 `clients/Android/`。内容在 [`clients/Android/emulator/`](../clients/Android/emulator/)。SDK：`ANDROID_HOME` 或 `/usr/local/share/android-commandlinetools`。Intel Mac 配 AMD GPU 时 `-gpu auto`（gfxstream/host GLES）会黑屏；启动器用 `-gpu swiftshader_indirect` 拉起各自的 AVD。serial 按 AVD 名匹配，三个可以同时跑。电视方向键是 D-pad。电视 AVD：`make -C clients/Android avds`。
+`make android` 把 `loft.app`、`loft-tv.app`、`loft-gtv.app` 以及 `app-debug.apk`、`app-tv-debug.apk` 写到 [`dist/clients/Android/`](../dist/clients/Android/)。Gradle 中间文件在那里的 `gradle/`，不进 `clients/Android/`。内容在 [`clients/Android/emulator/`](../clients/Android/emulator/)。SDK：`ANDROID_HOME` 或 `/usr/local/share/android-commandlinetools`。Intel Mac 配 AMD GPU 时 `-gpu auto`（gfxstream/host GLES）会黑屏；启动器用 `-gpu swiftshader_indirect` 启动各自的 AVD。根据 AVD 名称匹配设备序列号，三个模拟器可以同时运行。电视方向键是 D-pad。电视 AVD：`make -C clients/Android avds`。
 
 | App | AVD | 镜像 | 启动 |
 |--|--|--|--|
-| `loft.app` | `loft-phone` | AOSP 手机 API 34 | `app.loft.android/.MainActivity`；把 loft、Browser（WebView Shell）、Apps、Settings 钉到主屏 |
+| `loft.app` | `loft-phone` | AOSP 手机 API 34 | `app.loft.android/.MainActivity`；把 loft、Browser（WebView Shell）、Apps、Settings 固定到主屏幕 |
 | `loft-tv.app` | `loft-tv` | AOSP Android TV API 36 x86_64 | `app.loft.android.tv/app.loft.android.TvActivity` |
 | `loft-gtv.app` | `loft-gtv` | Google TV API 36 x86_64 | `app.loft.android.tv/app.loft.android.TvActivity` |
 
@@ -57,13 +57,13 @@ Java 包 `app.loft.engine`：`Engine`、`Snapshot`、`PacketSink`、`SocketProte
 
 ## 6. 渠道
 
-`channel` 维度两个 product flavor，同一个 `applicationId`，签名钥匙不同。
+Gradle 在 `channel` 维度下定义了两种构建变体。两者使用相同的 `applicationId`，但签名密钥不同。
 
 | | `github`（默认，Dist） | `store` |
 |--|--|--|
-| 应用内更新 | 设置 / 关于 → 检查。GitHub Releases，SHA-256，`PackageInstaller`。未知来源安装只开一次；之后静默（`USER_ACTION_NOT_REQUIRED`，update-ownership）。非计费网络每 6 小时自检。 | 不编进包 |
-| 崩溃报告 | 未捕获的 Java 以及 native/ANR 先写入磁盘，下次启动 POST 成 GitHub Issue。密钥会去掉。设置里有开关，默认开。令牌 `LOFT_ANDROID_CRASH_TOKEN`（仅 `issues:write`，写进 APK）。空令牌：报告留在队列。 | Play Vitals；不编进包 |
+| 应用内更新 | 在“设置 → 关于”中选择“检查”。客户端从 GitHub Releases 下载更新，核对 SHA-256 后使用 `PackageInstaller` 安装。首次安装时需要允许安装未知来源的应用，后续更新可免确认安装（`USER_ACTION_NOT_REQUIRED`、更新所有权）。在非计费网络下每 6 小时自动检查一次。 | 不包含更新模块 |
+| 崩溃报告 | 客户端将未捕获的 Java 异常、原生代码崩溃和应用无响应（ANR）记录保存在本地。移除密钥后，客户端会在下次启动时将报告提交为 GitHub 议题。此功能默认启用，可在设置中关闭。由于 APK 包含 `LOFT_ANDROID_CRASH_TOKEN`，该令牌应仅拥有 a3app/loft 仓库的 `issues:write` 权限。如果未设置令牌，报告会留在队列中。 | 仅使用 Play Vitals |
 | 权限 | `REQUEST_INSTALL_PACKAGES` | 无 |
-| 钥匙 | `secrets/android-github.p12`（`make -C clients/Android github-key`） | Play App Signing |
+| 签名密钥 | `secrets/android-github.p12`（`make -C clients/Android github-key`） | Play App Signing |
 
-`make -C clients/Android release` 写出 `loft-android-{ver}.apk`、`loft-androidtv-{ver}.apk` 和 `loft-android-{ver}-SHA256SUMS.txt`。Dist 在 `v*` 标签上传这些名字，前提是 GitHub secrets 里有 `LOFT_ANDROID_KEYSTORE`（p12 的 base64）和 `LOFT_ANDROID_KEYSTORE_PASSWORD`。调试包可以检查，不会装正式 APK（证书不同）。
+`make -C clients/Android release` 写出 `loft-android-{ver}.apk`、`loft-androidtv-{ver}.apk` 和 `loft-android-{ver}-SHA256SUMS.txt`。Dist 在 `v*` 标签上传这些名字，前提是 GitHub secrets 里有 `LOFT_ANDROID_KEYSTORE`（p12 的 base64）和 `LOFT_ANDROID_KEYSTORE_PASSWORD`。调试版可以检查更新，但由于签名证书不同，无法安装正式版 APK。

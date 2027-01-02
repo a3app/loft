@@ -52,6 +52,7 @@ install -m 0644 "$HERE/README.md" "$pkg/usr/share/doc/loft-node/README.md"
 install -m 0755 "$HERE/deb/postinst" "$pkg/DEBIAN/postinst"
 install -m 0755 "$HERE/deb/prerm" "$pkg/DEBIAN/prerm"
 install -m 0755 "$HERE/deb/postrm" "$pkg/DEBIAN/postrm"
+printf '%s\n' /etc/sysctl.d/99-loft.conf > "$pkg/DEBIAN/conffiles"
 
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@ARCH@/$ARCH/g" \
 	"$HERE/deb/control" > "$pkg/DEBIAN/control"

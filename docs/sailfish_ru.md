@@ -2,74 +2,74 @@
 
 [English](sailfish.md) · **Русский** · [中文](sailfish_zh.md)
 
-Как loft работает на телефоне с Sailfish OS. Каталог: [clients/Sailfish/](../clients/Sailfish/). План: [clients/Sailfish/PLAN.md](../clients/Sailfish/PLAN.md). Макет: [clients/Sailfish/design/index.html](../clients/Sailfish/design/index.html). Протокол: [protocol_ru.md](protocol_ru.md). URI импорта: [share_ru.md](share_ru.md).
+Интеграция loft с ConnMan в Sailfish OS. Каталог: [clients/Sailfish/](../clients/Sailfish/). План: [clients/Sailfish/PLAN.md](../clients/Sailfish/PLAN.md). Макет: [clients/Sailfish/design/index.html](../clients/Sailfish/design/index.html). Протокол: [protocol_ru.md](protocol_ru.md). Ссылки для импорта: [share_ru.md](share_ru.md).
 
-Для ОС Аврора этот клиент упаковывается как пакет OMP: [aurora_ru.md](aurora_ru.md), [`clients/Sailfish/aurora/`](../clients/Sailfish/aurora/).
+Для ОС Аврора предусмотрена сборка пакета OMP: [aurora_ru.md](aurora_ru.md), [`clients/Sailfish/aurora/`](../clients/Sailfish/aurora/).
 
-GUI в Dist пока не собирается. Этот файл — спецификация интеграции.
+В репозитории есть приложение на QML и плагин ConnMan. Процесс Dist не собирает графический клиент.
 
 ---
 
-## 1. Три части
+## 1. Компоненты клиента
 
-Sailfish решает, **когда** существует tun (строка VPN в ConnMan, активна только одна). `loft-front` решает, **как** сессия выглядит в канале. Приложение QML записывает YAML и просит ConnMan запустить подключение.
+Sailfish OS управляет интерфейсом TUN через ConnMan. Одновременно может работать одно VPN-подключение. Приложение на QML сохраняет настройки в YAML и запрашивает подключение у ConnMan. За сетевой обмен отвечает `loft-front`.
 
 ```
 приложения
-  → tun у connman-vpnd
+  → интерфейс TUN под управлением connman-vpnd
       → плагин ConnMan loft  (harbour-loft или app.loft.aurora)
           → loft-front
-              → loft  Holder (get|ws|h2|quic|h3)
+              → loft  (get|ws|h2|quic|h3|l3)
               → SSTP  TLS + PPP, IP из IPCP
-              → VLESS TCP+TLS
-                  → IP сервера мимо tun
+              → VLESS / Trojan
+                  → IP-адрес сервера вне TUN
 ```
 
-Контейнер сам по протоколу не общается. Он записывает `client.yaml` и просит ConnMan запустить тип `loft` (D-Bus `net.connman.vpn`). Если плагина нет, он запускает `loft-front` с SOCKS на loopback. loft, SSTP и VLESS — исходящие одной и той же строки. OpenVPN остаётся штатным типом Настроек.
+Приложение на QML сохраняет введённые данные в `client.yaml` и запрашивает подключение через D-Bus (`net.connman.vpn`). Оно поддерживает loft, SSTP, VLESS и Trojan. OpenVPN настраивается в системных параметрах VPN.
 
-Помощник: `loft-connman` запускает через exec `loft-front -tun NAME -tun-noexec`. ConnMan применяет адрес, DNS и маршруты из скрипта notify.
+Вспомогательный процесс `loft-connman` выполняет команду `loft-front -tun NAME -tun-noexec` через exec. ConnMan применяет IP-адрес, параметры DNS и маршруты, полученные от сценария notify.
 
-Bind из `clients/mobile` здесь не используется. Sailfish — это GNU/Linux, и помощником служит тот же `loft-front`, который запускает macOS.
+Sailfish OS работает на базе GNU/Linux и использует ту же программу `loft-front`, что и клиент для macOS. Библиотека `clients/mobile` здесь не требуется.
 
 ## 2. TUN
 
-Когда сессия установлена (Status от loft или IPCP от SSTP), плагин передаёт ConnMan:
+После установления сеанса плагин передаёт ConnMan параметры из сообщения Status для loft или результаты согласования IPCP для SSTP.
 
 | Status | ConnMan |
 |--------|---------|
-| `ip` / префикс | адрес tun |
-| `gateway` оверлея | remote для маршрута по умолчанию |
-| `mtu` | MTU tun |
+| `ip` | Адрес IPv4 с фиксированной маской `255.255.255.0` |
+| `gateway` | Адрес удалённой стороны (`ifconfig_remote`) |
+| `mtu` | `tun_mtu` (по умолчанию 1280) |
 | `dns` | серверы имён |
-| `ip6` / `gateway6` | если есть |
+| `trusted_ip` | Адрес сервера из `--host` или URL подключения |
 
-IP фронтов **должны** идти мимо tun, иначе сессия зациклится. Списки и зоны протокола превращаются в маршруты ConnMan (`via` / `direct`). `drop` — это отброс пакетов в помощнике, а не маршрут ОС.
+Плагин передаёт ConnMan адрес сервера, чтобы транспортное соединение шло вне TUN. Сценарий уведомления передаёт настройки IPv4 и DNS. Он не настраивает IPv6 и не преобразует зоны приложения в маршруты ConnMan.
 
-Удержание оставляет маршрут по умолчанию занятым, даже если сессия оборвалась: у телефона нет выхода через LTE/Wi-Fi, пока пользователь снова не нажмёт «Подключить» или не сбросит настройку в Настройках. В текстах интерфейса: *маршрут* / *прямой интернет*.
+Системными маршрутами управляет ConnMan. При переходе на SOCKS5 через прокси идёт трафик только тех приложений, в которых он настроен.
 
-## 3. Смена пути
+## 3. Смена сети
 
-Переход Wi-Fi → LTE (и обратно) означает новый путь по умолчанию. loft-front уже умеет закрывать живой фронт и возобновлять сессию свежим `0x02` с тем же `instance_id` (IP оверлея сохраняется). SSTP заново устанавливает TLS+PPP. Внутренние TCP-соединения всё равно получают RST.
+При смене сети `loft-front` заново открывает сокеты GET с тем же идентификатором сеанса. Остальные самостоятельные mux-транспорты могут возобновить сеанс через `0x02` с прежним `instance_id`. SSTP заново подключается и согласует параметры PPP.
 
-Контракт тот же, что на macOS / CLI. Новой cap здесь нет.
+На macOS и в клиенте командной строки смена сети обрабатывается так же. Расширять протокол для этого не нужно.
 
 ## 4. Идентификаторы
 
 | | Sailfish | Аврора |
 |--|----------|--------|
 | Приложение | `harbour-loft` | `app.loft.aurora` |
-| Помощник | `loft-front` в RPM | тот же |
+| Вспомогательный процесс | `loft-front` в RPM | тот же |
 | VPN-клиент | `loft-connman` (задача ConnMan) | тот же |
 | Тип ConnMan | `loft` | `loft` |
-| Имя строки | **Loft** | **Loft** |
+| Имя VPN-подключения | **Loft** | **Loft** |
 | Схема URL | `loft` | `loft` |
 | SDK | Sailfish SDK (`sfdk`) | Аврора SDK (`mb2`) |
 | CMake | `-DLOFT_OS=sailfish` | `-DLOFT_OS=aurora` |
 
-Движок (`loft-front`): **linux/arm64**. GUI: Qt 5 / QML Silica. Если glibc не принимает статический бинарник, его пересобирают в Build Engine соответствующей ОС.
+Программа `loft-front` собирается для **linux/arm64**. Интерфейс разработан на Qt 5 и QML с компонентами Silica. Если статически скомпонованный файл несовместим с glibc, пересоберите его в Build Engine целевой ОС.
 
-## 5. Чем это не является
+## 5. Состав пакета и работа без плагина
 
-SOCKS5 на `127.0.0.1` — не вход, которым пользуются чужие приложения. Хост QML поднимает его, только если плагина ConnMan нет.
+Если установить подключение через ConnMan не удалось, приложение пробует запустить `loft-front` с прокси SOCKS5 на `127.0.0.1:1080`.
 
 `loft-priv` из macOS в RPM не входит. TUN создаёт ConnMan.

@@ -2,13 +2,13 @@
 
 **English** · [Русский](README_ru.md) · [中文](README_zh.md)
 
-Public debug stands that import `internal/`. They stay in this module: a second Go module cannot import `github.com/a3app/loft/internal/…`.
+These test environments use packages from `internal/`. The test code belongs to the loft module because Go restricts imports from `github.com/a3app/loft/internal/…` to code within the parent tree.
 
-Dist CLI (`loft`, `loft-front`, `loft-probe`, `loft-bench`) stays in [`clients/go/cmd`](../clients/go/cmd/). `make client` / `make front` / `make probe` / `make bench` write `dist/clients/go/`. Root `go build` dumps are gitignored.
+The command-line tools (`loft`, `loft-front`, `loft-probe`, `loft-bench`) are in [`clients/go/cmd`](../clients/go/cmd/). The `make client`, `make front`, `make probe` and `make bench` targets write to `dist/clients/go/`. The repository’s `.gitignore` excludes binaries that `go build` creates in the project root.
 
-| | |
+| Test environment | Purpose |
 |--|--|
-| [`devstand`](devstand/) | Real panel + adm on a laptop. `make panel-dev`. Fake systemctl. |
-| [`innerbench`](innerbench/) | Seal+Open MB/s of loft inner AEADs on this CPU. `go run ./lab/innerbench`. |
+| [`devstand`](devstand/) | Run the panel and administration service locally with `make panel-dev`. The test environment simulates `systemctl`. |
+| [`innerbench`](innerbench/) | Run `go run ./lab/innerbench` to measure the combined throughput of `Seal` and `Open` for each inner AEAD in MB/s on the local CPU. |
 
-Non-public measurement stands live next to this repo in `../loft-research/stands` (local, not git).
+Private benchmarks are stored locally in `../loft-research/stands`, outside this repository.

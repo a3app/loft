@@ -255,6 +255,10 @@
     [/^the certificate must cover (\S+)$/, m => `Сертификат должен включать имя ${m[1]}`],
     [/^the DNS-01 record (\S+) did not show up in 3 minutes$/, m => `Запись DNS-01 ${m[1]} не появилась за 3 минуты`],
     [/^the certificate is not PEM with DNS names$/, () => 'Сертификат — не PEM с именами DNS'],
+    [/^subdomain registry: HTTP 409$/, () => 'Для этого IP уже выдано имя. Освободите его на прежней ноде или дождитесь окончания аренды.'],
+    [/^subdomain registry: HTTP 429$/, () => 'Слишком много запросов поддоменов. Повторите позже.'],
+    [/^first (?:configure trusted HTTPS on the installed IP|install a trusted certificate for the panel IP)$/, () => 'Сначала дождитесь доверенного HTTPS на IP сервера.'],
+    [/^subdomain certificate: (.*), (?:restored IP|IP unchanged)$/, m => 'Сертификат для поддомена получить не удалось. Нода продолжает работать по IP.' + ' ' + ru(m[1])],
     [/^the certificate has expired$/, () => 'Срок сертификата истёк'],
     [/^the key is not a PEM private key$/, () => 'Ключ — не закрытый ключ PEM'],
     [/^the provider needs its token/, () => 'Нужен токен (для Namecheap — и пользователь API)'],
@@ -397,14 +401,14 @@
       const all = NETS.flatMap(n => n.members);
       const dm = L.dm || { zones: [], certs: [], providers: [] };
       const nc = (dm.certs || []).find(c => c.id === 'node'), until = w.cert_until || (nc && nc.until);
-      const cert = until ? untilCell(until) : pill('самоподписанный', 'warn');
+      const cert = until ? untilCell(until, w.domain || nc?.names?.[0]) : pill('самоподписанный', 'warn');
       const dnsNames = [];
       for (const p of dm.providers || []) {
         const n = (DNSK[p.kind] || [])[0] || p.kind;
         if (n && !dnsNames.includes(n)) dnsNames.push(n);
       }
       if ((dm.zones || []).some(z => z.provider === 'manual') && !dnsNames.includes('Вручную')) dnsNames.push('Вручную');
-      const certRows = (dm.certs || []).slice(0, 4).map(c => `<div><dt class="mono">${esc((c.names || []).join(', ') || '—')}</dt><dd>${untilCell(c.until)}</dd></div>`).join('');
+      const certRows = (dm.certs || []).slice(0, 4).map(c => `<div><dt class="mono">${esc((c.names || []).join(', ') || '—')}</dt><dd>${untilCell(c.until, c.names?.[0])}</dd></div>`).join('');
       const emptyDom = !(dm.zones || []).length && !(dm.certs || []).length;
       const domBody = emptyDom
         ? `<p class="hint" style="margin:0 0 16px">Зон нет. Добавьте домен, чтобы панель вела его записи.</p>${L.can('domains') ? `<button class="btn" type="button" onclick="go('domains')">${ic('i-plus')}Добавить домен</button>` : ''}`
@@ -426,7 +430,7 @@
           ${L.can('members') ? `<button class="btn pri" type="button" onclick="openMember('new')">${ic('i-plus')}Добавить участника</button>` : ''}</section>
         <section class="card"><div class="card-h"><h2>Интернет</h2>${L.can('network', 1) ? '<a href="#adapters" style="margin-left:auto">Подробно</a>' : ''}</div>
           <dl class="kv">${kv('Основной IP', esc(main4 ? main4.ip : '—'), 'mono')}${more4.length ? kv('Доп. IP', esc(more4.map(a => a.ip).join(', ')), 'mono') : ''}${v6.length ? kv('IPv6', esc(v6.filter(a => !a.channel).map(a => a.ip).join(', ') || '—'), 'mono') : ''}${chans.map(a => kv('Канал «' + esc(a.channel) + '»', esc(a.ip), 'mono')).join('')}</dl></section>
-        ${L.can('domains', 1) ? `<section class="card"><div class="card-h"><h2>Домены</h2><a href="#domains" style="margin-left:auto">Все</a></div>${domBody}</section>` : ''}
+        ${L.can('domains', 1) ? `<section class="card"><div class="card-h"><h2>Домены</h2><a href="#domains" style="margin-left:auto">Все</a></div>${waitingForName(w)}${domBody}</section>` : ''}
         <section class="card"><div class="card-h"><h2>Сервер</h2><span class="mute" style="margin-left:auto">${esc([sv.os, sv.arch].filter(Boolean).join(' · '))}</span></div>
           <dl class="kv">${kv('CPU', sv.mem_total ? Math.round(sv.cpu) + '%' : '—', 'num')}${kv('Память', sv.mem_total ? gb(sv.mem_used) + ' / ' + gb(sv.mem_total) + ' ГБ' : '—', 'num')}${kv('Диск', sv.disk_size ? gb(sv.disk_used) + ' / ' + gb(sv.disk_size) + ' ГБ' : '—', 'num')}
           ${kv(!sv.hours || sv.hours >= 23.5 ? 'Трафик за сутки' : 'Трафик за ' + Math.max(1, Math.round(sv.hours || 0)) + ' ч', sv.hours ? '↓ ' + gb(sv.rx) + ' ГБ · ↑ ' + gb(sv.tx) + ' ГБ' : '—', 'num')}</dl></section>
@@ -537,8 +541,8 @@
     if (me.role === 'owner' && needsSetup) {
       // Resume at the first step not done yet (names, certificate, member).
       const w = L.wz || {};
-      const certs = w.cert_until && (!w.panel_domain || w.panel_cert_until);
-      S.wz.step = w.members > 0 ? 5 : certs ? 4 : w.domain ? 3 : 2;
+      const certs = hasCerts(w);
+      S.wz.step = w.members > 0 ? 5 : w.install_ip && w.domain === w.install_ip ? 2 : certs ? 4 : w.domain ? 3 : 2;
       go('setup'); render(); return;
     }
     // The section asked for in the address, once signed in.
@@ -788,31 +792,46 @@
     render();
     showKey(nid, k, ok ? 'Нода уже пускает этот ключ.' : 'После «Применить» нода начнёт пускать этот ключ.');
   };
-  // The key with its link, QR code (drawn by the panel) and .loft file.
-  // Separate links and QR codes for configured inbound protocols.
+  // Only render one secret at a time. Keep download data scoped to this dialog.
   function showKey(id, k, note) {
-    L.kf = { id, file: k.file };
-    const loft = k.link ? `<div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr))">${qrButton(k.qr)}
-        <div style="display:flex;flex-direction:column;gap:12px;min-width:0"><div class="dlg-sec" style="margin:0">Ссылка для приложения loft</div>${uriBox(esc(k.link), 'klink')}
-        <p class="hint" style="margin:0">Откройте приложение loft на устройстве и отсканируйте код или вставьте ссылку.</p></div></div>` : '';
-    const extra = [
-      ['vless', 'vlink', 'Ссылка для клиента VLESS', 'Откройте клиент VLESS на устройстве и отсканируйте код или вставьте ссылку.'],
-      ['trojan', 'tlink', 'Ссылка для клиента Trojan', 'Откройте клиент Trojan на устройстве и отсканируйте код или вставьте ссылку.'],
-      ['ss', 'sslink', 'Ссылка для клиента Shadowsocks', 'Откройте клиент Shadowsocks на устройстве и отсканируйте код или вставьте ссылку.']
-    ].map(([p, field, title, hint]) => {
-      if (!k[p]) return '';
-      const qr = k[p + '_qr'];
-      return `<div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr));margin-top:16px">${qr ? `<div class="qr" style="align-self:start">${qr}</div>` : ''}
-        <div style="display:flex;flex-direction:column;gap:12px;min-width:0"><div class="dlg-sec" style="margin:0">${title}</div>${uriBox(esc(k[p]), field)}
-        <p class="hint" style="margin:0">${hint}</p></div></div>
-        <div class="acts" style="margin:0"><button class="btn sm pri" type="button" onclick="LIVE.copy('#${field}')">Копировать ссылку</button></div>`;
-    }).join('');
-    dialog('Ключ участника ' + esc(id), note, `
-      ${loft}
-      <div class="dlg-sec" style="margin:0">Ключ</div>${uriBox(esc(k.key), 'kkey')}
-      <div class="acts" style="margin:0">${k.link ? `<button class="btn sm pri" type="button" onclick="LIVE.copy('#klink')">Копировать ссылку</button>` : ''}${k.file ? `<button class="btn sm" type="button" onclick="LIVE.download(LIVE.kf.id + '.loft', LIVE.kf.file)">${ic('i-down', 16)}Скачать .loft</button>` : ''}<button class="btn sm" type="button" onclick="LIVE.copy('#kkey')">Копировать ключ</button></div>
-      ${extra}`,
-      `<button class="btn pri" type="button" onclick="closeDlg()">Готово</button>`);
+    const kinds = ['loft', 'vless', 'trojan', 'ss'].filter(p => p === 'loft' || k[p]);
+    const labels = { loft: 'Loft', vless: 'VLESS', trojan: 'Trojan', ss: 'Shadowsocks' };
+    const tabs = kinds.length < 2 ? '' : '<div class="seg key-tabs" role="group" aria-label="Протокол">' +
+      kinds.map(p => `<button type="button" data-kind="${p}">${labels[p]}</button>`).join('') + '</div>';
+    dialog('Ключ участника ' + esc(id), note, `${tabs}<div id="memberModes" class="seg key-tabs" role="group" aria-label="Режим подключения" hidden>
+      <button type="button" data-mode="member">Участник сети</button>
+      <button type="button" data-mode="proxy">Прокси</button>
+      </div><div id="memberProfile"></div>`, '<button class="btn pri" type="button" onclick="closeDlg()">Готово</button>');
+    const box = $('#memberProfile');
+    if (!box) return;
+    const body = box.parentElement, modes = $('#memberModes');
+    let kind = 'loft', mode = 'member';
+    function drawKey() {
+      const native = kind === 'loft', available = k.member_profiles?.[kind];
+      modes.hidden = native || !available;
+      const member = native || (available && mode === 'member');
+      const current = native ? k : member ? available : { link: k[kind], qr: k[kind + '_qr'] };
+      for (const b of body.querySelectorAll('[data-kind],[data-mode]')) {
+        const on = b.dataset.kind ? b.dataset.kind === kind : b.dataset.mode === mode;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', String(on));
+      }
+      const hint = native ? 'Откройте приложение loft на устройстве и отсканируйте код или вставьте ссылку.'
+        : member ? 'Импортируйте профиль в обновлённый Loft. Устройство принимает входящие подключения по правилам сети.'
+        : 'Для стороннего приложения. Устройство может открывать соединения, но не принимает новые входящие подключения.';
+      const title = native ? 'Ссылка для приложения loft' : (member ? 'Loft · ' : '') + labels[kind];
+      box.innerHTML = (current.link ? `<div class="key-grid">${qrButton(current.qr)}
+        <div class="key-copy"><div class="dlg-sec" style="margin:0">${title}</div>
+        <p class="hint" style="margin:0">${hint}</p>${uriBox(esc(current.link), 'klink')}
+        <div class="acts" style="margin:0"><button class="btn sm pri" type="button" onclick="LIVE.copy('#klink')">Копировать ссылку</button>
+        ${current.file ? `<button class="btn sm" type="button" data-profile-download>${ic('i-down', 16)}Скачать .loft</button>` : ''}</div></div></div>` : '') +
+        (native ? `<div class="dlg-sec">Ключ</div>${uriBox(esc(k.key), 'kkey')}<div class="acts" style="margin:0"><button class="btn sm" type="button" onclick="LIVE.copy('#kkey')">Копировать ключ</button></div>` : '');
+      const download = box.querySelector('[data-profile-download]');
+      if (download) download.onclick = () => L.download(id + (native ? '' : '-' + kind) + '.loft', current.file);
+    }
+    for (const b of body.querySelectorAll('[data-kind]')) b.onclick = () => { kind = b.dataset.kind; drawKey(); };
+    for (const b of modes.querySelectorAll('[data-mode]')) b.onclick = () => { mode = b.dataset.mode; drawKey(); };
+    drawKey();
   }
   // Show an existing member's key again: the panel reads it from the node's
   // members.keys each time and keeps no copy of its own.
@@ -1195,7 +1214,7 @@
   const SMAX = [['7d', '7 дней'], ['30d', '30 дней']];
   const LANGS = [['en', 'English'], ['ru', 'Русский'], ['zh', '中文']];
   const SEC = [['starttls', 'STARTTLS'], ['tls', 'SSL/TLS'], ['none', 'Без шифрования']];
-  const EV = [['cert', 'Сертификат истекает через 14 дней'], ['update', 'Установлено обновление или откат'], ['node', 'Нода loft не запустилась'], ['backup', 'Резервная копия по расписанию не удалась']];
+  const EV = [['cert', 'Скоро истечёт сертификат'], ['update', 'Установлено обновление или откат'], ['node', 'Нода loft не запустилась'], ['backup', 'Резервная копия по расписанию не удалась']];
   function loadSettings() { return readPage('settings', readSettings); }
   async function readSettings() {
     const [st, tz] = await Promise.allSettled([api('GET', '/api/settings'), api('GET', '/api/settings/timezone')]);
@@ -2169,7 +2188,7 @@
     'POST /api/system/guard': 'Изменил защиту', 'POST /api/system/guard/ban': 'Заблокировал адрес', 'POST /api/system/guard/unban': 'Разблокировал адрес', 'POST /api/system/user': 'Изменил учётную запись Linux', 'POST /api/system/user/delete': 'Удалил учётную запись Linux',
     'POST /api/system/backup/run': 'Сделал резервную копию', 'POST /api/system/backup/settings': 'Изменил расписание копий', 'POST /api/system/backup/store': 'Изменил хранилище копий', 'POST /api/system/backup/phrase': 'Создал фразу восстановления', 'POST /api/system/backup/restore': 'Восстановил из копии', 'POST /api/system/backup/fetch': 'Скачал копию из хранилища', 'POST /api/system/backup/upload': 'Загрузил копию',
     'POST /api/me/password': 'Сменил свой пароль', 'POST /api/me/token': 'Выпустил или отозвал свой API-токен', 'POST /api/me/sessions/end': 'Завершил свою сессию',
-    'system cert': 'Продлил сертификат', 'system cert-failed': 'Не смог продлить сертификат', 'system dns-ips': 'Обновил DNS-записи на новые адреса сервера', 'system backup': 'Начал резервную копию по расписанию', 'system update': 'Начал автообновление до', 'system login-block': 'Заблокировал вход после неудачных попыток с',
+    'system cert-pending': 'Ожидает выдачи сертификата', 'system subdomain-active': 'Переключил ноду на поддомен', 'system cert': 'Продлил сертификат', 'system cert-failed': 'Не смог продлить сертификат', 'system dns-ips': 'Обновил DNS-записи на новые адреса сервера', 'system backup': 'Начал резервную копию по расписанию', 'system update': 'Начал автообновление до', 'system login-block': 'Заблокировал вход после неудачных попыток с',
     'POST /api/users/save': 'Сохранил пользователя', 'POST /api/users/delete': 'Удалил пользователя', 'POST /api/users/token': 'Выпустил или отозвал API-токен', 'POST /api/roles/save': 'Сохранил роль', 'POST /api/roles/delete': 'Удалил роль', 'POST /api/sessions/end': 'Завершил сессию',
   };
   const opText = x => (OPS[x.op] || x.op) + (x.target ? ' ' + x.target : '');
@@ -2683,7 +2702,7 @@
       const stuck = x.online && L.portUp[id] && (now - L.portUp[id] >= STUCK_MS) && !(L.portAct[id] && now - L.portAct[id] < STUCK_MS);
       const via = x.online && viaRelay(x.from, relays);
       const why = oldKey ? 'старый ключ' : stuck ? 'нет трафика' : via ? 'через релей' : '';
-      EXTRA[id] = [PROTO_L[x.front] || (x.front ? 'loft · ' + x.front : 'loft'), `${x.online} / ${Math.max(x.devices, x.online)}`, x.online ? 'сейчас' : agoT(x.last), extra, !!why, why, x.online];
+      EXTRA[id] = [MEMBER_FRONTS[x.front] || PROTO_L[x.front] || (x.front ? 'loft · ' + x.front : 'loft'), `${x.online} / ${Math.max(x.devices, x.online)}`, x.online ? 'сейчас' : agoT(x.last), extra, !!why, why, x.online];
     }
   }
   function paintPortLeds() {
@@ -3328,10 +3347,11 @@
   }
   const provName = id => { if (id === 'manual') return 'Вручную'; const p = (L.dm.providers || []).find(x => x.id === id); return p ? DNSK[p.kind][0] : '—'; };
   const dayLeft = t => Math.round((new Date(t) - Date.now()) / 86400e3);
-  const untilCell = t => { if (!t) return '—'; const d = dayLeft(t); return d < 30 ? pill(d < 0 ? 'истёк' : 'через ' + d + ' дн.', 'warn') : new Date(t).toLocaleDateString(LOC()); };
+  const isIPv4 = name => /^(?:[0-9]{1,3}[.]){3}[0-9]{1,3}$/.test(name);
+  const untilCell = (t, name) => { if (!t) return '—'; const d = dayLeft(t); return (isIPv4(name) ? new Date(t) - Date.now() <= 36 * 3600000 : d < 30) ? pill(d < 0 ? 'истёк' : 'через ' + d + ' дн.', 'warn') : new Date(t).toLocaleDateString(LOC()); };
   // Does certificate c cover a name in zone z (a "*." name counts as its base)?
   const certIn = (c, z) => c.names.some(n => { n = n.replace(/^\*\./, ''); return n === z || n.endsWith('.' + z); });
-  const certRows = l => l.map(c => `<tr class="click" onclick="LIVE.openCert('${c.id}')"><td class="mono" style="white-space:normal">${esc(c.names.join(', '))}</td><td>${esc(c.issuer || '—')}</td><td>${c.method === 'upload' ? 'загружен' : c.method.toUpperCase()}</td><td>${untilCell(c.until)}</td><td>${USE[c.use] || esc(c.use)}</td></tr>`).join('');
+  const certRows = l => l.map(c => `<tr class="click" onclick="LIVE.openCert('${c.id}')"><td class="mono" style="white-space:normal">${esc(c.names.join(', '))}</td><td>${esc(c.issuer || '—')}</td><td>${c.method === 'upload' ? 'загружен' : c.method.toUpperCase()}</td><td>${untilCell(c.until, c.names?.[0])}</td><td>${USE[c.use] || esc(c.use)}</td></tr>`).join('');
   const CERT_H = ['Имена', 'Издатель', 'Проверка', 'Действует до', 'Где используется'];
   // #domains lists zones and certificates; #domains/<zone> is the zone's own page.
   // (The mock's router puts the part after the slash into S.arg.)
@@ -3343,7 +3363,7 @@
     return pageHead('Домены', 'Зоны, DNS-записи и сертификаты. Откройте зону, чтобы увидеть и править её записи.') +
       blk('Зоны', '', (own ? `<div class="acts"><button class="btn pri" type="button" onclick="LIVE.openZone('')">${ic('i-plus')}Добавить домен</button><button class="btn" type="button" onclick="LIVE.openProviders()">DNS-провайдеры</button></div>` : '') +
         table(['Зона', 'DNS', 'Записей', 'Регистрация до', { t: '', r: 1 }], L.dm.zones.map(z => `<tr class="click" onclick="go('domains/${esc(z.name)}')"><td class="mono"><b>${esc(z.name)}</b></td><td>${esc(provName(z.provider))}${z.provider === 'manual' ? '' : ' <span class="mute">· API</span>'}</td><td class="num">${z.records >= 0 ? z.records : '—'}</td><td class="num">${untilCell(z.reg_until)}</td><td class="r mute">${ic('i-next', 18)}</td></tr>`).join('') || `<tr><td colspan="5" class="mute">Зон нет. Добавьте домен, чтобы панель вела его записи.</td></tr>`)) +
-      blk('Сертификаты', 'Выпуск и продление через Let’s Encrypt. Продление — за 30 дней до конца срока, само.', (own ? `<div class="acts"><button class="btn" type="button" onclick="LIVE.openCert('')">${ic('i-plus')}Выпустить сертификат</button><button class="btn" type="button" onclick="LIVE.openPem()">Загрузить PEM</button></div>` : '') +
+      blk('Сертификаты', 'Сертификаты Let’s Encrypt продлеваются автоматически. Для доменов продление начинается за 30 дней, для IP за 72 часа до истечения срока.', (own ? `<div class="acts"><button class="btn" type="button" onclick="LIVE.openCert('')">${ic('i-plus')}Выпустить сертификат</button><button class="btn" type="button" onclick="LIVE.openPem()">Загрузить PEM</button></div>` : '') +
         table(CERT_H, certRows(L.dm.certs) || `<tr><td colspan="5" class="mute">Сертификатов нет. Сертификат ноды выпускается в мастере установки.</td></tr>`));
   }
   // One zone: its DNS provider, records (a dot marks records the panel made;
@@ -3499,10 +3519,58 @@
     return rows;
   };
   const W = { name: '', check: null, busy: '', member: null, error: '', pk: {} };
+  const hasCerts = w => Date.parse(w.cert_until) > Date.now() && (!w.panel_domain || Date.parse(w.panel_cert_until) > Date.now());
+  const addressMode = w => !w.install_ip ? 'own' : W.addressMode || (w.free_retry_at || (w.free_name && w.free_name === w.domain) ? 'free' : w.domain === w.install_ip ? 'ip' : 'own');
+  const waitingForName = w => w?.free_retry_at && w.free_name && w.domain === w.install_ip
+    ? `<div class="note-s" role="status" data-name-pending>
+        <p>${pill('Ожидаем сертификат', 'warn')} <span class="mono">${esc(w.free_name)}</span></p>
+        <p>Достигнут лимит Let’s Encrypt. Нода работает по IP. Панель автоматически переключит ноду на поддомен после выдачи сертификата.</p>
+        <p class="hint">Следующая попытка не раньше <time>${new Date(w.free_retry_at * 1000).toLocaleString(LOC())}</time></p>
+      </div>` : '';
+  const refreshWizard = async () => {
+    L.wz = await api('GET', '/api/wizard');
+    L.info = L.wz.node;
+  };
+  function addressOptions(w, mode) {
+    if (!w.install_ip) return '';
+    const choice = (id, title, hint) => `<button type="button" class="opt ${mode === id ? 'on' : ''}" aria-pressed="${mode === id}" ${W.busy ? 'disabled' : ''} onclick="LIVE.addressMode('${id}')"><b>${title}</b><span>${esc(hint)}</span></button>`;
+    return `<h1>Адрес сервера</h1><div class="opts">
+      ${choice('ip', 'По IP', w.install_ip)}
+      ${choice('own', 'Свой домен', 'DNS')}
+      ${w.free_zone ? choice('free', 'Бесплатный поддомен', '.' + w.free_zone) : ''}
+      </div>`;
+  }
+  L.addressMode = mode => {
+    W.addressMode = mode;
+    W.error = '';
+    redraw();
+  };
+  const changeIPMode = async (w, name) => {
+    if (name === w.domain && !w.free_retry_at) return;
+    try {
+      await job('/api/domain', { name, panel: w.install_ip });
+    } finally {
+      await refreshWizard();
+    }
+    W.member = null;
+  };
+  L.releaseName = () => {
+    if (!confirm('Освободить поддомен навсегда? Старые профили с этим именем перестанут работать.')) return;
+    return work('Освобождаю поддомен…', async () => {
+      const w = L.wz;
+      if (w.domain === w.free_name) await changeIPMode(w, w.install_ip);
+      try {
+        await api('POST', '/api/wizard/subdomain', { action: 'release' });
+      } finally {
+        await refreshWizard();
+      }
+      W.addressMode = L.wz.domain === w.install_ip ? 'ip' : 'own';
+    });
+  };
   // wizard package ids (the mock's) → catalog keys
   const WK = { mtp: 'mtproto', vless: 'vless', trojan: 'trojan', ss: 'ss', wg: 'wireguard', ovpn: 'openvpn', zt: 'zerotier', xrayc: 'xray', f2b: 'fail2ban', mail: 'mail', antispam: 'antispam', webmail: 'webmail' };
   const step = () => S.wz.step;
-  const wzHead = () => `<ol class="wz-steps" aria-label="Шаги">${WZ.map((t, i) => `<li class="${i + 1 < step() ? 'done' : i + 1 === step() ? 'cur' : ''}" ${i + 1 === step() ? 'aria-current="step"' : ''}><span>${i + 1 < step() ? '✓' : i + 1}</span>${t}</li>`).join('')}</ol>`;
+  const wzHead = () => `<ol class="wz-steps" aria-label="Шаги">${WZ.map((t, i) => `<li class="${i + 1 < step() ? 'done' : i + 1 === step() ? 'cur' : ''}" ${i + 1 === step() ? 'aria-current="step"' : ''}><span>${i + 1 < step() ? '✓' : i + 1}</span>${i === 1 && L.wz?.install_ip ? 'Адрес сервера' : t}</li>`).join('')}</ol>`;
   const busy = () => W.busy ? `<div class="steps-log"><div><span class="sl run">…</span>${esc(W.busy)}</div></div>` : '';
   const err = () => W.error ? `<p class="note-s" style="color:var(--bad)">${esc(W.error)}</p>` : '';
 
@@ -3520,12 +3588,42 @@
         <div><div class="fld"><label for="w1c">Пароль ещё раз</label><input id="w1c" type="password" autocomplete="new-password" data-pw-same="w1b"></div><div class="hint" data-pw-hint></div></div>
         <div class="fld"><label for="w1d">Язык панели</label><select id="w1d">${opts(LANGS, (window.I18N && I18N.lang) || 'ru')}</select></div>`;
       next = 'Создать владельца';
+    } else if (s === 2 && addressMode(w) !== 'own') {
+      const mode = addressMode(w);
+      body = addressOptions(w, mode);
+      if (mode === 'ip') {
+        body += '<p class="fs-d">Панель и клиенты работают по IP. Сертификат Let’s Encrypt продлевается автоматически. Оставьте порт 80/TCP открытым.</p>';
+        if (w.free_retry_at) {
+          body += '<p class="note-s">Выбор IP отменит автоматический переход на поддомен.</p>';
+          next = 'Отменить переход и оставить IP';
+        } else if (w.domain !== w.install_ip) {
+          body += '<p class="note-s">Понадобится обновить профили клиентов.</p>';
+          next = 'Вернуться на IP';
+        }
+      } else {
+        body += '<p class="fs-d">Имя для клиентов выдаётся по правилам зоны. Панель останется доступна по IP. Служба имён получит публичный IP сервера.</p>';
+        body += '<p class="hint">Панель продлевает аренду каждые 6 часов. Через 48 часов без продления публикация в DNS приостанавливается. До окончания аренды та же нода может восстановить запись.</p>';
+        if (w.free_name) {
+          body += waitingForName(w) || `<p class="mono">${esc(w.free_name)}</p>`;
+          if (w.free_until * 1000 > Date.now()) body += `<p class="hint">Действует до <time>${new Date(w.free_until * 1000).toLocaleString(LOC())}</time></p>`;
+          else body += `<p class="note-s">${w.domain === w.install_ip ? 'Срок аренды истёк. Получите новое имя.' : 'Срок аренды истёк. Вернитесь на IP и получите новое имя.'}</p>`;
+          body += `<div><button type="button" class="btn" ${W.busy ? 'disabled' : ''} onclick="LIVE.releaseName()">Освободить поддомен</button></div>`;
+        }
+        if (w.free_retry_at) next = 'Продолжить по IP';
+        else if (w.free_until * 1000 > Date.now() && (w.domain === w.install_ip || w.domain === w.free_name)) next = 'Использовать поддомен';
+        else if (w.domain !== w.install_ip) {
+          if (!w.free_name || w.free_until * 1000 > Date.now()) body += '<p class="note-s">Для нового поддомена сначала вернитесь на IP.</p>';
+          next = 'Вернуться на IP';
+        } else next = 'Получить поддомен';
+      }
     } else if (s === 2) {
       if (!L.dm) loadDomains().then(() => { if (step() === 2) redraw(); });
       const curNode = info.host || '', curPanel = info.panel && info.panel !== info.host ? info.panel : '';
-      if (W.sep === undefined) W.sep = !!curPanel;
+      if (W.sep === undefined) W.sep = !!curPanel && curPanel !== w.install_ip;
       if (W.prov === undefined) W.prov = ((L.dm || {}).providers || [])[0] ? L.dm.providers[0].kind : 'cloudflare';
-      const name = W.name || w.domain || curNode, panel = W.panel !== undefined ? W.panel : (w.panel_domain || curPanel);
+      const current = w.domain || curNode;
+      const name = W.name || (isIPv4(current) || current === w.free_name ? '' : current);
+      const panel = W.panel !== undefined ? W.panel : (curPanel === w.install_ip ? '' : (w.panel_domain || curPanel));
       const zone = W.zone || parentZone(name);
       const apiDNS = W.prov && W.prov !== 'manual';
       const have = ((L.dm || {}).providers || []).find(p => p.kind === W.prov);
@@ -3533,7 +3631,7 @@
       const line = c => !c ? '' : c.error ? `<p class="note-s" style="color:var(--bad)"><span class="mono">${esc(c.name)}</span>: ${c.error === 'does not resolve' ? 'пока не находится в DNS — добавьте A-запись и подождите несколько минут' : 'это не имя вида vpn.example.net'}</p>`
         : c.match ? `<p class="note-s">${pill('ok', 'ok')} <span class="mono">${esc(c.name)}</span> → <span class="mono">${esc(c.ips.join(', '))}</span> — это этот сервер.</p>`
         : `<p class="note-s" style="color:var(--bad)"><span class="mono">${esc(c.name)}</span> указывает на <span class="mono">${esc(c.ips.join(', '))}</span>, а этот сервер — <span class="mono">${esc(c.server_ips.join(', '))}</span>. Исправьте A-запись у регистратора.</p>`;
-      const changed = name !== curNode || (W.sep ? panel : '') !== curPanel;
+      const changed = name !== curNode || (W.sep ? panel : w.install_ip || '') !== curPanel;
       const hosts = [name].concat(W.sep && panel ? [panel] : []);
       const recs = dnsRows(zone, hosts, ips);
       // what DNS holds now for these records, and the zone's registration
@@ -3544,7 +3642,7 @@
           .then(v => { if (W.nowKey === nowKey) { W.now = v; if (step() === 2) L.redrawKeep(); } }, () => {});
       }
       const nowCell = i => { const x = W.now && W.now.records[i]; return !x ? '<span class="mute">…</span>' : x.check === 'ok' ? pill('уже есть', 'ok') : x.now.length ? `<span class="mono">${esc(x.now.join(', '))}</span>` : '<span class="mute">нет записи</span>'; };
-      body = `<h1>Домен сервера</h1><p class="fs-d">Клиенты подключаются по этому имени, на него же выпускается сертификат. Через DNS-провайдера панель сама создаст записи на адрес <span class="mono">${esc(ips.join(', ') || '—')}</span>.</p>
+      body = (w.install_ip ? addressOptions(w, 'own') : '<h1>Домен сервера</h1>') + `<p class="fs-d">Клиенты подключаются по этому имени, на него же выпускается сертификат. Через DNS-провайдера панель сама создаст записи на адрес <span class="mono">${esc(ips.join(', ') || '—')}</span>.</p>
         <div><div class="fld"><label for="w2a">Имя для подключения клиентов</label><input id="w2a" class="mono" value="${esc(name)}" placeholder="api.example.net" oninput="LIVE.W.name=this.value;LIVE.W.check=null;LIVE.W.zone=LIVE.W.zone||''"></div><div class="hint">Попадает в ссылки loft:// и профили участников сети.${W.now && W.now.reg_until ? ` Зона ${esc(zone)} · регистрация до ${new Date(W.now.reg_until).toLocaleDateString(LOC())}.` : ''}</div></div>${line(W.check)}
         <label class="chk"><input id="w2sep" type="checkbox" ${W.sep ? 'checked' : ''} onchange="LIVE.W.sep=this.checked;LIVE.W.pcheck=null;LIVE.redrawKeep()"><span>Отдельное имя для панели<span class="hint" style="display:block;margin:0">Тот, кто проверяет адрес ноды, увидит обычную страницу веб-сервера и сертификат только с именем ноды — панель там не найти. Оба имени указывают на один IP, и по истории DNS это видно.</span></span></label>
         ${W.sep ? `<div class="fld"><label for="w2p">Имя панели</label><input id="w2p" class="mono" value="${esc(panel)}" placeholder="panel.example.net" oninput="LIVE.W.panel=this.value;LIVE.W.pcheck=null"></div>${line(W.pcheck)}` : ''}
@@ -3562,19 +3660,21 @@
         ${table(['Тип', 'Имя', 'Значение', 'Сейчас'], recs.map((r, i) => `<tr><td class="mono">${esc(r[0])}</td><td class="mono">${esc(r[1])}</td><td class="mono">${esc(r[2])}</td><td>${nowCell(i)}</td></tr>`).join('') || `<tr><td colspan="4" class="mute">Нет адресов сервера — A и AAAA не создать. CAA для Let’s Encrypt всё равно будет.</td></tr>`)}
         <p class="hint" style="margin:0">Сейчас нода — <span class="mono">${esc(curNode || '—')}</span>, панель — <span class="mono">${esc(curPanel || curNode || '—')}</span>.${changed ? ' При смене имён нода перезапустится — подключения прервутся на пару секунд.' : ''}</p>`;
       next = apiDNS ? 'Создать записи и дальше' : (changed ? 'Сменить имена и дальше' : 'Дальше');
-      skip = 'Пропустить — работать по IP';
+      if (w.install_ip && !W.sep) body += '<p class="hint">Панель останется доступна по IP.</p>';
+      if (!w.install_ip) skip = 'Пропустить';
     } else if (s === 3) {
       const until = w.cert_until ? new Date(w.cert_until) : null;
       const pd = w.panel_domain, puntil = w.panel_cert_until ? new Date(w.panel_cert_until) : null;
       const row = (who, name, u) => `<p class="note-s">${u ? pill('до ' + u.toLocaleDateString(LOC()), 'ok') : pill('самоподписанный', 'warn')} ${who} <span class="mono">${esc(name)}</span></p>`;
-      const dns01 = ((L.dm || {}).zones || []).some(z => z.provider && z.provider !== 'manual');
-      body = `<h1>Сертификат</h1><p class="fs-d">Let’s Encrypt${pd ? ' — отдельный для ноды и для панели, чтобы имя панели не попало в сертификат ноды' : ''}. ${dns01 ? 'Проверка DNS-01 через DNS-провайдера зоны. Порт 80 не нужен.' : 'Проверка идёт через порт 80 этого сервера — он должен быть открыт.'} Продлевается сам за 30 дней до конца срока.</p>
+      const dns01 = !isIPv4(w.domain) && !isIPv4(pd) && ((L.dm || {}).zones || []).some(z => z.provider && z.provider !== 'manual' && (w.domain === z.name || w.domain?.endsWith('.' + z.name)));
+      body = `<h1>Сертификат</h1><p class="fs-d">Let’s Encrypt${pd ? ' — отдельный для ноды и для панели, чтобы имя панели не попало в сертификат ноды' : ''}. ${dns01 ? 'Проверка DNS-01 через DNS-провайдера зоны. Порт 80 не нужен.' : 'Проверка идёт через порт 80 этого сервера — он должен быть открыт.'} Продление автоматическое. Для IP оно начинается за 72 часа до конца срока.</p>
         ${row('нода', w.domain || info.host || '—', until)}${pd ? row('панель', pd, puntil) : ''}
         ${until && (!pd || puntil) ? '' : '<p class="hint" style="margin:0">С самоподписанным сертификатом браузеры и приложения предупреждают.</p>'}
-        <div class="fld"><label for="w3a">Почта для писем Let’s Encrypt (необязательно)</label><input id="w3a" type="email" value="${esc(w.email || '')}" placeholder="admin@example.net"></div>`;
-      const all = until && (!pd || puntil);
+        <div class="fld" ${hasCerts(w) ? 'hidden' : ''}><label for="w3a">Почта для писем Let’s Encrypt (необязательно)</label><input id="w3a" type="email" value="${esc(w.email || '')}" placeholder="admin@example.net"></div>`;
+      body += waitingForName(w);
+      const all = hasCerts(w);
       next = all ? 'Дальше' : pd ? 'Выпустить сертификаты' : 'Выпустить сертификат';
-      skip = all ? '' : 'Оставить самоподписанный';
+      skip = all || w.install_ip ? '' : 'Оставить самоподписанный';
     } else if (s === 4) {
       const m = W.member;
       body = `<h1>Первый участник сети</h1><p class="fs-d">Устройство, которое подключится к серверу первым. Остальных — потом в «Участниках сети».</p>` + (m ? `
@@ -3703,12 +3803,39 @@
         if (window.I18N) I18N.set(lang);
       });
     }
+    if (s === 2 && addressMode(L.wz || {}) !== 'own') {
+      const w = L.wz;
+      if (addressMode(w) === 'ip') {
+        return work('Проверяю адрес…', async () => {
+          await changeIPMode(w, w.install_ip);
+          await advance();
+        });
+      }
+      if (w.free_retry_at) return advance();
+      return work('Проверяю поддомен…', async () => {
+        if (!(w.free_until * 1000 > Date.now()) || (w.domain !== w.install_ip && w.domain !== w.free_name)) {
+          if (w.domain !== w.install_ip) {
+            await changeIPMode(w, w.install_ip);
+            W.addressMode = 'ip';
+            return;
+          }
+          await api('POST', '/api/wizard/subdomain', { action: 'claim' });
+          await refreshWizard();
+          return;
+        }
+        const check = await api('POST', '/api/domain/check', { name: w.free_name });
+        if (!check.match || !check.ips.includes(w.install_ip)) throw new Error('Запись DNS пока не видна. Повторите через минуту.');
+        W.busy = 'Проверяю имя и порт 80, запрашиваю сертификат у Let’s Encrypt…'; redraw();
+        await changeIPMode(w, w.free_name);
+        await advance();
+      });
+    }
     if (s === 2) {
       readNames();
       W.token = ($('#w2b') && $('#w2b').value) || W.token || '';
       W.ncuser = ($('#w2nc') && $('#w2nc').value) || W.ncuser || '';
       W.zone = ($('#w2z') && $('#w2z').value) || W.zone || '';
-      const name = W.name, panel = W.sep ? W.panel : '';
+      const name = W.name, panel = W.sep ? W.panel : (L.wz?.install_ip || '');
       if (W.sep && (!panel || panel === name)) { W.error = 'Имя панели должно отличаться от имени для клиентов'; redraw(); return; }
       const info = L.info || {}, curPanel = info.panel && info.panel !== info.host ? info.panel : '';
       const apiDNS = W.prov && W.prov !== 'manual';
@@ -3718,7 +3845,7 @@
           await checkBoth();
           if (dnsBad() && !W.force) throw new Error('Имена пока не указывают на этот сервер. Исправьте A-записи или отметьте «Всё равно продолжить».');
         }
-        await saveWizardDNS(name, panel);
+        await saveWizardDNS(name, W.sep ? panel : '');
         if (name === info.host && panel === curPanel) return advance();
         W.busy = 'Меняю имена: нода перезапускается…'; redraw();
         await job('/api/domain', { name, panel }, lost => { W.busy = lost ? 'Нода перезапускается, жду ответа…' : 'Меняю имена…'; redraw(); });
@@ -3734,7 +3861,7 @@
       });
     }
     if (s === 3) {
-      if (L.wz && L.wz.cert_until && (!L.wz.panel_domain || L.wz.panel_cert_until)) return advance();
+      if (L.wz && hasCerts(L.wz)) return advance();
       const email = $('#w3a').value.trim();
       return work('Проверяю имя и порт 80, запрашиваю сертификат у Let’s Encrypt…', async () => {
         await job('/api/cert/issue', { email }, lost => { W.busy = lost ? 'Устанавливаю сертификат: нода перезапускается…' : 'Запрашиваю сертификат у Let’s Encrypt…'; redraw(); });
@@ -3769,6 +3896,17 @@
     if (!L.me || !['main', 'members', 'segments'].includes(route)) return;
     if (route === 'segments') return loadPresence(true);
     await Promise.all([loadPresence(), route === 'main' && loadOverview()]);
+    if (L.me?.role === 'owner' && L.wz?.free_retry_at) {
+      const pending = L.wz.free_name;
+      try {
+        await refreshWizard();
+        if (L.wz.domain === pending && !L.wz.free_retry_at) {
+          toast('Нода переключена на поддомен');
+          showHost();
+          if (L.can('domains', 1)) await loadDomains();
+        }
+      } catch (e) { /* The node may be restarting. Refresh on the next poll. */ }
+    }
     if (S.route === route && !$('#dlgRoot').firstChild && !document.activeElement?.matches('input,textarea,select')) render();
   });
   setInterval(() => {

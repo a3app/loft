@@ -2,24 +2,24 @@
 
 **English** · [Русский](guide_ru.md) · [中文](guide_zh.md)
 
-Software 1.0.72. Protocol 1.0 (loft/1.0). Spec: [protocol.md](protocol.md). Layout: [architecture.md](architecture.md).
+This guide covers version 1.0.72 of the reference implementation of loft/1.0.
 
-A reference implementation is described.
+See the [protocol specification](protocol.md) for message formats and the [architecture overview](architecture.md) for the roles of the client and node.
 
 ---
 
 ## 1. Build
 
-Go 1.24 or newer, from the repository root:
+Install Go 1.26.0 or later. Run the build commands from the repository root.
 
 ```bash
 make test
 make node
 make client    # dist/clients/go/loft
 make probe     # dist/clients/go/loft-probe
-make macos     # dist/clients/macOS/Loft.app
-make macos-dmg # dist/clients/macOS/loft-macos-<ver>-{arm64,amd64}.dmg  (Applications symlink)
-make macos-dmgs # both arm64 and x86_64 DMGs (CI)
+make macos BUMP=0  # dist/clients/macOS/Loft.app
+make macos-dmg BUMP=0  # dist/clients/macOS/loft-macos-<ver>-{arm64,amd64}.dmg  (Applications symlink)
+make macos-dmgs BUMP=0  # both arm64 and x86_64 DMGs (CI)
 make android   # dist/clients/Android/loft.app + loft-tv.app + loft-gtv.app + APKs
 make ios       # dist/clients/iOS/loft.app (macOS) + iphonesimulator/loft.app
 make windows   # dist/clients/Windows/x64 and x86
@@ -33,9 +33,9 @@ go build -ldflags "-s -w -X github.com/a3app/loft/internal/version.Version=$(cat
 go build -ldflags "-s -w -X github.com/a3app/loft/internal/version.Version=$(cat VERSION)" -o dist/clients/go/loft-probe ./clients/go/cmd/loft-probe
 ```
 
-`--version` prints program name, semver, and protocol range.
+`loft`, `loft-bench` and `loft-node` accept `--version`. Use `loft-front -h` or `loft-probe -h` to list the helper’s or probe’s options.
 
-`make client` is `dist/clients/go/loft`. `make probe` is `loft-probe`. The macOS app also needs `loft-front`:
+`make client` builds `dist/clients/go/loft`. `make probe` builds `loft-probe`. The macOS app also needs `loft-front`:
 
 ```bash
 go build -ldflags "-s -w -X github.com/a3app/loft/internal/version.Version=$(cat VERSION)" -o dist/clients/go/loft-front ./clients/go/cmd/loft-core
@@ -45,17 +45,17 @@ go build -ldflags "-s -w -X github.com/a3app/loft/internal/version.Version=$(cat
 
 ## 2. Node roles
 
-A **controller** holds keys, leases, ACLs, and the signing key for roster and lists. It MAY listen on 443 for members.
+The **controller** manages member keys, address leases, ACLs and the key used to sign the roster and address lists. It MAY accept member connections on port 443.
 
-A **relay** terminates public TLS and copies plaintext to the controller on a trunk. Its IP is disposable. Member identity and overlay IP remain on the controller.
+A **relay** terminates the external TLS connection and forwards the decrypted traffic to the controller over a trunk connection. The relay’s IP address can change. The controller maintains member identities and overlay IP addresses.
 
-Both roles are the same binary. Role is YAML `role: controller` or `role: relay`.
+Set `role` to `controller` (default), `relay` or `replica` for a standby controller. All three use `loft-node`.
 
 ---
 
 ## 3. Overlay network
 
-Path: `{dir}/network.conf` (legacy `{dir}/network.yaml` still loads). The node will not start without it.
+Save the network configuration in `{dir}/network.conf`. The node also accepts the legacy file `{dir}/network.yaml` and requires one of these files to start.
 
 ```
 network home
@@ -80,38 +80,51 @@ ip access-list overlay
   permit tcp host 10.8.0.2 host 10.8.0.5 eq 22
 ```
 
-The client receives `dns.servers` in Status and uses the gateway if the list is empty. Setting `enabled: false` leaves the system DNS configuration unchanged.
+The client reads `dns.servers` from Status. If the list is empty it uses the overlay gateway. To leave system DNS unchanged, use `dns disable` in `network.conf` or set `dns.enabled` to `false` in a legacy `network.yaml`.
 
 The Go client's built-in TUN resolver sends gateway queries through the Loft session. It tries Cloudflare (`1.1.1.1`) first, then Google (`8.8.8.8`) on timeout, connection failure, SERVFAIL or REFUSED. The backup takes priority for 30 seconds. Both providers may see the requested names. The node reaches them over UDP or TCP on port 53. Without a session the client never sends these requests over the physical interface. Other DNS addresses in the profile are used as configured.
 
 Queries that reach the node's gateway on port 53 use `dns.upstream`. The node supports DNS-over-HTTPS (`https://`), DNS-over-TLS (`tls://`, port 853), and UDP/53 with TCP retry for truncated replies. The `quic://` scheme is reserved. An empty list defaults to Cloudflare and Google over HTTPS. Explicit lists never gain extra public resolvers. NXDOMAIN and successful empty replies are final.
 
-A member key is `lt_` plus 48 hex characters (24 bytes). `network.conf` stores SHA-256. Plaintext lives in `{dir}/members.keys` (mode 0600), because HMAC and HKDF cannot run from the hash. An operator can re-read that file to emit client YAML again. Old configs may still carry `keep_keys`; the node ignores it.
+A member key consists of `lt_` plus 48 hex characters (24 bytes). `network.conf` stores SHA-256. The node stores the plaintext key in `{dir}/members.keys` (mode 0600), because HMAC and HKDF cannot run from the hash. An operator can re-read that file to emit client YAML again. Old configs may still carry `keep_keys`; the node ignores it.
 
-**Reload.** `systemctl reload loft-node` (SIGHUP) re-reads `network.conf` and `members.keys` without stopping the node. Members whose entry did not change stay connected; a removed, disabled or edited member is dropped and reconnects with the new settings. A change that clients learn at Hello (CIDR, gateway, MTU, peers, p2p, DNS, routes, VLANs, session timers; rules when p2p is on) reconnects everyone, still without a restart. A file that does not load is logged and the running config stays. `node.conf`, the certificate and the token still need a restart.
+For a manual setup, generate a separate key for each member. Replace `<hex>` above with the 64 hex digits from the second command. Store the key itself as `alice: lt_…` in `{dir}/members.keys` and set `token` in Alice’s client profile to the same value.
+
+```bash
+MEMBER_KEY="lt_$(openssl rand -hex 24)"
+printf '%s' "$MEMBER_KEY" | openssl dgst -sha256
+```
+
+**Reloading the configuration.** Run `systemctl reload loft-node` (SIGHUP) to reread `network.conf` and `members.keys` while the node is running. The node disconnects members whose entries were removed, disabled or changed. Unaffected members stay connected. A change to settings negotiated during Hello makes all clients reconnect. These settings include the CIDR range, gateway, MTU, peers, p2p, DNS, routes, VLANs, session timers and, when p2p is enabled, access rules. If a file fails to load, the node logs the error and keeps the previous configuration. Changes to `node.conf`, the certificate or the token require a restart.
 
 **Exit channels.** By default members leave through the server's own route. `egress.conf` next to `network.conf` (written by loft-panel) sends them elsewhere:
 
 ```
-channel wg-nl dev wg-nl check ping probe 1.1.1.1 every 10 fails 3   # a kernel interface (WireGuard, OpenVPN, ZeroTier)
+channel wg-nl dev wg-nl check ping probe 1.1.1.1 every 10 fails 3
 channel wg-fi dev wg-fi
 channel px socks5 192.0.2.40:1080 user u pass "p w" udp proxy check tcp probe example.com:443
-channel web http 192.0.2.41:3128 tls      # HTTP or HTTPS proxy (CONNECT)
+channel web http 192.0.2.41:3128 tls
 channel office sstp vpn.example.org:443 user office pass x auth mschapv2
-prio main wg-nl wg-fi px then direct limit wg-fi 50/10   # a priority list: the first working channel, then direct or block; wg-fi capped at 50/10 Mbit/s
-prio both wg-nl wg-fi then direct multi  # multipath: new connections take the working channels in turn
+prio main wg-nl wg-fi px then direct limit wg-fi 50/10
+prio both wg-nl wg-fi then direct multi
 prio work office then block
 rule member bob via work
 rule tag staff via main
-rule list blocked via main                # a list from node.conf lists
+rule list blocked via main
 default via main
 ```
 
-Rules match in order, then `default`; each names a priority list (or `direct`, `block`). A list takes its first channel that may carry traffic, then the next, then its `then` step. A channel is skipped while it is `off`, has no interface, failed a connect in the last 20 s, or fails its link check: `check ping` (kernel interfaces), `check tcp`, `check tls` (handshake after the connect) or `check auto` (HTTPS to ya.ru, nic.ru, google.com; any one is enough) sends a probe every `every` seconds (10) and calls the link lost after `fails` failures in a row (3); one success brings it back. `direct check KIND …` is the same probe of the host default route; while it fails, priority lists skip `direct`. A rule may still name a channel; then that channel's `fail` chain (a channel, `direct`, `block`) is the order, as in older files. `multi` turns a list into multipath: each new TCP connection starts one channel further (a member's UDP to one host keeps one way). `limit CHANNEL IN/OUT` caps that channel for everyone who leaves by the list, in Mbit/s (IN towards members, 0 = none). A proxy may go `via` another channel. `dev` binds the socket to the interface (SO_BINDTODEVICE); the system needs a routing rule for it (`ip rule add oif DEV lookup TABLE` with a default route in TABLE), which loft-panel sets up. TCP streams and member datagrams follow the rules; ICMP and DNS queries to the node leave directly. The node re-reads the file on SIGHUP and writes `egress-status.json` (state, bytes, connections) every 5 s.
+The node checks rules in order and uses `default` if none match. Each rule selects a priority list, `direct` or `block`. The node tries the channels in list order and uses the `then` action if none are available. It skips channels marked `off`, channels without an interface, and channels that failed a connection attempt in the last 20 seconds or failed a health check.
 
-`LOFT_TOKEN` is the node secret (mask). Clients use per-member keys in `members.keys`. `auth shared enable` (`auth_shared: true` in YAML) accepts `LOFT_TOKEN` as the client secret when the ring is empty — the old one-token overlay. A non-empty ring never mixes the node token, even with that flag on. New installs leave `auth shared disable` and issue an `operator` key.
+**Health checks.** Use `check ping` for kernel interfaces, `check tcp` for a TCP connection or `check tls` to include the TLS handshake. With `check auto`, a successful HTTPS request to any of ya.ru, nic.ru or google.com is sufficient. The `every` setting specifies the interval in seconds (10 by default). After `fails` consecutive failures (3 by default), the node marks the channel unavailable. One successful check restores it. The `direct check KIND …` directive checks the host’s default route. While this check fails, priority lists skip `direct`.
 
-The client YAML carries `member_id` and that member’s `token`. Hello `member_id` is bound from the matching key, not from the client’s claim.
+**Channel selection.** Older configurations can name a channel directly. Its `fail` chain determines the next action (another channel, `direct` or `block`). With `multi`, the node assigns new TCP connections to available channels in turn. UDP traffic from one member to the same host stays on one channel. The `limit CHANNEL IN/OUT` directive sets a shared limit in Mbit/s for users of that list. IN refers to traffic toward members. A value of 0 removes the limit.
+
+A proxy can use another channel through `via`. The `dev` directive binds the socket to an interface with SO_BINDTODEVICE. The panel configures `ip rule add oif DEV lookup TABLE` and a default route in TABLE. These rules apply to TCP streams and member datagrams. ICMP and DNS queries to the node take the direct route. The node reloads the file on SIGHUP and writes channel status, byte counts and connection counts to `egress-status.json` every 5 seconds.
+
+`LOFT_TOKEN` is the node secret used by mask. Clients authenticate with individual keys from `members.keys`. For compatibility with older single-token networks, `auth shared enable` (`auth_shared: true` in YAML) allows clients to use `LOFT_TOKEN` only when the member key list is empty. As soon as a member key exists, the node stops accepting its own token from clients. New installations use `auth shared disable` and issue a key for `operator`.
+
+Set `member_id` and the corresponding `token` in the client’s YAML file. During the Hello exchange, the node derives `member_id` from the key that passed authentication.
 
 | `peers` | Overlay Open to another member |
 |---------|--------------------------------|
@@ -142,9 +155,30 @@ Loft routes IPv4 through one TUN. The node supplies addresses and routes, switch
 
 Optional commands: `create vlan`, `ip route DST VIA|member ID|tag NAME` (next hop is an overlay IP, a member id, or the first live/sticky member with that tag), `ip access-list` (Cisco extended ACL, first match, `permit`/`deny`, `tag NAME` / `group NAME`, `default deny`), `config member ID tags …`, `session` timers (`handshake_ms`, `idle_ms`, `keepalive_ms`, `lease_hold_ms`, `gap_hold_ms`, `ttl_ms`) and `session rate_bps`. `ttl_ms` is the live-session max (0 = off). `lease_hold_ms` is IP hold after disconnect. `rate_bps` is the bulk Data/Dgram cap for a member session, both directions (0 = off). Override with `config member ID rate_bps N`.
 
+The following `session` settings are the defaults. The `_ms` values are milliseconds. The maximum effective `gap_hold_ms` is 600000, and `ttl_ms` is capped at seven days. A zero `ttl_ms` or `rate_bps` disables that limit.
+
 ```
+session handshake_ms 10000
+session idle_ms 120000
+session keepalive_ms 15000
+session lease_hold_ms 45000
+session gap_hold_ms 8000
+session reconnect_min_ms 200
+session reconnect_max_ms 8000
+session reconnect_fast_n 5
+session reconnect_fast_for_ms 8000
+session ttl_ms 0
+session rate_bps 0
+```
+
+For this example, start with the network above, change `peers hub` to `peers mesh` and issue `lab` its own member key. Substitute the hash of that key for the new `<hex>`.
+
+```
+create member lab
 config member lab ipaddress 10.8.0.5
-config member lab tags lab
+enable member lab
+config member lab key_sha256 <hex>
+config member lab tags lab db
 config member alice tags ops
 ip route 192.168.10.0/24 member lab
 ip route 10.20.0.0/16 tag lab
@@ -155,71 +189,78 @@ ip access-list overlay
 session ttl_ms 86400000
 ```
 
-`default deny` still allows the overlay gateway (DNS). Mesh without that line stays open between members. Status pushes the CIDR to every member except the one whose overlay IP is VIA (that host already has the LAN). TCP Open to `192.168.10.5:22` splices as `192.168.10.5:22` on the lab member; overlay-IP Open still splices as `127.0.0.1:port`. Direct P2P uses the same ACL (Status policy). An old Status without policy skips that check.
+`default deny` still allows DNS access to the overlay gateway. Without this rule, mesh connections between members remain open. The node includes the subnet in Status for all members except the one whose overlay IP matches VIA. That member already has access to the LAN. For a TCP Open to `192.168.10.5:22`, the lab member connects to `192.168.10.5:22`. For an Open to its overlay address, it connects to `127.0.0.1:port`. Direct P2P uses the ACL from the policy field in Status. Older versions of Status omit policy and skip this check.
 
-The client MAY set `p2p: false` and then uses hub splice only. Direct TCP: the client listens, announces `loft.peer:<port>` plus a 32-byte X25519 pub, and Status carries the host the node observed on TLS. The connection is encrypted from its first byte (pair ECDH and fresh keys) and has no fixed bytes. Behind NAT the attempt fails and the same flow uses the node. Through a relay the observed host is the relay. The client re-handshakes at about 80% of `session_ttl_ms`.
+The client MAY set `p2p: false` to route all connections through the hub. Direct TCP: the client listens, announces `loft.peer:<port>` plus a 32-byte X25519 public key, and Status carries the host the node observed on TLS. The connection is encrypted from its first byte (pair ECDH and fresh keys) and has no fixed bytes. Behind NAT the attempt fails and the same flow uses the node. Through a relay the observed host is the relay. The client re-handshakes at about 80% of `session_ttl_ms`.
 
 ---
 
 ## 4. Controller
 
-Example: `server/configs/server.yaml`.
+Start with `server/configs/server.yaml`. Set `advertise` and the TLS file paths, prepare the data directory as above and supply the node secret in `LOFT_TOKEN`.
 
 ```bash
-export LOFT_TOKEN='long-secret'
+export LOFT_TOKEN
 ./loft-node -c server/configs/server.yaml -dir /var/lib/loft
 ```
 
 | Flag | Meaning |
 |------|---------|
-| `-c` | YAML: role, decoy, fronts, roster, TLS |
-| `-dir` | `network.conf`, `members.keys`, `controller.seed` |
-| `-listen` | Override listen address |
-| `-cert` `-key` | PEM if omitted from YAML |
-| `--version` | Versions |
+| `-c` | Node configuration in YAML or command format. Without `-c`, the node starts as a controller. |
+| `-dir` | Data directory (default `/var/lib/loft`). Must contain an enabled `network.conf` or legacy `network.yaml`. |
+| `-listen` `-cert` `-key` | Override the configured listen address, certificate path and private key path |
+| `-trace` | Session log path. A nonempty flag overrides `trace` in the configuration. Logging is off if both are empty. |
+| `-print-pub` | Print the controller’s public key and exit. Creates the seed if missing. |
+| `-roll-key DAYS` | Rotate the key in `{dir}/controller.seed`. A positive number of days sets the transition period. Restart the node afterwards. |
+| `-promote`, `-env` | As root, use `-promote -c /etc/loft/node.conf` on a `replica` that has received a state snapshot. `-env` defaults to `/etc/loft/loft.env`. Restart the service afterwards. |
+| `--version` | Show program and protocol versions and exit. |
 
 | Field | Meaning |
 |-------|---------|
-| `listen` | `:443` |
-| `metrics` | Prometheus scrape listen. Off unless set. Example `127.0.0.1:9101`, path `/metrics`. `off` or omit disables. Not on the public origin. |
-| `cert` `key` | Node certificate. With decoy+mask a loft client is shown a dest-shaped leaf. |
-| `token` | Node secret (`LOFT_TOKEN`): mask. Member keys are `members.keys`. |
-| `get_path` `ws_path` `h2_path` `h3_path` | Front paths |
-| `get_h2` | GET HTTP/2 connections, 1–4 (default 1). Total inflight is shared across them. |
+| `listen` | With `-c` the default is `:443`. Without `-c` the node uses the first network listener or `127.0.0.1:7643` if none is configured. `-listen` overrides either value. |
+| `metrics` | Prometheus listen address, for example `127.0.0.1:9101`. Metrics are available at `/metrics` on this listener only. Omit the field or set it to `off` to disable metrics (the default). |
+| `cert` `key` | The node’s TLS certificate and private key. With decoy and mask enabled, the client sees an end-entity certificate with the target site’s identifying details. |
+| `token` | Node secret. The node reads `LOFT_TOKEN` only if `token` is empty. Member keys are stored in `members.keys`. |
+| `get_path` `ws_path` `h2_path` `h3_path` | GET defaults to `/static/v3/build`, WebSocket to `/api/v1/sync`, and both HTTP/2 and HTTP/3 to `/api/v1/tunnel`. |
+| `get_h2` | All GET requests share a limit across 1–4 HTTP/2 connections. The default is 1 on `plain` and 4 on `tight`. In YAML, 0 also selects the default. In `node.conf`, omit the directive to use the default. |
 | `get_inflight` | Concurrent GET limit for direct connections without a CDN, 1–96, default 8. For high RTT links try `get_inflight 96` in node.conf and `inflight: 96` on the client outbound. Compare `-get-inflight 48` and `-get-inflight 96` in loft-bench. Larger windows increase server load. Reduce the limit if latency rises or HTTP 429 occurs. Ignored for `tight` and named CDN profiles. |
-| `get_down` | GET response body cap in bytes (Status `get_down`). Default 262144 (256 KiB). Floor 16 KiB, ceiling 1 MiB. The node Pulls at most this much mux into one GET. Omitted = 256 KiB. |
-| `pad_max` | Ceiling on idle pad GETs in flight (Status `pad_max`, CmdTune 6th byte). Default 8. 1–16, clamped to `inflight`. Client may use fewer. Omitted = 8. |
+| `get_down` | Maximum GET response body size in bytes (`get_down` in Status). The node reads at most this much data from the mux per request. The range is 16 KiB to 1 MiB. The default is 262144 bytes (256 KiB). |
+| `pad_max` | Maximum concurrent padding GET requests while idle (`pad_max` in Status, byte 6 of CmdTune). The range is 1–16 and the default is 8. The limit cannot exceed `inflight`. The client can use fewer requests. |
 | `fronts` | Empty = `get`. List `ws`, `h2`, `quic`, `h3` to opt in. `connect` is mux-off HTTP CONNECT splice; off unless listed. `l3` is HTTP/2 CONNECT then IP datagrams; off unless listed |
-| `inner` | Extra data ciphers the node may confirm: `clear`, `aes`, `aegis`, `hiae`. Empty = ChaCha20-Poly1305 only. ChaCha20-Poly1305 stays allowed and cannot be disabled. `get` never confirms `clear`, `aes`, `aegis`, or `hiae`. A restart applies it. SIGHUP does not re-read `node.conf`. The panel Node screen lists the same boxes. |
-| `cc` | Congestion control clients may ask for: `bbr`, `fixed` (`off` or empty = every session stays on the system default). Each client decides whether to ask; the node only allows. Only sessions over QUIC switch (`quic`, `h3`, or `l3` over HTTP/3); TCP fronts keep the kernel's default. Not through a relay, not on `get`. A restart applies it. |
-| `cc_max UP DOWN` | `fixed` caps in Mbit/s: how fast a client may send and how fast the node sends to it. `0` = no cap. |
-| `edge` | GET profile `plain` or `tight` (Status byte 0 or 1). `tight`: Cookie budget 16 KiB, 16 inflight, 6 s trip. For an origin behind a CDN or reverse proxy that drops a fat concurrent HEADERS burst. Default `plain`. |
+| `inner` | Extra data ciphers the node may confirm: `clear`, `aes`, `aegis`, `hiae`. Empty = ChaCha20-Poly1305 only. ChaCha20-Poly1305 stays allowed and cannot be disabled. `get` never confirms `clear`, `aes`, `aegis`, or `hiae`. A restart applies it. SIGHUP does not re-read `node.conf`. The same options appear on the panel’s Node page. |
+| `cc` | Congestion control clients may ask for: `bbr`, `fixed` (`off` or empty = every session stays on the system default). The client requests an algorithm and the node decides whether to allow it. Only sessions over QUIC switch (`quic`, `h3`, or `l3` over HTTP/3); TCP fronts keep the kernel's default. Not through a relay, not on `get`. A restart applies it. |
+| `cc_max_up_mbps`, `cc_max_down_mbps` (`node.conf` → `cc_max UP DOWN`) | Maximum upload and download rates for `fixed`, in Mbit/s, from the client’s perspective. A value of `0` removes the limit for that direction. |
+| `edge` | GET profile, `plain` or `tight` (0 or 1 in Status). The `tight` profile limits cookies to 16 KiB and allows 16 concurrent requests with a 6-second timeout. It is intended for CDNs and reverse proxies that drop bursts of large HEADERS frames. The default is `plain`. |
 | `decoy` | `host:port` list. First entry is the node identity. Empty = off |
-| `decoy_proxy` | `enable`: each TCP splice starts with a PROXY v1 line carrying the client address. Only for your own web server (nginx `listen … proxy_protocol`); a public site would break. Default off. UDP is not affected |
-| `mask` | Dest-shaped ECDSA handshake for loft clients; probes still splice |
-| `role` | `controller` |
+| `decoy_proxy` | With `true`, each forwarded TCP connection begins with a PROXY v1 line containing the client address. Use this only with a server you control that accepts PROXY headers, such as nginx with `listen … proxy_protocol`. Disabled by default. UDP is unaffected. |
+| `mask` | In mask mode the node presents an ECDSA certificate based on the target site during the handshake. Probes still reach the origin. |
+| `role` | `controller` (default), `relay` or `replica` |
 | `advertise` | Public URL of this front in the roster |
 | `roster_path` | Public GET, default `/static/v3/manifest.json` |
-| `auth shared` | `enable`: `LOFT_TOKEN` as client secret when `members.keys` is empty. Default `disable`. |
-| `relays` | Relays allowed to enrol: id, url, decoy, fronts, weight, path, `key_sha256`. Fields set here override that relay’s url, decoy, fronts, and weight. The relay keys themselves are in `{dir}/relays.keys` (id → key, mode 0600) |
+| `auth_shared` | Defaults to `false`. Set `true` (`auth shared enable` in `node.conf`) to accept the node secret when `members.keys` is empty. |
+| `relays` | For each relay, set `id` and `key_sha256` and store the matching key in `{dir}/relays.keys` (0600). Optional fields are `url`, `decoy`, `fronts`, `weight`, `path`, `mask_pub`, `drain`, `replica` and `auto_promote`. |
 | `lists` | Name → addresses. A leading `.` or `*.` is a suffix; a CIDR is kind 3; any other string is an exact domain |
 | `lists_path` | Public GET, default `/static/v3/lists.json` |
-| `canary` | Path canary: `fat_hello`, `split_hello`, `pad` |
+| `canary` | Defaults to `fat_hello: true`, `split_hello: false` and `pad: 0` (0–2048 bytes). |
 | `cover_dir` | Static site root. Empty = built-in page |
 | `replicas` | Unsigned extra `host:port` for failover |
 | `quic_alpn` | Default `h3` |
+| `controller_key` | Path to the signing seed (default `{dir}/controller.seed`) |
+| `trace` | Session log path. Empty disables logging. |
+| `cdn` | With `cdn: yandex` and no explicit `edge`, the node selects `tight`. |
+| `cdn_peers` | CDN source networks in CIDR notation (`cdn_peer` in `node.conf`) |
 
-Signing seed: `{dir}/controller.seed`, random, made on first start (or by `-print-pub`) and not derived from the token. Give the public key to clients as `controller_pub`. To replace the key without reissuing clients: `loft-node -dir {dir} -roll-key 30` (or the panel, Access → Change key), then restart; clients and relays that pin the old key follow a signed hand-over for 30 days (protocol §10.4).
+On first startup or when you run `-print-pub`, the controller generates a random signing seed and stores it in `{dir}/controller.seed`. The seed is independent of the token. Give the public key to clients as `controller_pub`. To replace the key without reissuing clients: `loft-node -dir {dir} -roll-key 30` (or the panel, Access → Change key), then restart; clients and relays that pin the old key follow a signed hand-over for 30 days (protocol §10.4).
 
-Live roster = `advertise` plus heartbeating relays that are not drain. Three missed beats (~30 s) or a dead `ctl` stream drop the relay and increment serial.
+The roster includes `advertise` and relays that send heartbeats and are not draining. If the controller misses three heartbeats (about 30 seconds) or the `ctl` stream closes, it removes the relay and increments the roster serial number.
 
-Paths SHOULD look like assets or APIs of an ordinary site. Defaults in this tree: `/static/v3/build`, `/api/v1/sync`, `/api/v1/tunnel`, `/static/v3/manifest.json`, `/static/v3/lists.json`.
+Paths SHOULD look like assets or APIs of an ordinary site. The reference implementation uses `/static/v3/build`, `/api/v1/sync`, `/api/v1/tunnel`, `/static/v3/manifest.json`, `/static/v3/lists.json`.
 
 ---
 
 ## 5. Relay
 
-Example: `server/configs/relay.yaml`.
+Edit `server/configs/relay.yaml`. Replace the sample addresses and `controller_pub`, supply the relay’s own `LOFT_TOKEN` and TLS files, and place the enabled network configuration and `relay.key` in `/var/lib/loft-relay`.
 
 ```bash
 ./loft-node -c server/configs/relay.yaml -dir /var/lib/loft-relay
@@ -235,43 +276,51 @@ Example: `server/configs/relay.yaml`.
 | `controller_pub` | The controller’s public key (64 hex); slices signed by any other key are refused |
 | `{dir}/relay.key` | The key the controller issued for this relay (mode 0600). `LOFT_TOKEN` here is this relay’s own secret (mask), not the controller’s |
 | `fronts` | Fronts this edge serves |
+| `controller_alt` | Additional controller URLs, tried in order |
+| `promote_after` | Seconds before automatic promotion (default 300). In `node.conf` the minimum is 60. Only one standby may have `auto_promote` enabled. |
 | `cert` `key` | Public TLS of this IP |
 
-The relay opens a trunk with Hello cap `relay`, then `ctl:1` (enrol, beat) and, per member, `hub:1` or `hub:2`.
+The relay sets the `relay` capability in Hello when it opens a trunk connection. It then opens the `ctl:1` control stream (enrol, beat) and a `hub:1` or `hub:2` stream for each member.
 
-Certificates, DNS, and the machine itself are provisioned out of band. Enrol is how the controller learns that the edge is live.
+Configure the host, certificates and DNS separately. The relay registers with the controller by sending an enrol message.
 
 ### Standby controller
 
-A standby is a relay that keeps a copy of the controller's state and can take its place. Mark the relay "Standby controller" in the panel (`relay … replica` in `node.conf`) and install it with `--role replica`; its install command already lists the controller. After `enrol_ok` the controller sends it `network.conf`, `members.keys`, `relays.keys`, `controller.seed`, `controller.roll`, `lists.conf`, `node.conf` and the node token, and sends them again when any of them changes; the standby keeps them in `{dir}/standby`, and the panel shows when it last got them. Every relay's install lists the standbys after the controller (`controller URL standby-URL …`), so relays try them in that order.
+A standby controller is a relay that stores a copy of the active controller’s state and can take over if it fails. In the panel, select “Standby controller” (`relay … replica` in `node.conf`). Install the relay with `--role replica`. The installation command already includes the controller’s address.
 
-To take over when the controller is gone, on the standby as root:
+After `enrol_ok`, the controller sends `network.conf`, `members.keys`, `relays.keys`, `controller.seed`, `controller.roll`, `controller.epoch`, `lists.conf`, `node.conf` and the node token. It repeats the transfer whenever any of them changes. The standby saves the copy in `{dir}/standby`. The panel shows when the last copy arrived. Each relay tries the controller addresses in the order listed by its installation command (`controller URL standby-URL …`), starting with the active controller.
+
+If the controller becomes unavailable, run these commands as root on the standby server.
 
 ```bash
 loft-node -dir /var/lib/loft -c /etc/loft/node.conf -promote
 systemctl restart loft-node
 ```
 
-The standby becomes the controller with the same members, relay keys, controller key and mask secret, so clients and relays need no new links; its own address, certificate and decoy stay. Clients find it through the roster, relays through their controller list. The old controller must not come back as a controller next to it: reinstall it as a standby of the new one. If it is started anyway, the first relay that reaches it (relays try every controller address every two minutes) shows it the takeover; it stops, writes `fenced` in its node directory and does not start as a controller again until that file is removed.
+The standby takes over as controller. It retains the member list, relay keys, controller key and mask secret, so clients and relays can keep using their links. It also keeps its own address, certificate and decoy site. Clients find the new controller through the roster. Relays use their controller lists.
 
-**Automatic promotion.** Tick "Promote automatically" for the standby (`auto_promote` on its relay line). Relays are then witnesses: about every 10 s each relay sends each standby a report, signed with its relay key and dated, saying whether it reaches the controller (an HTTPS POST inside TLS to the standby's own public address, the standbys being the later addresses in the relay's `controller` line; one connection is kept and reports go every 10 s give or take 2 s, so no extra port is needed). The standby takes over when it has not reached the controller for `promote_after` (300 s by default) and more than half of the relays, at least two, report the same in the last 30 s, so a broken link between the standby and the controller alone does not promote it. It writes `promoted` into `{dir}` and exits; systemd restarts it as the controller from its copy. `loft-node -promote` afterwards makes that permanent in `node.conf` and `loft.env`.
+Reinstall the old controller as a standby to prevent both controllers from running at once. Relays check all controller addresses every two minutes. If the old controller starts, the first relay to reach it sends the takeover record. The old controller writes `fenced` to its node directory and stops. It cannot start as a controller again until that file is removed.
+
+**Automatic promotion.** Select “Promote automatically” for the standby (`auto_promote` on its relay line). Each relay reports whether it can reach the controller. It signs and timestamps each report and sends it by HTTPS POST to each standby’s public address. These addresses follow the primary address on the relay’s `controller` line. Reports reuse a connection every 10 seconds (±2 seconds) and require no extra port.
+
+The standby takes over only if it cannot reach the controller for `promote_after` (300 seconds by default) and a majority of relays, at least two, have reported the same failure within the last 30 seconds. A failure confined to the link between the two controllers does not trigger a takeover. The standby writes `promoted` in `{dir}` and exits. systemd restarts it as the controller using the saved copy. Run `loft-node -c /etc/loft/node.conf -dir /var/lib/loft -promote` to persist the change in `node.conf` and `loft.env`.
 
 ---
 
 ## 6. Client
 
-Binary `loft`. Example `clients/go/configs/client.yaml`.
+In `clients/go/configs/client.yaml` set `token` to the member key and replace the example URL and path. For a direct connection remove `cdn: yandex`. For a SOCKS5-only test remove `listen.tun`. Run curl in a second terminal.
 
 ```bash
 ./dist/clients/go/loft -c clients/go/configs/client.yaml
-ALL_PROXY=socks5://127.0.0.1:1080 curl https://example.com
+curl --proxy socks5h://127.0.0.1:1080 https://example.com
 ```
 
-Local listeners: SOCKS5 (`127.0.0.1:1080` in `client.yaml` and the GUI). CLI `loft` / `loft-front` without an explicit port bind `127.0.0.1:18080` so they can sit beside the open client. TUN if `tun: auto`. `-if en0` (or a local/gateway IPv4) pins front sockets to that path; same flag on `loft-front`, `loft-probe`, `loft-bench`. `loft-front` / `loft-bench` `-h2-max-age` is YAML `h2_max_age_ms` (0 = keep until error).
+Local listeners: SOCKS5 (`127.0.0.1:1080` in `client.yaml` and the GUI). CLI `loft` / `loft-front` without an explicit port bind `127.0.0.1:18080` so they can run alongside the desktop client. Set `tun: auto` to enable TUN. `-if en0` (or a local/gateway IPv4) pins front sockets to that path; same flag on `loft-front`, `loft-probe`, `loft-bench`. `loft-front` / `loft-bench` `-h2-max-age` is YAML `h2_max_age_ms` (0 = keep until error).
 
-Wi-Fi / LTE / VPN path change: SOCKS and TUN stay up, overlay IP stays, the helper process stays. GET replaces HTTP/2 from the new egress; sid and mux stay. Other fronts Park; resume is a fresh `0x02` and the same `instance_id`. With cap `hold`, Parked mux streams stay for `gap_hold_ms` (default 8 s) and inner TCP stays up. Leave still tears the session.
+When the network changes (Wi-Fi, LTE or VPN), the client keeps SOCKS and TUN available, retains its overlay IP address and leaves the helper process running. GET opens a new HTTP/2 connection over the new route and keeps the same sid and mux session. Other transports enter the Park state. The client resumes the session with a new `0x02` message and the original `instance_id`. With `hold` enabled, the node preserves mux streams and their TCP connections for `gap_hold_ms` (8 seconds by default). A Leave message ends the session immediately.
 
-Client YAML `pause: starlink` skips sending mux Data around the known 15 s LEO handover windows. Control frames still go. This is local; it is not a protocol field.
+The `pause: starlink` setting in the client YAML pauses mux Data frames during predicted low Earth orbit satellite handovers, which occur every 15 seconds. Control frames continue to flow. This setting is local to the client.
 
 ### Overlay egress probe
 
@@ -284,67 +333,83 @@ make probe
 ./dist/clients/go/loft-probe -proto tcp 1.1.1.1:443
 ./dist/clients/go/loft-probe -proto http https://ifconfig.me/ip       # public IP as the node sees it
 ./dist/clients/go/loft-probe -via socks -proto tcp example.com:443    # live loft SOCKS, no extra session
-./dist/clients/go/loft-probe -c "$HOME/Library/Application Support/loft/profiles/example.yaml" 8.8.8.8
-./dist/clients/go/loft-probe -if en0 -c "$HOME/Library/Application Support/loft/profiles/example.yaml" 8.8.8.8
+./dist/clients/go/loft-probe -c "$PROFILE" 8.8.8.8
+./dist/clients/go/loft-probe -if en0 -c "$PROFILE" 8.8.8.8
 ```
 
-`-via mux` opens its own GET/WS session (covers ICMP). `-via socks` uses a live SOCKS5 (GUI `127.0.0.1:1080`, debug CLI `127.0.0.1:18080`; TCP/UDP/HTTP; ICMP skipped). `-via auto` prefers a profile, then live SOCKS.
+`-via auto` (default) tries an SSTP profile first, then mux, then SOCKS5. `-via mux` opens a separate GET, WS, H2, QUIC, H3 or L3 session and supports ICMP. `-via socks` skips ICMP and connects to `127.0.0.1:1080` by default. For the CLI default, add `-socks 127.0.0.1:18080`. Set `PROFILE` to the path of an existing YAML profile.
 
 | Field | Meaning |
 |-------|---------|
-| `token` | Member key |
-| `instance_id` | Overlay instance. Empty: `{config}.instance` next to the YAML, created on first run |
-| `select` | `auto` or an outbound name |
+| `token` | Required member key |
+| `member_id` | Member identifier associated with the key |
+| `edge` | Optional URL to try first for GET |
+| `pause` | Empty by default. `starlink` enables scheduled pauses. |
+| `instance_id` | Optional instance ID. If omitted, `loft` persists it beside the profile, replacing the extension (`client.yaml` → `client.instance`). |
+| `select` | `auto` (default) tries all configured outbounds. A name or type selects the first match. |
 | `fronts` | Extra filter. Empty = outbound types (stock is GET) |
-| `inner` | Data-cipher ask: `clear`, `aes`, `aegis`, or `hiae`. Empty or `chacha` omits the Hello byte (ChaCha20-Poly1305). The node confirms that id or the session stays on ChaCha20-Poly1305. `get` stays ChaCha20-Poly1305. `loft-front -inner` is this field. iOS, Android, and macOS clients include HiAE only when built with `-tags hiae` (`HIAE=1`). AEGIS-128L is in every build. |
-| `cc` | Congestion control ask: `off` (default), `bbr`, `fixed`. Applies only on `quic` and `h3`; TCP fronts keep the default. Leave it off on a network that singles out unusual traffic. The node answers with what both sides use; a node that does not allow it keeps the default. |
+| `inner` | Requested data cipher: `clear`, `aes`, `aegis`, or `hiae`. Empty or `chacha` omits the Hello byte (ChaCha20-Poly1305). The node confirms that id or the session stays on ChaCha20-Poly1305. `get` stays ChaCha20-Poly1305. `loft-front -inner` is this field. iOS, Android, and macOS clients include HiAE only when built with `-tags hiae` (`HIAE=1`). AEGIS-128L is in every build. |
+| `cc` | The client can request `off` (default), `bbr` or `fixed` for a direct QUIC connection (`quic`, `h3` or `l3` over HTTP/3). The node reports the mode both sides will use. If the requested mode is unavailable, the default applies. TCP uses the kernel default. Leave `off` selected on networks that flag unusual traffic patterns. |
 | `cc_up_mbps`, `cc_down_mbps` | For `fixed`: how fast this client sends and how fast it can receive, Mbit/s. Set them to the real line speed: fixed rate does not slow down on loss. `0` leaves that direction on the default. |
-| `disorder` | Experimental (branch `experimentos`), off by default. The start of the outer ClientHello to the node is sent with IP TTL 1 and resent by the kernel with the normal TTL, so a DPI box that does not keep reordered segments misses the server name. TCP fronts only; adds about 200 ms to each new connection; may hurt where only listed names pass. Replaces `split_hello` on that connection. loft-front: `-disorder`. |
-| `l3_shape` | Experimental (branch `experimentos`), off by default. Asks the node to shape the `l3` front against "TLS inside TLS" detection: the start of each TCP flow is corked up to 12 ms and padded to a size step, and the first data of a flow from the other side is answered at once with padding. Needs a node from the same branch (Status capability bit 48). loft-front: `-l3-shape`. |
+| `disorder` | Experimental in 1.0.72 and off by default. The start of the outer ClientHello to the node is sent with IP TTL 1 and resent by the kernel with the normal TTL, so a DPI box that does not keep reordered segments misses the server name. TCP fronts only; adds about 200 ms to each new connection; may hurt where only listed names pass. Replaces `split_hello` on that connection. loft-front: `-disorder`. |
+| `l3_shape` | Experimental in 1.0.72 and off by default. Asks the node to shape the `l3` front against "TLS inside TLS" detection: the start of each TCP flow is corked up to 12 ms and padded to a size step, and the first data of a flow from the other side is answered at once with padding. The node must confirm support in Status (capability bit 48). loft-front: `-l3-shape`. |
 | `bootstrap` | HTTPS URL of the roster manifest, before auth |
-| `controller_pub` | 32-byte Ed25519 (64 hex). Required to accept a roster and address lists |
-| `tofu` | `true` pins the first valid signer when `controller_pub` is empty (default off) |
-| `outbounds` | `type`, `url`, `path`, `cdn`, `fingerprint` |
+| `controller_pub` | The controller’s 32-byte Ed25519 public key. The Go client accepts 64 hex digits, standard Base64 or unpadded Base64url. It uses the key to verify the roster and address lists. |
+| `tofu` | When `controller_pub` is empty, `true` saves the first public key that verifies a signature and pins it for subsequent checks. Disabled by default. |
+| `outbounds` | At least one entry, each with `type` and `url`. |
 | `use` | List name → `direct` \| `via` \| `drop` |
 | `default` | Action when no list matches (default `via`) |
 | `p2p` | `false` disables direct overlay attempts. Direct TCP is encrypted (pair ECDH) |
 | `lists_url` | Override GET for address lists |
-| `listen.socks5` | Bind address |
+| `listen.socks5` | An omitted or empty address selects `127.0.0.1:18080` in `loft`. Set `"off"` to disable SOCKS5. |
 | `listen.tun` | Empty = off; `auto` creates utun |
 | `listen.tun_addr` | Prefix for the TUN; the address is the overlay IP from Status |
-| `listen.kill_switch` | Hold native default when TUN dies |
+| `listen.kill_switch` | Keep the system default route disabled after TUN disconnects |
 | `listen.http` | LAN operator page (MikroTik `:8090`) |
 | `listen.http_pass` | Optional password for that page |
 | `listen.bind` | Same as `-if`; CLI `-if` wins |
 | `listen.uplink` | RouterOS WAN name for container egress (`ether1`, `lte1`) |
+| `listen.gateway` | `nat` (default) or `route` to preserve LAN source addresses |
 
 To compare these experimental options with them off, use `loft-bench` (run `loft-bench -serve 0.0.0.0:9474` on the node first; for `l3` pass `-origin <node address>:9474`, since the node does not forward `l3` to its own loopback):
 
+Enable `h2` and `l3` on the node. Set `MEMBER_KEY` to a valid member key and replace the two example addresses with the node and test origin addresses.
+
 ```
-loft-bench -url https://node.example:443 -token lt_… -type h2,l3 -origin 203.0.113.5:9474 \
+make bench
+./dist/clients/go/loft-bench -url https://node.example:443 -token "$MEMBER_KEY" -type h2,l3 -origin 203.0.113.5:9474 \
   -disorder -l3-shape -ab 10 -csv run.csv     # 10 rounds, off and on alternating
-loft-bench … -disorder -l3-shape -soak 10m    # 10 min off, 10 min on, in alternating slices
+./dist/clients/go/loft-bench -url https://node.example:443 -token "$MEMBER_KEY" -type h2,l3 -origin 203.0.113.5:9474 \
+  -disorder -l3-shape -soak 10m
 ```
 
-`-ab` prints, per front and setting: failures, handshake time and first-byte time on a new connection (median and 95th percentile), download and upload speed, and for `l3_shape` the padding sent in percent of the client's packet bytes. `-soak` prints average speed, transfer errors, session deaths, reconnect time and stalls (a second or more without bytes). The CSV has one line per sample.
+`-ab` prints, per front and setting: failures, handshake time and first-byte time on a new connection (median and 95th percentile), download and upload speed, and for `l3_shape` the padding sent in percent of the client's packet bytes. `-soak` prints average speed, transfer errors, unexpected session terminations, reconnect time and stalls (a second or more without bytes). The CSV has one line per sample.
 
-Outbound fields: `name`, `type` (`get` \| `ws` \| `h2` \| `quic` \| `h3`), `url`, `path`, `cdn` (`yandex` \| `cloudflare` \| empty), `fingerprint` (`chrome` \| `firefox` \| `go`), `header_budget`, `inflight`, `h2_max_age_ms`, `insecure_skip_verify`.
+Each entry in `outbounds` accepts `name`, `type` (`get`, `ws`, `h2`, `quic`, `h3` or `l3`), `url`, `path`, `sni`, `cdn` (`yandex`, `cloudflare` or empty), `fingerprint`, `decoy`, `header_budget`, `inflight`, `h2_max_age_ms`, `insecure_skip_verify`, `mux` and `mask_pub`.
 
-`fingerprint` `chrome` is a uTLS Chrome ClientHello. `firefox` is the other browser shape. `go` is the stock Go cipher list; JA3/JA4 filters already mark it as a non-browser. The protocol requires the browser shape on a path that filters browsers. It does not require uTLS.
+The `fingerprint` field selects the TLS ClientHello format. The client uses uTLS with `chrome` by default. The other browser profiles are `firefox`, `edge`, `360` and `qq`. The `go` setting uses Go’s standard cipher list, which JA3/JA4 filters can distinguish from a browser’s. On a filtered path the protocol requires a browser-compatible format. The choice of library is independent of the protocol.
 
-Omitted `header_budget` is 16 KiB of HTTP header (the Yandex CDN profile pins the same 16 KiB). Omitted `inflight` is 8 (`plain`; protocol range 1–16; `tight` is 16). Omitted `h2_max_age_ms` is 0: keep the GET HTTP/2 connection until error. A positive value (floor 15 s, cap 1 h) replaces that TCP; mux and GET session id stay. GET uplink is Cookie `session=`; the first GET is tag `0x02` with the session id already in the path. Overlay ICMP is CmdDgram to `dst:1`; the node answers the gateway and emits internet echo.
+`header_budget` limits the encoded Cookie value. The Go client defaults to 16384 bytes (16 KiB). The sample `client.yaml` sets 12288 bytes and `inflight: 4`. A `tight` response preserves the smaller header budget.
 
-The client does not choose decoy SNI. The node advertises it. A CDN front keeps the CDN hostname.
+For a direct `plain` connection, `inflight` defaults to 8 and can reach 96 if both ends allow it. `loft-bench -get-inflight` defaults to 48. When Status selects `tight`, the client starts with 16 concurrent requests and applies any lower limit from Status.
 
-Yandex Cloud CDN (origin group, resource, cache off, 16 KiB GET): [yandex-cdn_ru.md](yandex-cdn_ru.md).
+With `h2_max_age_ms` set to 0 (the default), the client reuses the HTTP/2 connection for GET requests until an error occurs. A positive value sets the maximum connection lifetime in milliseconds, with a minimum of 15 seconds and a maximum of 1 hour. When the client replaces the TCP connection, it keeps the mux session and the GET session ID.
 
-`bootstrap` MUST be a host with a real certificate or a CDN. GET to a decoy IP without session HMAC is spliced to the origin.
+The client sends data in the `session=` cookie. The first GET request carries the `0x02` tag and includes the session ID in the path.
 
-Roster: `GET /static/v3/manifest.json` → `{"v":1,"p":"<base64url>"}`. No member key in the file. After handshake, Status updates the roster. On failure the client tries fronts, unsigned `replicas`, then the roster.
+The client sends overlay ICMP packets in CmdDgram messages to `dst:1`. The node answers echo requests for the gateway and sends echo requests to external destinations on the client’s behalf.
+
+The node supplies the server name (SNI) for the decoy site. Connections through a CDN use the CDN hostname.
+
+The [Yandex Cloud CDN guide](yandex-cdn.md) explains how to set up an origin group and a CDN resource, disable caching and configure the 16 KiB limit for GET requests.
+
+`bootstrap` MUST point to a host with a valid certificate or to a CDN. If a GET request to the decoy IP lacks the session HMAC, the node forwards it to the origin.
+
+To fetch the roster, the client sends `GET /static/v3/manifest.json`. The response has the form `{"v":1,"p":"<base64url>"}` and contains no member key. After the handshake, the client updates the roster from Status messages. If the connection fails, the client tries the configured transports first, then the unsigned `replicas` entries and finally the endpoints in the roster.
 
 ### Address lists
 
-The controller publishes named sets. The client maps names to actions:
+The controller publishes named address lists. The client uses each list’s name to select an action.
 
 ```yaml
 # server.yaml
@@ -352,7 +417,9 @@ lists:
   banks: [example-bank.test, .bank.example]
   video: [youtube.com]
   ads: [ads.example]
+```
 
+```yaml
 # client.yaml
 default: via
 use:
@@ -361,91 +428,106 @@ use:
   ads: drop
 ```
 
-If a host matches several mapped lists: drop, then direct, then via. SOCKS matches hostname. TUN matches IP (CIDR). Fetch: `GET /static/v3/lists.json`. Status carries serial and hash.
+If a host matches multiple lists, the client applies the first matching action in this order — drop, direct, via. SOCKS checks the hostname, and TUN checks the destination IP against CIDR ranges. The client downloads the lists with `GET /static/v3/lists.json`. Status contains the serial number and hash.
 
-List names are operator vocabulary. The protocol treats them as opaque strings.
+Administrators choose the list names. The protocol treats each name as an opaque string.
 
 ---
 
 ## 7. Decoy
 
-Unauthorized TCP (any SNI, broken hello, plaintext) is spliced to `decoy:`. UDP on the same port is spliced to the same origin, except loft QUIC whose Initial carries the loft mark: the quic and h3 fronts keep working behind the decoy (clients from this release on). A loft ClientHello (valid `session_id`) is handled by the node. With `mask: true` that path presents a dest-shaped ECDSA leaf; probes still see the origin. `cdn_peers` lists CIDRs allowed to pull origin on own SNI without sid. When the origin is this host's nginx, `decoy_proxy enable` lets it see the real client address (logs, limits, the panel's login guard).
+The node handles loft ClientHello messages with a valid `session_id`. It forwards unauthenticated TCP connections to the origin specified by `decoy:`, regardless of SNI. This includes plaintext connections and malformed ClientHello messages. The node forwards UDP traffic on the same port to the same origin, except for loft QUIC connections whose Initial packet carries the loft marker. This lets clients from this release onward use the quic and h3 transports behind a decoy.
+
+With `mask: true`, the node presents an ECDSA leaf certificate with the target site’s identity to loft clients. It still forwards probes to the origin. The `cdn_peers` list specifies which CIDR blocks can access the origin using the node’s own SNI without a session ID. If nginx runs on the same host as the node and serves as the origin, `decoy_proxy enable` passes the client’s actual IP address to nginx for logging, rate limiting and panel login protection.
 
 `session_id` is 32 bytes. sid v3 is HKDF under ECDH with the node X25519 (`mask_pub` / share-URI `pbk`). sid v2 (fallback) is HKDF under the member key. A stolen member key marks v2 hellos only.
 
-With mask on, a hello whose SNI is the decoy name is admitted only as sid v3 (`mask_pub` / `pbk`); sid v2 is spliced to the origin. If the ClientHello offers X25519MLKEM768 (group `0x11EC`), mask selects that group ([RFC 10024](https://www.rfc-editor.org/rfc/rfc10024), Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for TLS 1.3). The leaf is still not a public CA chain. A repeat of the same `client_random` within 10 minutes is spliced as a probe. On a mask node a QUIC Initial is admitted only with the v3 mark.
+With mask on, a hello whose SNI is the decoy name is admitted only as sid v3 (`mask_pub` / `pbk`); sid v2 is spliced to the origin. If the ClientHello offers X25519MLKEM768 (group `0x11EC`), mask selects that group ([RFC 10024](https://www.rfc-editor.org/rfc/rfc10024), Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for TLS 1.3). The end-entity certificate is outside the public CA trust chain. A repeat of the same `client_random` within 10 minutes is spliced as a probe. On a mask node a QUIC Initial is admitted only with the v3 mark.
 
-Origin hostnames in example YAML are examples. Choose origins whose public site the path is unwilling to drop, and whose TLS the node can splice. They are not compiled into the protocol.
+Replace the example hostnames in the YAML file with the names of the origin servers for your deployment. The sites must be reachable over the intended network path and support TLS forwarding by the node. The protocol does not prescribe hostnames.
 
 ---
 
 ## 8. Out of band
 
-Virtual machines, DNS, public certificates, and binary updates are outside the protocol. The wire carries enrol, beat, slice, drain, roster, and lists.
+Provisioning virtual machines, configuring DNS, obtaining publicly trusted certificates and updating binaries are outside the scope of the protocol. The protocol carries enrol, beat, slice and drain messages, the roster and address lists.
 
 A typical deployment:
 
 1. Issue a certificate for the public name (or terminate TLS on a CDN).
-2. Write `network.conf` and start the controller with `-dir`.
-3. Publish `controller_pub` and a `bootstrap` URL on a host that is not a decoy-spliced IP.
-4. Start relays with `id` matching `relays:`.
+2. Prepare `network.conf` and `members.keys` in the data directory, set the node secret and run the controller with `-c` and `-dir`.
+3. Publish `controller_pub` and the `bootstrap` URL on a host that does not forward these requests to a decoy site.
+4. For each relay, set the registered `id` and `controller_pub` and install the key issued for that ID in `{dir}/relay.key`.
 5. Give members a key and a `client.yaml` (or a `.loft` file).
 
 ---
 
-## 9. Faults
+## 9. Troubleshooting
 
 | Symptom | Check |
 |---------|--------|
-| `token is required` | `LOFT_TOKEN` or `token:` |
+| `token is required` | Set `token` in the client YAML to the member key. The client does not read `LOFT_TOKEN`. |
+| `LOFT_TOKEN or member keys required` | The node found neither a node secret nor active member keys. Check `token`, `LOFT_TOKEN` and the member records under `-dir`. |
 | `network disabled` | `enable` in `network.conf` |
-| TLS hangs | decoy SNI, mask, certificate, `session_id` |
-| Manifest is foreign HTML | bootstrap hit a decoy IP without HMAC |
+| TLS handshake stalls | Check the decoy SNI, mask settings, certificate and `session_id`. |
+| The manifest request returns HTML | Check whether the bootstrap request reached a decoy address without a session HMAC. |
 | Relay `enrol_no id` | id missing from `relays:`, drained, or not the id the relay key was issued for |
 | `auth_already_online` | another instance holds the key; enable `multi` or stop the other |
 | `auth_limit` | `multi_limit` |
 | `policy_drop` | overlay Open under `peers: hub`, or an ACL drop |
-| SOCKS works, TUN silent | `tun: auto`, privileges, excluded outbound hosts |
-| Native default gone after TUN death | `kill_switch`; restore routes or reconnect |
-| Ping ~1 s on GET | idle GET pace is `keepalive/2` (floor 1 s); reconnect so the client has catching-down after Dgram |
-| Upload stalls / TLS bad record | GET `inflight` omitted used to default to 1; omitted is now 8 (`plain`) |
+| SOCKS works but TUN passes no traffic | Check `tun: auto`, the client’s permissions and the list of excluded outbound hosts. |
+| The default route is missing after TUN disconnects | Check `kill_switch`. Restore the routes or reconnect. |
+| GET ping times are about one second | When idle, the client sends GET requests at intervals of `keepalive/2` (at least one second). Reconnect to resume polling after Dgram. |
+| Upload stalls or TLS reports a bad record | Check the GET `inflight` setting. The default for `plain` changed from 1 to 8. |
 
 ---
 
 ## 10. Debian
 
-The node on a Debian host: [server/debian/README.md](../server/debian/README.md).
+See the [Debian installation instructions](../server/debian/README.md) for all options and the upgrade checklist.
+
+Build with `make dist-node`. Copy the archive from `dist/node/linux-amd64/` or `dist/node/linux-arm64/` to the Debian host. Run these commands there with one archive for the target architecture in the current directory.
 
 ```bash
-make dist-node
-# copy dist/node/linux-amd64/loft-node-<version>-linux-amd64.tar.gz to the host
-tar -xzf loft-node-*-linux-amd64.tar.gz
-cd loft-node-*-linux-amd64
+arch=$(dpkg --print-architecture)
+workdir=$(mktemp -d)
+tar -C "$workdir" -xzf loft-node-*-linux-"$arch".tar.gz
+cd "$workdir"/loft-node-*-linux-"$arch"
 sudo ./install.sh --unattended
 ```
 
-Relay:
+On the relay host, set `RELAY_KEY` to the key issued for `ru1` and `CONTROLLER_PUB` to the controller’s Ed25519 public key (64 hex digits). Replace both example addresses.
+
+The default controller accepts GET. Use `https://controller.example` for both `relay` and `replica`. Use `wss://controller.example/api/v1/sync` only if `fronts` includes `ws` and `ws_path` matches. The relay must trust the controller’s TLS certificate. For a private CA, install its certificate on each relay and standby.
 
 ```bash
 sudo ./install.sh --role=relay --id=ru1 \
-  --controller=wss://controller.example/api/v1/sync \
+  --controller=https://controller.example \
+  --relay-key="$RELAY_KEY" \
+  --controller-pub="$CONTROLLER_PUB" \
   --advertise=https://203.0.113.10
 ```
 
-Debian package: `make dist-node`, then `dpkg -i dist/node/linux-amd64/loft-node_*_amd64.deb`.
+Run `make dist-node` to build the Debian packages. See section 3 of the [Debian instructions](../server/debian/README.md) for role setup and upgrades on `amd64` and `arm64`.
 
-The installer creates user `loft`, `/etc/loft/loft.env` (token), a self-signed certificate, systemd unit, and `/root/loft-client.yaml`. Token stays in the environment file. `loft-node -print-pub` prints `controller_pub`.
+On a fresh standalone controller, `install.sh` enables GET, disables shared authentication and issues a key for `operator`. It creates `/root/loft-client.yaml` (0600) only if the file is absent. The panel installer and the `.deb` package skip this step. `LOFT_TOKEN` is the node secret. The controller generates its signing seed independently.
+
+On a fresh install, the node’s `get_path` and the client’s `outbounds[0].path` both default to `/static/v3/build`. With `--decoy`, the installer writes `decoy` and `mask` on separate lines in `node.conf`. Add `--mask` to enable masking.
+
+To use your own certificate, pass both `--cert` and `--key` and set `--advertise` to an HTTPS URL that matches the certificate. New profiles verify supplied and previously installed certificates (`insecure_skip_verify: false`). The installer sets `insecure_skip_verify: true` only when it generates a self-signed certificate during the same run.
+
+To upgrade a controller, relay or standby, run `sudo ./install.sh --unattended` from the new archive. The installer reads the saved role and corrects the GET path in an unmodified legacy profile. Check any copies already imported on clients.
 
 ---
 
 ## 11. Panel HTTP API
 
-loft-panel JSON under `/api/`. Machine description: [panel-api.yaml](panel-api.yaml) (OpenAPI 3.1). Route table is `server/panel/web/web.go` `Handler()`.
+The loft-panel HTTP API uses JSON and the `/api/` prefix. See the [OpenAPI 3.1 specification](panel-api.yaml) and the `Handler()` function in `server/panel/web/web.go` for the routes.
 
-Scripts use `Authorization: Bearer lpt_…` (Users → token, or `POST /api/me/token`). Bearer POST does not send CSRF. The browser session is cookie `loft_panel`; POST then needs `X-CSRF-Token` equal to `me.csrf` from `GET /api/state`. Unknown JSON fields are 400. A node restart answers 202 `{"job": id}` — poll `GET /api/jobs/{id}`.
+For scripts, send `Authorization: Bearer lpt_…`. Obtain a token under My account → API token or with `POST /api/me/token`. POST requests using a bearer token do not require a CSRF token. Browser sessions use the `loft_panel` cookie. For POST requests in a browser session, set `X-CSRF-Token` to the `me.csrf` value from `GET /api/state`. Unknown JSON fields result in HTTP 400. A node restart returns HTTP 202 and `{"job":"<id>"}`. Poll `GET /api/jobs/{id}` for progress. Set `PANEL_TOKEN` to the full token, including `lpt_`. Run the example on the panel host.
 
 ```bash
-curl -sS -H "Authorization: Bearer lpt_…" http://127.0.0.1:8091/api/network
+curl -sS -H "Authorization: Bearer $PANEL_TOKEN" http://127.0.0.1:8091/api/network
 ```
 
 ---
@@ -491,21 +573,33 @@ make test
 go test ./internal/wire ./internal/crypto ./internal/mux ./internal/netconf ./internal/transport
 ```
 
-Wire tests cover frames, Hello/Status, roster tamper, lists, fleet. Transport tests cover decoy session_id, roster fetch, overlay policy. Mask on TCP loopback MAY skip on some hosts. `make test` also runs `server/debian/install_os_test.sh`.
+Protocol tests cover frames, Hello and Status messages, roster tampering, address lists and groups of nodes. Transport tests check how the node handles `session_id` for a decoy site, how the client fetches the roster and how overlay policies apply. On some hosts, the test suite MAY skip the TCP loopback test for mask mode. `make test` also runs `server/debian/install_os_test.sh` and `server/panel/debian/install_test.sh`.
+
+Run `go test ./server/debian` to check the installer on a Unix system. The tests run in a temporary directory without root privileges and load the generated node and client files with the same parsers as loft. They cover GET paths, TLS verification, `decoy` and `mask`, and upgrades.
+
+`make test` runs `go test ./...`, which also discovers Go packages in local directories ignored by Git. If you keep standalone programs under `reports/`, run these commands to check just the project packages and both installers.
+
+```bash
+go test ./clients/... ./internal/... ./lab/... ./server/...
+sh server/debian/install_os_test.sh
+sh server/panel/debian/install_test.sh
+```
 
 ---
 
 ## 13. GitHub Actions
 
-Push and pull request on `main` run `make test`.
+The Test workflow runs `make test` on pushes to `main` and on pull requests regardless of the target branch.
 
 A tag `vX.Y.Z` must match the root `VERSION` file. That tag builds:
 
-- node tarballs and `.deb` (linux amd64, arm64)
+- Linux tarballs and `.deb` packages for the node and panel (amd64 and arm64)
+- Android and Android TV APKs when both `LOFT_ANDROID_KEYSTORE` and `LOFT_ANDROID_KEYSTORE_PASSWORD` are configured
+- MikroTik container images (amd64, arm64 and armv7) and Keenetic Entware packages (aarch64, armv7 and mipsel)
 - CLI archives (`loft`, `loft-front`, `loft-probe`, `loft-bench` for linux/darwin, amd64/arm64)
 - Windows portable and update ZIPs for amd64, 386 and arm64, x64 and x86 installers, and a signed SHA-256 list
 - macOS DMGs, ad-hoc signed: `loft-macos-<ver>-arm64.dmg` and `loft-macos-<ver>-amd64.dmg` (`BUMP=0` so CI does not rewrite `clients/macOS/VERSION`). The runner is Apple Silicon; Intel is a Swift/Go cross-compile (`ARCH=x86_64`).
 
-and publishes a GitHub Release. Dist also fetches the tag into [proxy.golang.org](https://proxy.golang.org) and requests [pkg.go.dev](https://pkg.go.dev/github.com/a3app/loft) so the module page follows the release. Asset names are `loft-<product>-<ver>[-<os>]-<arch>.<ext>` (`loft-macos-<ver>-arm64.dmg`, `loft-node_1.0.72_amd64.deb`). Re-running the workflow on the same tag replaces the files. Without a tag, Actions → Dist → Run workflow only uploads artifacts.
+The workflow publishes these files as a GitHub release. Dist also fetches the tag into [proxy.golang.org](https://proxy.golang.org) and requests [pkg.go.dev](https://pkg.go.dev/github.com/a3app/loft) so the module page follows the release. Asset names are `loft-<product>-<ver>[-<os>]-<arch>.<ext>` (`loft-macos-<ver>-arm64.dmg`, `loft-node_1.0.72_amd64.deb`). Re-running the workflow on the same tag replaces the files. Without a tag, Actions → Dist → Run workflow only uploads artifacts.
 
-Local packages: `make dist`. Local DMG without bumping the macOS marketing version: `make macos-dmg BUMP=0`. Developer ID and notarization stay on a Mac with a keychain; they are not in Actions.
+For local builds, `make dist` builds the node and CLI packages, and `make dist-panel` builds the panel packages. To build a DMG without changing the macOS app version, run `make macos-dmg BUMP=0`. Developer ID signing and notarization run on a Mac with access to the keychain. The GitHub Actions workflow omits these steps.

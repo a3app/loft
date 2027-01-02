@@ -236,6 +236,8 @@ L10N_PACKS["ru"] = {
   "log.tun_icmp": "TUN ICMP dest=%@ src=%@",
   "log.tun_udp": "TUN UDP dest=%@ src=%@ n=%@",
   "log.tun_up": "TUN up %@",
+  "control_status": "Статус в Пункте управления",
+  "control_status_d": "Эксперимент. Добавьте плитку Loft вручную.",
   "login": "Открывать при входе",
   "login_d": "Login item, без окна",
   "manual": "Вручную",

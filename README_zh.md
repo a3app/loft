@@ -7,7 +7,7 @@
 
 # loft
 
-**跑在 TLS 里面的覆盖网。VLESS、Trojan、SSTP 和 loft 走普通 HTTPS — 支持 macOS、Windows、Android 和 Linux。**
+**基于 TLS 的虚拟专用网络，支持 macOS、Windows、Android 和 Linux**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/a3app/loft/test.yml?label=ci)](https://github.com/a3app/loft/actions/workflows/test.yml)
 [![Release](https://img.shields.io/github/v/release/a3app/loft)](https://github.com/a3app/loft/releases)
@@ -53,35 +53,35 @@
 
 ---
 
-**loft** 是跑在 TLS 里面的覆盖网。应用可以通过跑在普通 HTTPS 之上的常见协议连接——VLESS、Trojan 和 SSTP，也可以用自有协议 loft。
+**loft** 通过 TLS 连接设备和局域网。客户端支持 VLESS、Trojan、SSTP 和 loft 协议。
 
-loft 面向普通 VPN 协议效果差或根本用不了的网络：链路不稳定，对外只开放 HTTPS，流量要经过代理、CDN 和流量检测系统（DPI）。从外面看，握手与浏览器相同，没有密钥的扫描器只会得到节点所代理的网站，连接能挺过断线和网络切换。
+loft 适用于网络不稳定、仅允许出站 HTTPS 连接或启用深度包检测（DPI）的环境。网络短暂中断或切换后，客户端可以恢复会话。
 
-在 loft 协议里，流在 GET、WebSocket、HTTP/2、QUIC 或 HTTP/3 上多路复用，所以 CDN、反向代理和 TLS 终结都会放行会话。
+loft 协议通过 GET、WebSocket、HTTP/2、QUIC 或 HTTP/3 在同一连接上复用多个数据流。根据所选的传输方式，可在节点前部署 CDN、反向代理或 TLS 终止代理。
 
-协议 **loft/1.0**。分享链接 **`loft://`**。YAML 里 `kind: loft`。
+当前协议版本为 **loft/1.0**。可通过 **`loft://`** 链接分享连接配置。在 YAML 配置中使用 `kind: loft`。
 
-本仓库是开放规范，加上参考节点、网页面板和客户端（macOS 应用、Windows 托盘、Android 手机和电视、Linux / macOS CLI）。软件版本 `1.0.72`。第三方按 [docs/protocol_zh.md](docs/protocol_zh.md) 就能自己实现 loft。
+本仓库提供[协议规范](docs/protocol_zh.md)、节点参考实现、Web 管理面板、macOS、Windows 和 Android 客户端，以及 Linux 和 macOS 命令行工具。软件版本为 `1.0.72`。
 
 ## 目录
 
-- [给运营方](#给运营方)
+- [部署场景](#部署场景)
 - [下载](#下载)
 - [应用](#应用)
 - [面板](#面板)
-- [怎么跑起来的](#怎么跑起来的)
+- [工作原理](#工作原理)
 - [仓库](#仓库)
 - [编译](#编译)
 - [支持](#支持)
 - [许可](#许可)
 
-## 给运营方
+## 部署场景
 
-典型用途：从外面进实验室局域网、管一机群、站点互联。成员出示的是浏览器模样的 ClientHello。中间盒要是改写了握手，会话就起不来。
+可使用 loft 远程访问实验室局域网、管理服务器集群或连接不同站点。客户端发送的 TLS ClientHello 与浏览器类似。如果中间设备修改握手消息，连接将失败。未提供有效成员密钥的请求由预先配置的网站处理。
 
 ## 下载
 
-文件在 [最新 GitHub Release](https://github.com/a3app/loft/releases/latest)。文件名带版本（`loft-macos-1.0.72-arm64.dmg`）。
+请从 [GitHub 最新版本页面](https://github.com/a3app/loft/releases/latest) 下载。文件名包含版本号，例如 `loft-macos-1.0.72-arm64.dmg`。
 
 ### 客户端
 
@@ -90,10 +90,10 @@ loft 面向普通 VPN 协议效果差或根本用不了的网络：链路不稳�
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/platforms/macos-on-dark.svg"><img src="docs/brand/platforms/macos.svg" width="20" height="20" align="absmiddle" alt=""></picture> macOS 应用 | [DMG](https://github.com/a3app/loft/releases/download/v1.0.72/loft-macos-1.0.72-arm64.dmg) | [DMG](https://github.com/a3app/loft/releases/download/v1.0.72/loft-macos-1.0.72-amd64.dmg) |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/platforms/macos-on-dark.svg"><img src="docs/brand/platforms/macos.svg" width="20" height="20" align="absmiddle" alt=""></picture> macOS CLI | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-clients-1.0.72-darwin-arm64.tar.gz) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-clients-1.0.72-darwin-amd64.tar.gz) |
 | <img src="docs/brand/platforms/linux.svg" width="20" height="20" align="absmiddle" alt=""> Linux CLI | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-clients-1.0.72-linux-arm64.tar.gz) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-clients-1.0.72-linux-amd64.tar.gz) |
-| <img src="docs/brand/platforms/android.svg" width="20" height="20" align="absmiddle" alt=""> Android | [手机 APK](https://github.com/a3app/loft/releases/download/v1.0.72/loft-android-1.0.72.apk) · [电视 APK](https://github.com/a3app/loft/releases/download/v1.0.72/loft-androidtv-1.0.72.apk) | 同一套 fat APK |
+| <img src="docs/brand/platforms/android.svg" width="20" height="20" align="absmiddle" alt=""> Android | [手机 APK](https://github.com/a3app/loft/releases/download/v1.0.72/loft-android-1.0.72.apk) · [电视 APK](https://github.com/a3app/loft/releases/download/v1.0.72/loft-androidtv-1.0.72.apk) | 同一组通用 APK |
 | <img src="docs/brand/platforms/windows.svg" width="20" height="20" align="absmiddle" alt=""> Windows | [arm64 zip](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-arm64-portable.zip) | [x86-64 zip](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-amd64-portable.zip) · [x86 zip](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-386-portable.zip) |
 | <img src="docs/brand/platforms/windows.svg" width="20" height="20" align="absmiddle" alt=""> Windows 安装程序 | — | [x64](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-x64-setup.exe) · [x86](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-x86-setup.exe) |
-| iOS | 只有源码（[clients/iOS/](clients/iOS/)）；in .dev | Dist 没有包 |
+| iOS | [源代码](clients/iOS/)（开发中） | 暂无预编译版本 |
 
 ### 路由器
 
@@ -116,13 +116,13 @@ loft 面向普通 VPN 协议效果差或根本用不了的网络：链路不稳�
 
 ## 应用
 
-macOS 客户端住在菜单栏。从那里打开覆盖网，挂着几条有名字的连接，导入 `loft://` 链接或 `.loft` 文件。SOCKS5 和 TUN 都在本机。
+在 macOS 菜单栏中打开 loft，即可连接网络、切换已保存的配置或通过 `loft://` 链接和 `.loft` 文件导入配置。SOCKS5 代理和 TUN 接口均在本机运行。
 
 | 状态 | 连接 |
 |:--:|:--:|
 | <img src="docs/img/macos/zh-status.png" alt="loft 状态窗口" width="400"> | <img src="docs/img/macos/zh-connections.png" alt="命名连接" width="400"> |
 
-Android 手机是系统 VPN（`VpnService`）。命名连接、`loft://` 链接或 `.loft` 文件；覆盖网占一行 VPN。GitHub APK 从 Dist 自更新；Play 包把更新器编掉。Android TV 是 Leanback，同一套引擎。
+Android 客户端使用 `VpnService`，在系统设置中显示为一个 VPN 连接。应用可保存多个配置，支持通过 `loft://` 链接或 `.loft` 文件导入。GitHub 提供的 APK 内置更新功能，Google Play 版本由商店更新。Android TV 版使用相同的核心和适用于电视的 Leanback 界面。
 
 | 主页 | 连接 |
 |:--:|:--:|
@@ -130,15 +130,15 @@ Android 手机是系统 VPN（`VpnService`）。命名连接、`loft://` 链接�
 
 <img src="docs/img/android/zh-tv.png" alt="Android TV 上的 loft" width="640">
 
-Windows 客户端在系统托盘中运行，支持 Windows 7 SP1 及以上版本（x86、x64）和 ARM 版 Windows 10/11。使用便携版时，请解压 `-portable.zip` 并运行 `loft-portable/loft.exe`。首次连接隧道时，客户端会提示安装服务。请一起更新客户端、核心和服务。
+Windows 客户端在系统托盘中运行，支持 Windows 7 SP1 及以上版本（x86、x64）和 ARM 版 Windows 10/11。使用便携版时，请解压 `-portable.zip` 并运行 `loft-portable/loft.exe`。如果尚未安装隧道服务，客户端会在连接 TUN 时提示安装。请一起更新客户端、核心和服务。
 
 ## 面板
 
-单台 loft 服务器的网页管理：节点、其网络与成员、IP 地址与上游通道、域名（DNS 记录与证书）、邮件、软件包、面板用户。目标：不手改文件即可安装并配置 loft 服务器。规范：[server/panel](server/panel/)。
+通过 [Web 管理面板](server/panel/) 即可配置单台 loft 服务器，无需手动编辑配置文件。面板可管理节点、网络、成员、IP 地址、上游连接、域名、DNS 记录、证书、邮件、软件包和面板账户。
 
 <img src="docs/img/panel/zh-overview.png" alt="loft-panel 概览" width="800">
 
-## 怎么跑起来的
+## 工作原理
 
 ```mermaid
 flowchart LR
@@ -150,28 +150,31 @@ flowchart LR
     end
     Front -->|"TLS 1.3 HTTPS"| Edge["CDN / 反向代理"]
     Edge --> Node["loft-node"]
-    Node --> Dest["实验室 · 机群 · 站点"]
+    Node --> Dest["局域网 · 服务器 · 站点"]
 ```
 
-1. 应用走本机 SOCKS5 或 TUN。`Holder` 盯着这个监听口，前置怎么轮换都不撤。
-2. 流共用一条 mux。在 TLS 里还可以再加一层加密（ChaCha20-Poly1305、AES-256-GCM 或 AEGIS-128L）；`get` 上始终开启。
-3. 公网路径上这就是普通 HTTPS，所以节点前面可以挂 CDN 或反向代理。
-4. 短断会把 mux 停在 `gap_hold_ms`（默认 8 秒）。续上用新的 `0x02` 和同一个 `instance_id`；里面的 TCP 不断。
+1. 应用通过本机 SOCKS5 代理或 TUN 接口发送流量。客户端切换传输方式时，`Holder` 会保持本地代理或接口可用。
+2. 多路复用器将多个数据流合并到一个会话中。除 TLS 外，还可以使用 ChaCha20-Poly1305、AES-256-GCM 或 AEGIS-128L 加密数据帧。`get` 始终使用 ChaCha20-Poly1305。
+3. 使用 HTTPS 传输时，CDN 或反向代理可以将请求转发到节点。
+4. 如果双方都启用了 `hold`，连接中断后节点会将会话状态保留 `gap_hold_ms` 指定的时长（默认 8 秒）。在此期间，客户端使用相同的 `instance_id` 重新发送 `0x02` 消息，即可恢复数据流，无需重新建立 TCP 连接。
 
-| | |
+| 文档 | 内容 |
 |--|--|
-| [docs/protocol_zh.md](docs/protocol_zh.md) | 线协议。照着就能写第三方客户端或节点。 |
-| [docs/architecture_zh.md](docs/architecture_zh.md) | 本仓库怎么摆。 |
-| [docs/code-tour_zh.md](docs/code-tour_zh.md) | 代码导读：从哪里读起、一个连接的完整路径、词汇表。 |
-| [docs/guide_zh.md](docs/guide_zh.md) | 编译、配置、跑起来、Debian。 |
-| [docs/yandex-cdn_zh.md](docs/yandex-cdn_zh.md) | Yandex Cloud CDN 运营指南。 |
+| [docs/protocol_zh.md](docs/protocol_zh.md) | 客户端和节点的通信协议规范。 |
+| [docs/architecture_zh.md](docs/architecture_zh.md) | 源码目录结构及各组件的职责。 |
+| [docs/code-tour_zh.md](docs/code-tour_zh.md) | 连接的处理流程、相关源码和术语表。 |
+| [docs/guide_zh.md](docs/guide_zh.md) | 编译、配置、运行及 Debian 安装说明。 |
+| [docs/panel-api.yaml](docs/panel-api.yaml) | loft-panel 的 HTTP API（`/api/`，OpenAPI 3.1）。用于身份验证的 Bearer 令牌以 `lpt_` 开头。 |
+| [docs/panel-names_zh.md](docs/panel-names_zh.md) | 申请免费子域名、续租和部署注册服务。 |
+| [docs/yandex-cdn_zh.md](docs/yandex-cdn_zh.md) | Yandex Cloud CDN 配置指南。 |
 | [docs/ndms_zh.md](docs/ndms_zh.md) | KeeneticOS Entware 客户端（OpkgTun）。[clients/NDMS/](clients/NDMS/)。 |
 | [docs/mikrotik_zh.md](docs/mikrotik_zh.md) | RouterOS 7 容器客户端。目录：[clients/MikroTik/](clients/MikroTik/)。 |
 | [docs/ios_zh.md](docs/ios_zh.md) | iOS Packet Tunnel 客户端。目录：[clients/iOS/](clients/iOS/)。 |
 | [docs/android_zh.md](docs/android_zh.md) | Android VpnService 客户端。目录：[clients/Android/](clients/Android/)。 |
-| [docs/sailfish_zh.md](docs/sailfish_zh.md) | Sailfish OS ConnMan 客户端。目录：[clients/Sailfish/](clients/Sailfish/)。Aurora OS 是 OMP 打包。 |
+| [docs/sailfish_zh.md](docs/sailfish_zh.md) | Sailfish OS ConnMan 客户端。目录：[clients/Sailfish/](clients/Sailfish/)。Aurora OS 使用 OMP 软件包。 |
+| [docs/aurora_zh.md](docs/aurora_zh.md) | 为 Aurora OS 构建 Sailfish OS 客户端软件包。 |
 | [docs/share_zh.md](docs/share_zh.md) | 导入链接 `loft://` 和 `.loft` 文件（一条或多条连接）。 |
-| [docs/codeql_zh.md](docs/codeql_zh.md) | 为何关闭 SSTP/Trojan/mask/probe 上的 CodeQL 命中。 |
+| [docs/codeql_zh.md](docs/codeql_zh.md) | 关闭 SSTP、Trojan、mask 和 probe 相关 CodeQL 警报的原因。 |
 
 ## 仓库
 
@@ -180,50 +183,56 @@ docs/             协议、架构、指南
 docs/brand        标志和图标
 internal/         wire, mux, crypto, transport, overlay
 server/           loft-node（控制器或中继）
-server/panel      loft-panel 网页面板
+server/panel      loft-panel 网页管理面板
 clients/go        loft, loft-front, loft-probe, loft-bench
-lab/              公开调试台（panel-dev）
-clients/macOS     菜单栏应用（拉起 loft-front）
+lab/              调试环境（panel-dev）
+clients/macOS     菜单栏应用（启动 loft-front）
 clients/NDMS      Entware / OpkgTun（loft-ndms）
 clients/MikroTik  RouterOS 7 容器（镜像 + .rsc）
-clients/iOS       Packet Tunnel（薄宿主 + appex）
-clients/Android   VpnService（薄 Java 宿主）
+clients/iOS       Packet Tunnel（主应用和扩展）
+clients/Android   VpnService（Java 主应用）
 clients/Windows   托盘客户端（Win7 SP1+，Win32 + loft-service）
-clients/Sailfish  ConnMan 覆盖网（Silica；Aurora 是 OMP RPM）
+clients/Sailfish  ConnMan 覆盖网络（Silica，Aurora 版使用 OMP 的 RPM 包）
 clients/mobile    共用 Go 引擎（gomobile bind）
 ```
 
 ## 编译
 
-Go 1.24+。在仓库根目录：
+请安装 Go 1.26.0 或更高版本，并在仓库根目录执行以下命令。
 
 ```bash
 make test
 make node       # ./loft-node
 make client     # dist/clients/go/loft
-make macos      # dist/clients/macOS/Loft.app
-make macos-dmg  # dist/clients/macOS/loft-macos-<ver>-{arm64,amd64}.dmg
-make macos-dmgs # arm 和 intel 两份 DMG（CI）
+make macos BUMP=0  # dist/clients/macOS/Loft.app
+make macos-dmg BUMP=0  # dist/clients/macOS/loft-macos-<ver>-{arm64,amd64}.dmg
+make macos-dmgs BUMP=0  # arm 和 intel 两份 DMG（CI）
 make android    # dist/clients/Android/loft.app + loft-tv.app + loft-gtv.app + APKs
 make ios        # dist/clients/iOS/loft.app（macOS）+ iphonesimulator/loft.app
 make windows    # dist/clients/Windows/x64 和 x86
 make dist       # 节点 tar/.deb + CLI 归档
 ```
 
-打标签 `vX.Y.Z`（必须和 `VERSION` 一致）会跑 GitHub Actions：测试、`make dist`、macOS DMG（arm 和 intel，ad-hoc）、Windows portable zip（x86-64 和 x86 适用于 Win7 SP1+，arm64 适用于 Windows 10/11 ARM）、Keenetic Entware ipk（aarch64、armv7、mipsel）、发 Release、ping 一下 pkg.go.dev。手动：Actions → Dist。
+推送与 `VERSION` 一致的 `vX.Y.Z` 标签时，Dist 工作流会运行测试，并将 Linux 节点和面板安装包、命令行工具压缩包、采用 ad hoc 签名的 macOS DMG、Windows 安装程序和 ZIP、MikroTik 镜像及 Keenetic Entware 包发布到 GitHub Releases。构建 Android 和 Android TV APK 需要同时配置两项签名机密。Dist 还会请求 pkg.go.dev 更新文档。手动运行时若未指定发布标签，则只上传工作流构建产物。
+
+`server/configs/` 和 `clients/go/configs/` 中的文件是模板。请先[配置网络、成员密钥和 TLS](docs/guide_zh.md)，准备好数据目录，并用 `LOFT_TOKEN` 设置节点密钥。
 
 ```bash
-export LOFT_TOKEN='change-me-long-random'
 ./loft-node -c server/configs/server.yaml -dir /var/lib/loft
+```
+
+在客户端将 `token` 设为成员密钥，填写出站 URL 和路径，并选择节点已启用的传输方式。如只测试 SOCKS5，请移除 `listen.tun`。在另一个终端运行 curl。
+
+```bash
 ./dist/clients/go/loft -c clients/go/configs/client.yaml
-ALL_PROXY=socks5://127.0.0.1:1080 curl https://example.com
+curl --proxy socks5h://127.0.0.1:1080 https://example.com
 ```
 
 Debian 包和安装脚本：[server/debian/README_zh.md](server/debian/README_zh.md)。
 
 ## 支持
 
-开放的互联网需要投入。你的赞助很重要：它让协议、节点和客户端保持独立。
+您的捐款将用于支持 loft 协议、节点和客户端的独立开发。
 
 | | 网络 | 地址 |
 |--|--|--|
@@ -235,10 +244,10 @@ Debian 包和安装脚本：[server/debian/README_zh.md](server/debian/README_zh
 | Litecoin | Litecoin | `ltc1qq93zr9pjst9fy732qjuy0pltze4x4llcv30w79` |
 | Zcash | Zcash（透明地址） | `t1RCtApkwLxjuG2dmR7SdnHSVR1Xrx2c6Bk` |
 
-ETH 和 USDT ERC-20 共用 Ethereum 地址。TRX 和 USDT TRC20 共用 TRON 地址。USDT 按该行的网络发送。说明：[SUPPORT_zh.md](SUPPORT_zh.md)。
+ETH 和 USDT ERC-20 共用以太坊地址，TRX 和 USDT TRC20 共用 TRON 地址。发送 USDT 前，请核对表中的网络。详见 [SUPPORT_zh.md](SUPPORT_zh.md)。
 
 ## 许可
 
-[Apache License 2.0](LICENSE)。允许按规范 [docs/protocol_zh.md](docs/protocol_zh.md) 做 loft/1.0 的第三方实现。
+本项目采用 [Apache License 2.0](LICENSE)。您可以根据[协议规范](docs/protocol_zh.md)自行实现 loft/1.0。
 
 macOS、iOS、App Store、Android、Google TV、Windows、Linux、MikroTik、Keenetic 和 Sailfish 是其所有者的商标。Linux® 是 Linus Torvalds 在美国及其他国家的注册商标。loft 与上述各方无关。

@@ -19,6 +19,7 @@ import (
 
 	"github.com/a3app/loft/internal/config"
 	ecrypto "github.com/a3app/loft/internal/crypto"
+	"github.com/a3app/loft/internal/memberlink"
 	"github.com/a3app/loft/internal/mux"
 	"github.com/a3app/loft/internal/wire"
 )
@@ -57,6 +58,9 @@ func (r *rawSess) Open(target string) (net.Conn, error) {
 // The mux stays in the client hold, so the next session picks up the same
 // streams, and the node keeps its side parked for the hold window.
 func (r *rawSess) Park() error {
+	if r.holdGen == 0 {
+		return r.Close()
+	}
 	if r.lanes != nil {
 		r.lanes.closeAttach()
 	}
@@ -138,6 +142,9 @@ func startRaw(ctx context.Context, conn net.Conn, token []byte, offer wire.Cap, 
 		return nil, wire.Fail(st.Code, st.Program)
 	}
 	RememberVis(st)
+	if memberlink.IsMember(front) {
+		return newMemberStream(conn, key, st, front), nil
+	}
 	if addr == "" {
 		addr = conn.RemoteAddr().String()
 	}

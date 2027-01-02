@@ -209,6 +209,7 @@ func Listen(cfg *config.ServerConfig, h http.Handler) error {
 		NextProtos:   []string{"h2", "http/1.1"},
 		Certificates: []tls.Certificate{cert},
 	}
+	transport.EnableIPFallback(srv.TLSConfig, cfg.KeyFile)
 	transport.EnableHTTP2ExtendedConnect()
 	_ = http2.ConfigureServer(srv, transport.H2HTTPServer())
 	ln, err := net.Listen("tcp", cfg.Listen)

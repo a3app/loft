@@ -98,15 +98,47 @@ func ValidDomain(s string) bool {
 // DomainSet sets the node's name (advertise) and the panel's, then rewrites
 // the nginx site for them. The node restarts; any failure puts every file back.
 func (o *Ops) DomainSet(ctx context.Context, req admproto.DomainSet) (admproto.NodeInfo, error) {
+	return o.setDomain(ctx, req, nil)
+}
+
+// activateDomain switches from the original IP only after the key and
+// certificate for the exact requested hostname have arrived together.
+func (o *Ops) activateDomain(ctx context.Context, req admproto.DomainActivate) (admproto.NodeInfo, error) {
+	if !ValidDomain(req.Name) || net.ParseIP(req.Panel).To4() == nil {
+		return admproto.NodeInfo{}, errors.New("activation requires a hostname and the installed panel IP")
+	}
+	pair, err := tls.X509KeyPair([]byte(req.Fullchain), []byte(req.Key))
+	if err != nil {
+		return admproto.NodeInfo{}, fmt.Errorf("subdomain key pair: %w", err)
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	now := time.Now()
+	if err != nil || now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) ||
+		len(leaf.DNSNames) != 1 || !strings.EqualFold(leaf.DNSNames[0], req.Name) || len(leaf.IPAddresses) != 0 {
+		return admproto.NodeInfo{}, errors.New("expected a current individual subdomain certificate")
+	}
+	return o.setDomain(ctx, req.DomainSet, &req)
+}
+
+func (o *Ops) setDomain(ctx context.Context, req admproto.DomainSet, activation *admproto.DomainActivate) (admproto.NodeInfo, error) {
 	norm := func(s string) string { return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), ".")) }
 	name, panel := norm(req.Name), norm(req.Panel)
-	if !ValidDomain(name) {
-		return admproto.NodeInfo{}, fmt.Errorf("%q is not a DNS name like vpn.example.net", req.Name)
-	}
 	if panel == "" {
 		panel = name
 	}
-	if !ValidDomain(panel) {
+	// IP mode can only restore the exact address recorded by the installer.
+	// Never allow a request to introduce an arbitrary IP literal.
+	ipMode := net.ParseIP(panel).To4() != nil
+	if ipMode {
+		env, err := os.ReadFile(o.panelEnv())
+		if err != nil || !strings.Contains("\n"+string(env)+"\n", "\nPANEL_AUTO_IP="+panel+"\n") {
+			return admproto.NodeInfo{}, errors.New("not the installed panel address")
+		}
+	}
+	if !ValidDomain(name) && !(ipMode && name == panel) {
+		return admproto.NodeInfo{}, fmt.Errorf("%q is not a DNS name like vpn.example.net", req.Name)
+	}
+	if !ipMode && !ValidDomain(panel) {
 		return admproto.NodeInfo{}, fmt.Errorf("%q is not a DNS name like vpn.example.net", req.Panel)
 	}
 	o.mu.Lock()
@@ -142,7 +174,30 @@ func (o *Ops) DomainSet(ctx context.Context, req admproto.DomainSet) (admproto.N
 	}
 	envOld, envErr := os.ReadFile(o.panelEnv())
 	siteOld, siteErr := os.ReadFile(o.nginxSite())
+	undoTLS := func() {}
+	if ipMode {
+		cur, err := o.NodeInfo()
+		if err != nil || cur.Panel != panel || (activation != nil && cur.Host != panel) {
+			return admproto.NodeInfo{}, errors.New("panel address changed, refresh the wizard")
+		}
+		if (cur.Host == panel) != (name == panel) {
+			undoTLS, err = o.copyIPCert(panel, name == panel)
+			if err != nil {
+				return admproto.NodeInfo{}, err
+			}
+		}
+		if activation != nil {
+			restoreNode, err := o.replacePair(o.tlsDir(), []byte(activation.Fullchain), []byte(activation.Key), true)
+			if err != nil {
+				undoTLS()
+				return admproto.NodeInfo{}, err
+			}
+			restorePanel := undoTLS
+			undoTLS = func() { restoreNode(); restorePanel() }
+		}
+	}
 	undo := func() {
+		undoTLS()
 		o.writeKeepMode(o.nodeConf(), nodeOld)
 		if envErr == nil {
 			o.writeKeepMode(o.panelEnv(), envOld)
@@ -151,8 +206,32 @@ func (o *Ops) DomainSet(ctx context.Context, req admproto.DomainSet) (admproto.N
 			o.writeOwned(o.nginxSite(), siteOld, 0o644, 0, 0)
 		}
 	}
+	// Keep the IP pair available to previously issued client profiles.
+	// Manual address changes remove this optional secondary identity.
+	var fallback []byte
+	if activation != nil {
+		c, err := os.ReadFile(filepath.Join(o.panelTLS(), "fullchain.pem"))
+		if err != nil {
+			undoTLS()
+			return admproto.NodeInfo{}, err
+		}
+		k, err := os.ReadFile(filepath.Join(o.panelTLS(), "privkey.pem"))
+		if err != nil {
+			undoTLS()
+			return admproto.NodeInfo{}, err
+		}
+		fallback = append(append(c, '\n'), k...)
+	}
+	undoIP, err := o.replaceIPFallback(fallback)
+	if err != nil {
+		undoTLS()
+		return admproto.NodeInfo{}, err
+	}
+	restore := undoTLS
+	undoTLS = func() { undoIP(); restore() }
 	// 2. Write node.conf, panel.env and the nginx site.
 	if err := o.writeKeepMode(o.nodeConf(), []byte(nodeNew)); err != nil {
+		undoTLS()
 		return admproto.NodeInfo{}, err
 	}
 	if envErr == nil {
@@ -175,10 +254,82 @@ func (o *Ops) DomainSet(ctx context.Context, req admproto.DomainSet) (admproto.N
 	}
 	if siteErr == nil {
 		if err := o.reloadNginx(ctx); err != nil {
+			undo()
+			o.restartSettled(ctx)
+			o.reloadNginx(ctx)
 			return admproto.NodeInfo{}, err
 		}
 	}
 	return o.NodeInfo()
+}
+
+// copyIPCert keeps a trusted management endpoint when the node takes a
+// DNS name. On return to IP the node gets the panel's latest renewed pair.
+func (o *Ops) copyIPCert(ip string, toNode bool) (func(), error) {
+	src, dst := o.tlsDir(), o.panelTLS()
+	if toNode {
+		src, dst = dst, src
+	}
+	read := func(dir, file string) ([]byte, error) { return os.ReadFile(filepath.Join(dir, file)) }
+	c, err := read(src, "fullchain.pem")
+	if err != nil {
+		return nil, err
+	}
+	k, err := read(src, "privkey.pem")
+	if err != nil {
+		return nil, err
+	}
+	pair, err := tls.X509KeyPair(c, k)
+	if err != nil {
+		return nil, err
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil || leaf.VerifyHostname(ip) != nil || time.Now().After(leaf.NotAfter) {
+		return nil, errors.New("the management certificate must cover the installed IP")
+	}
+	return o.replacePair(dst, c, k, toNode)
+}
+
+func (o *Ops) replacePair(dst string, c, k []byte, toNode bool) (func(), error) {
+	if err := os.MkdirAll(dst, 0700); err != nil {
+		return nil, err
+	}
+	var err error
+	var restore []func()
+	undo := func() {
+		for _, f := range restore {
+			f()
+		}
+	}
+	for _, file := range []string{"fullchain.pem", "privkey.pem"} {
+		path := filepath.Join(dst, file)
+		data := c
+		if file == "privkey.pem" {
+			data = k
+		}
+		old, readErr := os.ReadFile(path)
+		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+			undo()
+			return nil, readErr
+		}
+		restore = append(restore, func() {
+			if readErr == nil {
+				o.writeKeepMode(path, old)
+			} else {
+				os.Remove(path)
+			}
+		})
+		if toNode {
+			err = o.writeTLS(path, data)
+		} else {
+			err = o.writeOwned(path, data, 0600, 0, 0)
+		}
+		if err != nil {
+			undo()
+			return nil, err
+		}
+	}
+	return undo, nil
 }
 
 // setLine replaces the first line starting with key (switch-style word or
@@ -219,7 +370,7 @@ func (o *Ops) CertInstall(ctx context.Context, req admproto.CertInstall) (admpro
 	switch req.Target {
 	case "", "node":
 	case "panel":
-		return o.panelCertInstall(ctx, req)
+		return o.panelCertInstall(ctx, req, leaf)
 	default:
 		return admproto.NodeStatus{}, fmt.Errorf("target %q: want node or panel", req.Target)
 	}
@@ -254,16 +405,53 @@ func (o *Ops) CertInstall(ctx context.Context, req admproto.CertInstall) (admpro
 	}
 	// nginx serves the same file when the panel shares the node's name.
 	if exists(o.nginxSite()) {
-		if err := o.nginxTest(); err == nil {
-			o.reloadNginx(ctx)
+		err := o.nginxTest()
+		if err == nil {
+			err = o.reloadNginx(ctx)
+		}
+		if err != nil {
+			undo()
+			o.restartSettled(ctx)
+			return admproto.NodeStatus{}, fmt.Errorf("nginx did not accept the new certificate: %w", err)
 		}
 	}
 	return o.NodeStatus(ctx), nil
 }
 
+// The secondary IP pair is one private file, never two half-updated
+// files. Only a managed address transition creates it.
+func (o *Ops) ipFallback() string { return filepath.Join(o.tlsDir(), "privkey.pem.ip") }
+
+func (o *Ops) replaceIPFallback(data []byte) (func(), error) {
+	path := o.ipFallback()
+	old, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	undo := func() {
+		if old == nil {
+			os.Remove(path)
+		} else {
+			o.writeTLS(path, old)
+		}
+	}
+	if data != nil {
+		err = o.writeTLS(path, data)
+	} else if old != nil {
+		err = os.Remove(path)
+	} else {
+		return func() {}, nil
+	}
+	if err != nil {
+		undo()
+		return nil, err
+	}
+	return undo, nil
+}
+
 // panelCertInstall writes the panel's own pair (root, 0600 key) and points
 // the nginx site at it. nginx -t failure puts the old pair back.
-func (o *Ops) panelCertInstall(ctx context.Context, req admproto.CertInstall) (admproto.NodeStatus, error) {
+func (o *Ops) panelCertInstall(ctx context.Context, req admproto.CertInstall, leaf *x509.Certificate) (admproto.NodeStatus, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if err := os.MkdirAll(o.panelTLS(), 0o700); err != nil {
@@ -272,7 +460,22 @@ func (o *Ops) panelCertInstall(ctx context.Context, req admproto.CertInstall) (a
 	fc, kp := filepath.Join(o.panelTLS(), "fullchain.pem"), filepath.Join(o.panelTLS(), "privkey.pem")
 	oldC, cErr := os.ReadFile(fc)
 	oldK, kErr := os.ReadFile(kp)
+	restoreIP := func() {}
+	if exists(o.ipFallback()) {
+		info, err := o.NodeInfo()
+		if err != nil {
+			return admproto.NodeStatus{}, err
+		}
+		if leaf.VerifyHostname(info.Panel) != nil || net.ParseIP(info.Panel) == nil || len(leaf.DNSNames) != 0 || len(leaf.IPAddresses) != 1 {
+			return admproto.NodeStatus{}, errors.New("expected a certificate for the installed panel IP only")
+		}
+		restoreIP, err = o.replaceIPFallback([]byte(req.Fullchain + "\n" + req.Key))
+		if err != nil {
+			return admproto.NodeStatus{}, err
+		}
+	}
 	undo := func() {
+		restoreIP()
 		if cErr == nil && kErr == nil {
 			o.writeOwned(fc, oldC, 0o644, 0, 0)
 			o.writeOwned(kp, oldK, 0o600, 0, 0)
@@ -282,6 +485,7 @@ func (o *Ops) panelCertInstall(ctx context.Context, req admproto.CertInstall) (a
 		}
 	}
 	if err := o.writeOwned(fc, []byte(req.Fullchain), 0o644, 0, 0); err != nil {
+		undo()
 		return admproto.NodeStatus{}, err
 	}
 	if err := o.writeOwned(kp, []byte(req.Key), 0o600, 0, 0); err != nil {
@@ -298,6 +502,8 @@ func (o *Ops) panelCertInstall(ctx context.Context, req admproto.CertInstall) (a
 		return admproto.NodeStatus{}, err
 	}
 	if err := o.reloadNginx(ctx); err != nil {
+		undo()
+		o.WriteSite()
 		return admproto.NodeStatus{}, err
 	}
 	return o.NodeStatus(ctx), nil

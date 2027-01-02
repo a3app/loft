@@ -298,7 +298,7 @@ func certInfo(fullchain string) (until time.Time, issuer, key string, names []st
 	if c.PublicKeyAlgorithm == x509.ECDSA {
 		key = "ECDSA P-256"
 	}
-	return c.NotAfter, firstOf(strings.Join(c.Issuer.Organization, ", "), c.Issuer.CommonName), key, c.DNSNames
+	return c.NotAfter, firstOf(strings.Join(c.Issuer.Organization, ", "), c.Issuer.CommonName), key, append(c.DNSNames, ipList2(c.IPAddresses)...)
 }
 
 // domainsView builds the Domains page data: providers, zones, certificates
@@ -980,14 +980,18 @@ func (s *Server) dns01For(names []string) (DNS01, error) {
 	return func(ctx context.Context, host, value string) (func(), error) {
 		s.dom.mu.Lock()
 		z := s.dom.zoneFor(strings.TrimPrefix(host, "_acme-challenge."))
-		p := s.dom.prov(z.Provider)
+		if z == nil || s.dom.prov(z.Provider) == nil {
+			s.dom.mu.Unlock()
+			return nil, errors.New("DNS provider no longer available")
+		}
+		zone, provider := z.Name, *s.dom.prov(z.Provider)
 		s.dom.mu.Unlock()
-		api := s.providerAPI(*p)
-		id, err := api.Create(ctx, z.Name, Record{Type: "TXT", Name: relName(host, z.Name), Value: value, TTL: 60})
+		api := s.providerAPI(provider)
+		id, err := api.Create(ctx, zone, Record{Type: "TXT", Name: relName(host, zone), Value: value, TTL: 60})
 		if err != nil {
 			return nil, err
 		}
-		return func() { api.Delete(context.Background(), z.Name, id) }, nil
+		return func() { api.Delete(context.Background(), zone, id) }, nil
 	}, nil
 }
 
@@ -996,6 +1000,33 @@ func (s *Server) dns01For(names []string) (DNS01, error) {
 func (s *Server) issueCert(ctx context.Context, by string, names []string, method, use, email, id string) (time.Time, error) {
 	s.certMu.Lock()
 	defer s.certMu.Unlock()
+	if len(names) == 1 && net.ParseIP(names[0]) != nil {
+		if !PublicIPv4(names[0]) || method != "http-01" || (use != "node" && use != "panel") {
+			return time.Time{}, errors.New("IP certificates require a public IPv4 and HTTP-01")
+		}
+		var info admproto.NodeInfo
+		if err := s.Adm(by).Call(ctx, admproto.OpNodeInfo, nil, &info); err != nil {
+			return time.Time{}, admErr(err)
+		}
+		st, err := s.Settings.Get()
+		if err != nil {
+			return time.Time{}, err
+		}
+		host, saved, until, prev := info.Host, st.Domain, st.CertUntil, st.NodeCertMethod
+		if use == "panel" {
+			host, saved, until, prev = info.Panel, st.PanelDomain, st.PanelCertUntil, st.PanelCertMethod
+			if saved == "" {
+				return time.Time{}, errors.New("panel shares the node certificate")
+			}
+		}
+		if host != names[0] || (saved != "" && saved != host) {
+			return time.Time{}, errors.New("IP differs from the configured address")
+		}
+		// The wizard and first boot may have asked for the same IP in parallel.
+		if prev == "http-01" && time.Until(until) > ipRenewBefore {
+			return until, nil
+		}
+	}
 	if s.ACME == nil {
 		return time.Time{}, errors.New("certificates are not configured")
 	}
@@ -1024,12 +1055,21 @@ func (s *Server) issueCert(ctx context.Context, by string, names []string, metho
 
 // useCert installs or keeps a certificate.
 func (s *Server) useCert(ctx context.Context, by string, names []string, method, use, id, fullchain, key string, until time.Time) error {
-	st, _ := s.Settings.Get()
+	st, err := s.Settings.Get()
+	if err != nil {
+		return err
+	}
 	switch use {
 	case "node", "panel":
 		need := st.Domain
 		if use == "panel" {
 			need = firstOf(st.PanelDomain, st.Domain)
+		}
+		if need == "" {
+			need, err = s.serverName(ctx, by)
+			if err != nil {
+				return err
+			}
 		}
 		if !nameCovers(names, need) {
 			return fmt.Errorf("the certificate must cover %s", need)
@@ -1037,13 +1077,16 @@ func (s *Server) useCert(ctx context.Context, by string, names []string, method,
 		if err := s.Adm(by).Call(ctx, admproto.OpCertInstall, admproto.CertInstall{Fullchain: fullchain, Key: key, Target: use}, nil); err != nil {
 			return fmt.Errorf("install: %w", admErr(err))
 		}
-		s.Settings.Update(func(x *store.Settings) {
+		if _, err := s.Settings.Update(func(x *store.Settings) {
 			if use == "node" {
+				x.Domain = need
 				x.CertUntil, x.NodeCertNames, x.NodeCertMethod = until, names, method
 			} else {
 				x.PanelCertUntil, x.PanelCertNames, x.PanelCertMethod = until, names, method
 			}
-		})
+		}); err != nil {
+			return err
+		}
 	case "mail", "service":
 		s.dom.mu.Lock()
 		s.dom.load()
@@ -1083,7 +1126,7 @@ func (s *Server) useCert(ctx context.Context, by string, names []string, method,
 // either by exact name or by a wildcard "*.zone" one level above host.
 func nameCovers(names []string, host string) bool {
 	for _, n := range names {
-		if n == host || (strings.HasPrefix(n, "*.") && strings.Count(host, ".") == strings.Count(n, ".") && strings.HasSuffix(host, n[1:])) {
+		if n == host || (strings.HasPrefix(n, "*.") && net.ParseIP(host) == nil && strings.Count(host, ".") == strings.Count(n, ".") && strings.HasSuffix(host, n[1:])) {
 			return true
 		}
 	}
@@ -1125,6 +1168,9 @@ func (s *Server) certIssueAny(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	names, err := cleanNames(in.Names)
+	if len(in.Names) == 1 && PublicIPv4(in.Names[0]) && in.Method == "http-01" && (in.Use == "node" || in.Use == "panel") {
+		names, err = in.Names, nil
+	}
 	if err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
@@ -1160,7 +1206,7 @@ func (s *Server) certUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	until, _, _, names := certInfo(in.Fullchain)
 	if until.IsZero() || len(names) == 0 {
-		fail(w, http.StatusBadRequest, "the certificate is not PEM with DNS names")
+		fail(w, http.StatusBadRequest, "the certificate is not PEM with DNS names or IP addresses")
 		return
 	}
 	if time.Until(until) < 0 {

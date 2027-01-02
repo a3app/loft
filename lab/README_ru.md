@@ -2,13 +2,13 @@
 
 [English](README.md) · **Русский** · [中文](README_zh.md)
 
-Публичные отладочные стенды, которые импортируют `internal/`. Они живут в этом модуле: второй модуль Go не может импортировать `github.com/a3app/loft/internal/…`.
+Тестовые стенды используют пакеты из `internal/`. Код стендов входит в модуль loft, поскольку Go разрешает импортировать `github.com/a3app/loft/internal/…` только из родительского дерева каталогов.
 
-Dist CLI (`loft`, `loft-front`, `loft-probe`, `loft-bench`) остаётся в [`clients/go/cmd`](../clients/go/cmd/). `make client` / `make front` / `make probe` / `make bench` пишут в `dist/clients/go/`. Свалка `go build` в корне в `.gitignore`.
+Исходный код утилит `loft`, `loft-front`, `loft-probe` и `loft-bench` находится в [`clients/go/cmd`](../clients/go/cmd/). Команды `make client`, `make front`, `make probe` и `make bench` сохраняют результаты в `dist/clients/go/`. Благодаря правилам в `.gitignore` Git игнорирует исполняемые файлы, которые `go build` создаёт в корне проекта.
 
-| | |
+| Стенд | Назначение |
 |--|--|
-| [`devstand`](devstand/) | Настоящая панель и adm на ноутбуке. `make panel-dev`. systemctl подменён. |
-| [`innerbench`](innerbench/) | Seal+Open МБ/с inner AEAD на этом CPU. `go run ./lab/innerbench`. |
+| [`devstand`](devstand/) | Команда `make panel-dev` запускает панель и службу администрирования локально. Стенд имитирует работу `systemctl`. |
+| [`innerbench`](innerbench/) | Команда `go run ./lab/innerbench` измеряет суммарную пропускную способность операций `Seal` и `Open` для алгоритмов внутреннего шифрования на текущем процессоре (МБ/с). |
 
-Непубличные замерные стенды — рядом, в `../loft-research/stands` (локально, без git).
+Внутренние стенды для измерения производительности хранятся локально в `../loft-research/stands` и не входят в репозиторий.

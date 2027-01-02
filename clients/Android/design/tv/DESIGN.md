@@ -2,46 +2,46 @@
 
 **English** · [Русский](DESIGN_ru.md) · [中文](DESIGN_zh.md)
 
-Same session as the phone: `LoftVpnService` + `clients/mobile` AAR. This mock is the 10-foot shell. Mark, palette, Avenir Next: [`brand/`](../../../../docs/brand/). Interactive mock: [`index.html`](index.html); every state has its own link, e.g. `#home-on`, `#pair`, `#settings-route`. Phone mock: [`../index.html`](../index.html). Protocol: [docs/protocol.md](../../../../docs/protocol.md). Import URI: [docs/share.md](../../../../docs/share.md). Catalog: [README](../../README.md).
+The TV app uses the same session engine as the phone app, `LoftVpnService` + `clients/mobile` AAR. The prototype shows how to navigate the TV interface with a remote control. Logo, color palette and typography: [`brand/`](../../../../docs/brand/). Interactive prototype: [`index.html`](index.html); every state has its own link, e.g. `#home-on`, `#pair`, `#settings-route`. Phone prototype: [`../index.html`](../index.html). Protocol: [docs/protocol.md](../../../../docs/protocol.md). Import URI: [docs/share.md](../../../../docs/share.md). Catalog: [README](../../README.md).
 
-The later GUI is Leanback (Java 17 Views, D-pad). Not Compose. `connect` is node-only. Auto = GET.
+The TV app uses Android Views (Java 17) and supports D-pad navigation. It launches from the Leanback home screen.
 
 ---
 
-## 1. Product
+## 1. App features
 
-The box is a living-room host. YouTube, the Play Store, and the rest of the TV use the overlay because Android has one system VPN. Ethernet is the usual last mile; Wi-Fi is a failover. Path change (`NetworkCallback` → `NotifyPathChange`) keeps the overlay IP.
+Android TV apps, including YouTube and Google Play, share the system VPN. A typical setup uses Ethernet as the primary connection and Wi-Fi as a fallback. When the network changes (`NetworkCallback` → `NotifyPathChange`), the client keeps its overlay IP address.
 
-One profile at a time: loft / SSTP / VLESS / Trojan. Named connections on disk, import/export `.loft`, Connect / Disconnect, hold through the system Always-on VPN switches, split as **default route + LAN bypass**. The CIDR list editor stays on the phone.
+The app runs one loft, SSTP, VLESS or Trojan profile at a time. Users can save named profiles, import and export `.loft` files, and connect or disconnect with the remote. Android’s Always-on VPN settings control persistent connections. The tunnel handles the default route, while LAN traffic goes directly to the local network. Edit CIDR lists on the phone.
 
-Flavor `tv` in this tree. `LEANBACK_LAUNCHER`, banner 320×180, `touchscreen` not required, Leanback required. Same `applicationId` family: `app.loft.android.tv` so a phone and a stick can sit on one Google account.
+The `tv` build uses `LEANBACK_LAUNCHER` and a 320 × 180 banner. It requires Leanback and works without a touchscreen. Its separate application ID, `app.loft.android.tv`, lets a phone and TV share a Google account.
 
-v1 does not put a camera on the TV. Import is QR **on the TV** (the phone scans the screen), a `.loft` from USB / Downloads, or a link typed on the remote.
+No TV camera is needed. Scan the TV’s QR code with a phone, open a `.loft` file from USB or Downloads, or enter a link using the remote.
 
-VIDAA / Tizen / webOS / Roku are out.
+This design covers Android TV and Google TV only. It excludes VIDAA, Tizen, webOS and Roku.
 
 ---
 
 ## 2. Screens
 
-No bottom navigation, no FAB, no swipe. A left rail (Home / Connections / Settings) and a content pane. Default focus is the primary action. System Back is always pop.
+The left navigation panel contains Home, Connections and Settings. Content appears on the right, with initial focus on the primary action. Back returns to the previous screen. The TV interface omits bottom navigation, floating action buttons and swipe gestures.
 
-| Screen | What |
+| Screen | Contents and behaviour |
 |--------|------|
-| Home | Mark, `loft`, status (lamp + profile name + uptime). Huge **Connect** / **Disconnect**. While off: the profile card on the right (name, `kind · front`, host). While on: overlay IP, public IP, Ethernet/Wi-Fi chip, ↓ / ↑ as two large numbers — no spark chart (unreadable from the sofa). Connecting: **Cancel**, lamp in wait. Empty box: three add tiles instead of Connect. |
-| Connections | One horizontal Leanback row. Card: name, `loft · get`, host. The live one has a lamp edge. The last card is **+**. OK on a card makes it active and returns Home. Down from the row: Edit · Share QR · Delete. |
+| Home | The header shows the `loft` logo, connection indicator, profile name and elapsed time. The main button switches between **Connect** and **Disconnect**. When disconnected, the profile card shows the name, `kind · front` and host. When connected, the screen shows the overlay and public IP addresses, Ethernet or Wi-Fi, and large download and upload rates in place of a chart. During setup, the indicator shows progress and **Cancel** is available. If no profiles exist, three import options replace **Connect**. |
+| Connections | A horizontal Leanback row shows each profile’s name, `loft · get` and host. A gold border marks the active profile. The last card is **+**. Press OK to select a profile and return Home. Press Down to edit, share a QR code or delete the profile. |
 | Add | Three tiles, equal size: **Show QR on this TV** · **From USB or Downloads** · **Type the link**. |
-| Pair | The TV shows a large QR and a six-character code (`K7M2P4`). Copy: open loft on the phone → Send to TV → scan this (or type the code). The phone POSTs the YAML to a short-lived listener on the LAN. Back cancels the listener. |
-| Share QR | Same chrome as Pair, payload is `loft://` of the selected profile. The phone scans the TV to take the key. |
-| File | Leanback picker over USB OTG and `Downloads`. `.loft`, `loft://`, YAML. Confirm: name, kind · transport, host; the secret stays hidden. |
-| Paste | Leanback IME. Field `loft://` or YAML. **Add**. |
-| Edit | Sparse on purpose. Name, method chips **Auto · GET · WS · H2 · QUIC · H3 · L3**, Save. Full loft / SSTP / VLESS / Trojan forms stay on the phone. A TV remote is not a YAML editor. |
+| Pair | The TV displays a QR code and a six-character code (`K7M2P4`). On the phone, open loft, choose **Send to TV** and scan the QR code or enter the code. The phone sends YAML by HTTP POST to a temporary service on the TV over the LAN. Back stops this service. |
+| Share QR | The pairing screen displays a QR code containing the selected profile’s `loft://` link. Scan it with the phone to import the key. |
+| File | Choose a `.loft` file, a `loft://` link or YAML from USB OTG or Downloads. The confirmation shows the name, type, transport and host. The key stays hidden. |
+| Paste | Enter a `loft://` link or YAML with the Leanback keyboard and choose **Add**. |
+| Edit | Edit the name, select **Auto · GET · WS · H2 · QUIC · H3 · L3** and save. Full loft, SSTP, VLESS and Trojan settings are available on the phone. |
 | Settings | Groups **General / Route / Connection**. General: language, extended log, crash reports (GitHub channel). Route: default route, LAN bypass, **No Internet without VPN** as a link **Open VPN settings** (Always-on and Block connections without VPN are system switches). Connection: Connect at launch, Reconnect on disconnect. Footer: Log · About. No CIDR Lists editor. |
-| Log | Last lines, key shortened. Clear with a confirm. |
-| About | Mark, version, loft/1.0 · SSTP · VLESS · Trojan, blurb, Made with love by A³. |
-| Consent | Stock Android TV **Connection request**. Once. Then Connect does not ask. |
-| System VPN | Stock Settings → Network & internet → VPN. The mock shows loft in *their* list. |
-| Banner | 320×180 for the Google TV / Play row: dark paper, L-mark, word `loft`, lamp on when the session is up. |
+| Log | The log shows recent entries and only part of the key. Clearing the log requires confirmation. |
+| About | Mark, version, loft/1.0 · SSTP · VLESS · Trojan, a short description, Made with love by A³. |
+| Consent | Android TV asks for permission on the first connection. Subsequent connections use that permission. |
+| System VPN | The system lists loft under Settings → Network & internet → VPN. |
+| Banner | The 320 × 180 banner for Google TV and Play shows the L symbol and `loft` on a dark background. The indicator lights up when connected. |
 
 ---
 
@@ -49,10 +49,10 @@ No bottom navigation, no FAB, no swipe. A left rail (Home / Connections / Settin
 
 | Key | Action |
 |-----|--------|
-| ← → | Rail ↔ pane; along a row of cards. |
-| ↑ ↓ | Rail icons; settings rows; the action row under Connections. |
-| OK | Focused control. On Home that is Connect / Disconnect. |
-| Back | Pop. Pair/Share/Paste/File/Edit close. Home Back is the system Leanback exit. |
+| ← → | Move between the navigation panel and the page, or between adjacent cards. |
+| ↑ ↓ | Move between menu items, settings or the actions below the connection cards. |
+| OK | Activate the selected control. On Home, connect or disconnect. |
+| Back | Close the current screen. On Home, exit the app. |
 
 Focus: 3 px lamp ring, 4 px offset, card scale 1.06. Minimum hit 48 dp. Overscan inset 48 dp. Title ~34 sp, body ~20 sp, hint ~16 sp at 1080p.
 
@@ -65,27 +65,27 @@ The mock on a laptop maps arrow keys, Enter, and Escape to that table.
 | Path | When |
 |------|------|
 | QR on the TV | Phone and TV on the same LAN. Preferred. |
-| Six-character code | Same pairing, no camera on the phone either. |
-| USB / Downloads | A stick or a file the operator already dropped on the box. |
-| Type `loft://` | Last resort. Leanback IME is slow; the field accepts a paste from a Bluetooth keyboard. |
+| Six-character code | Pair without using a phone camera. |
+| USB / Downloads | Use a USB drive or a file already saved on the TV. |
+| Type `loft://` | Enter a link manually or paste it with a Bluetooth keyboard. |
 
-The phone Scan screen already exists. TV pairing is the inverse: the **screen** is the QR.
+The phone’s Scan screen reads the QR code displayed on the TV.
 
-Hairpin, dual-stack, `protect(fd)`, FrontIP `excludeRoute` are the phone engine. This mock does not redraw them.
+The TV app shares the phone’s implementation of hairpin routing, dual-stack networking, `protect(fd)` and `excludeRoute` for FrontIP. These features have no separate controls in the prototype.
 
 ---
 
-## 5. Visual
+## 5. Visual design
 
-Tokens of the phone: Ink `#1A1714`, Lamp `#E8B84A`, Paper `#E8DFD2`, Avenir Next. The TV chrome is loft dark paper edge to edge. System dialogs (Connection request, Settings VPN) keep OEM chrome so the product boundary is visible.
+The TV app uses the phone palette (Ink #1A1714, Lamp #E8B84A, Paper #E8DFD2) and Avenir Next. A dark background fills the screen. The VPN permission and settings screens retain the device manufacturer’s styling.
 
-Online = lamp window lit. Off = lamp dark, stone L. No Material You lilac. No phone tab bar, no FAB, no QS tile (Android TV has none).
+The indicator lights up when connected. When disconnected, the light goes out and the L turns grey. The TV design omits the Material You purple accent, the phone’s tab bar, the floating action button and the Quick Settings tile.
 
 ---
 
 ## 6. Copy
 
-Shared buttons come from `clients/macOS/lang/*.lang`. TV-only lines: the three add tiles, pairing, USB, remote hints. VPN register of each language (Always-on VPN, operator Russian, 始终开启的 VPN).
+Shared button labels come from `clients/macOS/lang/*.lang`. TV-specific text covers the three import options, pairing, USB and remote controls. Use the Android VPN terminology for each language.
 
 | id | EN | RU |
 |----|----|----|
@@ -100,6 +100,6 @@ Shared buttons come from `clients/macOS/lang/*.lang`. TV-only lines: the three a
 
 ---
 
-## 7. Out of this mock
+## 7. Implementation and testing
 
-Play TV listing. RSS on a 2 GiB stick is an operator measurement (About shows VmRSS). Dist / VERSION untouched unless asked. Flavor `tv`, Leanback Java, banner, and the 10-foot GUI live in `app/src/tv/`.
+The `tv` build variant, Java Leanback interface and banner are in `app/src/tv/`. The prototype excludes the TV listing on Google Play and leaves Dist and VERSION unchanged. To measure memory use on a 2 GiB streaming stick, check VmRSS in About.

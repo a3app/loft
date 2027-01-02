@@ -2,7 +2,7 @@
 
 **English** · [Русский](README_ru.md) · [中文](README_zh.md)
 
-Shared Go session for **iOS Packet Tunnel** and **Android VpnService** (phone and TV flavors, same AAR). A later bind may add a tvOS slice (Apple TV, iOS PLAN phase 6). No GUI. No `loft-front`. Protocol 1.0 is unchanged.
+This package implements session management in Go for **iOS Packet Tunnel** and **Android VpnService**. The phone and TV builds use the same Android AAR. Phase 6 of the iOS plan covers a possible tvOS build for Apple TV. The package uses protocol 1.0 and requires neither a GUI nor a separate `loft-front` process.
 
 iOS catalog: [../iOS/](../iOS/). Android catalog: [../Android/](../Android/). Import URI: [docs/share.md](../../docs/share.md).
 
@@ -18,7 +18,7 @@ One process, one system VPN row. YAML `outbounds[].type` picks the path:
 | `vless` | VLESS TCP+TLS / REALITY / XHTTP (`internal/vless`) | synthetic / stack | gVisor → VLESS dial |
 | `trojan` | Trojan TCP+TLS / REALITY / XHTTP (`internal/trojan`) | synthetic / stack | gVisor → Trojan dial |
 
-IKEv2 stays the stock OS client. WireGuard is not this package.
+Use the operating system’s built-in client for IKEv2. This package does not include WireGuard.
 
 ## API
 
@@ -35,11 +35,11 @@ ParseShare(s) (yaml, error) // loft://, sstp://, vless://, trojan://, YAML, .lof
 ParseShareAll(s) (yaml, error) // same, every connection joined by ---
 ```
 
-`WatchPath` is not used inside a full tunnel (egress would be the overlay). The OS adapter calls `NotifyPathChange`. GET rebinds the HTTP/2 pool (same sid). Other loft fronts Park; resume is a fresh `0x02` and the same `instance_id`. Extra mux fronts join a live GET with `0x04` (Status paths). SSTP/VLESS/Trojan redial; IPCP may issue a new IP and the OS adapter reapplies tunnel settings. Default GET `inflight` is 8, same as loft-front.
+In full-tunnel mode `WatchPath` would see the overlay as the outbound network, so the platform adapter calls `NotifyPathChange` instead. GET replaces its HTTP/2 connection pool and keeps its session ID. Other standalone loft transports enter Park and resume with a new `0x02` and the same `instance_id`. Additional transports join an active GET session using `0x04` and the paths in Status. SSTP, VLESS and Trojan reconnect. If IPCP assigns a new IP address, the adapter reapplies the tunnel settings. GET allows 8 requests in flight by default (`inflight`), as in loft-front.
 
-Front / SSTP / VLESS server IPs are in `Snapshot.FrontIPs` (comma-separated) so the adapter can exclude them (no hairpin).
+`Snapshot.FrontIPs` lists the addresses of the edge host and all outbound servers, including SSTP, VLESS and Trojan, separated by commas. Literal IP addresses are included directly. For hostnames, only IPv4 results are kept. The adapter excludes these addresses from tunnel routes to prevent routing loops.
 
-## Bind
+## Language bindings
 
 ```bash
 make ios        # build/Mobile.xcframework   (Xcode, iOS 15)
@@ -58,6 +58,6 @@ Swift `PacketTunnelProvider` and Java `VpnService` pump packets and install rout
 | iOS | **15+** | **16+** | Xcode 26, iOS 26 SDK |
 | Android | **API 24** (7.0) | **API 26** (8.0) | `targetSdk` **36** (Android 16) |
 
-Play does not set `minSdk`. New phone/tablet apps since 31 Aug 2026 must **target** API 36. Always-on VPN is API 24. Notification channels (VpnService foreground) are API 26. Native `.so` for arm64 must be 16 KiB page-size compatible (Play rule for `targetSdk` 35+).
+The app sets `minSdk` separately from `targetSdk`. Always-on VPN requires API 24. Notification channels for the foreground `VpnService` require API 26. Since August 31, 2026, [Google Play](https://support.google.com/googleplay/android-developer/answer/11926878?hl=en) has required new phone and tablet apps to target API 36 or later. Native arm64 `.so` libraries in apps targeting API 35 or later must support [16 KiB memory pages](https://developer.android.com/guide/practices/page-sizes).
 
 Sources: `engine.go` (session), `packets.go` (IP pipe), `share.go` (QR / paste), `yaml.go`, `split.go` (hairpin hosts). Bind this package; do not ship a GUI from here.

@@ -25,6 +25,7 @@ import (
 // loftTypes are overlay transports (get/ws/h2/quic/h3/l3). YAML kind is loft.
 var loftTypes = map[string]bool{
 	"get": true, "ws": true, "h2": true, "quic": true, "h3": true, "l3": true,
+	"loft-vless": true, "loft-trojan": true, "loft-ss": true,
 }
 
 // ParseShare turns a QR / paste / file body into client YAML (docs/share.md).

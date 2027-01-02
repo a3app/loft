@@ -100,7 +100,7 @@ int store_begin(StoreTxn *t) {
         StoreEntry *e = &t->items[i];
         if (!location(e, path, backup) || !absent(backup)) goto fail;
         e->existed = !absent(path);
-        if (t->adding && e->kind != ST_PREFS && e->existed) goto fail;
+        if (t->require_new[i] && e->existed) goto fail;
         if (e->existed && (GetFileAttributesW(path) & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) goto fail;
     }
     if (!file_write_bin(pending, t->items, (int)(t->count * sizeof(StoreEntry)))) goto fail;

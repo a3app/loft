@@ -4,6 +4,7 @@
    (profile.c, share.c, routes.c). */
 #include "common.h"
 #include "store_tx.h"
+#include "import.h"
 
 /* store_root writes the path of the user's data folder %APPDATA%\loft into
    d, creating the folder if it is missing. Returns 0 when the AppData path
@@ -65,7 +66,7 @@ static int missing(const wchar_t *path) {
     return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
 }
 
-static int unique_id(LoftParsed *batch, int index) {
+int store_unique_id(LoftParsed *batch, int index) {
     LoftProfile *p = &batch[index].p;
     char base[LOFT_ID];
     wchar_t path[MAX_PATH], root[MAX_PATH], session[MAX_PATH], wid[LOFT_ID];
@@ -162,7 +163,7 @@ void store_load(void) {
     if (g.active < 0 && *g.prefs.active) g.profiles_invalid++;
 }
 
-static int write_prefs(const LoftPrefs *prefs) {
+int store_write_prefs(const LoftPrefs *prefs) {
     wchar_t root[MAX_PATH], path[MAX_PATH];
     char buf[4096];
     if (g.store_failed || g.prefs_invalid || !store_root(root, MAX_PATH) ||
@@ -173,14 +174,14 @@ static int write_prefs(const LoftPrefs *prefs) {
 int store_save_prefs(void) {
     LoftPrefs next = g.prefs;
     if (g.active >= 0 && g.active < g.nprof) strcpy(next.active, g.prof[g.active].id);
-    if (!write_prefs(&next)) return 0;
+    if (!store_write_prefs(&next)) return 0;
     g.prefs = next;
     return 1;
 }
 
 int store_save_active(void) { return store_save_prefs(); }
 
-static int write_profile(const LoftParsed *p) {
+int store_write_profile(const LoftParsed *p) {
     wchar_t path[MAX_PATH];
     char yaml[16384];
     profile_path(p->p.id, path, MAX_PATH);
@@ -194,7 +195,7 @@ int store_update_profile(int i, LoftParsed *p) {
     StoreTxn t = {0};
     if (!store_track(&t, ST_PROFILE, p->p.id) || (*p->key && !store_track(&t, ST_KEY, p->p.id))
         || !store_begin(&t)) return 0;
-    if (!store_finish(&t, write_profile(p))) return 0;
+    if (!store_finish(&t, store_write_profile(p))) return 0;
     p->p.has_key = *p->key || g.prof[i].has_key;
     g.prof[i] = p->p;
     return 1;
@@ -222,32 +223,11 @@ int store_save_routes(const LoftRoutes *routes) {
     return ok;
 }
 
-/* Selection is an explicit action. Creating a profile in the editor selects
-   it. Importing a batch leaves the user's previous choice untouched. */
-static int add_batch(LoftParsed *ps, int n, int select_new) {
-    if (n < 1 || n > LOFT_PROFILES - g.nprof) return 0;
-    StoreTxn t = {.adding = 1};
-    LoftPrefs next = g.prefs;
-    for (int i = 0; i < n; i++) {
-        if (!loft_normalize(&ps[i]) || !unique_id(ps, i) ||
-            !store_track(&t, ST_PROFILE, ps[i].p.id) ||
-            (*ps[i].key && !store_track(&t, ST_KEY, ps[i].p.id))) return 0;
-    }
-    if (!store_track(&t, ST_PREFS, "") || g.prefs_invalid || !store_begin(&t)) return 0;
-    next.first_done = 1;
-    if (select_new) strcpy(next.active, ps[0].p.id);
-    int ok = 1;
-    for (int i = 0; ok && i < n; i++) ok = write_profile(&ps[i]);
-    if (!store_finish(&t, ok && write_prefs(&next))) return 0;
-    if (select_new) g.active = g.nprof;
-    g.prefs = next;
-    for (int i = 0; i < n; i++) g.prof[g.nprof++] = ps[i].p;
-    return 1;
-}
-
 int store_add_parsed(LoftParsed *p) {
     if (!p) return -1;
-    int ok = add_batch(p, 1, 1);
+    ImportPlan plan = {.count = 1, .selected = g.nprof, .target = {g.nprof}};
+    int ok = g.nprof < LOFT_PROFILES && loft_normalize(p) && store_unique_id(p, 0)
+             && store_commit_import(p, &plan);
     loft_wipe(p->key, sizeof p->key);
     return ok ? g.active : -1;
 }
@@ -273,7 +253,7 @@ int store_delete_profile(int i) {
     if (i == g.active) next.active[0] = 0;
     if (!store_track(&t, ST_PROFILE, id) || !store_track(&t, ST_KEY, id) ||
         !store_track(&t, ST_SESSION, id) || !store_track(&t, ST_PREFS, "") || !track_legacy_selection(&t, id) ||
-        !store_begin(&t) || !store_finish(&t, write_prefs(&next))) return 0;
+        !store_begin(&t) || !store_finish(&t, store_write_prefs(&next))) return 0;
     g.prefs = next;
     if (g.active == i) g.active = -1;
     else if (g.active > i) g.active--;
@@ -283,59 +263,44 @@ int store_delete_profile(int i) {
     return 1;
 }
 
-/* Compare serialized, non-secret settings first. Only read an existing
-   credential when the rest matches, and never replace it on reimport. */
-static int same_profile(LoftProfile a, LoftProfile b) {
-    char x[16384], y[16384];
-    if (strcmp(a.name, b.name) || strcmp(a.url, b.url)) return 0;
-    if (!strcmp(a.fronts, a.kind)) a.fronts[0] = 0;
-    if (!strcmp(b.fronts, b.kind)) b.fronts[0] = 0;
-    return loft_profile_yaml(&a, NULL, x, sizeof x) && loft_profile_yaml(&b, NULL, y, sizeof y) && !strcmp(x, y);
+static int choose_import(const LoftProfile *saved, const LoftProfile *incoming) {
+    wchar_t title[128], description[1536];
+    char line[1536];
+    const char *old = strstr(saved->url, "://"), *next = strstr(incoming->url, "://");
+    old = old ? old+3 : saved->url;
+    next = next ? next+3 : incoming->url;
+    snprintf(line, sizeof line, "%s  [%s]\n%.*s  →  %.*s\n\n%s", saved->name, saved->id,
+             (int)strcspn(old, "/?#"), old, (int)strcspn(next, "/?#"), next, loft_t("import.conflict"));
+    if (!widen(line, description, ARRAYSIZE(description)) ||
+        !widen(loft_t("import.conflict.title"), title, ARRAYSIZE(title))) return IMPORT_CANCEL;
+    int answer = MessageBoxW(GetActiveWindow(), description, title,
+                             MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON3);
+    return answer == IDYES ? IMPORT_REPLACE : answer == IDNO ? IMPORT_COPY : IMPORT_CANCEL;
 }
 
-static int filter_import(LoftParsed *ps, int n) {
-    int count = 0;
-    for (int i = 0; i < n; i++) {
-        int duplicate = 0;
-        for (int j = 0; j < count && !duplicate; j++)
-            duplicate = same_profile(ps[i].p, ps[j].p) && !strcmp(ps[i].key, ps[j].key);
-        for (int j = 0; j < g.nprof && !duplicate; j++) {
-            if (!same_profile(ps[i].p, g.prof[j])) continue;
-            char key[LOFT_KEY] = {0};
-            int ok = !g.prof[j].has_key || key_load(g.prof[j].id, key, sizeof key);
-            duplicate = ok && !strcmp(key, ps[i].key);
-            loft_wipe(key, sizeof key);
-            if (!ok) return -1;
-        }
-        if (!duplicate) {
-            if (count != i) ps[count] = ps[i];
-            count++;
-        }
+static int confirm_import(LoftParsed *ps, const ImportPlan *plan) {
+    int n = plan->count;
+    if (!n) {
+        wchar_t body[512], name[LOFT_NAME], msg[768];
+        widen(loft_t("import.select"), body, ARRAYSIZE(body));
+        widen(g.prof[plan->selected].name, name, ARRAYSIZE(name));
+        swprintf(msg, ARRAYSIZE(msg), L"%ls\n\n%ls", name, body);
+        return MessageBoxW(GetActiveWindow(), msg, L"Loft", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
     }
-    return count;
-}
-
-#ifdef LOFT_UI_TEST
-int test_import_profiles(LoftParsed *ps, int n) {
-    n = filter_import(ps, n);
-    return n <= 0 ? n : add_batch(ps, n, 0) ? n : -1;
-}
-#endif
-
-static int confirm_import(LoftParsed *ps, int n) {
     /* Keep pages short on small Windows 7 displays. Commit only after
        confirmation of the entire batch. Never display query parameters. */
     for (int i = 0; i < n; i += 5) {
-        wchar_t msg[4096], header[320];
+        wchar_t msg[6144], header[320];
         widen(loft_t("import.preview"), header, ARRAYSIZE(header));
         swprintf(msg, ARRAYSIZE(msg), L"%ls (%d–%d / %d)\n", header, i+1, min(i+5, n), n);
         for (int j = i; j < min(i+5, n); j++) {
             const LoftProfile *p = &ps[j].p;
             const char *host = strstr(p->url, "://");
             host = host ? host+3 : p->url;
-            char line[768];
-            wchar_t label[768];
-            snprintf(line, sizeof line, "\n%s\n%s  %.*s   %s   SOCKS %s\n", p->name, p->kind,
+            char line[1024];
+            wchar_t label[1024];
+            snprintf(line, sizeof line, "\n%s · %s\n%s  %.*s   %s   SOCKS %s\n",
+                     loft_t(plan->target[j] < g.nprof ? "import.replace" : "import.new"), p->name, p->kind,
                      (int)strcspn(host, "/?#"), host, p->tun ? "TUN" : "", *p->socks ? p->socks : "off");
             if (!widen(line, label, ARRAYSIZE(label)) || wcslen(msg) + wcslen(label) >= ARRAYSIZE(msg)) return 0;
             wcscat(msg, label);
@@ -364,13 +329,24 @@ void import_path(const wchar_t *path) {
     }
     int n = loft_parse_share(text, name, ps, ARRAYSIZE(ps));
     if (n <= 0) goto done;
-    n = filter_import(ps, n);
-    if (n < 0) { error = "store.key_error"; goto done; }
-    if (!n) { error = "import.duplicate"; goto done; }
-    if (n > LOFT_PROFILES - g.nprof) { error = "profiles.full"; goto done; }
-    error = NULL;
-    if (!confirm_import(ps, n)) goto done;
-    if (!add_batch(ps, n, 0)) { error = "save.error"; goto done; }
+    ImportPlan plan;
+    error = store_plan_import(ps, n, &plan, choose_import);
+    if (error || !confirm_import(ps, &plan)) goto done;
+    int old_count = g.nprof;
+    /* Do not let an open editor overwrite a newly imported profile. */
+    Win *editor = &g.wins[WK_EDIT];
+    for (int i = 0; i < plan.count; i++) {
+        if (plan.target[i] < old_count && editor->hwnd && IsWindowVisible(editor->hwnd) &&
+            editor->extra[0] == plan.target[i]) { error = "import.editing"; goto done; }
+    }
+    if (!store_commit_import(ps, &plan)) { error = "save.error"; goto done; }
+    loft_wipe(ps, sizeof ps);
+    for (int i = 0; i < plan.count; i++)
+        if (plan.target[i] < old_count) {
+            session_profile_changed(&g.prof[plan.target[i]], TC_RENAME);
+            offer_reconnect(plan.target[i]);
+        }
+    tray_update();
     if (chrome_find(WK_FIRST)) ShowWindow(chrome_find(WK_FIRST), SW_HIDE);
     open_main();
     redraw_all();
@@ -378,7 +354,7 @@ done:
     if (text && text != link) { loft_wipe(text, strlen(text)); free(text); }
     loft_wipe(link, sizeof link);
     loft_wipe(ps, sizeof ps);
-    if (error) ui_error(NULL, error);
+    if (error && *error) ui_error(NULL, error);
     busy = 0;
 }
 

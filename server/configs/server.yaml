@@ -1,7 +1,7 @@
 listen: ":443"
-cert: /etc/loft/fullchain.pem
-key: /etc/loft/privkey.pem
-token: "change-me-long-random"
+cert: /etc/loft/tls/fullchain.pem
+key: /etc/loft/tls/privkey.pem
+# Supply the node secret through LOFT_TOKEN. A nonempty token here takes precedence.
 
 # Optional real website root. Empty = built-in cover page.
 cover_dir: ""
@@ -59,13 +59,14 @@ lists_path: /static/v3/lists.json
 #     - ads.example
 
 # relays: allowlist for enrol (id must match). Live roster = advertise + heartbeats.
-enrol: list
+# Each relay needs its own entry, key_sha256 and matching key in relays.keys.
 # auth_shared: false
 #   false (default): clients use members.keys. Empty ring does not accept LOFT_TOKEN.
 #   true: empty members.keys → LOFT_TOKEN is the client secret (old one-token overlay).
 #   A non-empty ring never mixes LOFT_TOKEN, even when this is true.
 # relays:
 #   - id: ru1
+#     key_sha256: "<SHA-256 of the issued relay key, 64 hex digits>"
 #     url: https://203.0.113.10
 #     decoy: www.google.com:443
 #     fronts: [get]

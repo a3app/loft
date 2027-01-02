@@ -2,7 +2,7 @@
 
 **English** · [Русский](README_ru.md) · [中文](README_zh.md)
 
-Named Keenetic / loft-routes files the macOS client can attach to a zone. Live lists and the picker catalog live in [a3app/loft-routes](https://github.com/a3app/loft-routes). Files here are bundled stubs.
+The macOS client can assign a Keenetic or loft-routes file to a routing zone. The files here are placeholders bundled with the app. Find the current lists and catalog in [a3app/loft-routes](https://github.com/a3app/loft-routes).
 
 ```
 https://raw.githubusercontent.com/a3app/loft-routes/main/catalog.json
@@ -14,15 +14,15 @@ https://raw.githubusercontent.com/a3app/loft-routes/main/kz.bat
 https://raw.githubusercontent.com/a3app/loft-routes/main/by.bat
 ```
 
-A zone has one URL. Direction lives on the zone, not on the file: through loft, around loft, or block (the built-in Block zone, no list by default). `REM zone:` is a hint for import.
+Each zone has one list URL. The zone determines whether to route traffic through loft, send it directly or block it. The built-in Block zone has no default list. The importer treats `REM zone:` as a hint.
 
-A service’s domains go on their own line with the same name in the comment: `REM domain: youtube.com googlevideo.com :: rem YouTube`. A domain covers its subdomains. A client without domain support skips these lines.
+List each service’s domains on a separate line and put the service name in the comment, as in `REM domain: youtube.com googlevideo.com :: rem YouTube`. Each entry also matches subdomains. Clients that do not support domain rules skip these lines.
 
 | File | Typical zone |
 |------|----------------|
 | `global.bat` | Global (through loft) |
-| `ru.bat` | Local (around loft) |
-| `cn.bat` | Local (around loft) |
-| `ir.bat` | Local (around loft) |
-| `kz.bat` | Local (around loft) |
-| `by.bat` | Local (around loft) |
+| `ru.bat` | Local (direct) |
+| `cn.bat` | Local (direct) |
+| `ir.bat` | Local (direct) |
+| `kz.bat` | Local (direct) |
+| `by.bat` | Local (direct) |

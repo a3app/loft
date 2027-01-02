@@ -6,13 +6,19 @@
 #include <string.h>
 #include <windows.h>
 #include "profile.h"
+#include "util.h"
+#include "share.h"
 #define LOFT_WIN_COMMON_H
 #define ARRAYSIZE(a) (sizeof(a)/sizeof((a)[0]))
 #define INVALID_FILE_ATTRIBUTES ((DWORD)-1)
 #define CreateFileW(...) 1
 #define journal_add(...) ((void)0)
 
-static struct { int store_failed; } g;
+static struct {
+    int store_failed, prefs_invalid, nprof, active;
+    LoftProfile prof[LOFT_PROFILES];
+    LoftPrefs prefs;
+} g;
 typedef struct { wchar_t name[MAX_PATH]; unsigned char data[4096]; int size; } File;
 static File files[12];
 static int moves, fail_at, deny_cleanup;
@@ -98,15 +104,99 @@ static void scenario(int failure, int crash, int cleanup) {
     assert(count == 3);
 }
 
+/* Use the release import planner and transaction with synthetic keys. */
+#include "../src/win/import.h"
+static int deny_prefs, decision;
+int store_unique_id(LoftParsed *ps, int i) {
+    loft_slug(ps[i].p.name, ps[i].p.id, LOFT_ID);
+    return 1;
+}
+static int key_load(const char *id, char *out, int n) {
+    wchar_t file[MAX_PATH];
+    swprintf(file, MAX_PATH, L"root\\keys\\%s.bin", id);
+    File *f = lookup(file);
+    if (!f || n < f->size) return 0;
+    memcpy(out, f->data, f->size);
+    return 1;
+}
+int store_write_profile(const LoftParsed *p) {
+    wchar_t file[MAX_PATH];
+    char yaml[4096];
+    assert(loft_profile_yaml(&p->p, NULL, yaml, sizeof yaml));
+    swprintf(file, MAX_PATH, L"root\\profiles\\%s.yaml", p->p.id);
+    file_write_bin(file, yaml, (int)strlen(yaml)+1);
+    swprintf(file, MAX_PATH, L"root\\keys\\%s.bin", p->p.id);
+    return file_write_bin(file, p->key, (int)strlen(p->key)+1);
+}
+int store_write_prefs(const LoftPrefs *prefs) {
+    char yaml[4096];
+    assert(loft_prefs_save(prefs, yaml, sizeof yaml));
+    return !deny_prefs && file_write_bin(L"root\\prefs.yaml", yaml, (int)strlen(yaml)+1);
+}
+#include "../src/win/import.c"
+static int choose(const LoftProfile *old, const LoftProfile *next) {
+    assert(!strcmp(old->name, next->name));
+    return decision;
+}
+
+static void test_import(void) {
+    memset(files, 0, sizeof files);
+    memset(&g, 0, sizeof g);
+    moves = fail_at = 0;
+    loft_prefs_default(&g.prefs);
+    const char *old = "loft://demoA@server.test/?get=/path#and-book";
+    const char *link = "loft://demoB@server.test/?get=/path#w7home";
+    const char *change = "loft://demoC@server.test/?get=/path#and-book";
+    LoftParsed batch[3] = {0};
+    ImportPlan plan;
+    char key[LOFT_KEY];
+    assert(loft_parse_share(old, NULL, batch, 3) == 1);
+    assert(!store_plan_import(batch, 1, &plan, choose) && store_commit_import(batch, &plan));
+    assert(g.nprof == 1 && g.active == 0 && !strcmp(g.prefs.active, "and-book"));
+    assert(loft_parse_share(link, NULL, batch, 1) == 1);
+    assert(loft_parse_share(change, NULL, batch+1, 1) == 1);
+    decision = IMPORT_CANCEL;
+    const char *err = store_plan_import(batch, 2, &plan, choose);
+    assert(err && !*err && g.nprof == 1 && g.active == 0);
+    decision = IMPORT_REPLACE;
+    assert(!store_plan_import(batch, 2, &plan, choose));
+    assert(plan.count == 2 && plan.target[0] == 1 && plan.target[1] == 0);
+    deny_prefs = 1;
+    assert(!store_commit_import(batch, &plan));
+    assert(!g.store_failed && g.nprof == 1 && g.active == 0);
+    assert(!lookup(L"root\\profiles\\w7home.yaml") && !lookup(L"root\\keys\\w7home.bin"));
+    assert(key_load("and-book", key, sizeof key) && !strcmp(key, "demoA"));
+    deny_prefs = 0;
+    assert(store_commit_import(batch, &plan));
+    assert(g.nprof == 2 && g.active == 1 && !strcmp(g.prefs.active, "w7home"));
+    assert(key_load(g.prof[g.active].id, key, sizeof key) && !strcmp(key, "demoB"));
+    assert(key_load("and-book", key, sizeof key) && !strcmp(key, "demoC"));
+    LoftPrefs saved;
+    loft_prefs_default(&saved);
+    assert(loft_prefs_load(&saved, (char *)lookup(L"root\\prefs.yaml")->data));
+    assert(!strcmp(saved.active, "w7home"));
+    assert(loft_parse_share(change, NULL, batch, 1) == 1);
+    assert(!store_plan_import(batch, 1, &plan, choose) && !plan.count);
+    assert(store_commit_import(batch, &plan) && g.active == 0 && g.nprof == 2);
+    assert(loft_parse_share(old, NULL, batch, 1) == 1);
+    decision = IMPORT_COPY;
+    assert(!store_plan_import(batch, 1, &plan, choose) && store_commit_import(batch, &plan));
+    assert(g.active == 2 && !strcmp(g.prof[2].name, "and-book (2)"));
+    assert(key_load(g.prof[2].id, key, sizeof key) && !strcmp(key, "demoA"));
+    assert(key_load(g.prof[0].id, key, sizeof key) && !strcmp(key, "demoC"));
+    puts("import: selection, conflict, cancel, copy, persisted keys and mixed-batch rollback OK");
+}
+
 int main(void) {
     for (int step = 0; step <= 4; step++) scenario(step, 0, 0);
     scenario(0, 1, 0);
     scenario(0, 0, 1);
-    StoreTxn added = {.adding = 1};
+    StoreTxn added = {.require_new = {1}};
     assert(store_track(&added, ST_PROFILE, "a") && !store_begin(&added));
     assert(!memcmp(lookup(L"root\\profiles\\a.yaml")->data, "new", 4));
     StoreTxn bad = {0};
     assert(store_track(&bad, ST_PROFILE, "..\\other") && !store_begin(&bad));
+    test_import();
     puts("profiles: batch rollback at every rename, interrupted write and deferred cleanup OK");
     return 0;
 }

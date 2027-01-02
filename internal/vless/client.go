@@ -177,10 +177,17 @@ func writeUplink(conn net.Conn, uuid [16]byte, target string, vision bool) error
 // never sees a success, and the bytes that would unblock the server are
 // never written. A refused UUID fails that first Read, within 15 s.
 func (c *Client) Open(target string) (net.Conn, error) {
-	conn, err := c.dial(context.Background())
+	return c.OpenContext(context.Background(), target)
+}
+
+// OpenContext uses the caller's connection budget for the outer stream.
+func (c *Client) OpenContext(ctx context.Context, target string) (net.Conn, error) {
+	conn, err := c.dial(ctx)
 	if err != nil {
 		return nil, err
 	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
 	if err := writeUplink(conn, c.uuid, target, c.ep.Vision); err != nil {
 		conn.Close()
 		return nil, err

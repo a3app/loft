@@ -2,25 +2,25 @@
 
 **English** · [Русский](DESIGN_ru.md) · [中文](DESIGN_zh.md)
 
-Menu-bar agent. The window is secondary. Mark, palette, and Avenir Next: [`brand/`](../../../docs/brand/). Interactive mock: [`index.html`](index.html). Protocol: [docs/protocol.md](../../../../docs/protocol.md).
+The primary controls are in the macOS menu bar. Open the main window to manage profiles and settings. Logo, color palette and typography: [`brand/`](../../../docs/brand/). Interactive prototype: [`index.html`](index.html). Protocol: [docs/protocol.md](../../../docs/protocol.md).
 
-The Swift 5 + AppKit binary lives in [`../Sources/`](../Sources/). A live session is the Go process `loft-front` copied into `Loft.app/Contents/MacOS/`. In-process `GETFront.swift` is not the path the app uses. Hello of `loft-front` is the Go client (GET, WS, H2, QUIC, H3, protocol 1.0). SSTP is a separate PPP-over-HTTPS VPN in the same GUI. VLESS is a third type (TCP+TLS, REALITY, Vision, XHTTP). The VLESS editor is Link (`vless://`) or Manual (fields); both store the DuckSoft URI. Trojan/Shadowsocks share that family later.
+The Swift 5 and AppKit source code is in [`../Sources/`](../Sources/). Sessions run in the Go process `loft-front` copied into `Loft.app/Contents/MacOS/`. The app uses `loft-front` to send Hello (GET, WS, H2, QUIC, H3, protocol 1.0). SSTP is a separate PPP-over-HTTPS VPN in the same GUI. VLESS is a third type (TCP+TLS, REALITY, Vision, XHTTP). The VLESS editor is Link (`vless://`) or Manual (fields); both store the DuckSoft URI. The same editor is planned for Trojan and Shadowsocks.
 
 ---
 
-## 1. Product
+## 1. App features
 
 The client speaks protocol 1.0. Locally it exposes SOCKS5 and TUN (already present in the Go CLI). Credentials are a member key `lt_…`. There is no password.
 
-v1 shipped: key, outbound `get` / `ws` / `h2` / `quic` / `h3` / `l3` via `loft-front`, several **connections** (profiles), import/export `.loft`, profile edit, connect/disconnect, TUN and hold. `select: auto` inside a profile remains in the Go CLI.
+Version 1 supports key authentication and the outbound transports `get` / `ws` / `h2` / `quic` / `h3` / `l3` via `loft-front`, several **connections** (profiles), import/export `.loft`, profile editing, connection controls, TUN and hold. `select: auto` inside a profile remains in the Go CLI.
 
-A connection is one named `client.yaml`. Several connections are several sessions. They are distinct from cap `multi` (several `instance_id` values on one key).
+Each connection has a named `client.yaml` profile and its own session. The `multi` capability lets several instances share a key by assigning each a separate `instance_id`.
 
-Shared file (all loft apps): a `.loft` file holds **one or several connections**, mixed kinds `loft` / `sstp` / `vless` / `trojan`. The list subtitle is **kind · transport · host**. The loft address is `loft://`. Spec: [docs/share.md](../../../docs/share.md).
+Shared file (all loft apps): a `.loft` file holds **one or more connections**, mixed kinds `loft` / `sstp` / `vless` / `trojan`. The list subtitle is **kind · transport · host**. The loft address is `loft://`. Spec: [docs/share.md](../../../docs/share.md).
 
 ---
 
-## 2. Protocol join (1.0)
+## 2. Protocol support (1.0)
 
 Software `1.0.72`. Protocol `1.0` (`0x0100` in Hello). SOCKS and TUN stay local. Spec: roster, decoy, mask, **named address lists**, and overlay forwarding are required of a client on a filtered path.
 
@@ -28,31 +28,31 @@ Software `1.0.72`. Protocol `1.0` (`0x0100` in Hello). SOCKS and TUN stay local.
 |--------------------|-------------|
 | Connection (profile, `.loft`) | One `client.yaml` **or** one entry under `connections:`: `kind`, `token` / creds, `outbounds`, `select`, optional `bootstrap` / `controller_pub` / `fronts` / `lists_url` / `use` / `default` / `p2p` |
 | Key `lt_` + 48 hex | Auth blob `0x02` + HMAC; the node stores SHA-256 |
-| URL + GET path + extra mux fronts | One connection: GET outbound + Hello `fronts` (`ws` / `h2` / `quic` / `h3`). `l3` is its own connection. |
-| FRONT card in the status pane | Live outbound after Hello/Status `caps` intersection |
+| URL + GET path + extra mux fronts | One connection: GET outbound and Hello `fronts` (`ws` / `h2` / `quic` / `h3`). `l3` is its own connection. |
+| FRONT card in the status pane | The active outbound connection, selected from the capabilities (`caps`) that Hello and Status have in common |
 | Overlay IP | Status `ip` (and `mtu`, overlay `gateway`) |
 | `select: auto` | Remaining fronts → next outbound → Status `replicas` → roster |
-| Mux fronts of one connection | One session. Hello offers those fronts; Status paths; 0x04 attach. Several profiles remain several sessions. Distinct from cap `multi` |
+| Mux fronts of one connection | All transports share one session. Hello lists the transports, Status supplies their paths, and 0x04 attaches another connection. Each profile still has its own session, independently of `multi`. |
 | Cap `multi` | One key, several `instance_id`. Node: `auth_already_online` / `auth_limit` |
-| — | Persist `instance_id` per profile; empty → node mints, store it |
+| — | The client saves `instance_id` for each profile. If it is empty, the node assigns an ID and the client stores it. |
 | — | Fresh `0x02` on reconnect inside `lease_hold` |
-| About: fronts / mask | Caps **this client** puts in Hello |
-| SNI decoy | The client does not choose. Status / roster / probe. CDN front keeps the CDN hostname |
+| About: fronts / mask | Capabilities the client advertises in Hello |
+| SNI decoy | The name comes from Status, the roster or a probe. CDN connections retain the CDN hostname. |
 | Roster | GET `{roster_path}` before auth (`bootstrap`); after, Status `roster`. No key in the file |
-| Split routing | Product is **zones**. A zone is through Loft or around Loft; a service only belongs to a zone. Kernel still two CIDR bags (`via` / `direct`) derived from `zone.def`. Controller named lists (`use:`) are not in this UI yet. |
+| Split routing | Services inherit their zone’s routing policy. The client derives two sets of CIDR ranges (`via` and `direct`) from `zone.def`. The interface does not yet expose named controller lists (`use:`). |
 | Keenetic `.bat` / local add | Extra local services in a zone, not on the wire. Catalog files in loft-routes are lists, not zones. `source: me` / `repo`. |
 | TUN UDP | Cap `dgram`, mux `CmdDgram` |
 | Overlay to another member | Status `peers` hub\|mesh\|vlan. Cap `p2p` optional; `p2p: false` = hub splice only |
 
-Hello of the live helper (`loft-front`, member, not a relay): mux fronts the profile enables (`get` / `ws` / `h2` / `quic` / `h3`), plus `status timers hello_caps reset dgram clockless ticket decoy mask roster resume lists`. `l3` is a separate session. Cap `p2p` only if the profile allows a listen. Cap `relay` is off. `hub:*` and `ctl:1` are never opened. Spawn is `-type get` plus `-fronts` for Hello; a comma `-type` list still rotates separate outbounds.
+As a member, `loft-front` advertises the multiplexed transports enabled in the profile (`get` / `ws` / `h2` / `quic` / `h3`), plus `status timers hello_caps reset dgram clockless ticket decoy mask roster resume lists`. `l3` is a separate session. The client advertises `p2p` only when the profile permits listening on a port. Cap `relay` is off. `hub:*` and `ctl:1` are never opened. Start the process with `-type get` plus `-fronts` for Hello; a comma-separated list in `-type` cycles through separate outbound connections.
 
-After the first Status, only the intersection of fronts, in this client’s order. A non-OK Status forbids mux. GET 404 on auth is `auth_bad_key`.
+After the first Status, the client uses only transports supported by both sides, in the client’s preferred order. If Status is not OK, multiplexing is disabled. A 404 response to the authentication GET request means `auth_bad_key`.
 
 Lists: Status `lists_serial` / `lists_hash` → `GET {lists_path}` (default `/static/v3/lists.json`), same Ed25519 key as the roster. SOCKS matches hostname; TUN matches CIDR. Several hits: **drop, then direct, then via**.
 
-Hold, failover, Packet Tunnel vs helper, “reset routes” are machine policy on top of that mapping. They are not caps.
+Hold, failover, the choice of Packet Tunnel or a privileged helper, and Reset routes are local to the device. Hello does not advertise them as protocol capabilities.
 
-**AppKit split matches the mock (zones).** Still behind the wire: no `bootstrap` / `controller_pub`; no fetch of named controller lists; no `drop`. Manual is GET plus extra mux paths (`ws` / `h2` / `h3` / `quic`). Live front follows STATUS `front=`. Extra CIDR apply into the system table is `viaSets` / `bypassSets` through loft-priv (`--apply-split`). A complete `.loft` already carries the YAML fields.
+**Split routing in AppKit** uses zones, as in the prototype. The interface does not yet support `bootstrap`, `controller_pub`, named lists from the controller or `drop`. Manual configuration supports GET and additional multiplexed paths (`ws` / `h2` / `h3` / `quic`). The active transport comes from STATUS `front=`. Additional routes go into the system table as `viaSets` / `bypassSets` through loft-priv (`--apply-split`). A complete `.loft` already carries the YAML fields.
 
 ---
 
@@ -64,9 +64,9 @@ Two modes (Settings → “Several outbounds”, the same toggle on the list):
 
 | Mode | Behaviour |
 |------|-----------|
-| One active (default) | Switching profile tears the session and handshakes again. The list marks “active”. Popover: one Connect/Disconnect button. |
-| Several outbounds | Each profile has its own Connect/Disconnect and status. Opening one leaves the others. The lamp in the menu is on if any session is live. SOCKS: shared `:1080` or a port per profile. |
-| Simple view | Main screens: name and Connect/Disconnect. IP, front, SOCKS, TUN, spark: only when simple view is off. Settings stay complete. |
+| Single connection (default) | Switching profiles closes the current session and starts a new handshake. The list identifies the active profile. The popover has a single Connect/Disconnect button. |
+| Multiple connections | Each profile has its own status and controls. Connecting one profile does not affect the others. The menu bar indicator lights up when any session is active. Profiles can share SOCKS port `:1080` or use separate ports. |
+| Simple view | The main screens show the name and a Connect or Disconnect button. Turn off Simple view to see the IP address, transport, SOCKS, TUN and traffic graph. All settings remain available. |
 
 `select: auto` chooses an outbound **inside** the YAML profile.
 
@@ -79,11 +79,11 @@ Two modes (Settings → “Several outbounds”, the same toggle on the list):
 | Split lists | `~/Library/Application Support/loft/routes.txt` (zones, then services) |
 | Key | Keychain. The UI never shows the key as a standing plaintext field after save. |
 
-Import: `.loft` or `client.yaml`. A `.loft` MAY be today’s single document **or** a bundle with `connections:` (one or several, mixed protocols). Each entry becomes a profile. Export the selected connection as `Office.loft`; export several as `Family.loft`. The file contains keys; the UI warns against giving it away.
+Import accepts `.loft` and `client.yaml` files. A `.loft` file MAY contain a single profile or a `connections:` list with one or more entries using different protocols. Loft creates a profile for each entry. Export a selected connection as `Office.loft` or a group as `Family.loft`. Loft warns that these files contain access keys.
 
 The loft address field is `loft://<token>@host…`. Query keys `get=` / `ws=` / `h2=` / `h3=` / `quic` are extra fronts of this connection. YAML `fronts:` is the same. `l3` is a separate connection.
 
-Edit: name, QR, kind, then the type-specific block. Tabs **Connection / Advanced**. loft and VLESS share a quiet capsule **Link / Manual**. loft: paste `loft://`, or key / host / port / GET·WS·H2·QUIC·H3·L3 / path. Both write the same profile. VLESS: paste `vless://`, or address / port / UUID / TLS·REALITY / TCP·XHTTP and the fields that mode needs. Both write `vless://`. SOCKS5, TUN, DNS sit on Advanced. This screen has no session status and no Connect/Disconnect.
+Edit: name, QR, kind, then the type-specific block. Tabs **Connection / Advanced**. loft and VLESS share a segmented control labeled **Link / Manual**. loft: paste `loft://`, or key / host / port / GET·WS·H2·QUIC·H3·L3 / path. Both write the same profile. VLESS: paste `vless://`, or address / port / UUID / TLS·REALITY / TCP·XHTTP and the fields that mode needs. Both write `vless://`. SOCKS5, TUN, DNS sit on Advanced. This screen has no session status and no Connect/Disconnect.
 
 Import and export of connections use the system `NSOpenPanel` / `NSSavePanel`. The mock keeps a drop zone and a YAML preview so the file shape is visible.
 
@@ -91,43 +91,43 @@ Import and export of connections use the system `NSOpenPanel` / `NSSavePanel`. T
 
 ## 4. Route / TUN
 
-The machine has one default route. SOCKS MAY exist per profile. TUN does not.
+The device has one default route. Each profile MAY use a separate SOCKS port. Only one tunnel can take over the default route at a time.
 
 | What | Where | Why |
 |------|-------|-----|
-| All traffic | on the **connection** | This session is a candidate for the default route. A SOCKS-only route is never taken. At most one live TUN owns the route. |
-| Hand to a live one | **client** | The owner of the route died: the route moves to another open TUN. Three sessions, two dead → route on the last live one. |
-| Keep direct Internet closed | **client** | Last TUN died: the native route stays down. The machine has no path, and does not call out on its own IP. |
-| Split routing | **client** | Toggle. On: lists in the table. Off: loft installs none of those routes. |
-| Shared SOCKS | **client** | One entry `:1080` for every live outbound. If split is on, the same zone-derived through/around bags apply. Off: a port per profile. |
-| Simple view | **client** | Display. Popover, status, list, edit: name and Connect/Disconnect. Settings, split, import stay visible. |
+| All traffic | **connection** | Allow the tunnel to carry the default route. Only one active TUN interface can carry it at a time. SOCKS-only connections do not change the default route. |
+| Failover | **client** | If the tunnel carrying the default route disconnects, move the route to another active TUN interface. |
+| Block direct internet access | **client** | When the last TUN interface disconnects, keep the original default route disabled to prevent connections over the device’s public IP address. |
+| Split routing | **client** | When enabled, install routes from the configured lists in the system routing table. |
+| Shared SOCKS | **client** | Active profiles share port `:1080`. Split routing uses the same rules as the configured zones. Disable this option to assign a separate port to each profile. |
+| Simple view | client | Show only the profile name and connection controls in the popover, status window, list and editor. Settings, split routing and import remain available. |
 | Reset routes | action | The user restores direct Internet. Shown in the popover and on the status window when hold is armed. |
 
-Hold and failover are machine policy. Placing them on connections makes policies fight.
+Hold and failover apply to the entire device so that individual profiles cannot set conflicting routing policies.
 
 Behaviour:
 
-1. Live TUN sessions: the route, advertised SOCKS, and popover sit on the last connected (freshest). The Connections list is sorted by that freshness.
-2. That session dies, failover on, another live session remains → popover, SOCKS, and route jump to the previous live one by freshness.
-3. No live TUN, hold on → the network is closed, lamp red, “route closed”. The popover and the status window show “Reset routes”.
-4. Hold off → on the last break the native route returns (the real IP is reachable).
+1. The most recently connected TUN session determines the route, SOCKS endpoint and menu bar details. The connection list shows the most recent session first.
+2. If that session disconnects and failover is enabled, the client switches all three to the most recent remaining session.
+3. If all tunnels disconnect and Hold is enabled, the client blocks direct access. The status indicator turns red and shows “route closed”. The popover and status window offer “Reset routes”.
+4. With Hold disabled, the client restores the original default route when the last tunnel disconnects. Traffic can then use the device’s public IP address.
 
 Copy uses *route*, *direct Internet*, *reset*. It does not use “kill switch” or “shield”.
 
 ### 4.1 Backends
 
-One client, two engines. Choice by OS version, not a setting.
+The macOS version determines how the client configures the tunnel. There is no user setting for this choice.
 
 | macOS | Engine | Why |
 |-------|--------|-----|
 | 10.13–10.14 | privileged helper (`SMJobBless`) | Packet Tunnel with Developer ID is unavailable: appex is App Store only. |
-| 10.15+ | Packet Tunnel, **system extension** | From Catalina, Apple allows Network Extension outside the store only as sysex. |
+| 10.15+ | Packet Tunnel, **system extension** | From Catalina, Apple allows Network Extension outside the store only as a system extension. |
 
-The SOCKS helper does not install. The engine starts on the first “all traffic”.
+SOCKS requires no helper. Loft starts the routing component the first time you enable “All traffic”.
 
-On 10.15+ the helper is not blessed, even if sysex was refused: TUN stays off, SOCKS lives. Two ways to edit the table on one machine are forbidden.
+On macOS 10.15 and later, Loft uses only the system extension to change routes. If the user declines activation, TUN remains disabled and SOCKS continues to work. Loft does not install a second routing helper.
 
-Route policy is one object (`RouteEngine`). Only the path into the system changes.
+Both implementations use the same `RouteEngine` object to manage routing policy.
 
 **Helper (10.13–10.14).** The application opens `utun` and runs the stack. The helper, over XPC: `ifconfig`, `route add/delete`, snapshot of the gateway, hold, reset. It does not read traffic. One admin dialog on first install.
 
@@ -138,11 +138,11 @@ How policy maps onto `NEPacketTunnelNetworkSettings`:
 | State | includedRoutes | excludedRoutes | provider |
 |-------|----------------|----------------|----------|
 | loft live, all traffic | default | bypass (+ front host) | started |
-| loft live, split | through-loft bag (zones with `def` true) | around-loft bag (`def` false) + front host | started |
-| Hold, loft dead | default (packets into utun are **dropped**) | bypass | **keep running** |
+| loft live, split | routes through Loft (zones with `def` true) | direct routes (`def` false) + front host | started |
+| Hold, loft disconnected | default (packets into utun are **dropped**) | bypass | **keep running** |
 | Reset / hold off on break | — | — | stop |
 
-Hold and “past Loft while Loft is closed” on Network Extension work only while the provider is running. Stopping it restores the native default.
+With Network Extension, Hold and direct routes after disconnection work only while the provider runs. Stopping it restores the original default route.
 
 App Store, if it appears: the same Packet Tunnel (appex or sysex per store rules). The helper is omitted from MAS.
 
@@ -150,35 +150,39 @@ App Store, if it appears: the same Packet Tunnel (appex or sysex per store rules
 
 ## 5. Split routing
 
-A client-wide mapping, not a per-profile list. Otherwise three TUN sessions argue over prefixes.
+All connections on the device use the same split routing rules. This prevents concurrent TUN sessions from installing conflicting routes for the same prefix.
 
-**Block zone and the Block direction.** A zone’s direction is one of three: Through Loft / Around Loft / **Block**. The built-in Block zone (no list) blocks; an own zone can too. Its CIDRs go into utun and the client refuses them itself from the TUN at once: TCP with RST, the rest with ICMP “unreachable”. Apps don’t wait for a timeout. Only while the tunnel is up. The zone’s ignore rows are not blocked. The policy line and the zone editor say “Blocked”, with “While Loft is on, connections to this zone’s networks are refused at once and its domains don’t resolve.”
+**Block zone and the Block direction.** A zone’s direction is one of three: Through Loft / Around Loft / **Block**. The built-in Block zone has no list. Custom zones can also block traffic. While the tunnel is active, routes for blocked networks point to utun. Loft immediately rejects TCP connections with RST and other packets with ICMP “unreachable”, so applications do not wait for a timeout. Excluded networks remain accessible. The policy line and the zone editor say “Blocked”, with “While Loft is on, connections to this zone’s networks are refused at once and its domains don’t resolve.”
 
-**Domains and local DNS.** Besides CIDRs a service has **Domains** (space-separated, a domain covers its subdomains; a service may be domains only). The client answers DNS itself: a resolver in utun that the system gets instead of the node’s DNS. Names from around-Loft zones go to the **local DNS** (the query goes around the tunnel), names from blocking zones get NXDOMAIN at once, the rest goes to the node’s DNS. Settings → Route → **Local DNS**: System (the network’s DNS remembered before Loft; default) / Own address / DoH. Only while the tunnel is up. A service row reads “2 nets · 3 domains”.
+**Domains and local DNS.** A service can list networks, domains or both. Separate domains with spaces. Each domain includes its subdomains. While the tunnel is active, the system sends DNS queries to Loft’s resolver on utun. It sends queries for direct zones to the **local DNS** server outside the tunnel, returns NXDOMAIN immediately for blocked domains and forwards all other queries to the node’s DNS server. Under Settings → Route → **Local DNS**, choose System (the DNS server in use before connection, by default), Own address or DoH. A service row shows counts such as “2 nets · 3 domains”.
 
-**Route profiles.** Zones, services, exclusions and the local DNS together are a profile; one is active. At the top of Lists a row **Profile · RU direct ›** (the operator’s shows “operator” on the right) opens **Route profiles**: profile rows marked by source (“mine”, “from the operator · Office · updated today”, “from a link”) and “✓ active”; a tap makes a profile active. The operator’s profile comes from the node inside the session (protocol §10.3, `lists_inline`) and updates itself, so it is **read-only**: Lists has no add, delete, clear, import or zone editor, the editor fields are locked, and above the zones it says “The operator’s profile is read-only: it updates from the node” with **Make a copy**. The copy becomes the user’s own profile named “RU direct (copy)”, its services are “mine”, and it becomes active at once. **+ Import profile** takes a `loft://routes/…` link or a `.loft` file with a profile; it is added to the list and the user’s own rules are left alone.
+**Route profiles.** A profile groups routing zones, services, exclusions and local DNS settings. Only one profile is active at a time. In **Lists**, select **Profile · RU direct ›** to open **Route profiles**. Each row shows the source (“mine”, “from the operator · Office · updated today” or “from a link”). A check mark identifies the active profile. Select a row to activate it.
 
-**Product.** A **zone** is a policy: through Loft or around Loft, plus an optional list URL. A **service** (name + CIDRs) only belongs to a zone. Direction is not a field on the row. Built-in zones are Local (around Loft, empty repo, seed LAN) and Global (through Loft, `global.bat`). Extra zones come from the zone editor. Files `global.bat`, `ru.bat`, `cn.bat` from [a3app/loft-routes](https://github.com/a3app/loft-routes) are catalogs, not zones: the user attaches a file to a zone’s repository.
+The **operator** label identifies a profile supplied by the node during a session (protocol §10.3, `lists_inline`). The client updates this profile automatically. It is **read-only**. In **Lists**, the editing fields are locked and the controls for adding, removing, clearing, importing and editing zones are hidden. The notice above the zones reads “The operator’s profile is read-only: it updates from the node”.
 
-**Kernel.** The system table has two CIDR bags, derived from `zone.def`: through Loft (`viaSets`) into utun, around Loft (`bypassSets`) onto the remembered native hop. loft-priv diffs them (`--apply-split` / `--clear-split`). Through-loft CIDRs stay installed even when 0/1 owns the default: a more-specific around-loft prefix (LAN `10/8`, a regional list) would otherwise steal Global destinations. Equal prefixes: through Loft wins. Ignore rows punch a hole in the other bag; they do not delete a covering prefix. While TUN is up, loft-priv rejects `2000::/3` so Happy Eyeballs uses IPv4 through Loft.
+Choose **Make a copy** to create and activate a personal profile named “RU direct (copy)”. Its services are marked “mine”. **+ Import profile** adds a profile from a `loft://routes/…` link or a `.loft` file and preserves your existing rules.
 
-**Protocol lists** (named sets from the controller, `use:` → via / direct / drop) stay a later revision. They do not appear as tabs. A later revision MAY import a controller list into a zone without wiping `source: me`.
+**Zones and services.** A **zone** is a policy: through Loft or around Loft, plus an optional list URL. A **service** (name + CIDRs) only belongs to a zone. Direction is not a field on the row. Built-in zones are Local (around Loft, no repository, LAN included by default) and Global (through Loft, `global.bat`). Extra zones come from the zone editor. Files `global.bat`, `ru.bat`, `cn.bat` from [a3app/loft-routes](https://github.com/a3app/loft-routes) are catalogs, not zones: the user attaches a file to a zone’s repository.
 
-**Toggle.** Zones are configuration. They enter the table only while split is on. Off: extra routes are removed; the machine behaves as without split.
+**System routes.** The client derives two sets of CIDR ranges from `zone.def`. Traffic for `viaSets` goes through utun. Traffic for `bypassSets` uses the original gateway. loft-priv applies only the changes (`--apply-split` / `--clear-split`). The client installs routes through Loft even when 0/1 covers the default route. Otherwise, a more specific bypass prefix (such as LAN `10/8` or a regional list) could take precedence over a Global route. For identical prefixes, the route through Loft takes priority. Exclusions override the other set without removing its broader prefix. While TUN is active, loft-priv rejects `2000::/3` so Happy Eyeballs uses IPv4 through Loft.
 
-**Direct next-hop.** The same snapshot TUN already takes before claiming `0.0.0.0/0` (hold/restore need a place to return Internet). Split does not take a second snapshot. Around Loft installs narrower routes on that next-hop.
+**Protocol lists** (named sets from the controller, `use:` → via / direct / drop) are planned for a later version. They do not appear as tabs. A later revision MAY import a controller list into a zone without wiping `source: me`.
 
-Around Loft works **while Loft is closed**: hold shut the default; LAN and regional portals still go to the remembered gateway. Through Loft without a live TUN is removed (there is nowhere to send).
+**Split routing switch.** Enabling split routing adds the zone routes to the system routing table. Disabling it removes those routes but preserves the zone settings.
 
-| Bag | Split on, loft live | Split on, loft closed | Split off |
+**Direct gateway.** Before TUN takes over `0.0.0.0/0`, the client saves the original gateway so it can restore the default route later. Split routing reuses that gateway for more specific direct routes.
+
+Direct routes remain available after the tunnel disconnects. Even when Hold blocks the default route, LAN traffic and regional sites still use the saved gateway. Routes through Loft are removed when no TUN interface is active.
+
+| Routes | Split routing on, tunnel connected | Split routing on, tunnel disconnected | Split routing off |
 |-----|---------------------|-----------------------|-----------|
 | **Through Loft** (`zone.def` true) | into utun | removed | removed |
 | **Around Loft** (`zone.def` false) | remembered native | remembered native | removed |
 | Default | TUN / hold | hold or native | as before |
 
-Snapshot: when split turns on, if default is still native, remember it now. If loft already holds default, take the snapshot from the last open. No snapshot: “remember when loft takes default”.
+When split routing starts, Loft saves the current system gateway if it still handles the default route. If Loft already manages that route, it uses the gateway saved on the last connection. If none was saved, Loft records it the next time it takes over the default route.
 
-**Shared SOCKS.** One entry `:1080`. If split is on, the same zone-derived bags. If off, all SOCKS into the live loft (route owner or first live). Shared off: a port per profile; the application chooses the outbound.
+**Shared SOCKS.** Connections share port `:1080`. With split routing enabled, SOCKS traffic follows the zone rules. Otherwise it uses the session that manages the default route or the first active session. When sharing is disabled, each profile has its own port and the application chooses which one to use.
 
 ### 5.1 File format
 
@@ -217,13 +221,13 @@ Export:
 
 Import: `.bat`, `.txt`, `.loft-routes`. A legacy mixed file splits `| via` into Global and `| bypass` into Local. A plain Keenetic file asks which zone. A file with `REM zone:` fills that zone.
 
-These files are local route tables. They are distinct from controller address lists (`use:` in `client.yaml`), which the protocol publishes. A later revision MAY import a controller list into the same table.
+These files are local route tables. They differ from controller address lists (`use:` in `client.yaml`), which the protocol publishes. A later revision MAY import a controller list into the same table.
 
 ### 5.2 Repository
 
-Each zone has its own repository: a URL of a raw `.bat` (GitHub and similar). Optional. Auto-update once a day for that zone. Lines from the repo are marked `source: repo` on that zone. An update leaves `source: me` rows in place. A zone with an empty URL has no list.
+Each zone has its own repository: a URL of a direct link to a `.bat` file (GitHub and similar). Optional. Auto-update once a day for that zone. Lines from the repo are marked `source: repo` on that zone. An update leaves `source: me` rows in place. A zone with an empty URL has no list.
 
-The URL field is short, with a **Lists** button on the right. That opens the catalog in [a3app/loft-routes](https://github.com/a3app/loft-routes): `catalog.json`. Picking a row fills the URL. A custom URL still pastes by hand.
+The URL field is short, with a **Lists** button on the right. That opens the catalog in [a3app/loft-routes](https://github.com/a3app/loft-routes): `catalog.json`. Picking a row fills the URL. You can also paste a custom URL.
 
 ```
 https://raw.githubusercontent.com/a3app/loft-routes/main/catalog.json
@@ -244,36 +248,36 @@ The lists window is one catalog of named services, grouped by **zone**, not by d
 | **Local** | LAN and regional lists (ru, cn, ir, kz, by) | around Loft |
 | **Global** | world services (YouTube, ChatGPT, …) | through Loft |
 
-A route belongs to a zone. Direction lives only on the zone: through Loft or around Loft. Every service in the zone follows that. Flip the zone, the whole list moves. A one-off exception is another zone (or move the service).
+Each service inherits its zone’s direction. Changing the direction affects the entire list. To make an exception, move a service to another zone or create a new zone for it.
 
-Each zone has its own repository URL. Local ships with one service, LAN (`10.0.0.0/8` `172.16.0.0/12` `192.168.0.0/16`). A Russia user picks `ru.bat` for Local; a China user picks `cn.bat`. Built-in zones cannot be renamed or deleted; direction and repository can change. Deleting a user zone moves its services to Global.
+Each zone has its own repository URL. Local ships with one service, LAN (`10.0.0.0/8` `172.16.0.0/12` `192.168.0.0/16`). Users in Russia can select `ru.bat` for Local. Users in China can select `cn.bat`. Built-in zones cannot be renamed or deleted; direction and repository can change. Deleting a user zone moves its services to Global.
 
 A loft-routes catalog file is one list. The zone it fills is the zone whose repository URL points at it.
 
 ### 5.4 Windows
 
-Three doors to the catalog: Settings → Route → **Lists**; status window footer **Lists**; menu Tools → **Routes**. Tools also has a **Split routing** check that installs the lists, same toggle as Settings.
+Open the catalog from Settings → Route → **Lists**, the **Lists** button at the bottom of the status window, or Tools → **Routes**. The **Split routing** command in Tools controls the same setting as the switch in Settings.
 
-Settings Route: a real toggle (install the lists) and a gold **Lists** ghost. The row is not a click-through.
+In Route settings, the switch applies the lists. Click the gold **Lists** button to open the catalog. Clicking elsewhere on the row has no effect.
 
 Catalog window, 440 × ~600:
 
-1. Title + the same split toggle. Caption of the remembered direct hop.
+1. The header shows the split routing switch and the saved gateway for direct connections.
 2. Zone tabs (Local, Global, then any added), each with a service count. **Zones** opens the zone editor.
-3. Mute policy line: `Local · around Loft`. Direction is not a control on this screen.
+3. A read-only line shows the zone and direction, for example `Local · around Loft`.
 4. Search field, filters the open zone by service name.
-5. Rows: name, first CIDRs, count, source (repo / mine). Ignore entries are not in this list (item 8). A click selects a row, ⌘-click adds or removes one, ⇧-click selects a range, ⌘A selects all. Double-click edits name, networks, zone. Right-click opens **Edit… / Delete** (“Delete (N)” with several selected). No through/around on the row.
-6. Under the table: **+ −**, the link **Ignore · N ›** and a **⋯** button (Select All / Clear Zone…). Plus: add a service or an ignore (network, name, zone, kind Route / Ignore). An ignore CIDR stays out of the kernel table and is subtracted from imported rows of the same zone on pull. Saving a repo row after deleting CIDRs promotes those CIDRs to the zone ignore set.
+5. Rows: name, first CIDRs, count, source (repository / mine). Ignore entries are not in this list (item 10). A click selects a row, ⌘-click adds or removes one, ⇧-click selects a range, ⌘A selects all. Double-click edits name, networks, zone. Right-click opens **Edit… / Delete** (“Delete (N)” with several selected). No through/around on the row.
+6. Under the table: **+ −**, the link **Ignore · N ›** and a **⋯** button (Select All / Clear Zone…). Plus: add a service or an ignore (network, name, zone, kind Route / Ignore). An ignore CIDR stays out of the kernel table and is subtracted from imported rows of the same zone on pull. Saving a repo row after deleting CIDRs adds those networks to the zone’s exclusions.
 7. Footer: Import / Export / Repository. Repository edits the **open zone’s** list URL (field + Lists picker), auto-update, and pull.
 8. **Deleting.** Minus, the ⌫ key, Delete in the menu or **Delete service** in the editor remove the selection at once, without asking. A banner above the bar shows “Deleted: YouTube · ⌘Z · **Undo**” for 5 s; ⌘Z works while it is up. A repo service leaves its CIDRs in the zone ignore set, or the next pull would bring it back; the banner adds “list networks moved to ignore”. Own services are gone for good.
 9. **Clear Zone…** (in ⋯) opens a sheet: “Clear Global?”, buttons **Only Mine (N)**, **Everything, Including the List (M)**, Cancel. “Everything” unlinks the zone’s list: URL and auto-update are turned off. Ignore entries stay. With no repo services the sheet has one button, **Delete All (N)**. Afterwards, the same Undo banner.
 10. **Ignore** is its own screen in the same window: “Global · Ignore”, the line “These networks are never routed and don’t come back when the list updates”, CIDR rows (monospace) with the service name on the right. Selection and menu work the same; minus and ⌫ **restore** the selected networks (the ignore entry goes, the network returns with the next pull). Plus adds an ignore entry, ⋯ has Select All / Clear Ignore… (a sheet asks first). Back at the bottom.
 
-Zone editor: rows are name, direction, service count, built-in mark, list file if a repo is set. No extra caption — the name is the name. Plus adds a zone (name, direction, optional URL). Click a row to edit. Built-in: name locked, direction and repository editable. User zone: rename, direction, repository, delete (services → Global). Direction (Through Loft / Around Loft) lives only here and on add-zone.
+Zone editor: rows are name, direction, service count, built-in mark, list file if a repo is set. The name serves as the row label. Plus adds a zone (name, direction, optional URL). Click a row to edit. Built-in: name locked, direction and repository editable. User zone: rename, direction, repository, delete (services → Global). Direction (Through Loft / Around Loft) lives only here and on add-zone.
 
 Import of a legacy mixed loft-routes file puts `| via` in Global and `| bypass` in Local. A repo URL fills its zone; `| via` / `| bypass` in that file are ignored. A file with `REM zone:` fills that zone. `REM ignore 104.16.0.0/12` (and a service named `ignore`) lands in the zone ignore set, not as a route.
 
-Empty zone: mute line, no fake rows.
+An empty zone shows a short message in place of service rows.
 
 ### 5.5 Store
 
@@ -315,10 +319,10 @@ cidr: 104.16.0.0/12
 
 ```
 NSStatusItem (L + lamp window)
-  └ popover 300 × auto  (always one session)
+  └ popover 300 × auto  (one primary session)
        ├ title: Connected  0:12  |  No active connections
        ├ subtitle: lamp-dot + profile name
-       ├ Connect / Disconnect  |  Retry on error
+       ├ Connect / Disconnect / Cancel  |  Retry on error
        ├ Reset routes  (when hold is armed)
        ├ Connection ›  (NSMenu of profiles)
        ├ External IP  (pref on by default)
@@ -344,7 +348,7 @@ Settings             — General: login, Dock, simple, rate, language, updates, 
 Split                — catalog tabs Local / Global (+ extras), mute `Local · around Loft`,
                        search, service rows without via/bypass, ignore entries, zone editor, Keenetic+loft import
 About                — client version, caption **protocols**, three spec rows
-                       (loft/1.0, SSTP, VLESS), blurb, colophon A³. Idle pill **Check for
+                       (loft/1.0, SSTP, VLESS), a short description, colophon A³. Idle pill **Check for
                        updates** until the user taps it; then checking / current
                        / Update to N / download / install / relaunch. Launch
                        check (Settings) is a separate offer: Update / Later /
@@ -368,19 +372,19 @@ The icon is an L as a template (the system tints the body). The window is a sepa
 | connected | template | lamp `#E8B84A`, slight glow |
 | error | template | red `#E24B4B`, glow |
 
-In multi: yellow if any session is live; red if any session is in error (red wins). Closing all: the window goes dark.
+In multiple-connection mode, the window lights up yellow when any session is active. An error in any session takes priority and turns the window red. The light goes out when all sessions close.
 
 Implementation: `NSStatusItem` with a custom view or a composite image (template body + coloured rect of the window). The whole glyph is never filled copper.
 
 ### 7.1 Popover
 
-One main session. Title is **Connected** plus uptime, or **No active connections**. Subtitle is a lamp-dot and the profile name. The action is Connect / Disconnect / Cancel / Retry. Rows: Connection, optional External IP, Overlay (TUN badge when the tunnel is up), Route, SOCKS5. Footer: Open Loft | Settings | Quit. Reset routes appears when hold is armed.
+One main session. Title is **Connected** plus uptime, or **No active connections**. Subtitle is a lamp-dot and the profile name. The action is Connect / Disconnect / Cancel / Retry. Rows: Connection, optional External IP, Overlay (TUN badge when the tunnel is active), Route, SOCKS5. Footer: Open Loft | Settings | Quit. Reset routes appears when hold is armed.
 
-**Several on: accordion.** Below the main session, the other sessions that are up, connecting or failed are collapsed rows: lamp-dot, name, uptime (or the error), a small Disconnect (Cancel while connecting, Retry when failed). A click on a row makes it the main session, the same as picking it in the Connection menu (shared SOCKS and default route follow it); the previous one collapses. Sessions that are off are only in Connections. Simple view has no accordion.
+With **Several** enabled, the panel shows other active, connecting and failed sessions in collapsed rows below the main session. Each row has a status light, name, uptime or error, and a Disconnect, Cancel or Retry button. Click a row or select a profile from Connection to make it the main session. Shared SOCKS and the default route follow the selection, and the previous row collapses. Disconnected profiles appear only in Connections. Simple view hides the extra rows.
 
-Connection opens an `NSMenu` of profiles (check on the current one, status open/closed/failed). It is not a second popover list.
+Connection opens an `NSMenu` of profiles. A checkmark identifies the selected profile, and each row shows whether it is connected, disconnected or failed.
 
-The popover follows system appearance. Brand accent is the lamp (yellow / red). The popover itself is not filled with brand colour.
+The popover uses the system appearance. Only the status indicator uses the yellow and red brand colors.
 
 ---
 
@@ -398,18 +402,18 @@ This screen does not mention peer, SHA-256, or revocation.
 
 ## 9. Main window
 
-Dark ink `#1A1714`, snow text, lamp only on connected. System Settings is not copied.
+Dark ink `#1A1714`, white text, lamp only on connected. System Settings is not copied.
 
-One main session, the same accordion as the popover when Several is on:
+The main window shows one session in detail. With Several enabled, it uses the same expandable rows as the popover.
 
-- Header: mark + `loft` + pill `Connected: name 0:12` / `Not connected` (the pill opens Connections)
+- Header: mark + `loft` + pill `Connected: name 0:12` / `Not connected` (the status indicator opens Connections)
 - Large Connect / Disconnect (lamp fill when on)
 - Three cards: OVERLAY · FRONT · SOCKS5
 - Sparkline up/down, no gallery of countries
 - Several on: the other live sessions as collapsed rows (see 7.1)
 - Footer: Journal / Reset routes / Lists / Settings
 
-**Simple view.** Toggle in Settings. Popover, status, list, edit: name and Connect/Disconnect (plus changing connection from the menu). No overlay IP, front, SOCKS, spark, TUN badge, GET/WS, or path. List without the “Several” toggle. Settings, split, import/export stay as they are.
+**Simple view** is available in Settings. The popover, status window, list and editor show the profile name and connection button. The menu still lets you switch profiles. The overlay IP, transport, SOCKS, traffic graph, TUN badge, GET/WS, path and Several switch are hidden. Settings, split routing, import and export remain available.
 
 ---
 
@@ -466,7 +470,6 @@ Canonical locale is English. Copy lives in [`lang/`](../lang/) — one `{code}.l
 | split.repo.pick | Lists (button next to the URL) |
 | split.lists | List catalog |
 | split.lists.body | From the loft-routes repository. You can still paste any URL. |
-
 | route.reset | Reset routes (Settings footer) |
 | route.held | route closed |
 | pop_connect / disconnect | Connect / Disconnect |
@@ -477,7 +480,7 @@ Canonical locale is English. Copy lives in [`lang/`](../lang/) — one `{code}.l
 | about.vless | VLESS · tcp · tls |
 | about.blurb | From the street, ordinary HTTPS. Inside, a private network. |
 | about.sig | A3 |
-| about.upd | One pill, vertically centered between the blurb and the colophon. Idle until tap: Check for updates. Then checking / current / Update to N / download % / install. No GitHub on open. No status line above it. |
+| about.upd | The update button sits between the description and the signature. It reads “Check for updates” until clicked. The button then shows the result, the available version or the download and installation progress. Opening About does not contact GitHub. There is no separate status line. |
 | pref.upd | Check for updates at launch |
 | upd.offer.title | loft update |
 | upd.later | Later |
@@ -487,24 +490,24 @@ Vocabulary on these surfaces: overlay, loft, front, key. About is two lines and 
 
 ---
 
-## 11. Chrome
+## 11. Window layout
 
 | Surface | Size | Notes |
 |---------|------|-------|
-| Popover | 300 × hug | `NSPopover.behavior = .transient` |
-| Main | 400 × 560 | hidden titlebar, traffic lights. Simple view — hug. |
+| Popover | 300 × auto | `NSPopover.behavior = .transient` |
+| Main | 400 × 560 | Hidden title bar with standard window controls. Height adjusts to the content in Simple view. |
 | Onboarding | 440 × 520 | centered, not resizable |
-| Edit | 440 × hug | name, type, tabs; overlay-scrolls fields if taller than the screen. Save stays pinned. VLESS TLS/REALITY and TCP/XHTTP share one row. |
-| Settings | 480 × hug | sheet on main |
-| About | 360 × 448 | version, protocols caption + spec rows tight under it, blurb, GitHub update, A³ |
-| Offer | 360 × hug | launch found a newer DMG: Update / Later / don’t ask again |
+| Edit | 440 × auto | name, type, tabs; Scroll through fields if they exceed the screen height. Save stays pinned. VLESS TLS/REALITY and TCP/XHTTP share one row. |
+| Settings | 480 × auto | sheet on main |
+| About | 360 × 448 | version, protocols caption + spec rows tight under it, a short description, GitHub update, A³ |
+| Offer | 360 × auto | launch found a newer DMG: Update / Later / don’t ask again |
 
-Windows and popover **hug** their content. The client has no permanent scroll gutter. If a list outgrows the window: system overlay (`NSScrollView`, appears on gesture).
+Windows and the popover adjust to their content. If a list exceeds the available height, the system scroll bar (`NSScrollView`) appears during scrolling.
 
 UI type: Avenir Next Medium 13 / Demi 15 for headings / Regular 13 for secondary. Mono for key and IP: SF Mono 12.
 
 ---
 
-## 12. v1 out
+## 12. Outside the scope of version 1
 
-Network map, country picker, account/password, Windows tray in this tree. Windows is a separate `clients/windows`. Split-tunnel as a product name is out; split routing as specified in §5 is in.
+Version 1 omits the network map, country picker and account-based sign-in. The Windows notification area belongs to the separate client in `clients/Windows`. Section 5 describes the feature called “Split routing” in the interface.

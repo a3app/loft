@@ -2,28 +2,28 @@
 
 [English](README.md) · **Русский** · [中文](README_zh.md)
 
-Приложение для телефона + `VpnService`. Сессию ведёт Go-код из [`clients/mobile`](../mobile/). **Java 17**, не Kotlin: gomobile уже отдаёт Java.
+Приложение для Android использует `VpnService`. Сеансом управляет ядро на Go из [`clients/mobile`](../mobile/). Приложение написано на **Java 17** и напрямую использует Java-интерфейсы, которые генерирует gomobile.
 
-Протокол: [docs/protocol.md](../../docs/protocol.md). Интеграция: [docs/android.md](../../docs/android.md). URI импорта: [docs/share.md](../../docs/share.md). UX: [design/DESIGN_ru.md](design/DESIGN_ru.md). Макет телефона: [design/index.html](design/index.html). Макет TV: [design/tv/](design/tv/).
+Протокол: [docs/protocol_ru.md](../../docs/protocol_ru.md). Интеграция: [docs/android_ru.md](../../docs/android_ru.md). Ссылки для импорта: [docs/share_ru.md](../../docs/share_ru.md). UX: [design/DESIGN_ru.md](design/DESIGN_ru.md). Макет телефона: [design/index.html](design/index.html). Макет для телевизора: [design/tv/](design/tv/).
 
-Оверлей — полноценная сеть Android: одна системная строка VPN, `protect(fd)` на каждом сокете фронта, `NetworkCallback` → `NotifyPathChange` (свежий `0x02`, тот же `instance_id`). Dual-stack берётся из Snapshot. Фронты: get, ws, h2, quic, h3, l3. `connect` есть только на ноде.
+Android использует одно системное VPN-подключение через `VpnService`. Клиент вызывает `protect(fd)` для транспортных сокетов и получает настройки IPv4 и IPv6 из `Snapshot`. При смене сети `NetworkCallback` вызывает `NotifyPathChange`. Для GET клиент заново открывает соединения с прежним идентификатором сеанса. Самостоятельные mux-транспорты возобновляют сеанс через `0x02` с прежним `instance_id`. Поддерживаются GET, WS, H2, QUIC, H3 и L3.
 
-## Дерево
+## Структура проекта
 
 ```
 clients/Android/
   design/                  спецификация UX и HTML-макет телефона
-  design/tv/               макет с дивана
+  design/tv/               спецификация интерфейса и HTML-макет для телевизора
   emulator/                содержимое macOS loft.app / loft-tv.app / loft-gtv.app
   app/src/main/java/app/loft/android/
-    LoftVpnService.java    tun ↔ Engine, путь, dual-stack, protect
+    LoftVpnService.java    tun ↔ Engine, смена сети, IPv4 и IPv6, protect
     MainActivity.java      Главная / Подключения / Настройки
     EditActivity.java      loft / SSTP / VLESS / Trojan
     ScanActivity.java      QR с камеры, вставка, файл
-  ../mobile/               общий движок Go
+  ../mobile/               общее ядро на Go
 ```
 
-minSdk **26** (GUI / канал уведомлений). AAR движка собирается под API **24**. targetSdk **36**. `.so` для arm64 совместимы со страницами 16 КиБ.
+Для интерфейса и каналов уведомлений нужен Android с уровнем API не ниже **26** (minSdk). Целевой уровень API — **36** (targetSdk). Библиотека ядра в формате AAR рассчитана на API **24**. Библиотеки `.so` для arm64 поддерживают страницы памяти размером 16 КиБ.
 
 ## Сборка
 
@@ -32,7 +32,7 @@ make android                 # из корня репозитория; нуже�
 # или: make -C clients/Android
 ```
 
-Результат: `dist/clients/Android/app-debug.apk`, `app-tv-debug.apk`, `loft.app`, `loft-tv.app` и `loft-gtv.app`. Промежуточные файлы остаются в `dist/clients/Android/gradle/`, а не в `clients/Android/`. Три лаунчера для macOS, у каждого свой AVD; serial закреплён за своим AVD, поэтому их можно запускать одновременно. На TV стрелки работают как D-pad.
+Сборка создаёт файлы `dist/clients/Android/app-debug.apk`, `app-tv-debug.apk`, `loft.app`, `loft-tv.app` и `loft-gtv.app`. Промежуточные файлы сохраняются в `dist/clients/Android/gradle/` за пределами каталога исходного кода `clients/Android/`. Каждое из трёх приложений для macOS выбирает своё виртуальное устройство Android (AVD) по серийному номеру, поэтому все три эмулятора можно запустить одновременно. В эмуляторе телевизора клавиши со стрелками заменяют кнопки пульта.
 
 | App | AVD | Образ | APK | Activity |
 |--|--|--|--|--|
@@ -40,6 +40,6 @@ make android                 # из корня репозитория; нуже�
 | `loft-tv.app` | `loft-tv` | AOSP Android TV API 36 x86_64, `tv_1080p` | TV | `TvActivity` |
 | `loft-gtv.app` | `loft-gtv` | Google TV API 36 x86_64, `tv_1080p` | TV | `TvActivity` |
 
-AVD для TV создаются один раз: `make -C clients/Android avds` (`emulator/setup-avds`). В AOSP нет Chrome; в образе телефона роль Browser играет WebView Shell. На Intel Mac с AMD GPU используется SwiftShader (`-gpu swiftshader_indirect`): с host GLES окно остаётся чёрным. Журналы: `~/Library/Logs/loft-emulator.log`, `loft-tv-emulator.log`, `loft-gtv-emulator.log`.
+Чтобы создать виртуальные телевизоры, один раз выполните `make -C clients/Android avds` (`emulator/setup-avds`). В AOSP нет Chrome, поэтому в эмуляторе телефона кнопка Browser открывает WebView Shell. На компьютерах Mac с процессором Intel и видеокартой AMD используется SwiftShader (`-gpu swiftshader_indirect`), поскольку с системным GLES экран остаётся чёрным. Журналы эмуляторов записываются в `~/Library/Logs/loft-emulator.log`, `loft-tv-emulator.log` и `loft-gtv-emulator.log`.
 
-Id: телефон `app.loft.android`, TV `app.loft.android.tv`. Тип VPN: `VpnService`. Одна системная строка VPN на устройство. Flavor `tv` — Leanback. Канал `github` (по умолчанию) — Dist/sideload с обновлением из самого приложения; `store` — для Play, код обновления из него вырезан. `make -C clients/Android release` подписывает сборку ключом `secrets/android-github.p12` и выдаёт `loft-android-{ver}.apk` и `loft-androidtv-{ver}.apk`. Первый ключ: `make -C clients/Android github-key`.
+Идентификатор приложения для телефонов — `app.loft.android`, для телевизоров — `app.loft.android.tv`. Через `VpnService` приложение регистрирует одно VPN-подключение на каждом устройстве. Вариант `tv` использует Leanback (`LEANBACK_LAUNCHER`). Сборка `github` (по умолчанию) рассчитана на установку из APK и поддерживает обновление из приложения. В сборку `store` для Google Play модуль обновления не входит. Чтобы создать ключ подписи, один раз выполните `make -C clients/Android github-key`. Команда `make -C clients/Android release` собирает файлы `loft-android-{ver}.apk` и `loft-androidtv-{ver}.apk` и подписывает их ключом из `secrets/android-github.p12`.

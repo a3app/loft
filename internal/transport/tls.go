@@ -214,7 +214,7 @@ func ClearOriginLowat(r *http.Request) {
 	standClearLowat(tcpOf(c))
 }
 
-// dialTLS dials TCP, injects session HMAC, and completes uTLS. Mask is tried when advertised.
+// dialTLS dials TCP, injects session HMAC, and completes uTLS.
 func dialTLS(addr, sni, fingerprint string, insecure bool, token []byte) (net.Conn, error) {
 	return dialTLSALPN(addr, sni, fingerprint, insecure, token, []string{"h2", "http/1.1"})
 }
@@ -232,15 +232,16 @@ func dialTLSALPN(addr, sni, fingerprint string, insecure bool, token []byte, alp
 	return dialTLSALPNContext(ctx, addr, sni, fingerprint, insecure, token, alpn)
 }
 
-// dialTLSALPNContext is dialTLSALPN bound to ctx.
-// Order: if the SNI is the decoy site's name rather than the node's, the
-// node answers with mask records, so go straight to the mask dial.
-// Otherwise dial TCP, apply the canary policy cached for addr (Fat: use the
-// Chrome fingerprint instead of the small Go one; Split: send ClientHello in
-// two TLS records; or disorder, when the client turned it on), stamp
-// session_id, and handshake. If the handshake fails the
-// way a mask certificate makes ordinary TLS fail, retry once as mask.
+// dialTLSALPNContext uses ordinary TLS, even if a cached origin matches sni.
 func dialTLSALPNContext(ctx context.Context, addr, sni, fingerprint string, insecure bool, token []byte, alpn []string) (net.Conn, error) {
+	return dialFrontTLS(ctx, addr, sni, config.Outbound{Fingerprint: fingerprint}, insecure, token, alpn)
+}
+
+// dialFrontTLS uses the outbound that resolveTLS read. A node may publish its
+// own certificate name as a fallback origin in Status. Neither that cache entry
+// nor a dial by IP should override the profile's TLS verification policy.
+func dialFrontTLS(ctx context.Context, addr, sni string, o config.Outbound, insecure bool, token []byte, alpn []string) (net.Conn, error) {
+	fingerprint := o.Fingerprint
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -252,7 +253,7 @@ func dialTLSALPNContext(ctx context.Context, addr, sni, fingerprint string, inse
 	if len(alpn) == 0 {
 		alpn = []string{"h2", "http/1.1"}
 	}
-	if len(token) > 0 && maskOnDecoySNI(addr, sni) {
+	if insecure && len(token) > 0 && maskOnDecoySNI(addr, sni, o.Decoy) {
 		return dialMaskContext(ctx, addr, sni, fingerprint, token, CachedMaskPub(addr), alpn)
 	}
 	raw, err := protect.DialContext(ctx, "tcp4", addr)
@@ -281,9 +282,6 @@ func dialTLSALPNContext(ctx context.Context, addr, sni, fingerprint string, inse
 	protect.Trace("TLS", start, err)
 	if err != nil {
 		raw.Close()
-		if maskHandshake(err) && maskOnDecoySNI(addr, sni) {
-			return dialMaskContext(ctx, addr, sni, fingerprint, token, CachedMaskPub(addr), alpn)
-		}
 		return nil, err
 	}
 	noteKEX("tls")
@@ -302,22 +300,6 @@ func tlsRecordFailure(err error) bool {
 	var op *net.OpError
 	return errors.As(err, &op) && (op.Op == "local error" || op.Op == "remote error") &&
 		op.Err != nil && op.Err.Error() == "tls: bad record MAC"
-}
-
-// maskHandshake reports whether err looks like a mask CertificateVerify failure.
-// A mask certificate does not verify like an ordinary one, so plain TLS to
-// a mask node fails with one of these messages.
-func maskHandshake(err error) bool {
-	if err == nil {
-		return false
-	}
-	s := err.Error()
-	return strings.Contains(s, "Ed25519") ||
-		strings.Contains(s, "invalid signature") ||
-		strings.Contains(s, "certificate verify") ||
-		strings.Contains(s, "expected an Ed25519") ||
-		strings.Contains(s, "x509:") ||
-		strings.Contains(s, "tls: bad certificate")
 }
 
 // finishClientHello applies ALPN and session_id (sid v3 when maskPub is
@@ -549,7 +531,7 @@ func (s *splitHelloConn) Write(p []byte) (int, error) {
 }
 
 // httpClient is the HTTP/2 client GET uses. ReadIdleTimeout is 0 so idle ping cannot kill the conn.
-// TLS goes through dialTLSContext, so the GET front gets the same browser
+// TLS goes through dialFrontTLS, so the GET front gets the same browser
 // ClientHello and session_id as the other fronts. A plain http:// URL (tests,
 // a local proxy) gets a stock transport.
 func httpClient(o config.Outbound, token string) (*http.Client, error) {
@@ -582,7 +564,7 @@ func httpClient(o config.Outbound, token string) (*http.Client, error) {
 		ReadIdleTimeout:  idlePing,
 		MaxReadFrameSize: 1 << 20,
 		DialTLSContext: func(ctx context.Context, network, _ string, _ *tls.Config) (net.Conn, error) {
-			return dialTLSContext(ctx, addr, sni, o.Fingerprint, insecure, tok)
+			return dialFrontTLS(ctx, addr, sni, o, insecure, tok, nil)
 		},
 	}
 	return &http.Client{Transport: t2}, nil

@@ -1048,6 +1048,9 @@ final class SettingsWindowController: NSWindowController {
         default:
             pref("login", "login_d", engine.store.login)
             dockRow()
+            if ControlStatus.available {
+                pref("control_status", "control_status_d", ControlStatus.enabled)
+            }
             pref("simple", "simple_d", engine.store.simple)
             rateRow()
             langRow()
@@ -1083,6 +1086,7 @@ final class SettingsWindowController: NSWindowController {
             engine.store.diag = on
             LoftLog.shared.diag = on
         case "socks_share": engine.store.sharedSocks = on
+        case "control_status": ControlStatus.enabled = on
         case "login":
             engine.store.login = on
             AppDelegate.shared?.setLogin(on)
@@ -1142,6 +1146,7 @@ final class SettingsWindowController: NSWindowController {
         commitSocksPort()
         commitExtIPURL()
         let loginWas = engine.store.login
+        if ControlStatus.enabled { ControlStatus.enabled = false }
         engine.store.restoreDefaults()
         if loginWas { AppDelegate.shared?.setLogin(false) }
         LoftLog.shared.diag = engine.store.diag

@@ -2,62 +2,82 @@
 
 **English** · [Русский](README_ru.md) · [中文](README_zh.md)
 
-Web administration of one loft server is provided: the node, its networks and members, IP addresses and upstream channels, domains with DNS records and certificates, mail, packages, and panel users. The aim is that a loft server may be installed and configured without files being edited by hand.
+loft-panel is a web interface for configuring a single loft server. Use it to manage the node, networks, members, IP addresses, upstream connections, DNS records, domains, certificates, mail, packages and panel users without editing configuration files manually.
 
-UX spec: [design/DESIGN.md](design/DESIGN.md). Interactive mock: [design/index.html](design/index.html). HTTP `/api/`: [docs/panel-api.yaml](../../docs/panel-api.yaml) (OpenAPI 3.1, Bearer `lpt_`).
+[Interface specification](design/DESIGN.md) · [Interactive prototype](design/index.html) · [HTTP API](../../docs/panel-api.yaml) (`/api/`, OpenAPI 3.1, Bearer tokens with the prefix `lpt_`)
 
-## Status
+## Features
 
-First working slice. Real today:
+Use the setup code to create the first owner account.
 
-- sign-in, sessions, first owner by setup code, `loft-panel passwd` / `users`;
-- **Segments**: the node's `network.conf` in the switch view and the config editor, apply by live reload (the node re-reads the files; only affected members reconnect) and automatic rollback;
-- new members get a real `lt_` key in `members.keys`; removed members lose theirs on apply; the link, QR and `.loft` can be shown again: the panel reads the key from the node and keeps no copy;
-- node state on the overview;
-- the setup wizard: owner, domain and DNS (Cloudflare, DigitalOcean, Namecheap or by hand; the panel creates A/AAAA and CAA), Let’s Encrypt certificates, first member, first packages;
-- **Domains**: zones, DNS records (through a provider’s API or by hand, with a check of manual records), Let’s Encrypt certificates (HTTP-01 and DNS-01) and PEM upload; auto A/AAAA follow the server’s addresses;
-- **Packages**: install, upgrade, switch off and remove packages from a closed catalog (Telegram MTProto proxy, WireGuard, OpenVPN, ZeroTier, fail2ban; the node, nginx and SSTP as the base), with the job log on the page;
-- **loft node**: node.conf from the screen (listen, fronts, web servers behind the node, masking, paths, relays, CDN ranges, shared token, session log), address lists, node token change, the service log; who is online, from the node’s status file;
-- **Users**: roles with a section × none/view/change matrix (checked on every request), invitations, API tokens (`Authorization: Bearer lpt_…`), sessions, a log of changes;
-- **Internet**: connections (WireGuard, SSTP, OpenVPN, ZeroTier, HTTP/HTTPS/SOCKS5 proxies, Xray) and exit rules; connection priorities — a default policy (host adapter and every exit channel), no-access, extra access policies and assignment; server addresses and routes (a change is undone after 2 minutes unless confirmed);
-- **Mail**: mail domains, mailboxes, DNS records and the certificate of mail.<domain> (when the mail package is installed);
-- **System**: fail2ban, encrypted backups and Linux accounts;
-- **Update from releases**: node and panel from GitHub Releases, checked against SHA256SUMS, rolled back if the services do not come up.
+- Sign in and manage sessions in the panel. The CLI also provides `loft-panel passwd` and `loft-panel users`.
+- **Segments** lets you edit `network.conf` in the switch view or the configuration editor. The node reloads the file without restarting. Only affected members reconnect. The panel supports automatic rollback.
+- Applying membership changes creates or removes `lt_` keys in `members.keys`. To display a link, QR code or `.loft` file again, the panel reads the key from the node without storing a separate copy.
+- The overview shows the current node status.
+- The setup wizard walks you through creating the owner account, configuring DNS, obtaining a Let’s Encrypt certificate, adding the first member and installing packages. The panel can create A, AAAA and CAA records through Cloudflare, DigitalOcean or Namecheap. You can also add them manually.
+- In **Domains**, manage DNS zones and records, request Let’s Encrypt certificates via HTTP-01 or DNS-01, or upload PEM files. The panel can update records through the provider’s API and verify records you add manually. It updates A and AAAA records when the server’s addresses change.
+- In **Packages**, install, upgrade, disable or remove packages and follow each job in the log. The catalog includes the Telegram MTProto proxy, WireGuard, OpenVPN, ZeroTier and fail2ban. The base installation includes the node, nginx and SSTP.
+- **loft node** lets you edit node.conf (listening addresses, transports, upstream web servers, masking, paths, relays, CDN ranges, shared token and session logging), manage address lists, rotate the node token and read the service log. The list of connected members comes from the node’s status file.
+- **Users** lets you set permissions for each section (no access, view or change), send invitations, manage API tokens (`Authorization: Bearer lpt_…`) and sessions, and review the change log. The panel checks permissions on every request.
+- In **Internet**, configure WireGuard, SSTP, OpenVPN, ZeroTier, Xray and proxies (HTTP, HTTPS or SOCKS5). Set exit rules and connection priorities, then assign the default policy (host adapter and all exits), deny access or use a custom policy. The panel reverts changes to server addresses and routes after two minutes unless you confirm them.
+- Once you install the mail package, use **Mail** to manage mail domains, mailboxes, DNS records and the certificate for `mail.<domain>`.
+- In **System**, configure fail2ban, create encrypted backups and manage Linux accounts.
+- **Updates from releases** downloads the node and panel from GitHub Releases and verifies them against SHA256SUMS. If the services fail to start, the panel rolls back the update.
 
-## Layout
+## Source tree
 
 ```
-server/cmd/loft-panel       web server, own user, no privileges
-server/cmd/loft-panel-adm   root helper (Linux), unix socket, fixed op list
+server/cmd/loft-panel       web server running under a dedicated unprivileged account
+server/cmd/loft-panel-adm   privileged Linux service with a Unix socket and a fixed set of operations
 server/panel/web            HTTP: /api, sign-in, embedded UI (ui/index.html + ui/live.js)
-server/panel/adm            what the helper does: network.conf, members.keys, systemctl
-server/panel/admproto       panel ↔ helper wire
-server/panel/catalog        the packages the panel may install (keys, apt names, GitHub binaries, repos, units)
-server/panel/auth           argon2id, sessions, login limits
+server/panel/adm            privileged operations on network.conf, members.keys and systemd services
+server/panel/admproto       protocol between the panel and the privileged service
+server/panel/catalog        package IDs, apt package names, GitHub binaries, repositories and systemd units
+server/panel/auth           Argon2id, sessions, login limits
 server/panel/store          users.json, settings.json
 server/panel/debian         install.sh, .deb, systemd units, nginx site
-lab/devstand                real panel + helper on a laptop (fake systemctl)
-server/panel/design         UX spec and mock
+lab/devstand                local test environment with a simulated systemctl
+server/panel/design         interface specification and prototype
 ```
 
-`web/ui/index.html` is generated: `make panel-ui` copies `design/index.html` and adds `live.js`, which swaps sample data for API calls where a backend exists. It also copies `en.js`, `zh.js` and `i18n.js` (Russian source, English and Simplified Chinese). The mock opened from disk stays a mock.
+`make panel-ui` generates `web/ui/index.html` from `design/index.html`. It adds `live.js`, which loads data from the API for features that have a server implementation. The build also copies `en.js`, `zh.js` and `i18n.js` for the English and Simplified Chinese translations of the Russian interface. Opening the prototype directly from disk displays sample data.
 
 ## Install
 
-The panel comes first and brings up the node: the tarball carries loft-node in `node/` and installs it when the server has none. On a server that already runs loft-node, the panel goes on top.
+Install the panel first. If the server does not already have loft-node, the installer uses the copy in the archive’s `node/` directory. On servers already running loft-node, it installs the panel alongside the existing node.
 
 ```bash
-make dist-panel     # dist/panel/linux-{amd64,arm64}: tarball with install.sh, and .deb
-sudo sh install.sh --host panel.example.net        # from the unpacked tarball
-sudo apt install ./loft-panel_VERSION_amd64.deb    # or the package (Depends: loft-node)
+make dist-panel
 ```
 
-Both create the `loft-panel` user, install nginx with the panel site on 127.0.0.1:8443, point the node's decoy there with `decoy_proxy enable` (`loft-panel-adm wire-node`; a decoy that is someone else's site is left alone), start both services and print the setup code. Re-running is the upgrade; `--uninstall` / `--remove` undo it.
-
-## Build and try
+Copy the archive from `dist/panel/linux-amd64/` to the server. For ARM64, replace `amd64` with `arm64` throughout. Run the following commands on the server.
 
 ```bash
-make panel          # loft-panel (host) and loft-panel-adm (linux)
+tar -xzf loft-panel-*-linux-amd64.tar.gz
+cd loft-panel-*-linux-amd64
+sudo sh install.sh
+```
+
+For a DNS name, run `sudo sh install.sh --host panel.example.net` instead. To use Debian packages, run `make dist-node dist-panel` on the build host and copy both matching `.deb` files to one directory on the server. In that directory run the following command.
+
+```bash
+sudo apt install ./loft-node_*_amd64.deb ./loft-panel_*_amd64.deb
+```
+
+On a new VPS with nginx, the installer uses a public IPv4 address assigned to a network interface. If the server has several addresses, select one with `--host`. Behind NAT, specify a domain name and forward traffic to the server. Upgrades preserve the address and certificate.
+
+Allow incoming traffic on TCP ports 80 and 443 in both the server and hosting provider firewalls. Before entering the setup code, check that your browser trusts the certificate at `https://<IP>/`. The panel requests a [160-hour IP address certificate](https://letsencrypt.org/docs/profiles/) using HTTP-01. If the first attempt fails, it retries after 15 minutes. It checks the certificate hourly and starts renewal 72 hours before it expires. Keep port 80 open. To check for errors, run `journalctl -u loft-panel -u loft-panel-adm -f`.
+
+In the wizard, choose an IP address or your own domain for client connections. If the [subdomain service](../../docs/panel-names.md) is configured, you can also request a randomly generated name. The panel remains accessible by IP unless you assign it a separate hostname. To change addresses or release a name, reopen the wizard in Settings. Update any profiles that refer to a name you release.
+
+If Let’s Encrypt limits certificate requests for a free subdomain, finish setup using the IP address. The panel saves the next retry time and switches the node to the subdomain when the certificate is ready. Existing profiles that use the IP address continue to work.
+
+Both installation methods create the `loft-panel` user, route web requests to nginx on 127.0.0.1:8443 and start the panel services. Read the owner code with `sudo cat /var/lib/loft-panel/setup.code`. Rerun the installer to upgrade. Use `--uninstall` to keep data or `--remove` to delete it.
+
+## Build and run locally
+
+```bash
+make panel          # loft-panel (host) and loft-panel-adm (Linux)
 make panel-dev      # http://127.0.0.1:8091, setup code 000000-000000
 go test ./server/panel/...
 ```
@@ -82,21 +102,21 @@ Xray sends authenticated flows to the node on loopback at `127.0.0.1:18094`. On 
 
 Each member and protocol pair occupies one session until 30 seconds after the last flow closes. These proxies carry TCP and UDP and cannot distinguish devices sharing one link. Use a Loft client for incoming port forwarding and ICMP.
 
-## Safety
+## Security and recovery
 
-- The helper accepts only the panel's uid (`SO_PEERCRED`) on a 0660 socket, rejects unknown ops and unknown JSON fields, and caps request size.
-- `network.conf` is checked with the node's own parser before anything is written. Writes are atomic with fsync; the old file stays as `network.conf.prev`.
-- An apply must quote the SHA-256 of the file it was based on, so two editors cannot overwrite each other.
-- Apply reloads the node (SIGHUP; a node unit without ExecReload is restarted instead). If `loft-node` is not active a few seconds later, the old `network.conf` and `members.keys` are put back and the node reloaded again.
-- Packages: the browser sends catalog keys only; apt names, repositories, signing keys (built into the binary), GitHub tarball SHA-256, units and data directories come from the catalog. The helper runs a job in the transient unit `loft-panel-job` (`systemd-run`): one at a time, outside the helper's sandbox, surviving restarts of the panel and the helper. `job.json` and `job.log` are in `/var/lib/loft-panel-adm`.
-- Updates install only the release the last check found (no older tag from the page). Downloads must match the release's `SHA256SUMS`; a tarball install keeps the old binaries and puts them back, a .deb install reinstalls the running version's .deb files, when node or panel are not active afterwards. Default mode: check and notify.
-- The first owner needs the setup code from `/var/lib/loft-panel/setup.code`, so the first visitor cannot claim the panel.
-- Sessions use an HttpOnly, SameSite=Strict cookie (Secure behind HTTPS) plus a CSRF token header. Unknown `Host` names get 421.
-- Failed logins block the client address (5 in 10 min → 24 h). The node passes it to nginx with `decoy_proxy enable`. Without it every client looks like 127.0.0.1, and failures only slow down that login (up to 30 s) instead of locking everyone out.
+- The privileged service checks the caller’s UID with `SO_PEERCRED` and accepts requests only from the panel account. The Unix socket has mode 0660. The service limits request size and rejects unknown operations and JSON fields.
+- The panel validates `network.conf` with the node’s parser before writing it. It replaces the file atomically, calls `fsync` and preserves the previous version as `network.conf.prev`.
+- Each change request must include the SHA-256 hash of the file the editor opened. This prevents one administrator from overwriting another’s changes.
+- When you apply changes, the panel sends SIGHUP to the node. If the service unit has no ExecReload directive, the panel restarts the node. If `loft-node` is still inactive a few seconds later, the panel restores `network.conf` and `members.keys` and reloads the configuration.
+- For package operations, the browser sends only package IDs. The catalog supplies apt package names, repositories, embedded signing keys, SHA-256 checksums for GitHub archives, systemd units and data directories. The privileged service uses `systemd-run` to run one job at a time in the transient `loft-panel-job` unit. The job runs outside the service’s sandbox and continues if either service restarts. The files `job.json` and `job.log` are in `/var/lib/loft-panel-adm`.
+- The panel installs only the release found during the latest update check. It verifies downloads against `SHA256SUMS`. If either the node or the panel fails to start, the installer restores the previous binaries for an archive installation or reinstalls the previous `.deb` packages. By default, the panel checks for updates and notifies the administrator.
+- Creating the first owner account requires the setup code in `/var/lib/loft-panel/setup.code`.
+- Browser sessions use a cookie with HttpOnly and SameSite=Strict, plus Secure over HTTPS. Requests also carry a CSRF token in a header. The panel returns HTTP 421 for unknown `Host` values.
+- Five failed sign-in attempts within ten minutes block the client address for 24 hours. With `decoy_proxy enable`, the node passes the client address to nginx. Otherwise all requests appear to come from 127.0.0.1. In that case the panel delays sign-in attempts for the affected account by up to 30 seconds and leaves the shared address unblocked.
 
-## Needs in the node
+## Features that depend on the node
 
-| Gap | Blocks |
+| Node capability | Panel features |
 |-----|--------|
-| Status API (leases, sessions, relays, traffic) | online LEDs, last seen, counters |
-| Several networks per node | second network in Segments |
+| Status API for leases, sessions, relays and traffic | Online indicators, last activity and traffic counters |
+| Multiple networks on one node | Adding a second network in Segments |

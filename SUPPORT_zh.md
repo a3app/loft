@@ -2,13 +2,13 @@
 
 [English](SUPPORT.md) · [Русский](SUPPORT_ru.md) · **中文**
 
-开放的互联网需要投入。你的赞助很重要：它让协议、节点和客户端保持独立。
+您的捐款将用于支持 loft 协议、节点和客户端的独立开发。
 
-Loft 是 Apache License 2.0。允许按规范做 loft/1.0 的第三方实现。参考节点、macOS 应用、CLI 和本仓库其余部分没有公司预算。
+节点参考实现、macOS 应用、命令行工具和其他组件的开发均无企业资金支持。项目采用 Apache License 2.0，允许第三方根据规范实现 loft/1.0。
 
 ## 钱包
 
-一条链一个地址。按你要发送的资产复制对应行。
+请先核对币种和网络，再复制对应行中的地址。
 
 | 资产 | 网络 | 地址 |
 |--|--|--|
@@ -20,6 +20,6 @@ Loft 是 Apache License 2.0。允许按规范做 loft/1.0 的第三方实现。�
 | Litecoin | Litecoin | `ltc1qq93zr9pjst9fy732qjuy0pltze4x4llcv30w79` |
 | Zcash | Zcash（透明地址） | `t1RCtApkwLxjuG2dmR7SdnHSVR1Xrx2c6Bk` |
 
-ETH 和 USDT ERC-20 共用 Ethereum 地址。TRX 和 USDT TRC20 共用 TRON 地址。USDT 按该行的网络发送。BSC、TON 以及其他 USDT 合约地址不同，转到那些链到不了。
+ETH 和 USDT ERC-20 共用以太坊地址，TRX 和 USDT TRC20 共用 TRON 地址。请仅通过表中列出的网络发送 USDT。我们无法收到通过 BSC、TON 或其他网络发送的款项。
 
-链上手续费由发送方承担。Ethereum 上小额 USDT 可能不够付 gas。没有最低额度。转账不换发票、会员，也不额外给协议权利。
+捐款金额不限。网络手续费由发送方承担。在以太坊上，小额 USDT 转账的手续费可能超过转账金额。我们不为捐款开具发票。捐款不会使您自动成为项目成员，也不会赋予您额外的协议使用权。

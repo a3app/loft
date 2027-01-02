@@ -52,29 +52,18 @@ func loopbackAddr(addr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// maskOnDecoySNI reports a direct ClientHello whose SNI is the dest, not the
-// node hostname. The node answers that hello with mask records.
-// While the decoy list for addr is still unknown, any SNI other than the
-// dialed host counts as dest.
-func maskOnDecoySNI(addr, sni string) bool {
+// maskOnDecoySNI requires the destination from this outbound. A cached
+// origin may be the node's own advertised name, even when dialing by IP.
+func maskOnDecoySNI(addr, sni, decoy string) bool {
 	sni = decoyHost(sni)
-	if sni == "" {
+	if sni == "" || decoy == "" || !strings.EqualFold(sni, decoyHost(decoy)) {
 		return false
 	}
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		host = addr
 	}
-	if strings.EqualFold(sni, host) {
-		return false
-	}
-	if origins, known := CachedDecoy(addr); known {
-		if len(origins) == 0 {
-			return false
-		}
-		return strings.EqualFold(sni, decoyHost(origins[0]))
-	}
-	return true
+	return !strings.EqualFold(sni, host)
 }
 
 // loadFrontCache fills the in-memory decoy and mask_pub for addr from disk,

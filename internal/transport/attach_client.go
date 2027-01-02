@@ -773,7 +773,7 @@ func (g *GET) attachWS(ctx context.Context, o config.Outbound) error {
 					NextProtos:         []string{"http/1.1"},
 				},
 				DialTLSContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-					return dialTLSALPNContext(ctx, addr, sni, o.Fingerprint, insecure, g.token, []string{"http/1.1"})
+					return dialFrontTLS(ctx, addr, sni, o, insecure, g.token, []string{"http/1.1"})
 				},
 			},
 		}

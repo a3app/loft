@@ -5,27 +5,16 @@ package ndms
 import (
 	"fmt"
 	"os"
-	"syscall"
-	"unsafe"
-)
+	"strings"
 
-// Linux tun ioctls. TUNSETIFF is _IOW('T', 202, int). The kernel still
-// reads a name and flags from the pointer. IFF_TUN|IFF_NO_PI matches ndmc.
-const (
-	tunSetIFF     = 0x400454ca
-	tunSetPersist = 0x400454cb
-	siocGIFFLAGS  = 0x8913
-	siocSIFFLAGS  = 0x8914
-	iffTUN        = 0x0001
-	iffNOPI       = 0x1000
-	iffUP         = 0x1
+	"golang.org/x/sys/unix"
 )
 
 // ensureTUN makes sure name is a persistent tun, admin-up, and that nobody
 // holds its queue. A new device is created and the fd is closed, so a later
 // TUNSETIFF can attach. An existing device is only brought up.
 func ensureTUN(name string) error {
-	if len(name) == 0 || len(name) >= 16 {
+	if name == "" || len(name) >= unix.IFNAMSIZ || strings.ContainsAny(name, "/\x00") {
 		return fmt.Errorf("tun name %q", name)
 	}
 	if _, err := os.Stat("/sys/class/net/" + name); err != nil {
@@ -43,14 +32,18 @@ func createTUN(name string) error {
 		return err
 	}
 	defer f.Close()
-	var req [32]byte
-	copy(req[:], name)
-	*(*uint16)(unsafe.Pointer(&req[16])) = iffTUN | iffNOPI
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), tunSetIFF, uintptr(unsafe.Pointer(&req[0]))); errno != 0 {
-		return fmt.Errorf("tun %s: %w", name, errno)
+	req, err := unix.NewIfreq(name)
+	if err != nil {
+		return err
 	}
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), tunSetPersist, 1); errno != 0 {
-		return fmt.Errorf("tun %s persist: %w", name, errno)
+	// Linux encodes the ioctl direction differently on MIPS and ARM.
+	// Use the target ABI for both requests and the ifreq layout.
+	req.SetUint16(unix.IFF_TUN | unix.IFF_NO_PI)
+	if err := unix.IoctlIfreq(int(f.Fd()), unix.TUNSETIFF, req); err != nil {
+		return fmt.Errorf("tun %s: %w", name, err)
+	}
+	if err := unix.IoctlSetInt(int(f.Fd()), unix.TUNSETPERSIST, 1); err != nil {
+		return fmt.Errorf("tun %s persist: %w", name, err)
 	}
 	return nil
 }
@@ -59,19 +52,21 @@ func createTUN(name string) error {
 // the NDM object already says up and the kernel device was just created.
 // The queue then stays admin-down and the read loop sees no packets.
 func linkUp(name string) error {
-	var req [32]byte
-	copy(req[:], name)
-	s, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM, 0)
+	req, err := unix.NewIfreq(name)
 	if err != nil {
 		return err
 	}
-	defer syscall.Close(s)
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(s), siocGIFFLAGS, uintptr(unsafe.Pointer(&req[0]))); errno != 0 {
-		return fmt.Errorf("tun %s flags: %w", name, errno)
+	s, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return err
 	}
-	*(*uint16)(unsafe.Pointer(&req[16])) |= iffUP
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(s), siocSIFFLAGS, uintptr(unsafe.Pointer(&req[0]))); errno != 0 {
-		return fmt.Errorf("tun %s up: %w", name, errno)
+	defer unix.Close(s)
+	if err := unix.IoctlIfreq(s, unix.SIOCGIFFLAGS, req); err != nil {
+		return fmt.Errorf("tun %s flags: %w", name, err)
+	}
+	req.SetUint16(req.Uint16() | unix.IFF_UP)
+	if err := unix.IoctlIfreq(s, unix.SIOCSIFFLAGS, req); err != nil {
+		return fmt.Errorf("tun %s up: %w", name, err)
 	}
 	return nil
 }

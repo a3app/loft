@@ -1,0 +1,14 @@
+#!/opt/bin/sh
+# Isolated test disk only. No configuration edits and no network requests.
+set -eu
+case "$1" in
+    start) ;;
+    stop) exit 0 ;;
+    *) exit 2 ;;
+esac
+read -r id < /opt/lab/id
+read -r vendor < /sys/class/block/sda/device/vendor
+[ "$id" = LOFT-EMU-ONLY ] && [ "$vendor" = QEMU ] || exit 3
+printf '%s\n' 'LOFT-LAB OPKG entry started' > /dev/console
+printf '%s\n' 'loft-lab-start' > /tmp/loft-restore.started
+exec /opt/bin/sh /opt/etc/init.d/S99loft start

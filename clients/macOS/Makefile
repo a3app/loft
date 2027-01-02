@@ -31,6 +31,13 @@ ROOT := $(abspath ../..)
 OBJ := $(ROOT)/dist/clients/macOS/obj/$(ARCH)
 HOSTOBJ := $(ROOT)/dist/clients/macOS/obj/$(HOSTARCH)
 APP := $(ROOT)/dist/clients/macOS/Loft.app
+# Experimental Control Center widget. Opt in with Xcode 26+.
+LOFT_CONTROL ?= 0
+ifeq ($(LOFT_CONTROL),1)
+APP := $(ROOT)/dist/clients/macOS/control/Loft.app
+CONTROL_FLAGS := -D LOFT_CONTROL
+endif
+
 MACOS := $(APP)/Contents/MacOS
 RES := $(APP)/Contents/Resources
 FW := $(APP)/Contents/Frameworks
@@ -39,7 +46,6 @@ ROOTVER := $(shell cat $(ROOT)/VERSION 2>/dev/null || echo 1.0.0)
 # CI: BUMP=0 stamps Info.plist from the file and leaves VERSION alone.
 MACVER_FILE := VERSION
 BUMP ?= 1
-
 SWIFT_SRC := $(wildcard Sources/Engine/*.swift Sources/App/*.swift)
 LANG_SRC := $(wildcard lang/*.lang)
 LIST_CATALOG := $(ROOT)/lists/catalog.json
@@ -61,16 +67,23 @@ app: test-boot-route test-crypto test-handshake test-profiles $(APP)/Contents/Ma
 		echo $$v > $(MACVER_FILE); \
 	fi; \
 	sed "s/__LOFT_VERSION__/$$v/g" Info.plist > $(APP)/Contents/Info.plist; \
-	sh pack/sign.sh $(APP); \
-	sf=$$(xcrun --find SetFile 2>/dev/null); \
-	[ -n "$$sf" ] || { echo "SetFile not found" >&2; exit 1; }; \
-	"$$sf" -a B $(APP); \
+	if [ "$(LOFT_CONTROL)" = 1 ]; then \
+	  sh pack/control.sh "$(APP)" "$(ARCH)" || exit 1; \
+	fi; \
+	sh pack/sign.sh $(APP) || exit 1; \
+	if [ "$(LOFT_CONTROL)" = 1 ]; then \
+	  codesign --verify --deep --strict "$(APP)" || exit 1; \
+	else \
+	  sf=$$(xcrun --find SetFile 2>/dev/null); \
+	  [ -n "$$sf" ] || { echo "SetFile not found" >&2; exit 1; }; \
+	  "$$sf" -a B $(APP); \
+	fi; \
 	echo "built $(APP)  $$v  (macOS $(MIN)+ $(ARCH))"
 
 # Disk image: Loft.app + Applications symlink + README.txt.
 # CODESIGN_IDENTITY / NOTARY_PROFILE as for `app`.
 dmg: app
-	ARCH=$(ARCH) sh pack/make-dmg.sh
+	ARCH=$(ARCH) LOFT_CONTROL=$(LOFT_CONTROL) sh pack/make-dmg.sh
 
 # Both slices. First build may bump VERSION; the second keeps it.
 # Apple Silicon runner: native arm64 + Rosetta-free Go/Swift x86_64 cross.
@@ -163,9 +176,9 @@ $(MACOS)/loft-front: $(OBJ)/target-arch $(OVERLAY_JSON) $(OVERLAY_SRC) $(ROOT)/g
 		echo 'loft-front: still binds 10.14+/12.0 Security APIs' >&2; exit 1; \
 	fi
 
-$(APP)/Contents/MacOS/loft: $(OBJ)/target-arch $(SWIFT_SRC) $(LANG_SRC) $(LIST_CATALOG) $(C_OBJ) $(MACOS)/loft-priv $(MACOS)/loft-front
+$(APP)/Contents/MacOS/loft: Makefile $(OBJ)/target-arch $(SWIFT_SRC) $(LANG_SRC) $(LIST_CATALOG) $(C_OBJ) $(MACOS)/loft-priv $(MACOS)/loft-front
 	mkdir -p $(MACOS) $(RES) $(RES)/lang $(RES)/lists $(FW)
-	$(SWIFTC) -swift-version 5 -target $(TRIPLE) -sdk $(SDK) -O \
+	$(SWIFTC) $(CONTROL_FLAGS) -swift-version 5 -target $(TRIPLE) -sdk $(SDK) -O \
 		-import-objc-header Sources/Bridging-Header.h \
 		-I Sources \
 		-framework AppKit -framework Foundation -framework Security -framework QuartzCore -framework CoreImage -framework SystemConfiguration \

@@ -25,7 +25,10 @@ type Settings struct {
 	// node's), with its own certificate.
 	PanelDomain    string    `json:"panel_domain,omitempty"`
 	PanelCertUntil time.Time `json:"panel_cert_until,omitempty"`
-	WizardDone     bool      `json:"wizard_done,omitempty"`
+	// Only a leased hostname explicitly selected in the wizard can be queued.
+	FreePending string `json:"free_pending,omitempty"`
+	FreeRetryAt int64  `json:"free_retry_at,omitempty"` // earliest next attempt, Unix seconds
+	WizardDone  bool   `json:"wizard_done,omitempty"`
 	// The names and check the node's and the panel's certificates were last
 	// issued with (Domains may add names); empty = the domain, HTTP-01.
 	NodeCertNames   []string `json:"node_cert_names,omitempty"`

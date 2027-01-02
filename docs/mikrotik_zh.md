@@ -1,16 +1,16 @@
-# loft 在 RouterOS 上
+# 在 RouterOS 上运行 loft
 
 [English](mikrotik.md) · [Русский](mikrotik_ru.md) · **中文**
 
-loft 在 MikroTik 板上怎么跑。目录：[clients/MikroTik/](../clients/MikroTik/)。模型：[clients/MikroTik/design/index.html](../clients/MikroTik/design/index.html)。协议：[protocol_zh.md](protocol_zh.md)。
+本文介绍如何在 MikroTik 路由器上以容器方式运行 loft。目录：[clients/MikroTik/](../clients/MikroTik/)。原型：[clients/MikroTik/design/index.html](../clients/MikroTik/design/index.html)。协议：[protocol_zh.md](protocol_zh.md)。
 
-每个发布都带两份镜像：GitHub Release 页上的文件 `loft-mikrotik-<ver>-<arch>.tar`（amd64、arm64、armv7），以及 `ghcr.io/a3app/loft-mikrotik:<ver>` / `:latest`（amd64、arm64、arm/v7）。手动：`make -C clients/MikroTik image GOARCH=…`。RouterOS 额外包只有厂商能发；loft 以容器镜像交付。
+从 GitHub Releases 下载 `loft-mikrotik-<ver>-<arch>.tar`（amd64、arm64 或 armv7），或拉取 `ghcr.io/a3app/loft-mikrotik:<ver>` 或 `:latest`。本地构建使用 `make -C clients/MikroTik image GOARCH=arm64`。其他可选值为 `amd64` 和 `arm`（ARMv7）。
 
 ---
 
-## 1. 两个平面
+## 1. 数据包转发流程
 
-RouterOS 管包**往哪走**（mangle、路由表、address-list）。loft 管隧道在信道上**长什么样**（loft 前置）。
+RouterOS 根据 mangle 规则、路由表和地址列表转发数据包。loft 客户端负责隧道传输。
 
 ```
 LAN 主机
@@ -22,11 +22,13 @@ LAN 主机
                   → TLS 1.3 → CDN 或节点
 ```
 
-SSTP、WireGuard、IPsec、L2TP 仍是 RouterOS 原装客户端。loft 不进 Winbox VPN。
+RouterOS 自带的 SSTP、WireGuard、IPsec 和 L2TP 客户端照常工作。loft 在容器中独立运行，不会出现在 Winbox 的 VPN 列表中。
 
-## 2. 容器，不是 NPK
+## 2. 配置容器
 
-RouterOS 7.12+，额外包 `container`（arm、arm64、x86 / CHR）。做一次 `device-mode container=yes`，再按 Reset（CHR：断电）。`root-dir` 和 `tmpdir` 放磁盘——一般是 `disk1`，不要放 NAND。
+在 RouterOS 7.12 或更高版本（arm、arm64、x86 或 CHR）上安装 `container` 扩展包。首次启用时，设置 `device-mode container=yes`，然后按下 Reset 键。使用 CHR 时，请关闭虚拟机后再开机。将 `root-dir` 和 `tmpdir` 放在 `disk1` 等磁盘上，切勿使用 NAND 闪存。
+
+从压缩包安装时，将镜像上传到 `disk1/loft/loft.tar`，将编辑好的 `clients/MikroTik/pack/client.yaml` 上传到 `disk1/loft/data/client.yaml`。在 RouterOS 终端依次执行同一目录中的 `check.rsc` 和 `install.rsc`，必要时修改 `:local disk`。下方列出脚本生成的配置。
 
 ```
 /interface/veth        veth-loft  172.31.20.2/24  gw 172.31.20.1
@@ -36,60 +38,60 @@ RouterOS 7.12+，额外包 `container`（arm、arm64、x86 / CHR）。做一次 
 /container             name=loft  mount /data  file=loft.tar
 ```
 
-入口：`loft -c /data/client.yaml -if 172.31.20.1`。`-if` 给的是 veth 网关地址，不是接口名：RouterOS 容器里的接口名跟 veth 一样（`veth-loft`），没有 `eth0`，loft 绑定到子网包含该地址的接口。YAML 是运营方的文件；LAN 页 `http://172.31.20.2:8090/` 会写它。镜像：scratch + CA 证书 + 静态 linux `loft`。
+容器的启动命令为 `loft -c /data/client.yaml -if 172.31.20.1`。`-if` 指定 veth 网关地址，loft 根据该地址所在的子网选择接口。RouterOS 容器内的接口沿用 `veth-loft` 这个名称，因此没有 `eth0`。管理页面 `http://172.31.20.2:8090/` 将设置保存到 YAML 文件。镜像以 scratch 为基础，包含 CA 证书库和静态链接的 Linux 可执行文件 `loft`。
 
-## 3. 先 SOCKS
+## 3. 在没有 TUN 的情况下使用 SOCKS
 
-`listen.socks5: 0.0.0.0:1080` 是没有 TUN 也能走的路径。LAN 里的笔记本（或路由器自己）连 `172.31.20.2:1080`。RouterOS 没有自带 SOCKS 客户端；浏览器、curl、SSH `-o ProxyCommand` 有。它没有密码，只要网关时用 `listen.socks5: off`（或 LAN 页）关掉；端口也在那里改。都在重启容器后生效。
+设置 `listen.socks5: 0.0.0.0:1080` 后，即使没有 TUN，也能通过 `172.31.20.2:1080` 使用 SOCKS5 代理。局域网内的设备可通过浏览器、curl 或带 `-o ProxyCommand` 参数的 SSH 连接代理。RouterOS 本身没有内置 SOCKS 客户端。代理无需密码即可访问。如果只需网关功能，请设置 `listen.socks5: off` 或在管理页面停用代理。也可以在该页面修改端口。重启容器后更改才会生效。
 
-不要只靠 SOCKS 就跑 `policy.rsc`。
+如果只使用 SOCKS，请勿运行 `policy.rsc`。
 
-## 4. tun up 之后才当网关
+## 4. 网关模式
 
-RouterOS 容器里的 `/dev/net/tun` 不保证有。日志出现 `tun up` 时：
+部分 RouterOS 容器中没有 `/dev/net/tun`。请等日志中出现 `tun up` 后再配置以下规则。
 
-- 表 `loft`，默认路由经 `172.31.20.2`
-- address-list `loft-lan`（前缀自己改）
-- mangle prerouting：src 列表，dst `!172.31.20.0/24`，`dst-address-type=!local`，mark-routing `loft`。没有 `!local`，LAN 就连不上路由器本身：它的 DNS、WebFig、Winbox 都会进隧道
+- 在路由表 `loft` 中将默认网关设为 `172.31.20.2`。
+- 在地址列表 `loft-lan` 中填写局域网前缀。
+- 在 mangle 的 prerouting 链中指定源地址列表，并将目标地址的匹配条件设为 `!172.31.20.0/24` 和 `dst-address-type=!local`。使用 mark-routing 添加 `loft` 标记。如果省略 `!local`，发往路由器自身的 DNS、WebFig 和 Winbox 流量也会进入隧道。
 
-RouterOS 自身不装新的 default route。没有 TUN 时，0/0 经容器 IP 会打环（容器默认网关就是 ROS 的 veth）。
+RouterOS 自身的默认路由保持不变。如果没有 TUN，将 0/0 指向容器会造成路由环路，因为容器的默认网关就是 RouterOS 的 veth 网关。
 
-**模式：`nat` 或 `route`。** 容器里 loft 把 0/1 和 128/1 指进自己的 TUN，所以发给 LAN 地址的回包会绕回 TUN，而不是回到 RouterOS。有两种解法；`client.yaml` 的 `listen.gateway` 和 `policy.rsc` 的 `:local mode` 必须一致：
+**选择 `nat` 或 `route` 模式。** 在容器内，loft 将 0/1 和 128/1 指向 TUN。如果没有单独的返回路由，发往局域网设备的响应会再次进入 TUN。`client.yaml` 中的 `listen.gateway` 和 `policy.rsc` 中的 `:local mode` 必须设为同一模式。两种模式都使用路由表 176，该表的默认路由指向 veth 网关。
 
 | | `nat`（默认） | `route` |
 |--|--|--|
 | RouterOS | masquerade `loft-lan` → `br-loft`（规则 `loft-lan-nat`） | 不做 masquerade |
-| loft | 一条策略路由查表 176（默认经 veth 网关）：容器从 `172.31.20.2` 发出的包，这样 SOCKS 和 LAN 页也能回 `loft-lan` 以外的主机（别的 VLAN、VPN 客户端、端口转发） | 两条策略路由都查表 176（默认经 veth 网关）：从 TUN 出来的包，以及容器从 `172.31.20.2` 发出的包（SOCKS 和 LAN 页的回包） |
-| 容器看到 | 所有 LAN 主机都是 `172.31.20.1` | 真实 LAN 地址 |
-| 什么时候用 | 不需要真实地址时都用它 | 容器要区分 LAN 主机，或以后从覆盖网访问 LAN |
+| loft | 一条规则让源地址为 `172.31.20.2` 的数据包查询路由表 176。这样，SOCKS 代理和管理页面就能响应来自 `loft-lan` 以外的请求，包括其他 VLAN、VPN 客户端和端口转发的请求。 | 两条规则分别让来自 TUN 的数据包和从 `172.31.20.2` 发出的响应（SOCKS 代理和管理页面）查询路由表 176。 |
+| 容器内看到的源地址 | 所有局域网设备均为 `172.31.20.1` | 各设备原来的 IP 地址 |
+| 适用场景 | 容器无需区分局域网设备 | 容器需要区分各台设备，或计划允许从覆盖网络访问局域网 |
 
-Keenetic 的 VPN 服务器里同样的选择叫 "NAT for clients"。`route` 只用于专门的网关：在开了 IP 转发的普通 Linux 上，这条规则会让覆盖网成员经这台机器路由。模式不一致（loft `nat`、RouterOS `route`）时 LAN 上不了网；SOCKS 照常。
+Keenetic VPN 服务器中的对应设置为“NAT for clients”。请仅在专用网关上使用 `route`。如果普通 Linux 主机启用了 IP 转发，这条规则将允许覆盖网络中的其他成员通过该主机转发流量。如果 loft 使用 `nat` 而 RouterOS 使用 `route`，局域网设备将无法访问互联网，但 SOCKS 仍可使用。
 
-## 5. LAN 页和出口
+## 5. 管理页面和 WAN 接口
 
-`listen.http: 0.0.0.0:8090` 是小运营页（状态、密钥、URL、前置、出口）。可选 `listen.http_pass`。Winbox 的 cookie 到不了。
+设置 `listen.http: 0.0.0.0:8090` 可启用管理页面。在该页面可以查看连接状态，设置密钥和 URL，选择传输方式和上行接口。可通过 `listen.http_pass` 设置密码。管理页面不使用 Winbox 的 Cookie。
 
-**出口** 是 RouterOS 的 WAN 名（`ether1`、`lte1`、`pppoe-out1`）。容器始终把前置绑在 `veth-loft`。保存会写 `/data/uplink.rsc`。导入：
+在**出口**一栏填写 RouterOS 的 WAN 接口名称（`ether1`、`lte1` 或 `pppoe-out1`）。容器始终将传输连接绑定到 `veth-loft`。保存设置后会生成 `/data/uplink.rsc`。请执行以下命令导入该文件。
 
 ```
 /import disk1/loft/data/uplink.rsc
 ```
 
-把 `172.31.20.0/24` 钉进表 `loft-wan` → 那个接口。空出口删掉规则（走默认表）。
+该规则让来自 `172.31.20.0/24` 的流量通过路由表 `loft-wan` 从指定接口发出。清空出口字段后，规则会被删除，流量重新使用主路由表。
 
-## 6. 发夹
+## 6. 避免路由环路
 
-策略把 LAN 的 `0/0` 丢进容器时，去节点的 GET/WS 也会被吞。loft 把前置绑在 `veth-loft`（`-if 172.31.20.1`）。mangle 跳过 `172.31.20.0/24`。YAML 里 `kill_switch: false`；netns 里面 loft 仍会装 split default——容器这样才能当网关。
+将局域网的 `0/0` 指向容器时，loft 连接节点的 GET/WS 流量也可能被送回容器。为避免环路，loft 将传输连接绑定到 `veth-loft`（`-if 172.31.20.1`），mangle 规则则跳过 `172.31.20.0/24`。即使 YAML 中设置了 `kill_switch: false`，loft 仍会在容器的网络命名空间中添加两条合起来覆盖整个 IPv4 地址空间的路由，使容器能够充当网关。
 
-## 7. 板子
+## 7. 硬件兼容性
 
 | | |
 |--|--|
-| 能跑 | arm、arm64、x86、x86_64 — RB5009、hAP ax²/ax³、CCR2004+、CHR |
-| 不能 | mipsbe / mmips / smips — hEX、hAP lite 和大部分便宜板 |
+| 支持 | arm、arm64、x86、x86_64 — RB5009、hAP ax²/ax³、CCR2004+、CHR |
+| 不支持 | mipsbe / mmips / smips — hEX、hAP lite 和大部分入门级机型 |
 
-`/system/resource` 的 `architecture-name` 必须和包名对上（`arm` / `arm64` / x86 与 x86_64 用 `amd64`）。
+请根据 `/system/resource` 中的 `architecture-name` 选择压缩包。`arm` 对应 armv7，ARM64 对应 `arm64`，x86 和 x86_64 对应 `amd64`。
 
-## 8. 这份文件不是什么
+## 8. 软件包内容
 
-不是厂商 `.npk`。不是 Winbox 里新的 VPN 类型。不是同一块板上的 loft-node。不是给 WebFig 打补丁。
+镜像仅包含 loft 客户端。部署容器不会安装 MikroTik 的 `.npk` 包、在 Winbox 中添加 VPN 类型、在路由器上运行 loft-node 或修改 WebFig。

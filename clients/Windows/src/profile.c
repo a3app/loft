@@ -36,7 +36,8 @@ int loft_known_kind(const char *k) {
     return loft_strieq(k, "get") || loft_strieq(k, "ws") || loft_strieq(k, "h2") ||
            loft_strieq(k, "quic") || loft_strieq(k, "h3") || loft_strieq(k, "l3") ||
            loft_strieq(k, "sstp") || loft_strieq(k, "vless") || loft_strieq(k, "trojan") ||
-           loft_strieq(k, "loft");
+           loft_strieq(k, "loft-vless") || loft_strieq(k, "loft-trojan") ||
+           loft_strieq(k, "loft-ss") || loft_strieq(k, "loft");
 }
 
 static int add_front(LoftProfile *p, char *name) {

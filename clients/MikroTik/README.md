@@ -2,29 +2,29 @@
 
 **English** · [Русский](README_ru.md) · [中文](README_zh.md)
 
-Container client for MikroTik **RouterOS 7**. The same `loft` binary as Linux CLI, inside `/container`. Not a vendor `.npk`.
+The MikroTik **RouterOS 7** client runs the Linux `loft` command-line tool in a RouterOS `/container`. It is distributed as a container image rather than a MikroTik `.npk` package.
 
-Protocol: [docs/protocol.md](../../docs/protocol.md). Integration: [docs/mikrotik.md](../../docs/mikrotik.md). UX: [design/DESIGN.md](design/DESIGN.md). Mock: [design/index.html](design/index.html).
+Protocol: [docs/protocol.md](../../docs/protocol.md). Integration: [docs/mikrotik.md](../../docs/mikrotik.md). UX: [design/DESIGN.md](design/DESIGN.md). Prototype: [design/index.html](design/index.html).
 
-## What the operator gets
+## Features
 
 | | |
 |--|--|
-| SOCKS5 `172.31.20.2:1080` | Once the container is `running` and the log shows `socks5`, with or without TUN. No password: `listen.socks5: off` or the LAN page turns it off, and sets the port. |
+| SOCKS5 `172.31.20.2:1080` | Available with or without TUN once the container is `running` and the log shows `socks5`. The proxy has no password. To disable it, set `listen.socks5: off` or use the local web interface, where you can also change the port. |
 | LAN page `http://172.31.20.2:8090/` | Status, member key, node URL, **RouterOS uplink** (`ether1`, `lte1`, …). Writes YAML and `uplink.rsc`. |
-| LAN gateway | After the log shows `tun up`. Then `policy.rsc` marks a LAN list into table `loft`. |
-| Fronts | Bound on `veth-loft` (`loft -if 172.31.20.1`) so GET/WS/H2/QUIC/H3 do not hairpin into the overlay. |
+| LAN gateway | After `tun up` appears in the log, run `policy.rsc` to route traffic from the listed LAN addresses through the `loft` table. |
+| Fronts | The client binds GET, WS, H2, QUIC and H3 to `veth-loft` (`loft -if 172.31.20.1`) to keep tunnel traffic out of the overlay. |
 
-RouterOS owns **where** packets go (mangle, routing tables, address-lists). loft owns **how** the session looks on the wire.
+RouterOS routes packets using mangle rules, routing tables and address lists. The loft client handles the tunnel transport.
 
-## Boards
+## Supported devices
 
 | | |
 |--|--|
 | Runs | arm, arm64, x86 / CHR — RB5009, hAP ax²/ax³, CCR2004+, CHR |
-| Does not run | mipsbe / mmips / smips — hEX, hAP lite, and most cheap boards |
+| Does not run | mipsbe / mmips / smips — hEX, hAP lite, and most entry-level models |
 
-Need RouterOS **7.12+**, extra package `container`, `device-mode container=yes` (Reset once), and a disk (`/disk/print` — usually `disk1`).
+Use RouterOS 7.12 or later with the `container` package. Enable `device-mode container=yes` and confirm once with Reset. Check the disk name with `/disk/print`. The usual name is `disk1`.
 
 ## Layout
 
@@ -38,24 +38,24 @@ clients/MikroTik/
 
 ## Install
 
-Take `loft-mikrotik-<ver>-<arch>.tar` for your board (amd64 = CHR/x86, arm64, armv7) from the GitHub Release, or build it on a PC (Docker):
+Download `loft-mikrotik-<ver>-<arch>.tar` for your device from GitHub Releases. Choose amd64 for CHR or x86, or the appropriate ARM build (arm64 or armv7). You can also build the image locally with Docker.
 
 ```bash
 make -C clients/MikroTik image GOARCH=arm64   # or arm | amd64
 ```
 
-Upload `pack/loft-linux-<arch>.tar` → `<disk>/loft/loft.tar` and `pack/client.yaml` → `<disk>/loft/data/client.yaml`. Set `token` and `url`.
+Upload the release archive or local `pack/loft-linux-<arch>.tar` as `<disk>/loft/loft.tar`. Set `token` to the member key and `url` to the node URL in `pack/client.yaml`. Upload it as `<disk>/loft/data/client.yaml`.
 
-On the router, New Terminal:
+Open New Terminal on the router and follow these steps.
 
 1. `pack/check.rsc`
 2. `pack/install.rsc` (edit `:local disk`)
-3. `/container/start loft`
-4. GUI: `http://172.31.20.2:8090/` — key, URL, uplink. Then `/import disk1/loft/data/uplink.rsc` if the WAN changed.
-5. SOCKS: `172.31.20.2:1080`. Gateway: `pack/policy.rsc` only after `tun up`.
+3. Wait for `/container/print` to show `status=stopped`, then run `/container/start loft`.
+4. In `http://172.31.20.2:8090/`, enter the member key, node URL and WAN interface. If the interface changed, run `/import disk1/loft/data/uplink.rsc`.
+5. Set the SOCKS proxy to `172.31.20.2:1080`. To use the router as a gateway, wait for `tun up` in the log before running `pack/policy.rsc`.
 
-Remove with `pack/uninstall.rsc`. YAML on disk stays.
+To remove the container, run `pack/uninstall.rsc`. The YAML file stays on disk.
 
-## Out of scope here
+## Scope limits
 
-Vendor `.npk`. Winbox “Add loft” type. SSTP / WireGuard / IPsec that already ship in RouterOS. loft-node as the HTTPS origin on the same board.
+The project does not ship a vendor `.npk` package, add a native “Add loft” option in Winbox or run loft-node as an HTTPS origin on the router. RouterOS provides its own SSTP, WireGuard and IPsec clients.

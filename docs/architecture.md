@@ -2,19 +2,19 @@
 
 **English** · [Русский](architecture_ru.md) · [中文](architecture_zh.md)
 
-Software 1.0.72. Protocol 1.0 (loft/1.0). Spec: [protocol.md](protocol.md). Operation: [guide.md](guide.md). New to the code: [code-tour.md](code-tour.md).
+[Protocol specification](protocol.md) · [Deployment guide](guide.md) · [Code walkthrough](code-tour.md)
 
-The Go tree in this repository is described. A third-party implementation MAY differ in layout and still speak the protocol.
-
----
-
-## 1. Abstract
-
-The reference node is a single binary, `loft-node`, in two roles: controller and relay. The reference client is `loft` (CLI: SOCKS5 and optional TUN). `loft-front` is the same session without CLI flags for system routes; it is launched as a helper by the macOS menu-bar application. ICMP, TCP, UDP, DNS, and HTTP through a session are checked by `loft-probe`. `loft-node` may serve Prometheus text at `/metrics` when `metrics HOST:PORT` is set (usual listen `127.0.0.1:9101`); it is off by default. Shared code is kept in `internal/`.
+This overview describes the Go implementation in release 1.0.72. Other implementations of loft/1.0 MAY organize their code differently.
 
 ---
 
-## 2. Tree
+## 1. Overview
+
+The `loft-node` executable can run as a controller, relay or standby controller. The `loft` command-line client provides SOCKS5 and optional TUN support. The macOS menu bar app starts `loft-front`, a helper that manages the same kind of session without the system routing flags. Use `loft-probe` to test ICMP, TCP, UDP, DNS and HTTP through a session. To expose Prometheus metrics at `/metrics`, set `metrics HOST:PORT` on `loft-node` (typically `127.0.0.1:9101`). Metrics are off by default. Shared packages are in `internal/`.
+
+---
+
+## 2. Source tree
 
 ```
 docs/                 protocol, architecture, guide
@@ -28,7 +28,7 @@ internal/
   transport/          fronts, decoy, mask, relay trunk, overlay, p2p, DNS stub, roster fetch
   config/             client.yaml, server.yaml
   ifcfg/              Linux TUN address, link and routes over netlink (no `ip` program); LOFT_NETCFG=ip runs `ip` instead
-  cdn/                edge profiles (Yandex, Cloudflare); not caps. Operator: docs/yandex-cdn_ru.md
+  cdn/                edge profiles (Yandex, Cloudflare); not caps. Operator: docs/yandex-cdn.md
   version/            program name, semver, protocol range
   metrics/            Prometheus /metrics (loopback)
 server/
@@ -49,21 +49,21 @@ clients/
   macOS/tests         RFC 8439 AEAD vector (make -C clients/macOS test-crypto)
   NDMS/               Entware OpkgTun client (loft-ndms, LAN :8090; Dist ipk)
   MikroTik/           RouterOS 7 container (image + .rsc; SOCKS first; not Dist)
-  iOS/                Packet Tunnel (thin host + appex; gomobile xcframework; Apple TV in PLAN phase 6)
-  Android/            VpnService (thin Java host; gomobile AAR; phone + TV flavors)
+  iOS/                Packet Tunnel (host app and app extension; gomobile xcframework; Apple TV in PLAN phase 6)
+  Android/            VpnService (Java app; gomobile AAR; phone + TV flavors)
   Sailfish/           ConnMan overlay (QML host + loft-connman plugin + loft-front; Aurora is the OMP RPM)
-  mobile/             shared Go engine for iOS/Android (loft, SSTP, VLESS)
+  mobile/             shared Go engine for iOS/Android (loft, SSTP, VLESS, Trojan)
 lab/
   devstand/           real panel + adm on a laptop (fake systemctl); make panel-dev
 ```
 
-`wire` is the protocol. `transport` is how this tree carries it. `cdn` is a deployment profile: header order and SNI of a named edge. It MUST NOT appear on the wire as a capability.
+The `wire` package defines the protocol. The `transport` package implements the supported transports. A `cdn` profile specifies the header order and SNI for a particular CDN edge. It MUST NOT be advertised as a protocol capability.
 
 ---
 
 ## 3. Session
 
-A member session is established by a dial, an auth blob, and a Status; mux follows.
+To start a session, the client connects to the node, sends an authentication message and receives Status. The two sides can then exchange multiplexed frames.
 
 ```
 client.Holder
@@ -76,19 +76,19 @@ client.Holder
             mux Open / Data / Close / Dgram / Leave
 ```
 
-`Supervise` prefers GET. After GET Status a non-empty `ticket` is the session identifier. Status `fronts` lists the mux endpoints (name, path, optional URL) this node accepts; the client attaches with those paths and SHOULD rewrite the saved profile. The client MAY attach `ws` / `h2` / `quic` / `h3` with tag `0x04` (HMAC of the session key, not a second `0x02`). GET stays up. Bulk mux runs on the attached front (`CmdFront`); if that front dies, bulk returns to GET with the same key, mux, and sequence. `l3` and `connect` do not attach.
+`Supervise` tries GET first. If the GET handshake returns a nonempty `ticket` in Status, the client uses it as the session ID. The `fronts` field lists the mux endpoints the node accepts, each with a name, path and optional URL. The client uses these paths and SHOULD update the saved profile. It MAY attach `ws`, `h2`, `quic` or `h3` to the session by sending `0x04` with an HMAC computed using the session key. A second `0x02` is unnecessary. GET stays connected while the attached transport carries bulk mux traffic (`CmdFront`). If the attached connection fails, traffic returns to GET with the same key, mux and sequence numbers. Neither `l3` nor `connect` can attach to a GET session.
 
-When there is no GET session to attach to, `Supervise` tries configured outbounds in list order (`select: auto`). After the first Status it keeps only the intersection of fronts. On failure it moves to the next remaining front, then unsigned `replicas`, then the signed roster. A node that omits `fronts` advertises GET only; `ws`, `h2`, `quic`, `h3`, and `l3` are listed explicitly. `l3` is HTTP/2 CONNECT then IP datagrams (no mux); TUN copies packets and skips the userspace TCP stack.
+If there is no GET session to join, `Supervise` tries the configured outbound connections in order (`select: auto`). After the first Status, the client keeps only the transports both sides support. If a connection fails, it tries the next available transport, then the unsigned `replicas`, then the signed roster. Omitting `fronts` advertises GET only. The node must list `ws`, `h2`, `quic`, `h3` and `l3` explicitly to advertise them. With `l3`, the peers exchange IP datagrams directly after HTTP/2 CONNECT. TUN forwards packets without using the mux or the userspace TCP stack.
 
-`WatchPath` samples the default IPv4 egress about four times a second. On GET, a Wi-Fi / LTE / VPN address change replaces HTTP/2 sockets; sid, mux, and seq stay (no `0x02`). An attached extra front that drops returns bulk to GET without Park. A path change on a standalone `ws` / `h2` / `quic` / `h3` (no GET ticket) Parks and resumes with a fresh `0x02` and the same `instance_id`. SOCKS5 and TUN stay bound (`Holder`); the overlay IP does not change. With cap `hold`, Park keeps mux streams for `gap_hold_ms` (default 8 s) and inner TCP does not RST. A GET handshake after Park adopts that mux by `instance_id` (new HTTP sid, same mux). `loft` and `loft-front` both run this loop.
+`WatchPath` checks the default outbound IPv4 address about four times a second. If the address changes on Wi-Fi, LTE or a VPN, the GET client replaces its HTTP/2 sockets and preserves sid, mux and seq without sending `0x02`. If an attached transport disconnects, traffic returns to GET without entering Park. When a standalone `ws`, `h2`, `quic` or `h3` connection has no GET ticket, a path change puts the client in Park. The client reconnects with a new `0x02` and the same `instance_id`. `Holder` keeps SOCKS5 and TUN bound, and the overlay IP address stays the same. If both sides negotiate `hold`, Park preserves mux streams for `gap_hold_ms` (8 seconds by default) so that TCP connections inside the tunnel remain open. The next GET handshake uses `instance_id` to recover the existing mux with a new HTTP session ID. Both `loft` and `loft-front` use this loop.
 
-Roster fetch needs `controller_pub`. `tofu: true` pins the first valid signer and writes `{instanceDir}/controller.pub`. Empty pub without that flag leaves the roster unused; static outbounds still dial.
+The client verifies the roster signature with `controller_pub`. With `tofu: true`, it saves the first public key that verifies a signature to `{instanceDir}/controller.pub` and uses it for subsequent checks. If no key is configured and this option is disabled, the client ignores the roster. It can still connect to the endpoints in its configuration.
 
 Inner AEAD nonce is unique per session key (32-bit prefix + 64-bit counter). Park with the same key continues the counter. A new `0x02` derives a new key from X25519; HKDF ikm is the DH secret. After Status a direct front may use no inner AEAD, AES-256-GCM, AEGIS-128L, or HiAE when node `inner` lists that id; `get` stays ChaCha20-Poly1305. Handshake Seal of Status is always ChaCha20-Poly1305. AEGIS-128L is in every build. iOS, Android, and macOS clients compile HiAE only with `-tags hiae`. Inner ids 4, 7, and 8 are reserved.
 
-The client does not choose decoy SNI. Status, roster, or a probe certificate supplies it. A CDN outbound keeps the CDN hostname.
+The client obtains the decoy SNI from Status, the roster or a certificate returned during a probe. Connections through a CDN retain the CDN hostname.
 
-Local inbound (SOCKS5, TUN) calls `Holder.Open(host:port)` or sends a datagram. Overlay destinations are resolved by `NetSwitch` on the node. Status `dns` is a list of resolver IPs; the node answers `gateway:53` from `dns.upstream` (DoH, DoT, or UDP). Optional Status tail `ip6` / `gateway6` is IPv4-only when omitted.
+The local SOCKS5 or TUN handler calls `Holder.Open(host:port)` or sends a datagram. On the node, `NetSwitch` resolves overlay destinations. The `dns` field in Status lists resolver IP addresses. The node answers queries at `gateway:53` using the resolvers configured in `dns.upstream` (DoH, DoT or UDP). If Status omits the optional trailing fields `ip6` and `gateway6`, the session supports IPv4 only.
 
 ---
 
@@ -96,7 +96,7 @@ Local inbound (SOCKS5, TUN) calls `Holder.Open(host:port)` or sends a datagram. 
 
 ### 4.1 Controller
 
-Holds:
+**Data stored by the controller**
 
 - member keys as SHA-256 in `network.conf`; plaintext in `{dir}/members.keys`. `auth shared enable` accepts `LOFT_TOKEN` as the client secret only when that ring is empty.
 - leases and overlay IP
@@ -104,30 +104,30 @@ Holds:
 - Ed25519 seed `{dir}/controller.seed`
 - live roster and address lists
 
-It MAY listen on 443 for members. It MUST listen for relay trunks.
+The controller MAY accept member connections on port 443. It MUST accept trunk connections from relays.
 
-Signing seed is created on first start. The public key is given to clients as `controller_pub`. The reference client will not TOFU an unknown signer unless `tofu: true`.
+The controller generates its signing seed on first startup. Clients receive the public key in `controller_pub`. The reference client trusts an unknown signing key on first use only when `tofu: true` is set.
 
 ### 4.2 Relay
 
-Terminates public TLS. Opens one trunk to the controller with Hello cap `relay`. On that session:
+The relay terminates public TLS connections and opens a single trunk to the controller. It advertises the `relay` capability in Hello. The trunk carries two types of streams.
 
 - `ctl:1` — enrol, beat, slice, drain
 - per member — `hub:1` (HTTP/1.1) or `hub:2` (HTTP/2)
 
-The relay copies TLS-plaintext HTTP onto `hub:1` / `hub:2`. Inner mux AEAD and FinishAuth stay on the controller. The relay does not decrypt overlay frames. It does not mint leases. It does not store member keys. Overlay IP is assigned on the controller.
+After terminating TLS, the relay forwards HTTP traffic to `hub:1` or `hub:2`. The controller handles inner mux encryption and authentication (AEAD), verifies FinishAuth and assigns overlay IP addresses. The relay does not decrypt overlay frames, issue leases or store member keys.
 
-A relay IP is disposable. Removing it from the roster is a serial bump. Clients already holding a Status keep the session until it fails, then fetch the new roster.
+Operators can replace a relay’s IP address. Removing an address from the roster increments the roster serial number. Clients that have already received Status keep their current session until it fails, then fetch the updated roster.
 
 ### 4.3 Origin
 
-`server/origin` is the HTTPS application the public path sees:
+The `server/origin` HTTPS application handles public requests.
 
 - cover page (`cover_dir`, or a built-in page)
 - GET front, WebSocket, HTTP/2 CONNECT
 - public roster and lists JSON
 
-A decoy-spliced probe never reaches this handler: it is forwarded to the configured origin before HTTP.
+The node forwards probes for the decoy site to the configured origin before parsing HTTP, so the `server/origin` handler never sees them.
 
 ### 4.4 Debian host
 
@@ -156,15 +156,15 @@ UDP
   decoy off → loft QUIC/H3
 ```
 
-The splice destination is node configuration. The client discovers it. Example hostnames in YAML are examples. They are not protocol constants.
+The node configuration specifies the forwarding destination. The client discovers it at runtime. The hostnames in the YAML examples are illustrative only.
 
-Mask mints an ECDSA P-256 leaf that copies the origin identity and signs CertificateVerify with `ecdsa_secp256r1_sha256`. Serial is bound to ECDH with the node X25519. When the ClientHello offers X25519MLKEM768 (`0x11EC`), the ServerHello selects that group; the leaf stays outside WebPKI. Own SNI still accepts sid v2 and presents the node certificate. Probes, sid v2 on a decoy SNI, and a TCP `client_random` repeated within 10 minutes splice. On a mask node a QUIC Initial is admitted only with the v3 mark. Application records MAY follow origin ciphertext lengths.
+In mask mode, the node issues an ECDSA P-256 end-entity certificate that copies the origin identity and signs CertificateVerify with `ecdsa_secp256r1_sha256`. The serial number is bound to the ECDH exchange using the node’s X25519 key. When the ClientHello offers X25519MLKEM768 (`0x11EC`), the ServerHello selects that group; the leaf stays outside WebPKI. Own SNI still accepts sid v2 and presents the node certificate. Probes, sid v2 on a decoy SNI, and a TCP `client_random` repeated within 10 minutes are forwarded to the decoy origin. On a mask node a QUIC Initial is admitted only with the v3 mark. Application records MAY follow origin ciphertext lengths.
 
 ---
 
 ## 6. Overlay fabric
 
-`transport.Overlay` binds each admitted session to an overlay IP. Open to an address inside the network CIDR is classified by `peers`:
+`transport.Overlay` assigns an overlay IP address to each accepted session. For an Open request within the network’s CIDR range, the `peers` setting determines how the node handles the request.
 
 | mode | action |
 |------|--------|
@@ -172,9 +172,9 @@ Mask mints an ECDSA P-256 leaf that copies the origin identity and signs Certifi
 | mesh | splice to the peer’s mux session as Open `127.0.0.1:port` |
 | vlan | mesh if VLAN matches |
 
-TCP Open and overlay ICMP go through `Network.Allow` (tags, CIDR, VLAN, `default deny`). `ip route DST VIA|member ID|tag NAME` is a CIDR behind a member: Open `host:port` splices onto that member with the original target. Status `routes` lists those CIDRs with the resolved overlay IP; the via member is omitted. Internet Open (outside the CIDR and those routes) is unchanged. Direct P2P uses Status `policy` for the same Allow. `session ttl_ms` closes the live session; `lease_hold_ms` keeps the overlay IP after disconnect.
+TCP Open requests and overlay ICMP packets pass through `Network.Allow`, which checks tags, CIDR ranges and VLANs (`default deny`). The rule `ip route DST VIA|member ID|tag NAME` specifies a subnet reachable through a member. The node forwards Open `host:port` to that member with the original destination. The `routes` field in Status lists each subnet and its resolved overlay IP, omitting the member specified by VIA. Open requests outside the overlay and these routes are unaffected. Direct P2P connections apply the same checks using `policy` from Status. The session ends after `session ttl_ms`. After disconnection, `lease_hold_ms` determines how long the node reserves the overlay IP.
 
-The receiving client accepts that Open and dials the target. Overlay-IP splice uses `127.0.0.1:port`. Routed splice uses `host:port` on the member’s host stack.
+The receiving client opens a connection to the target in Open. For an overlay IP address, it connects to `127.0.0.1:port`. For a routed destination, it connects to `host:port` through the member’s network stack.
 
 Optional P2P: the client listens, announces `loft.peer:<port>` plus a 32-byte X25519 pub, and Status carries TLS-observed host, port, and pub. Direct TCP runs a sealed handshake (fresh X25519 keys, proof under pairwise ECDH with the peer pub, random padding, no fixed bytes) and carries data under ChaCha20-Poly1305 (`p2pseal.go`), then the same ACL as hub splice when Status carries policy. Failure falls back to hub splice. `p2p: false` on the client skips the listen. The seed is `{instanceDir}/p2p.seed`.
 
@@ -182,7 +182,7 @@ Optional P2P: the client listens, announces `loft.peer:<port>` plus a 32-byte X2
 
 ## 7. Address lists
 
-The controller publishes named sets. The client maps names to actions (`use:`). Matching order when several lists hit: drop, then direct, then via. Default for unmatched destinations is `via`.
+The controller publishes named sets. The client maps names to actions (`use:`). If several lists match, the order of precedence is drop, then direct, then via. Default for unmatched destinations is `via`.
 
 SOCKS matches the hostname of the request. TUN matches the destination IP against CIDR entries. Domain kinds do not apply to raw IP sockets.
 
@@ -196,31 +196,31 @@ Lists are fetched when Status `lists_serial` or `lists_hash` is newer than the c
 |----------|---------|-------|
 | SOCKS5 | `127.0.0.1:1080` (GUI / `client.yaml`); `127.0.0.1:18080` (`loft` / `loft-front` when the port is omitted) | RFC 1928. CONNECT and UDP ASSOCIATE when `dgram` is on. |
 | TUN | off; `tun: auto` creates utun | gVisor user stack. UDP via CmdDgram. ICMP echo: self locally; overlay and internet dests as Dgram `:1` (node emits internet echo). Darwin NATs dummy `169.254.8.1` ↔ overlay IP on ICMP. Linux sets the address and routes over netlink, so no `ip` program is needed (`FROM scratch` images); `LOFT_NETCFG=ip` switches to the `ip` program (iproute2 or busybox). |
-| kill-switch | `listen.kill_switch` | when the last TUN dies, native default stays down until the user restores it |
+| kill-switch | `listen.kill_switch` | When the last TUN interface closes, the system default route remains disabled until the user restores it. |
 
-TUN excludes outbound hosts of the loft session (CDN, node) so the tunnel does not swallow its own path.
+TUN excludes the node and CDN addresses from tunnel routing to prevent a routing loop.
 
-The macOS menu-bar client is Swift 5 + AppKit under [`clients/macOS/Sources/`](../clients/macOS/Sources/). UX: [`clients/macOS/design/DESIGN.md`](../clients/macOS/design/DESIGN.md). A live session is `loft-front` in the app bundle (`Contents/MacOS/loft-front`), not the in-process `GETFront.swift` type. Hello of that helper is the Go client (GET and WS). Route hold, failover, and split lists in the design document are machine policy. They sit above the Go CLI flags.
+The macOS menu bar app uses Swift 5 and AppKit. See [`clients/macOS/Sources/`](../clients/macOS/Sources/) for the source and [`clients/macOS/design/DESIGN.md`](../clients/macOS/design/DESIGN.md) for the interface specification. The bundled `loft-front` helper (`Contents/MacOS/loft-front`) manages the session and uses the Go client to send Hello over GET, WS, H2, QUIC or H3. The app manages route protection, failover and split routing at the system level using the Go client’s command-line options.
 
 ---
 
 ## 9. Failover
 
-Order of attempts after a dead session:
+After a connection failure, the client tries the following options in order.
 
-1. If GET is still up and an attached front died: bulk back on GET (same ticket, no `0x02`).
-2. Remaining fronts in the intersection, same outbound.
-3. Next outbound in `select: auto` order.
-4. Unsigned `replicas` from Status.
-5. Signed roster entries, weighted, skipping drain.
+1. If an attached transport fails while GET remains available, resume data transfer over GET using the same ticket. No new `0x02` message is needed.
+2. Try the remaining transports supported by both endpoints on the same outbound connection.
+3. Try the next outbound connection in `select: auto` order.
+4. Try the unsigned `replicas` entries from Status.
+5. Try entries from the signed roster by weight, skipping those in drain mode.
 
-Reconnect timers come from Status: `reconnect_min_ms`, `reconnect_max_ms`, `reconnect_fast_n`, `reconnect_fast_for_ms`. Fast tries first, then exponential backoff.
+Reconnect timers come from Status: `reconnect_min_ms`, `reconnect_max_ms`, `reconnect_fast_n`, `reconnect_fast_for_ms`. The client retries quickly at first, then uses exponential backoff.
 
-A replica accepts a fresh `0x02`. Hello `instance_id` keeps the overlay lease.
+A replica accepts a new `0x02` message. The `instance_id` in Hello preserves the overlay address lease.
 
-Mux `Pull` drains Open/Ping/Pong/Dgram/Leave and small Data (≤ 4 KiB) before bulk Data/Pad so a full download does not stall ICMP, TCP ACKs, and Cloudflare loaded-ping. Close/Reset stay in the Data queue so a graceful close cannot skip remaining bytes. The Data queue is 48 frames. WS prefetch is 2×48 KiB; control frames get their own 8 KiB message.
+The mux `Pull` method processes Open, Ping, Pong, Dgram, Leave and small Data frames (≤ 4 KiB) before bulk Data and Pad frames. This keeps large downloads from delaying ICMP, TCP acknowledgements and Cloudflare latency tests under load. Close and Reset stay in the Data queue so that pending bytes are sent before the stream closes. The queue holds 48 frames. WS prefetches two 48 KiB blocks and sends control frames in a separate 8 KiB message.
 
-`session rate_bps` (network default, `config member ID rate_bps` override) is a token bucket on bulk `CmdData`/`CmdDgram` of that member session, both directions. 0 is off. Control and small frames skip it. Status `rate_bps` advertises the cap; the node enforces. Relay trunks are uncapped.
+The node uses a token bucket to limit bulk `CmdData` and `CmdDgram` traffic in both directions for each member session. The network default is `session rate_bps`. Override it for a member with `config member ID rate_bps`. Set it to 0 to disable the limit. The node reports the limit in the `rate_bps` field of Status. Control frames, small frames and relay trunks are exempt.
 
 ---
 
@@ -228,7 +228,15 @@ Mux `Pull` drains Open/Ping/Pong/Dgram/Leave and small Data (≤ 4 KiB) before b
 
 One mux session per member instance. Streams are goroutines with a bounded receive buffer. Mux payload is ≤ 16384; `Stream.Write` and `EncodeBatch` split CmdData so a 32 KiB `io.Copy` does not drop the frame.
 
-The GET front has a bounded inflight window (1–16; `plain` default 8; `tight` 16). The client pump is the sole uplink Puller and assigns GET `seq` in Pull order. The node applies uplink in seq order; only the in-order GET Pulls mux downlink so a dropped HTTP response cannot lose frames already taken from the mux (YouTube/Speedtest TLS). Idle GET pace is `keepalive_ms / 2` (floor 1 s) with ±⅓ jitter. Open/tiny Data wait 15 ms and datagrams 80 ms so ICMP can ride the same body. Generic GET `header_budget` in this tree is 16 KiB of HTTP header (decoded mux ~12 KiB after base64url+AEAD, ~13 KiB after Cookie Z85); the Yandex profile pins 16 KiB encoded. Status `h2_conns` (node `get_h2`, 1–4) is extra HTTP/2 connections for a second header-budget envelope; inflight is still the total. Optional client `h2_max_age_ms` (0 = keep until error) replaces that TCP; mux and GET sid stay. A local egress change replaces the HTTP/2 pool the same way (no new `0x02`). A GET whose uplink already has ≥ 2 KiB CmdData does not wait for more mux; the body cap is Status `get_down` (default 256 KiB, ceiling 1 MiB). Idle pad GETs in flight are at most Status `pad_max` (default 8, CmdTune 6th byte may lower); the client slow-starts from 4 on mux backlog and yields to 4 on bulk Cookie uplink. The body is one AEAD with Content-Length. Waiting to fill toward 1 MiB on HTTP/1.1 origin-fetch holds the only origin slot and stalls inner TCP ACKs; live Yandex keep-fill 15 ms dropped download 11→8.7 Mbit (loaded 139→272 ms). The node drains queued mux plus 3 ms and does not wait for first mux (live 12.11 / 65.80 Mbit, ping 97 ms, loaded 157 / 262 ms).
+**Request order.** Direct GET connections with the `plain` profile support up to 96 concurrent requests when both ends opt in. The `tight` limit is 16. The default is 8 for `plain` and 16 for `tight`. Only the client’s send loop pulls outgoing frames from the mux. It assigns each GET a `seq` value in the order it retrieves the frames. The node processes uploads in sequence. Only the next request in sequence can retrieve downstream frames from the mux. This prevents a lost HTTP response from discarding frames the mux has already released, an issue observed with TLS traffic in YouTube and Speedtest.
+
+**Timing.** When idle, the client sends a GET every `keepalive_ms / 2`, with a minimum interval of 1 second and jitter of ±⅓. The batching delay is 15 ms for Open and small Data frames and 80 ms for datagrams, so the same response can include ICMP traffic.
+
+**Headers and connections.** The default `header_budget` is 16 KiB for the encoded Cookie value. That leaves about 12 KiB for mux data with base64url and AEAD, or 13 KiB with Cookie Z85. The Yandex profile fixes the encoded limit at 16 KiB. The `h2_conns` field in Status (node setting `get_h2`, 1–4) allows additional HTTP/2 connections with separate header limits. The concurrency limit applies across all connections. Clients can set `h2_max_age_ms` to replace TCP connections after a specified interval. A value of 0 keeps them open until an error occurs. A change of local egress address also replaces the HTTP/2 connection pool. Both operations preserve the mux and GET session ID without a new `0x02` handshake.
+
+**Response size.** A GET carrying at least 2 KiB of upstream CmdData does not wait for more mux data. The `get_down` field in Status limits the response body to 256 KiB by default, with a maximum of 1 MiB. The `pad_max` field limits concurrent idle padding requests to 8 by default. Byte 6 of CmdTune can lower the limit. When the mux queue builds up, the client increases concurrency gradually from 4. During large uploads in Cookie headers, it reduces concurrency to 4. The response body is a single AEAD record with a Content-Length header.
+
+**Measurements.** With HTTP/1.1 between the CDN and the origin, waiting for a full 1 MiB response occupies the only available origin connection and delays TCP acknowledgements inside the tunnel. In a Yandex test, an extra 15 ms of buffering reduced download speed from 11 to 8.7 Mbit/s and increased latency under load from 139 to 272 ms. The node now reads queued mux data and allows another 3 ms for more data, without waiting for the first frame if the queue is empty. The measured rates were 12.11 / 65.80 Mbit/s, with a ping of 97 ms and latency under load of 157 / 262 ms.
 
 Relay trunks are one mux session per relay process, with many `hub:*` streams.
 
@@ -236,6 +244,6 @@ Relay trunks are one mux session per relay process, with many `hub:*` streams.
 
 ---
 
-## 11. What lives elsewhere
+## 11. Deployment and administration
 
 Virtual machines, public DNS, public certificates, and binary updates are outside this protocol. systemd units, the POSIX installer, and the `.deb` live in [`server/debian/`](../server/debian/). The wire carries enrol, beat, slice, drain, roster, and lists. An operator issues per-member keys and writes `network.conf` plus `members.keys`.

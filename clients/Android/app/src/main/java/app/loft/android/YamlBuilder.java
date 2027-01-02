@@ -287,7 +287,7 @@ final class YamlBuilder {
      * extra fronts. A front without a custom path gets the default path.
      */
     private static void appendFrontQuery(StringBuilder q, Profile p) {
-        if (p == null || !p.isLoft() || p.isL3()) {
+        if (p == null || !p.isLoft() || p.isL3() || p.kind.startsWith("loft-")) {
             return;
         }
         String[] mux = p.muxFronts();

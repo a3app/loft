@@ -7,7 +7,7 @@
 
 # loft
 
-**Overlay inside TLS. VLESS, Trojan, SSTP and loft over ordinary HTTPS.**
+**Private networking over TLS for macOS, Windows, Android and Linux**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/a3app/loft/test.yml?label=ci)](https://github.com/a3app/loft/actions/workflows/test.yml)
 [![Release](https://img.shields.io/github/v/release/a3app/loft)](https://github.com/a3app/loft/releases)
@@ -53,15 +53,15 @@
 
 ---
 
-**loft** is an overlay inside TLS. The app connects over popular protocols that run on top of ordinary HTTPS — VLESS, Trojan and SSTP — and over its own protocol, loft.
+**loft** connects devices and networks over TLS. The clients support VLESS, Trojan, SSTP and the loft protocol.
 
-loft is built for networks where ordinary VPN protocols work poorly or not at all: the link is unstable, only HTTPS is open to the outside, and traffic passes through proxies, CDNs and inspection systems (DPI). From the outside the handshake looks like a browser's, a scanner without a key is answered by the site the node fronts, and the connection survives drops and network changes.
+You can use loft on unstable networks and on networks that restrict outbound connections to HTTPS or inspect traffic with deep packet inspection (DPI). The client can resume a session after a brief outage or a network change.
 
-In the loft protocol, streams are multiplexed over GET, WebSocket, HTTP/2, QUIC or HTTP/3, so CDNs, reverse proxies and TLS terminators pass the session through.
+The loft protocol multiplexes application streams over GET, WebSocket, HTTP/2, QUIC or HTTP/3. Depending on the transport, you can deploy the node behind a CDN, reverse proxy or TLS terminator.
 
-The protocol is **loft/1.0**. Connections are shared as **`loft://`**. YAML `kind: loft`.
+The current protocol version is **loft/1.0**. Use **`loft://`** links to share connection settings or set `kind: loft` in YAML.
 
-This repository is the specification together with a reference node, a web panel, and clients (a macOS application, a Windows tray client, Android phone and TV, and CLI tools for Linux and macOS). Software `1.0.72`. A third party may implement loft from [docs/protocol.md](docs/protocol.md).
+This repository contains the [protocol specification](docs/protocol.md), the reference node, a web administration panel, desktop and Android apps, and command-line tools for Linux and macOS. The software version is `1.0.72`.
 
 ## Contents
 
@@ -77,11 +77,11 @@ This repository is the specification together with a reference node, a web panel
 
 ## Operators
 
-The intended use is operator access: a laboratory LAN reached from outside, a server fleet, or a site-to-site path. Members present a browser-shaped ClientHello. Should a middlebox rewrite the handshake, the session is not established.
+Use loft to reach a lab network remotely, manage a group of servers or connect two sites. The client sends a TLS ClientHello similar to a browser’s. If an intermediary rewrites the handshake, the connection fails. A request without a valid member key reaches the configured website.
 
 ## Download
 
-Binaries are published in the [latest GitHub Release](https://github.com/a3app/loft/releases/latest). Dist names include the version (`loft-macos-1.0.72-arm64.dmg`).
+Download the builds from the [latest GitHub release](https://github.com/a3app/loft/releases/latest). Each filename includes the version number, as in `loft-macos-1.0.72-arm64.dmg`.
 
 ### Clients
 
@@ -90,10 +90,10 @@ Binaries are published in the [latest GitHub Release](https://github.com/a3app/l
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/platforms/macos-on-dark.svg"><img src="docs/brand/platforms/macos.svg" width="20" height="20" align="absmiddle" alt=""></picture> macOS app | [DMG](https://github.com/a3app/loft/releases/download/v1.0.72/loft-macos-1.0.72-arm64.dmg) | [DMG](https://github.com/a3app/loft/releases/download/v1.0.72/loft-macos-1.0.72-amd64.dmg) |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/platforms/macos-on-dark.svg"><img src="docs/brand/platforms/macos.svg" width="20" height="20" align="absmiddle" alt=""></picture> macOS CLI | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-clients-1.0.72-darwin-arm64.tar.gz) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-clients-1.0.72-darwin-amd64.tar.gz) |
 | <img src="docs/brand/platforms/linux.svg" width="20" height="20" align="absmiddle" alt=""> Linux CLI | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-clients-1.0.72-linux-arm64.tar.gz) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-clients-1.0.72-linux-amd64.tar.gz) |
-| <img src="docs/brand/platforms/android.svg" width="20" height="20" align="absmiddle" alt=""> Android | [phone APK](https://github.com/a3app/loft/releases/download/v1.0.72/loft-android-1.0.72.apk) · [TV APK](https://github.com/a3app/loft/releases/download/v1.0.72/loft-androidtv-1.0.72.apk) | same fat APKs |
+| <img src="docs/brand/platforms/android.svg" width="20" height="20" align="absmiddle" alt=""> Android | [phone APK](https://github.com/a3app/loft/releases/download/v1.0.72/loft-android-1.0.72.apk) · [TV APK](https://github.com/a3app/loft/releases/download/v1.0.72/loft-androidtv-1.0.72.apk) | Same universal APKs |
 | <img src="docs/brand/platforms/windows.svg" width="20" height="20" align="absmiddle" alt=""> Windows | [arm64 zip](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-arm64-portable.zip) | [x86-64 zip](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-amd64-portable.zip) · [x86 zip](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-386-portable.zip) |
 | <img src="docs/brand/platforms/windows.svg" width="20" height="20" align="absmiddle" alt=""> Windows setup | — | [x64](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-x64-setup.exe) · [x86](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-x86-setup.exe) |
-| iOS | source only ([clients/iOS/](clients/iOS/)); in .dev | no Dist binary |
+| iOS | [Source code](clients/iOS/) (in development) | No prebuilt package |
 
 ### Routers
 
@@ -116,13 +116,13 @@ Binaries are published in the [latest GitHub Release](https://github.com/a3app/l
 
 ## App
 
-The macOS client is a menu-bar application. The overlay is opened from it; several named connections may be kept; a `loft://` link or a `.loft` file may be imported. SOCKS5 and TUN remain local.
+On macOS, use the menu bar to connect, switch between saved profiles or import settings from a `loft://` link or a `.loft` file. The SOCKS5 proxy and TUN interface run locally.
 
 | Status | Connections |
 |:--:|:--:|
 | <img src="docs/img/macos/en-status.png" alt="loft status window" width="400"> | <img src="docs/img/macos/en-connections.png" alt="Named connections" width="400"> |
 
-The Android phone is a system VPN (`VpnService`). Named connections, a `loft://` link or a `.loft` file; the overlay is one VPN row. GitHub APKs update from Dist; Play builds compile the updater out. Android TV is Leanback, same engine.
+On Android, loft uses `VpnService` and appears as a single VPN in system settings. You can save multiple profiles and import them from `loft://` links or `.loft` files. APKs from GitHub include an updater. Google Play handles updates for store builds. The Android TV app uses the same engine with a Leanback interface.
 
 | Home | Connections |
 |:--:|:--:|
@@ -130,11 +130,11 @@ The Android phone is a system VPN (`VpnService`). Named connections, a `loft://`
 
 <img src="docs/img/android/en-tv.png" alt="loft on Android TV" width="640">
 
-The Windows client runs in the tray on Windows 7 SP1 and later (x86 and x64) and Windows 10/11 on ARM. For a portable copy, extract the `-portable.zip` file and run `loft-portable/loft.exe`. The first tunnel connection offers to install the service. Update the client, core and service together.
+The Windows client runs in the tray on Windows 7 SP1 and later (x86 and x64) and Windows 10/11 on ARM. For a portable copy, extract the `-portable.zip` file and run `loft-portable/loft.exe`. If the tunnel service is missing, the client offers to install it when you connect using TUN. Update the client, core and service together.
 
 ## Panel
 
-Web administration of one loft server: the node, its networks and members, IP addresses and upstream channels, domains with DNS records and certificates, mail, packages, and panel users. The aim is that a loft server may be installed and configured without files being edited by hand. Spec: [server/panel](server/panel/).
+Use the [web panel](server/panel/) to set up a loft server without editing configuration files by hand. You can manage the node, networks, members, IP addresses, upstream connections, domains, DNS records, certificates, mail, packages and panel accounts.
 
 <img src="docs/img/panel/en-overview.png" alt="loft-panel overview" width="800">
 
@@ -153,25 +153,28 @@ flowchart LR
     Node --> Dest["lab · fleet · site"]
 ```
 
-1. Applications speak to a local SOCKS5 or TUN listener. That listener is held by `Holder` while the front is rotated.
-2. Streams share one mux. Inside TLS they may be sealed again (ChaCha20-Poly1305, AES-256-GCM, or AEGIS-128L); on `get` that is always on.
-3. On the public path the session is ordinary HTTPS, so that a CDN or reverse proxy may sit in front of the node.
-4. A short disconnect causes the mux to be parked for `gap_hold_ms` (8 s by default). Resume is performed with a fresh `0x02` and the same `instance_id`; inner TCP is left standing.
+1. Applications send traffic through a local SOCKS5 proxy or TUN interface. `Holder` keeps both available when the client switches transports.
+2. A multiplexer combines the streams into one session. In addition to TLS, loft can encrypt frames with ChaCha20-Poly1305, AES-256-GCM or AEGIS-128L. The `get` transport always uses ChaCha20-Poly1305.
+3. With an HTTPS transport, a CDN or reverse proxy can forward requests to the node.
+4. If both sides enable `hold` and the connection drops, the node retains the session for `gap_hold_ms` (8 seconds by default). If the client sends a new `0x02` message with the same `instance_id` within that period, it can resume the streams without reopening the TCP connections.
 
-| | |
+| Document | Contents |
 |--|--|
-| [docs/protocol.md](docs/protocol.md) | The wire protocol. A third-party client or node may be implemented from it. |
-| [docs/architecture.md](docs/architecture.md) | Layout of this tree. |
-| [docs/code-tour.md](docs/code-tour.md) | Code tour: where to start reading, one connection end to end, glossary. |
-| [docs/guide.md](docs/guide.md) | Build, configuration, operation, Debian. |
-| [docs/yandex-cdn_ru.md](docs/yandex-cdn_ru.md) | Yandex Cloud CDN operator guide (RU). |
+| [docs/protocol.md](docs/protocol.md) | Protocol specification for client and node implementers. |
+| [docs/architecture.md](docs/architecture.md) | Source tree and component responsibilities. |
+| [docs/code-tour.md](docs/code-tour.md) | How a connection works, with source references and a glossary. |
+| [docs/guide.md](docs/guide.md) | Building, configuring and running loft, including installation on Debian. |
+| [docs/panel-api.yaml](docs/panel-api.yaml) | HTTP API for loft-panel (`/api/`, OpenAPI 3.1). Bearer tokens start with `lpt_`. |
+| [docs/panel-names.md](docs/panel-names.md) | Obtaining a free subdomain, renewing a lease and deploying the registry. |
+| [docs/yandex-cdn.md](docs/yandex-cdn.md) | Setting up Yandex Cloud CDN. |
 | [docs/ndms.md](docs/ndms.md) | KeeneticOS Entware client (OpkgTun). [clients/NDMS/](clients/NDMS/). |
-| [docs/mikrotik.md](docs/mikrotik.md) | RouterOS 7 container client. Catalog: [clients/MikroTik/](clients/MikroTik/). |
-| [docs/ios.md](docs/ios.md) | iOS Packet Tunnel client. Catalog: [clients/iOS/](clients/iOS/). |
-| [docs/android.md](docs/android.md) | Android VpnService client. Catalog: [clients/Android/](clients/Android/). |
-| [docs/sailfish.md](docs/sailfish.md) | Sailfish OS ConnMan client. Catalog: [clients/Sailfish/](clients/Sailfish/). Aurora OS is the OMP packaging. |
+| [docs/mikrotik.md](docs/mikrotik.md) | RouterOS 7 container client. Source: [clients/MikroTik/](clients/MikroTik/). |
+| [docs/ios.md](docs/ios.md) | iOS Packet Tunnel client. Source: [clients/iOS/](clients/iOS/). |
+| [docs/android.md](docs/android.md) | Android VpnService client. Source: [clients/Android/](clients/Android/). |
+| [docs/sailfish.md](docs/sailfish.md) | Sailfish OS ConnMan client. Source: [clients/Sailfish/](clients/Sailfish/). The OMP package targets Aurora OS. |
+| [docs/aurora.md](docs/aurora.md) | Packaging the Sailfish OS client for Aurora OS. |
 | [docs/share.md](docs/share.md) | Import URI `loft://` and `.loft` files (one or several connections). |
-| [docs/codeql.md](docs/codeql.md) | Why CodeQL hits on SSTP/Trojan/mask/probe are dismissed. |
+| [docs/codeql.md](docs/codeql.md) | Why the project dismissed the CodeQL alerts for SSTP, Trojan, mask and probe. |
 
 ## Repository
 
@@ -182,7 +185,7 @@ internal/         wire, mux, crypto, transport, overlay
 server/           loft-node (controller or relay)
 server/panel      loft-panel web admin
 clients/go        loft, loft-front, loft-probe, loft-bench
-lab/              public debug stands (panel-dev)
+lab/              test environments (panel-dev)
 clients/macOS     menu-bar app (launches loft-front)
 clients/NDMS      Entware / OpkgTun (loft-ndms)
 clients/MikroTik  RouterOS 7 container (image + .rsc)
@@ -195,35 +198,41 @@ clients/mobile    shared Go engine (gomobile bind)
 
 ## Build
 
-Go 1.24+. From the repository root:
+Install Go 1.26.0 or later and run the following commands from the repository root.
 
 ```bash
 make test
 make node       # ./loft-node
 make client     # dist/clients/go/loft
-make macos      # dist/clients/macOS/Loft.app
-make macos-dmg  # dist/clients/macOS/loft-macos-<ver>-{arm64,amd64}.dmg
-make macos-dmgs # both arm and intel DMGs (CI)
+make macos BUMP=0  # dist/clients/macOS/Loft.app
+make macos-dmg BUMP=0  # dist/clients/macOS/loft-macos-<ver>-{arm64,amd64}.dmg
+make macos-dmgs BUMP=0  # both arm and intel DMGs (CI)
 make android    # dist/clients/Android/loft.app + loft-tv.app + loft-gtv.app + APKs
 make ios        # dist/clients/iOS/loft.app (macOS) + iphonesimulator/loft.app
 make windows    # dist/clients/Windows/x64 and x86
 make dist       # node tarballs/.deb + CLI archives
 ```
 
-A tag `vX.Y.Z` matching `VERSION` runs GitHub Actions: tests, `make dist`, macOS DMGs (arm and intel, ad-hoc), Windows portable zips (x86-64 and x86 on Win7 SP1+, arm64 on Windows 10/11 ARM), Keenetic Entware ipk (aarch64, armv7, mipsel), a Release, and a pkg.go.dev ping. The same Dist workflow may be started by hand from Actions.
+Pushing a `vX.Y.Z` tag matching `VERSION` starts the Dist workflow. It tests the code and publishes Linux node and panel packages, CLI archives, ad hoc signed macOS DMGs, Windows installers and ZIPs, MikroTik images and Keenetic Entware packages to GitHub Releases. Android and Android TV APKs require both signing secrets. Dist also requests a documentation update on pkg.go.dev. A manual run without a release tag only uploads workflow artifacts.
+
+The files under `server/configs/` and `clients/go/configs/` are templates. First [configure the network, member keys and TLS](docs/guide.md). Start the controller with a node secret in `LOFT_TOKEN` and a prepared data directory.
 
 ```bash
-export LOFT_TOKEN='change-me-long-random'
 ./loft-node -c server/configs/server.yaml -dir /var/lib/loft
+```
+
+On the client, set `token` to the member key, set the outbound URL and path, and choose a transport enabled on the node. To test SOCKS5 alone, omit `listen.tun`. Run curl in a second terminal.
+
+```bash
 ./dist/clients/go/loft -c clients/go/configs/client.yaml
-ALL_PROXY=socks5://127.0.0.1:1080 curl https://example.com
+curl --proxy socks5h://127.0.0.1:1080 https://example.com
 ```
 
 Debian package and installer: [server/debian/README.md](server/debian/README.md).
 
 ## Support
 
-Work on an open internet is not free. Sponsorship is accepted so that the protocol, the node, and the clients may be kept independent.
+Donations help fund independent development of the loft protocol, node and clients.
 
 | | Network | Address |
 |--|--|--|
@@ -235,10 +244,10 @@ Work on an open internet is not free. Sponsorship is accepted so that the protoc
 | Litecoin | Litecoin | `ltc1qq93zr9pjst9fy732qjuy0pltze4x4llcv30w79` |
 | Zcash | Zcash (transparent) | `t1RCtApkwLxjuG2dmR7SdnHSVR1Xrx2c6Bk` |
 
-ETH and USDT ERC-20 are received at the same Ethereum address. TRX and USDT TRC20 are received at the same TRON address. USDT must be sent on the network of that row. Details are given in [SUPPORT.md](SUPPORT.md).
+ETH and USDT ERC-20 share an Ethereum address. TRX and USDT TRC20 share a TRON address. For USDT, check the network in the table before sending. See [SUPPORT.md](SUPPORT.md) for details.
 
 ## License
 
-[Apache License 2.0](LICENSE). Third-party implementations of loft/1.0 are permitted from the specification [docs/protocol.md](docs/protocol.md).
+[Apache License 2.0](LICENSE). You can implement loft/1.0 using the [protocol specification](docs/protocol.md).
 
 macOS, iOS, App Store, Android, Google TV, Windows, Linux, MikroTik, Keenetic and Sailfish are trademarks of their owners. Linux® is the registered trademark of Linus Torvalds in the U.S. and other countries. loft is not affiliated with them.

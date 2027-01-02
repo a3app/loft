@@ -196,6 +196,7 @@ dist-debian-arm64:
 # GOOS/GOARCH must be set.
 dist-one:
 	@test -n "$(GOOS)" && test -n "$(GOARCH)"
+	set -e; \
 	DEST=$(NODE)/$(GOOS)-$(GOARCH); \
 	NAME=loft-node-$(VERSION)-$(GOOS)-$(GOARCH); \
 	rm -rf $$DEST; \

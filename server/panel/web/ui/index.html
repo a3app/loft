@@ -300,6 +300,12 @@ button.m-chip{color:inherit;font-family:inherit;max-width:100%;overflow-wrap:any
 .seg{display:flex;gap:4px;background:var(--th);border-radius:6px;padding:4px;align-self:flex-start}
 .seg button{min-height:32px;padding:0 12px;border:0;border-radius:4px;background:transparent;color:var(--mute);font-weight:500;cursor:pointer}
 .seg button.on{background:var(--ink);color:var(--snow)}
+.key-tabs{flex-wrap:wrap;width:fit-content;max-width:100%;margin-bottom:14px}
+.key-tabs[hidden]{display:none}
+.key-grid{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
+.key-copy{flex:1 1 210px;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.key-grid .qr{max-width:100%}
+.key-grid .acts{flex-wrap:wrap}
 
 .note{display:flex;align-items:center;gap:12px 24px;flex-wrap:wrap;padding:12px 16px;margin:0 0 24px;background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--lamp);border-radius:4px}
 .note-acts{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap}
@@ -1636,7 +1642,8 @@ const CONNS={
  'office-kn':[{prog:'loft-ndms',ver:'1.0.72',inst:'a19c…04bb',ov:'10.20.0.2',front:'ws',relay:'',addr:'198.51.100.7',since:'6 дн',seen:'сейчас',rx:'10 ГБ',tx:'9.1 ГБ'}],
  'bob':[{prog:'loft',ver:'1.0.72',inst:'5e20…9ad1',ov:'10.20.0.21',front:'h2',relay:'de-1',addr:'198.51.100.31',since:'12 мин',seen:'5 мин назад',rx:'443 МБ',tx:'209 МБ'}],
  'nas':[{prog:'loft',ver:'1.0.59',inst:'b7c4…1f08',ov:'10.10.0.5',front:'get',relay:'',addr:'198.51.100.5',since:'3 дн',seen:'сейчас',rx:'356 МБ',tx:'2.6 ГБ'}]};
-const FRONTLABEL={get:'GET',ws:'WebSocket',h2:'HTTP/2',quic:'QUIC',h3:'HTTP/3',l3:'L3'};
+const MEMBER_FRONTS={'loft-vless':'Loft · VLESS','loft-trojan':'Loft · Trojan','loft-ss':'Loft · Shadowsocks'};
+const FRONTLABEL={...MEMBER_FRONTS,vless:'VLESS',trojan:'Trojan',ss:'Shadowsocks',get:'GET',ws:'WebSocket',h2:'HTTP/2',quic:'QUIC',h3:'HTTP/3',l3:'L3'};
 // The live layer sets window.liveConns to read real connections from the node;
 // without it (the plain mock) this falls back to the sample data above.
 function connsOf(id){return (window.liveConns?window.liveConns(id):CONNS[id])||[];}
@@ -1647,7 +1654,7 @@ function connCard(c){
  return `<div class="conn">
   ${(c.tagged||[]).map(a=>`<div class="meta">VLAN ${esc(a.vlan)} · <span class="mono">${esc(a.ip)}/${esc(a.prefix)}</span></div>`).join('')}
   <div class="conn-h"><span class="dot live" aria-hidden="true"></span>${(c.prog||c.ver)?`<b>${esc(c.prog)} ${esc(c.ver)}</b>`:''}<span class="mono">instance ${esc(c.inst)} · ${esc(c.ov)}</span></div>
-  <div class="meta"><span>${FRONTLABEL[c.front]||esc(c.front)}</span><span>·</span><span>${c.relay?'через ретранслятор <b>'+esc(c.relay)+'</b>':'напрямую'}</span></div>
+  <div class="meta"><span>${FRONTLABEL[c.front]||esc(c.front)}</span><span>·</span><span>${MEMBER_FRONTS[c.front]?'Участник сети':(['ss','trojan','vless'].includes(c.front)?'Только исходящие':c.relay?'через ретранслятор <b>'+esc(c.relay)+'</b>':'напрямую')}</span></div>
   <div class="meta"><span>адрес <span class="mono">${esc(c.addr)}</span></span><span>·</span><span>в сети <span class="mono">${esc(c.since)}</span></span><span>·</span><span>активность <span class="mono">${esc(c.seen)}</span></span></div>
   <div class="meta"><span>↓ <span class="mono">${esc(c.rx)}</span></span><span>↑ <span class="mono">${esc(c.tx)}</span></span></div>
   ${window.liveConns ? (c.forward?`<div class="conn-foot"><button class="btn sm" type="button" data-member="${esc(c.member)}" data-device="${esc(c.device)}" onclick="LIVE.forwardFor(this)">Добавить правило</button></div>`:'') : `<div class="conn-foot"><button class="btn sm" type="button" onclick="toast('Соединение закрыто — устройство переподключится само')">Закрыть соединение</button></div>`}

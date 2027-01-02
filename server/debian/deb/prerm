@@ -1,9 +1,10 @@
 #!/bin/sh
-# loft-node .deb prerm: stop and disable the systemd unit.
+# Leave the running process and the administrator's enablement choice
+# intact on upgrade. The new postinst restarts only a running service.
 set -e
 
 case "$1" in
-remove|upgrade|deconfigure)
+remove|deconfigure)
 	if command -v systemctl >/dev/null 2>&1; then
 		systemctl stop loft-node >/dev/null 2>&1 || true
 		systemctl disable loft-node >/dev/null 2>&1 || true

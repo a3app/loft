@@ -665,15 +665,16 @@ func TestResolveTLSExplicitDecoy(t *testing.T) {
 func TestMaskOnDecoySNI(t *testing.T) {
 	clearDecoyCache()
 	t.Cleanup(clearDecoyCache)
-	if maskOnDecoySNI(testcfg.FrontAddr(), testcfg.Front()) {
+	addr, name, dest := testcfg.FrontAddr(), testcfg.Decoy(), testcfg.DecoyAddr()
+	if maskOnDecoySNI(addr, testcfg.Front(), testcfg.FrontAddr()) {
 		t.Fatal("own SNI is not mask")
 	}
-	RememberDecoy(testcfg.FrontAddr(), []string{testcfg.DecoyAddr()})
-	if !maskOnDecoySNI(testcfg.FrontAddr(), testcfg.Decoy()) {
-		t.Fatal("cached dest SNI must mask")
+	if !maskOnDecoySNI(addr, name, dest) {
+		t.Fatal("explicit destination must select mask")
 	}
-	if maskOnDecoySNI(testcfg.FrontAddr(), testcfg.Front()) {
-		t.Fatal("own SNI with cache still not mask")
+	RememberDecoy(addr, []string{dest})
+	if maskOnDecoySNI(addr, name, "") || maskOnDecoySNI(addr, testcfg.Front(), dest) {
+		t.Fatal("cached destination must not override ordinary TLS")
 	}
 }
 
