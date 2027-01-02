@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/ecdh"
 	"crypto/rand"
+	"encoding/binary"
 	"io"
 	"net"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/a3app/loft/internal/wire"
+	"golang.org/x/crypto/chacha20poly1305"
 )
 
 // recConn records what is written to it.
@@ -96,8 +98,68 @@ func TestP2PSealedRoundTrip(t *testing.T) {
 	w.mu.Lock()
 	out := append([]byte(nil), w.out...)
 	w.mu.Unlock()
-	if bytes.Contains(out, []byte("SSH-2.0")) || bytes.Contains(out, []byte{10, 8, 0, 2}) || bytes.Contains(out, []byte("LFT")) {
-		t.Fatal("plaintext on the wire")
+	// Short strings can occur by chance anywhere in ciphertext. Authenticate
+	// the captured fields and compare their contents with the test inputs.
+	checkP2PSealedWire(t, out, k[1], rc, big)
+}
+
+func checkP2PSealedWire(t *testing.T, out []byte, responder *ecdh.PrivateKey, conn net.Conn, want []byte) {
+	t.Helper()
+	peer, ok := conn.(*p2pConn)
+	if !ok {
+		t.Fatalf("expected a sealed P2P connection, got %T", conn)
+	}
+	const helloEnd = 32 + p2pHeadLen + p2pTag
+	if len(out) < helloEnd {
+		t.Fatal("truncated P2P hello")
+	}
+	pub := out[:32]
+	shared, err := p2pECDH(responder, pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := p2pKDF(shared, pub, "loft p2p hello", chacha20poly1305.KeySize)
+	head, err := p2pAEAD(key).Open(nil, zeroNonce[:], out[32:helloEnd], pub)
+	if err != nil {
+		t.Fatalf("P2P hello authentication: %v", err)
+	}
+	if !net.IP(head[:4]).Equal(net.IPv4(10, 8, 0, 2)) || binary.BigEndian.Uint16(head[4:6]) != 22 {
+		t.Fatal("wrong address or port in sealed P2P hello")
+	}
+	start := helloEnd + int(head[p2pHeadLen-1])
+	if start > len(out) {
+		t.Fatal("truncated P2P hello padding")
+	}
+	out = out[start:]
+
+	// The length and payload of each record are sealed separately.
+	var seq uint64
+	open := func(n int) []byte {
+		t.Helper()
+		end := n + peer.recv.Overhead()
+		if len(out) < end {
+			t.Fatalf("truncated P2P field %d", seq)
+		}
+		data, err := peer.recv.Open(nil, p2pNonce(seq), out[:end], nil)
+		if err != nil {
+			t.Fatalf("P2P field %d authentication: %v", seq, err)
+		}
+		out = out[end:]
+		seq++
+		return data
+	}
+	for len(want) > 0 {
+		n := int(binary.BigEndian.Uint16(open(2)))
+		if n == 0 || n > p2pRecMax || n > len(want) {
+			t.Fatalf("invalid P2P record length %d", n)
+		}
+		if !bytes.Equal(open(n), want[:n]) {
+			t.Fatal("sealed P2P payload differs from the sent bytes")
+		}
+		want = want[n:]
+	}
+	if len(out) != 0 {
+		t.Fatalf("%d unexpected bytes after P2P records", len(out))
 	}
 }
 
