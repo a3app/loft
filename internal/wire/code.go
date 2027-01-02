@@ -45,9 +45,12 @@ const (
 // OK reports a successful Status (new lease or same-instance resume).
 func (c Code) OK() bool { return c == OK || c == OKResumed }
 
+// Name returns the assigned protocol name, or an empty string for unknown codes.
+func (c Code) Name() string { return codeName[c] }
+
 // String is the stable protocol name, or "loft 0xNNNN" for unknown codes.
 func (c Code) String() string {
-	if s, ok := codeName[c]; ok {
+	if s := c.Name(); s != "" {
 		return s
 	}
 	return fmt.Sprintf("loft 0x%04x", uint16(c))

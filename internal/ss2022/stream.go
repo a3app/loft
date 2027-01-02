@@ -122,14 +122,26 @@ func (s *stream) send(data []byte) error {
 func (s *stream) Write(p []byte) (n int, err error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if len(p) == 0 {
+		return 0, nil
+	}
+	// Reuse one frame for the whole write. Bound the payload before
+	// adding the uint16 length and two 16-byte authentication tags.
+	limit := len(p)
+	if limit > math.MaxUint16 {
+		limit = math.MaxUint16
+	}
+	frame := make([]byte, 0, limit+2+2*16)
+	var header [2]byte
 	for len(p) > 0 {
-		// One uint16 length and two 16-byte authentication tags per chunk.
-		size := uint16(min(len(p), math.MaxUint16))
-		buf := s.tx.seal(make([]byte, 0, int(size)+34), be.AppendUint16(nil, size))
-		if err = s.send(s.tx.seal(buf, p[:size])); err != nil {
+		size := min(len(p), limit)
+		be.PutUint16(header[:], uint16(size))
+		frame = s.tx.seal(frame[:0], header[:])
+		frame = s.tx.seal(frame, p[:size])
+		if err = s.send(frame); err != nil {
 			return n, err
 		}
-		n += int(size)
+		n += size
 		p = p[size:]
 	}
 	return n, nil

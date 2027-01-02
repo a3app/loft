@@ -105,7 +105,10 @@ func Result(err error) string {
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &n) && n.Timeout():
 		return "timeout"
 	case errors.As(err, &status):
-		return status.Code.String()
+		if name := status.Code.Name(); name != "" {
+			return name
+		}
+		return "protocol error"
 	case errors.As(err, &dns):
 		if dns.IsNotFound {
 			return "DNS name not found"
@@ -122,7 +125,7 @@ func Result(err error) string {
 	case isUnreachable(err):
 		return "network unreachable"
 	case errors.As(err, &code):
-		return fmt.Sprintf("socket error %d", code)
+		return "socket error"
 	default:
 		return "failed"
 	}

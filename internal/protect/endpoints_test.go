@@ -9,6 +9,7 @@ import (
 	"net"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -103,6 +104,22 @@ func TestWindowsAddressBudgetAndCancellation(t *testing.T) {
 	}
 	if strings.Contains(Result(errors.New("https://secret@host/path?token=secret")), "secret") {
 		t.Fatal("unsafe diagnostic")
+	}
+}
+
+func TestResultUsesOnlyKnownErrorNames(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{wire.Fail(wire.AuthExpired, "private"), "auth_expired"},
+		{wire.Fail(0xfbad, "private"), "protocol error"},
+		{syscall.ECONNREFUSED, "connection refused"},
+		{syscall.Errno(54321), "socket error"},
+	} {
+		if got := Result(fmt.Errorf("private URL: %w", tc.err)); got != tc.want {
+			t.Errorf("Result(%T) = %q, want %q", tc.err, got, tc.want)
+		}
 	}
 }
 
