@@ -23,30 +23,30 @@
   <img src="docs/brand/platforms/macos.svg" width="24" height="24" align="absmiddle" alt="macOS">
 </picture>
 <strong>macOS</strong>
-<a href="https://github.com/a3app/loft/releases/download/v1.0.72/loft-macos-1.0.72-arm64.dmg">arm</a>
+<a href="https://github.com/a3app/loft/releases/download/v1.0.73/loft-macos-1.0.73-arm64.dmg">arm</a>
 ·
-<a href="https://github.com/a3app/loft/releases/download/v1.0.72/loft-macos-1.0.72-amd64.dmg">Intel</a>
+<a href="https://github.com/a3app/loft/releases/download/v1.0.73/loft-macos-1.0.73-amd64.dmg">Intel</a>
 &emsp;&emsp;
 <img src="docs/brand/platforms/windows.svg" width="24" height="24" align="absmiddle" alt="Windows">
 <strong>Windows</strong>
-<a href="https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-amd64-portable.zip">x86-64</a>
+<a href="https://github.com/a3app/loft/releases/download/v1.0.73/loft-windows-1.0.73-amd64-portable.zip">x86-64</a>
 ·
-<a href="https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-386-portable.zip">x86</a>
+<a href="https://github.com/a3app/loft/releases/download/v1.0.73/loft-windows-1.0.73-386-portable.zip">x86</a>
 ·
-<a href="https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-arm64-portable.zip">arm64</a>
+<a href="https://github.com/a3app/loft/releases/download/v1.0.73/loft-windows-1.0.73-arm64-portable.zip">arm64</a>
 </p>
 <p align="center">
 <img src="docs/brand/platforms/android.svg" width="24" height="24" align="absmiddle" alt="Android">
 <strong>Android</strong>
-<a href="https://github.com/a3app/loft/releases/download/v1.0.72/loft-android-1.0.72.apk">Android</a>
+<a href="https://github.com/a3app/loft/releases/download/v1.0.73/loft-android-1.0.73.apk">Android</a>
 ·
-<a href="https://github.com/a3app/loft/releases/download/v1.0.72/loft-androidtv-1.0.72.apk">Google TV</a>
+<a href="https://github.com/a3app/loft/releases/download/v1.0.73/loft-androidtv-1.0.73.apk">Google TV</a>
 &emsp;&emsp;
 <img src="docs/brand/platforms/linux.svg" width="24" height="24" align="absmiddle" alt="Linux">
 <strong>Linux</strong>
-<a href="https://github.com/a3app/loft/releases/download/v1.0.72/loft-clients-1.0.72-linux-arm64.tar.gz">arm64</a>
+<a href="https://github.com/a3app/loft/releases/download/v1.0.73/loft-clients-1.0.73-linux-arm64.tar.gz">arm64</a>
 ·
-<a href="https://github.com/a3app/loft/releases/download/v1.0.72/loft-clients-1.0.72-linux-amd64.tar.gz">amd64</a>
+<a href="https://github.com/a3app/loft/releases/download/v1.0.73/loft-clients-1.0.73-linux-amd64.tar.gz">amd64</a>
 </p>
 
 </div>
@@ -61,7 +61,7 @@ loft 协议通过 GET、WebSocket、HTTP/2、QUIC 或 HTTP/3 在同一连接上�
 
 当前协议版本为 **loft/1.0**。可通过 **`loft://`** 链接分享连接配置。在 YAML 配置中使用 `kind: loft`。
 
-本仓库提供[协议规范](docs/protocol_zh.md)、节点参考实现、Web 管理面板、macOS、Windows 和 Android 客户端，以及 Linux 和 macOS 命令行工具。软件版本为 `1.0.72`。
+本仓库提供[协议规范](docs/protocol_zh.md)、节点参考实现、Web 管理面板、macOS、Windows 和 Android 客户端，以及 Linux 和 macOS 命令行工具。软件版本为 `1.0.73`。
 
 ## 目录
 
@@ -81,38 +81,38 @@ loft 协议通过 GET、WebSocket、HTTP/2、QUIC 或 HTTP/3 在同一连接上�
 
 ## 下载
 
-请从 [GitHub 最新版本页面](https://github.com/a3app/loft/releases/latest) 下载。文件名包含版本号，例如 `loft-macos-1.0.72-arm64.dmg`。
+请从 [GitHub 最新版本页面](https://github.com/a3app/loft/releases/latest) 下载。文件名包含版本号，例如 `loft-macos-1.0.73-arm64.dmg`。
 
 ### 客户端
 
 | | Apple Silicon / arm64 | Intel / amd64 |
 |--|--|--|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/platforms/macos-on-dark.svg"><img src="docs/brand/platforms/macos.svg" width="20" height="20" align="absmiddle" alt=""></picture> macOS 应用 | [DMG](https://github.com/a3app/loft/releases/download/v1.0.72/loft-macos-1.0.72-arm64.dmg) | [DMG](https://github.com/a3app/loft/releases/download/v1.0.72/loft-macos-1.0.72-amd64.dmg) |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/platforms/macos-on-dark.svg"><img src="docs/brand/platforms/macos.svg" width="20" height="20" align="absmiddle" alt=""></picture> macOS CLI | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-clients-1.0.72-darwin-arm64.tar.gz) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-clients-1.0.72-darwin-amd64.tar.gz) |
-| <img src="docs/brand/platforms/linux.svg" width="20" height="20" align="absmiddle" alt=""> Linux CLI | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-clients-1.0.72-linux-arm64.tar.gz) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-clients-1.0.72-linux-amd64.tar.gz) |
-| <img src="docs/brand/platforms/android.svg" width="20" height="20" align="absmiddle" alt=""> Android | [手机 APK](https://github.com/a3app/loft/releases/download/v1.0.72/loft-android-1.0.72.apk) · [电视 APK](https://github.com/a3app/loft/releases/download/v1.0.72/loft-androidtv-1.0.72.apk) | 同一组通用 APK |
-| <img src="docs/brand/platforms/windows.svg" width="20" height="20" align="absmiddle" alt=""> Windows | [arm64 zip](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-arm64-portable.zip) | [x86-64 zip](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-amd64-portable.zip) · [x86 zip](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-386-portable.zip) |
-| <img src="docs/brand/platforms/windows.svg" width="20" height="20" align="absmiddle" alt=""> Windows 安装程序 | — | [x64](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-x64-setup.exe) · [x86](https://github.com/a3app/loft/releases/download/v1.0.72/loft-windows-1.0.72-x86-setup.exe) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/platforms/macos-on-dark.svg"><img src="docs/brand/platforms/macos.svg" width="20" height="20" align="absmiddle" alt=""></picture> macOS 应用 | [DMG](https://github.com/a3app/loft/releases/download/v1.0.73/loft-macos-1.0.73-arm64.dmg) | [DMG](https://github.com/a3app/loft/releases/download/v1.0.73/loft-macos-1.0.73-amd64.dmg) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/platforms/macos-on-dark.svg"><img src="docs/brand/platforms/macos.svg" width="20" height="20" align="absmiddle" alt=""></picture> macOS CLI | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.73/loft-clients-1.0.73-darwin-arm64.tar.gz) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.73/loft-clients-1.0.73-darwin-amd64.tar.gz) |
+| <img src="docs/brand/platforms/linux.svg" width="20" height="20" align="absmiddle" alt=""> Linux CLI | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.73/loft-clients-1.0.73-linux-arm64.tar.gz) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.73/loft-clients-1.0.73-linux-amd64.tar.gz) |
+| <img src="docs/brand/platforms/android.svg" width="20" height="20" align="absmiddle" alt=""> Android | [手机 APK](https://github.com/a3app/loft/releases/download/v1.0.73/loft-android-1.0.73.apk) · [电视 APK](https://github.com/a3app/loft/releases/download/v1.0.73/loft-androidtv-1.0.73.apk) | 同一组通用 APK |
+| <img src="docs/brand/platforms/windows.svg" width="20" height="20" align="absmiddle" alt=""> Windows | [arm64 zip](https://github.com/a3app/loft/releases/download/v1.0.73/loft-windows-1.0.73-arm64-portable.zip) | [x86-64 zip](https://github.com/a3app/loft/releases/download/v1.0.73/loft-windows-1.0.73-amd64-portable.zip) · [x86 zip](https://github.com/a3app/loft/releases/download/v1.0.73/loft-windows-1.0.73-386-portable.zip) |
+| <img src="docs/brand/platforms/windows.svg" width="20" height="20" align="absmiddle" alt=""> Windows 安装程序 | — | [x64](https://github.com/a3app/loft/releases/download/v1.0.73/loft-windows-1.0.73-x64-setup.exe) · [x86](https://github.com/a3app/loft/releases/download/v1.0.73/loft-windows-1.0.73-x86-setup.exe) |
 | iOS | [源代码](clients/iOS/)（开发中） | 暂无预编译版本 |
 
 ### 路由器
 
 | | ARM | x86 / MIPS |
 |--|--|--|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/platforms/mikrotik-on-dark.svg"><img src="docs/brand/platforms/mikrotik.svg" width="20" height="20" align="absmiddle" alt=""></picture> MikroTik | [arm64 tar](https://github.com/a3app/loft/releases/download/v1.0.72/loft-mikrotik-1.0.72-arm64.tar) · [armv7 tar](https://github.com/a3app/loft/releases/download/v1.0.72/loft-mikrotik-1.0.72-armv7.tar) | [amd64 tar](https://github.com/a3app/loft/releases/download/v1.0.72/loft-mikrotik-1.0.72-amd64.tar) |
-| <img src="docs/brand/platforms/keenetic.svg" width="20" height="20" align="absmiddle" alt=""> Keenetic | [aarch64 ipk](https://github.com/a3app/loft/releases/download/v1.0.72/loft-ndms-1.0.72-aarch64.ipk) · [armv7 ipk](https://github.com/a3app/loft/releases/download/v1.0.72/loft-ndms-1.0.72-armv7.ipk) | [mipsel ipk](https://github.com/a3app/loft/releases/download/v1.0.72/loft-ndms-1.0.72-mipsel.ipk) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/platforms/mikrotik-on-dark.svg"><img src="docs/brand/platforms/mikrotik.svg" width="20" height="20" align="absmiddle" alt=""></picture> MikroTik | [arm64 tar](https://github.com/a3app/loft/releases/download/v1.0.73/loft-mikrotik-1.0.73-arm64.tar) · [armv7 tar](https://github.com/a3app/loft/releases/download/v1.0.73/loft-mikrotik-1.0.73-armv7.tar) | [amd64 tar](https://github.com/a3app/loft/releases/download/v1.0.73/loft-mikrotik-1.0.73-amd64.tar) |
+| <img src="docs/brand/platforms/keenetic.svg" width="20" height="20" align="absmiddle" alt=""> Keenetic | [aarch64 ipk](https://github.com/a3app/loft/releases/download/v1.0.73/loft-ndms-1.0.73-aarch64.ipk) · [armv7 ipk](https://github.com/a3app/loft/releases/download/v1.0.73/loft-ndms-1.0.73-armv7.ipk) | [mipsel ipk](https://github.com/a3app/loft/releases/download/v1.0.73/loft-ndms-1.0.73-mipsel.ipk) |
 
 ### 节点
 
 | | Apple Silicon / arm64 | Intel / amd64 |
 |--|--|--|
-| <img src="docs/brand/platforms/linux.svg" width="20" height="20" align="absmiddle" alt=""> Linux | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-node-1.0.72-linux-arm64.tar.gz) · [deb](https://github.com/a3app/loft/releases/download/v1.0.72/loft-node_1.0.72_arm64.deb) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-node-1.0.72-linux-amd64.tar.gz) · [deb](https://github.com/a3app/loft/releases/download/v1.0.72/loft-node_1.0.72_amd64.deb) |
+| <img src="docs/brand/platforms/linux.svg" width="20" height="20" align="absmiddle" alt=""> Linux | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.73/loft-node-1.0.73-linux-arm64.tar.gz) · [deb](https://github.com/a3app/loft/releases/download/v1.0.73/loft-node_1.0.73_arm64.deb) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.73/loft-node-1.0.73-linux-amd64.tar.gz) · [deb](https://github.com/a3app/loft/releases/download/v1.0.73/loft-node_1.0.73_amd64.deb) |
 
 ### 面板
 
 | | Apple Silicon / arm64 | Intel / amd64 |
 |--|--|--|
-| <img src="docs/brand/platforms/linux.svg" width="20" height="20" align="absmiddle" alt=""> Linux | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-panel-1.0.72-linux-arm64.tar.gz) · [deb](https://github.com/a3app/loft/releases/download/v1.0.72/loft-panel_1.0.72_arm64.deb) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.72/loft-panel-1.0.72-linux-amd64.tar.gz) · [deb](https://github.com/a3app/loft/releases/download/v1.0.72/loft-panel_1.0.72_amd64.deb) |
+| <img src="docs/brand/platforms/linux.svg" width="20" height="20" align="absmiddle" alt=""> Linux | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.73/loft-panel-1.0.73-linux-arm64.tar.gz) · [deb](https://github.com/a3app/loft/releases/download/v1.0.73/loft-panel_1.0.73_arm64.deb) | [tar.gz](https://github.com/a3app/loft/releases/download/v1.0.73/loft-panel-1.0.73-linux-amd64.tar.gz) · [deb](https://github.com/a3app/loft/releases/download/v1.0.73/loft-panel_1.0.73_amd64.deb) |
 
 ## 应用
 
