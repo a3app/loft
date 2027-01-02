@@ -16,6 +16,7 @@ import (
 	"io"
 	"math"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -122,21 +123,15 @@ func (s *stream) send(data []byte) error {
 func (s *stream) Write(p []byte) (n int, err error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if len(p) == 0 {
-		return 0, nil
-	}
-	// Reuse one frame for the whole write. Bound the payload before
-	// adding the uint16 length and two 16-byte authentication tags.
-	limit := len(p)
-	if limit > math.MaxUint16 {
-		limit = math.MaxUint16
-	}
-	frame := make([]byte, 0, limit+2+2*16)
 	var header [2]byte
+	var frame []byte
 	for len(p) > 0 {
-		size := min(len(p), limit)
+		size := min(len(p), math.MaxUint16)
 		be.PutUint16(header[:], uint16(size))
-		frame = s.tx.seal(frame[:0], header[:])
+		// Reserve space for both sealed records. Reuse the largest
+		// frame until this write completes, even for a short final chunk.
+		frame = slices.Grow(frame[:0], len(header)+size+2*s.tx.aead.Overhead())
+		frame = s.tx.seal(frame, header[:])
 		frame = s.tx.seal(frame, p[:size])
 		if err = s.send(frame); err != nil {
 			return n, err
