@@ -22,7 +22,7 @@
 
 ## 2. Поддержка протокола (1.0)
 
-ПО `1.0.73`. Протокол `1.0` (`0x0100` в Hello). SOCKS и TUN остаются локальными. По спецификации roster, decoy, mask, **именованные списки адресов** и пересылка пакетов в оверлейной сети обязательны для клиента в сети с фильтрацией трафика.
+ПО `1.0.74`. Протокол `1.0` (`0x0100` в Hello). SOCKS и TUN остаются локальными. По спецификации roster, decoy, mask, **именованные списки адресов** и пересылка пакетов в оверлейной сети обязательны для клиента в сети с фильтрацией трафика.
 
 | В приложении | В протоколе |
 |--------------|------------|
@@ -473,7 +473,7 @@ NSStatusItem (буква L и окно индикатора)
 | route.reset | Reset routes (Settings footer) |
 | route.held | route closed |
 | pop_connect / disconnect | Connect / Disconnect |
-| about.ver | 1.0.73 |
+| about.ver | 1.0.74 |
 | about.proto | protocols (caption; spec rows sit tight under it) |
 | about.loft | loft/1.0 · get · ws · h2 · quic · h3 · l3 · mask |
 | about.sstp | SSTP · ppp · mschapv2 · pap |

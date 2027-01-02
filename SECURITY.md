@@ -8,7 +8,7 @@ Report vulnerabilities in the loft protocol or reference implementation privatel
 
 ## Supported versions
 
-The current release, **1.0.73**, implements **loft/1.0**. The [`VERSION`](VERSION) file records the software version.
+The current release, **1.0.74**, implements **loft/1.0**. The [`VERSION`](VERSION) file records the software version.
 
 | | Security updates |
 |--|--|
@@ -61,7 +61,7 @@ The maintainer aims to acknowledge reports within a week. For confirmed vulnerab
 
 ## Поддерживаемые версии
 
-Текущий выпуск **1.0.73** поддерживает протокол **loft/1.0**. Версия программы указана в файле [`VERSION`](VERSION).
+Текущий выпуск **1.0.74** поддерживает протокол **loft/1.0**. Версия программы указана в файле [`VERSION`](VERSION).
 
 | | Обновления безопасности |
 |--|--|
@@ -114,7 +114,7 @@ The maintainer aims to acknowledge reports within a week. For confirmed vulnerab
 
 ## 支持的版本
 
-当前版本 **1.0.73** 使用 **loft/1.0** 协议。软件版本号见 [`VERSION`](VERSION)。
+当前版本 **1.0.74** 使用 **loft/1.0** 协议。软件版本号见 [`VERSION`](VERSION)。
 
 | | 安全更新 |
 |--|--|
