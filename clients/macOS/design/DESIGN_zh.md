@@ -22,7 +22,7 @@ Swift 5 + AppKit 程序在 [`../Sources/`](../Sources/)。会话由安装在 `Lo
 
 ## 2. 接入协议（1.0）
 
-客户端版本为 `1.0.76`，使用协议 `1.0`（Hello 中的版本号为 `0x0100`）。SOCKS 和 TUN 均在本机运行。根据协议，在存在流量过滤的网络中，客户端必须支持端点列表、伪装站点、证书伪装、**命名地址列表**和覆盖网络转发。
+客户端版本为 `1.0.77`，使用协议 `1.0`（Hello 中的版本号为 `0x0100`）。SOCKS 和 TUN 均在本机运行。根据协议，在存在流量过滤的网络中，客户端必须支持端点列表、伪装站点、证书伪装、**命名地址列表**和覆盖网络转发。
 
 | 应用功能 | 协议实现 |
 |--------|--------|
@@ -473,7 +473,7 @@ Loft 窗口处于活动状态时，菜单栏显示“Loft”“连接”“工�
 | route.reset | Reset routes (Settings footer) |
 | route.held | route closed |
 | pop_connect / disconnect | Connect / Disconnect |
-| about.ver | 1.0.76 |
+| about.ver | 1.0.77 |
 | about.proto | protocols (caption; spec rows sit tight under it) |
 | about.loft | loft/1.0 · get · ws · h2 · quic · h3 · l3 · mask |
 | about.sstp | SSTP · ppp · mschapv2 · pap |

@@ -2,7 +2,7 @@
 
 [English](guide.md) · [Русский](guide_ru.md) · **中文**
 
-本指南介绍 loft/1.0 参考实现（软件版本 1.0.76）的部署和配置。
+本指南介绍 loft/1.0 参考实现（软件版本 1.0.77）的部署和配置。
 
 消息格式见[协议规范](protocol_zh.md)，客户端与节点的交互方式见[架构说明](architecture_zh.md)。
 
@@ -351,8 +351,8 @@ make probe
 | `inner` | 请求使用的数据加密算法：`clear`、`aes`、`aegis` 或 `hiae`。空或 `chacha` 不写 Hello 字节（ChaCha20-Poly1305）。节点确认该标识，否则会话留在 ChaCha20-Poly1305。`get` 保持 ChaCha20-Poly1305。`loft-front -inner` 是同一字段。iOS、Android 与 macOS 客户端仅在以 `-tags hiae`（`HIAE=1`）编译时包含 HiAE。AEGIS-128L 在每次编译中都有。 |
 | `cc` | 对于直连的 QUIC 会话（`quic`、`h3` 或基于 HTTP/3 的 `l3`），客户端可以请求 `off`（默认）、`bbr` 或 `fixed`。节点会返回双方采用的模式。所请求的模式不可用时，保留默认设置。TCP 使用内核默认设置。在检测异常流量模式的网络中，建议保留 `off`。 |
 | `cc_up_mbps`、`cc_down_mbps` | 用于 `fixed`：本客户端发送多快、能接收多快，Mbit/s。请设为线路实际速度：固定速率在丢包时不会降速。`0` 使该方向保持默认。 |
-| `disorder` | 1.0.76 版本中的实验选项，默认关闭，仅适用于 TCP。发送外层 ClientHello 的起始部分时，IP TTL 为 1，随后内核使用正常的 TTL 重传。如果 DPI 设备不保留乱序到达的报文段，就可能无法识别服务器名称。每次新建连接会增加约 200 毫秒的延迟，在只允许访问指定域名的网络中可能影响连接。此选项会在该连接上取代 `split_hello`。对应的 loft-front 参数为 `-disorder`。 |
-| `l3_shape` | 1.0.76 版本中的实验选项，默认关闭。客户端请求节点调整 `l3` 流量的包长和时序，以降低嵌套 TLS 握手特征的可辨识度。每条 TCP 流的起始报文段最多暂存 12 毫秒，并填充到预设长度。收到对端的首个数据段后立即回复填充消息。节点须在 Status 中确认支持此功能（能力位 48）。对应的 loft-front 参数为 `-l3-shape`。 |
+| `disorder` | 1.0.77 版本中的实验选项，默认关闭，仅适用于 TCP。发送外层 ClientHello 的起始部分时，IP TTL 为 1，随后内核使用正常的 TTL 重传。如果 DPI 设备不保留乱序到达的报文段，就可能无法识别服务器名称。每次新建连接会增加约 200 毫秒的延迟，在只允许访问指定域名的网络中可能影响连接。此选项会在该连接上取代 `split_hello`。对应的 loft-front 参数为 `-disorder`。 |
+| `l3_shape` | 1.0.77 版本中的实验选项，默认关闭。客户端请求节点调整 `l3` 流量的包长和时序，以降低嵌套 TLS 握手特征的可辨识度。每条 TCP 流的起始报文段最多暂存 12 毫秒，并填充到预设长度。收到对端的首个数据段后立即回复填充消息。节点须在 Status 中确认支持此功能（能力位 48）。对应的 loft-front 参数为 `-l3-shape`。 |
 | `bootstrap` | 客户端在身份验证前获取端点列表所用的 HTTPS URL。 |
 | `controller_pub` | 控制器的 32 字节 Ed25519 公钥。Go 客户端支持 64 位十六进制数、标准 Base64 或无填充的 Base64url，用于验证节点清单和地址列表。 |
 | `tofu` | 如果未设置 `controller_pub`，设为 `true` 后客户端会保存首次通过签名验证的公钥，供后续验证使用。默认关闭。 |
@@ -602,6 +602,6 @@ sh server/panel/debian/install_test.sh
 - Windows 便携 ZIP 和自动更新 ZIP（amd64、386 和 arm64）、x64 和 x86 安装程序以及带签名的 SHA-256 清单
 - macOS DMG，ad-hoc 签名：`loft-macos-<ver>-arm64.dmg` 和 `loft-macos-<ver>-amd64.dmg`（`BUMP=0`，CI 不改写 `clients/macOS/VERSION`）。构建机使用 Apple 芯片；Intel 是 Swift/Go 交叉编译（`ARCH=x86_64`）。
 
-工作流将这些文件发布到 GitHub Releases。Dist 还会把标签拉进 [proxy.golang.org](https://proxy.golang.org)，并请求 [pkg.go.dev](https://pkg.go.dev/github.com/a3app/loft)，让模块页跟上这次发布。文件名是 `loft-<product>-<ver>[-<os>]-<arch>.<ext>`（`loft-macos-<ver>-arm64.dmg`、`loft-node_1.0.76_amd64.deb`）。同一标签再跑一遍工作流会替换文件。没有标签时，Actions → Dist → Run workflow 只上传产物。
+工作流将这些文件发布到 GitHub Releases。Dist 还会把标签拉进 [proxy.golang.org](https://proxy.golang.org)，并请求 [pkg.go.dev](https://pkg.go.dev/github.com/a3app/loft)，让模块页跟上这次发布。文件名是 `loft-<product>-<ver>[-<os>]-<arch>.<ext>`（`loft-macos-<ver>-arm64.dmg`、`loft-node_1.0.77_amd64.deb`）。同一标签再跑一遍工作流会替换文件。没有标签时，Actions → Dist → Run workflow 只上传产物。
 
 在本地运行 `make dist` 可构建节点和命令行客户端软件包，运行 `make dist-panel` 可构建面板软件包。如需创建 DMG 映像并保留 macOS 应用的版本号，请运行 `make macos-dmg BUMP=0`。Developer ID 签名和公证需在可访问钥匙串的 Mac 上完成。GitHub Actions 工作流不执行这两步。

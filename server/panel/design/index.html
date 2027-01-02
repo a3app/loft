@@ -699,7 +699,7 @@ pre.diff .dr{background:var(--diff-r);text-decoration:line-through;text-decorati
       <div class="side-scroll" id="menu"></div>
       <div class="side-foot"><button class="fold" id="foldBtn" type="button" aria-controls="menu"><svg width="24" height="24" id="foldIc"><use href="#i-back"/></svg><span id="foldTx">Свернуть меню</span></button></div>
       <div class="side-mob">
-        <div class="row" id="mobSt" style="font-size:12px;color:var(--menu-mute)"><span class="dot on"></span>нода loft 1.0.76 · работает</div>
+        <div class="row" id="mobSt" style="font-size:12px;color:var(--menu-mute)"><span class="dot on"></span>нода loft 1.0.77 · работает</div>
         <div class="row">
           <label for="mLang" style="position:absolute;left:-9999px">Язык</label>
           <select id="mLang"><option value="en">English</option><option value="ru">Русский</option><option value="zh">中文</option></select>
@@ -752,7 +752,7 @@ V.main=()=>pageHead('Обзор','Состояние сервера и ноды 
   <section class="card"><div class="card-h"><h2>Нода loft</h2>${pill('работает','ok')}</div>
     <dl class="kv"><div><dt>Роль</dt><dd>controller</dd></div><div><dt>Слушает</dt><dd class="mono">0.0.0.0:443 tcp</dd></div>
     <div><dt>Прочий трафик</dt><dd class="mono">→ nginx 127.0.0.1:8443</dd></div><div><dt>Фронты</dt><dd>get</dd></div>
-    <div><dt>Сертификат</dt><dd>до 10.01.2027</dd></div><div><dt>Версия</dt><dd>1.0.76</dd></div></dl></section>
+    <div><dt>Сертификат</dt><dd>до 10.01.2027</dd></div><div><dt>Версия</dt><dd>1.0.77</dd></div></dl></section>
   <section class="card"><div class="card-h"><h2>Участники сети</h2><a href="#members" style="margin-left:auto">Все</a></div>
     <div style="display:flex;gap:32px;margin-bottom:16px"><div><div class="big num">${NETS.flatMap(n=>n.members).filter(m=>m.authorized).length}</div><div class="mute">включено</div></div><div><div class="big num">${Object.values(EXTRA).filter(x=>x[3]).length}</div><div class="mute">в сети</div></div><div><div class="big num">${NETS.flatMap(n=>n.members).filter(m=>!m.authorized).length}</div><div class="mute">выключено</div></div></div>
     <button class="btn pri" type="button" onclick="openMember('new')">${ic('i-plus')}Добавить участника</button></section>
@@ -1260,7 +1260,7 @@ function renderFull(){$('#full').innerHTML=V[S.route]();$('#full').scrollTop=0;p
 
 const PKG=[
  ['Основа'],
- ['Нода loft','Нода оверлея: клиенты выходят в интернет через этот сервер. Прочий трафик на 443 отдаёт веб-серверу.','run','1.0.76','443 tcp','18 MB',{base:1,gear:1}],
+ ['Нода loft','Нода оверлея: клиенты выходят в интернет через этот сервер. Прочий трафик на 443 отдаёт веб-серверу.','run','1.0.77','443 tcp','18 MB',{base:1,gear:1}],
  ['Веб-сервер','nginx за нодой: панель по своему имени и проверка сертификатов Let’s Encrypt на :80.','run','1.26.3','80, 8443','4 MB',{base:1}],
  ['Серверы протоколов'],
  ['Прокси Telegram MTProto','Прокси MTProto для клиентов Telegram этого сервера. Ссылка tg://proxy — в настройках пакета.','run','2.2.8','8448 tcp','6 MB',{gear:1}],
@@ -1272,11 +1272,11 @@ const PKG=[
  ['WireGuard-клиент','Канал WireGuard по .conf. Сами каналы — во «Внешних каналах».','run','1.0.20210914','—','1 MB',{tool:1}],
  ['AmneziaWG-клиент','WireGuard с обфускацией рукопожатия.','none','—','—','≈ 3 MB'],
  ['OpenVPN-клиент','Канал по файлу .ovpn. Сами каналы — во «Внешних каналах» → VPN-подключения.','run','2.6.12','—','2 MB',{tool:1}],
- ['SSTP-клиент','Встроен в loft: ставится вместе с нодой, отдельно не удаляется.','run','1.0.76','—','—',{base:1,tool:1}],
+ ['SSTP-клиент','Встроен в loft: ставится вместе с нодой, отдельно не удаляется.','run','1.0.77','—','—',{base:1,tool:1}],
  ['ZeroTier-клиент','Подключение к сети ZeroTier по Network ID.','run','1.14.2','9993 udp','9 MB'],
  ['loft-клиент','Другая нода loft как вышестоящий канал.','none','—','—','—'],
  ['Xray-клиент','Ссылка vless:// trojan:// ss:// как канал выхода. Умеет подключаться через другой канал.','run','25.9.11','—','общий с сервером VLESS'],
- ['Прокси-клиент','HTTP, HTTPS и SOCKS5-прокси как канал выхода. Встроен в loft: нода сама подключается через прокси.','run','1.0.76','—','—',{base:1,tool:1}],
+ ['Прокси-клиент','HTTP, HTTPS и SOCKS5-прокси как канал выхода. Встроен в loft: нода сама подключается через прокси.','run','1.0.77','—','—',{base:1,tool:1}],
  ['Почта'],
  ['Почтовый сервер','Postfix, Dovecot, OpenDKIM. Ящики и псевдонимы — в «Домены и почта» → «Почта».','run','3.7.11','25, 465, 587, 993, 995, 4190','23 MB',{gear:1}],
  ['Антиспам','Rspamd проверяет входящие на спам.','busy','—','—','≈ 39 MB'],
@@ -1292,7 +1292,7 @@ V.packages=()=>{
 Setting up redis-server (5:7.0.15-1~deb12u3) ...
 Setting up rspamd (3.11.1-1~bookworm) ...</div>`)+
  blk('Обновление из релизов','github.com/a3app/loft · Releases. Нода и панель обновляются вместе; архив сверяется с SHA256SUMS, при сбое возвращается прежняя версия.',
-  `<div class="card"><dl class="kv" style="margin-bottom:16px"><div><dt>Установлено</dt><dd class="mono">1.0.76</dd></div><div><dt>Последний релиз</dt><dd class="mono">1.0.76 · 30.12.2026</dd></div><div><dt>Состояние</dt><dd>актуально</dd></div><div><dt>Последняя проверка</dt><dd>сегодня 09:12</dd></div></dl>
+  `<div class="card"><dl class="kv" style="margin-bottom:16px"><div><dt>Установлено</dt><dd class="mono">1.0.77</dd></div><div><dt>Последний релиз</dt><dd class="mono">1.0.77 · 30.12.2026</dd></div><div><dt>Состояние</dt><dd>актуально</dd></div><div><dt>Последняя проверка</dt><dd>сегодня 09:12</dd></div></dl>
    <div class="acts"><button class="btn" type="button">Проверить сейчас</button></div>
    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:20px">
     <div class="fld"><label for="um">Режим</label><select id="um"><option>Устанавливать автоматически</option><option selected>Проверять и сообщать</option><option>Не проверять</option></select></div>
@@ -1519,9 +1519,9 @@ const EXTRA={'alice-phone':['loft, VLESS','1 / 2','2 мин назад',2],'alic
    prog/software, short instance_id, overlay IP, front, path (direct or a
    relay name), client address, since, last activity, received / sent. */
 const CONNS={
- 'alice-phone':[{prog:'loft',ver:'1.0.76',inst:'7f3a…c21e',ov:'10.10.0.14',front:'get',relay:'de-1',addr:'203.0.113.24',since:'2 ч',seen:'сейчас',rx:'1.2 ГБ',tx:'0.3 ГБ'}],
- 'office-kn':[{prog:'loft-ndms',ver:'1.0.76',inst:'a19c…04bb',ov:'10.20.0.2',front:'ws',relay:'',addr:'198.51.100.7',since:'6 дн',seen:'сейчас',rx:'10 ГБ',tx:'9.1 ГБ'}],
- 'bob':[{prog:'loft',ver:'1.0.76',inst:'5e20…9ad1',ov:'10.20.0.21',front:'h2',relay:'de-1',addr:'198.51.100.31',since:'12 мин',seen:'5 мин назад',rx:'443 МБ',tx:'209 МБ'}],
+ 'alice-phone':[{prog:'loft',ver:'1.0.77',inst:'7f3a…c21e',ov:'10.10.0.14',front:'get',relay:'de-1',addr:'203.0.113.24',since:'2 ч',seen:'сейчас',rx:'1.2 ГБ',tx:'0.3 ГБ'}],
+ 'office-kn':[{prog:'loft-ndms',ver:'1.0.77',inst:'a19c…04bb',ov:'10.20.0.2',front:'ws',relay:'',addr:'198.51.100.7',since:'6 дн',seen:'сейчас',rx:'10 ГБ',tx:'9.1 ГБ'}],
+ 'bob':[{prog:'loft',ver:'1.0.77',inst:'5e20…9ad1',ov:'10.20.0.21',front:'h2',relay:'de-1',addr:'198.51.100.31',since:'12 мин',seen:'5 мин назад',rx:'443 МБ',tx:'209 МБ'}],
  'nas':[{prog:'loft',ver:'1.0.59',inst:'b7c4…1f08',ov:'10.10.0.5',front:'get',relay:'',addr:'198.51.100.5',since:'3 дн',seen:'сейчас',rx:'356 МБ',tx:'2.6 ГБ'}]};
 const MEMBER_FRONTS={sstp:'SSTP','loft-vless':'Loft · VLESS','loft-trojan':'Loft · Trojan','loft-ss':'Loft · Shadowsocks'};
 const FRONTLABEL={...MEMBER_FRONTS,vless:'VLESS',trojan:'Trojan',ss:'Shadowsocks',get:'GET',ws:'WebSocket',h2:'HTTP/2',quic:'QUIC',h3:'HTTP/3',l3:'L3'};
@@ -2428,7 +2428,7 @@ V.node=()=>{
 };
 const grid=x=>`<div class="fgrid">${x}</div>`;
 function nodeMain(){
- return blk('Состояние','',`<div class="card"><dl class="kv" style="margin-bottom:16px"><div><dt>Роль</dt><dd>контроллер</dd></div><div><dt>Версия</dt><dd class="mono">1.0.76</dd></div><div><dt>Работает с</dt><dd>12.10 11:28</dd></div>
+ return blk('Состояние','',`<div class="card"><dl class="kv" style="margin-bottom:16px"><div><dt>Роль</dt><dd>контроллер</dd></div><div><dt>Версия</dt><dd class="mono">1.0.77</dd></div><div><dt>Работает с</dt><dd>12.10 11:28</dd></div>
   <div><dt>TCP 443</dt><dd>нода loft</dd></div><div><dt>UDP 443</dt><dd>нода loft; чужие пакеты → веб-сервер</dd></div><div><dt>Ключей участников</dt><dd class="num">12</dd></div></dl>
   <div class="acts" style="margin:0"><button class="btn" type="button">Перезапустить</button><button class="btn" type="button" onclick="dialog('Журнал службы loft-node','Последние 300 строк.','<div class=&quot;joblog&quot;>2026-10-12T11:28:01 loft-node: member keys: 12</div>','<button class=&quot;btn&quot; type=&quot;button&quot; onclick=&quot;closeDlg()&quot;>Закрыть</button>')">Журнал службы</button></div></div>`)+
  blk('Подключение','Адрес для клиентов попадает в ссылки и профили участников.',grid(`

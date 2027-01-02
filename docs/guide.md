@@ -2,7 +2,7 @@
 
 **English** · [Русский](guide_ru.md) · [中文](guide_zh.md)
 
-This guide covers version 1.0.76 of the reference implementation of loft/1.0.
+This guide covers version 1.0.77 of the reference implementation of loft/1.0.
 
 See the [protocol specification](protocol.md) for message formats and the [architecture overview](architecture.md) for the roles of the client and node.
 
@@ -351,8 +351,8 @@ make probe
 | `inner` | Requested data cipher: `clear`, `aes`, `aegis`, or `hiae`. Empty or `chacha` omits the Hello byte (ChaCha20-Poly1305). The node confirms that id or the session stays on ChaCha20-Poly1305. `get` stays ChaCha20-Poly1305. `loft-front -inner` is this field. iOS, Android, and macOS clients include HiAE only when built with `-tags hiae` (`HIAE=1`). AEGIS-128L is in every build. |
 | `cc` | The client can request `off` (default), `bbr` or `fixed` for a direct QUIC connection (`quic`, `h3` or `l3` over HTTP/3). The node reports the mode both sides will use. If the requested mode is unavailable, the default applies. TCP uses the kernel default. Leave `off` selected on networks that flag unusual traffic patterns. |
 | `cc_up_mbps`, `cc_down_mbps` | For `fixed`: how fast this client sends and how fast it can receive, Mbit/s. Set them to the real line speed: fixed rate does not slow down on loss. `0` leaves that direction on the default. |
-| `disorder` | Experimental in 1.0.76 and off by default. The start of the outer ClientHello to the node is sent with IP TTL 1 and resent by the kernel with the normal TTL, so a DPI box that does not keep reordered segments misses the server name. TCP fronts only; adds about 200 ms to each new connection; may hurt where only listed names pass. Replaces `split_hello` on that connection. loft-front: `-disorder`. |
-| `l3_shape` | Experimental in 1.0.76 and off by default. Asks the node to shape the `l3` front against "TLS inside TLS" detection: the start of each TCP flow is corked up to 12 ms and padded to a size step, and the first data of a flow from the other side is answered at once with padding. The node must confirm support in Status (capability bit 48). loft-front: `-l3-shape`. |
+| `disorder` | Experimental in 1.0.77 and off by default. The start of the outer ClientHello to the node is sent with IP TTL 1 and resent by the kernel with the normal TTL, so a DPI box that does not keep reordered segments misses the server name. TCP fronts only; adds about 200 ms to each new connection; may hurt where only listed names pass. Replaces `split_hello` on that connection. loft-front: `-disorder`. |
+| `l3_shape` | Experimental in 1.0.77 and off by default. Asks the node to shape the `l3` front against "TLS inside TLS" detection: the start of each TCP flow is corked up to 12 ms and padded to a size step, and the first data of a flow from the other side is answered at once with padding. The node must confirm support in Status (capability bit 48). loft-front: `-l3-shape`. |
 | `bootstrap` | HTTPS URL of the roster manifest, before auth |
 | `controller_pub` | The controller’s 32-byte Ed25519 public key. The Go client accepts 64 hex digits, standard Base64 or unpadded Base64url. It uses the key to verify the roster and address lists. |
 | `tofu` | When `controller_pub` is empty, `true` saves the first public key that verifies a signature and pins it for subsequent checks. Disabled by default. |
@@ -602,6 +602,6 @@ A tag `vX.Y.Z` must match the root `VERSION` file. That tag builds:
 - Windows portable and update ZIPs for amd64, 386 and arm64, x64 and x86 installers, and a signed SHA-256 list
 - macOS DMGs, ad-hoc signed: `loft-macos-<ver>-arm64.dmg` and `loft-macos-<ver>-amd64.dmg` (`BUMP=0` so CI does not rewrite `clients/macOS/VERSION`). The runner is Apple Silicon; Intel is a Swift/Go cross-compile (`ARCH=x86_64`).
 
-The workflow publishes these files as a GitHub release. Dist also fetches the tag into [proxy.golang.org](https://proxy.golang.org) and requests [pkg.go.dev](https://pkg.go.dev/github.com/a3app/loft) so the module page follows the release. Asset names are `loft-<product>-<ver>[-<os>]-<arch>.<ext>` (`loft-macos-<ver>-arm64.dmg`, `loft-node_1.0.76_amd64.deb`). Re-running the workflow on the same tag replaces the files. Without a tag, Actions → Dist → Run workflow only uploads artifacts.
+The workflow publishes these files as a GitHub release. Dist also fetches the tag into [proxy.golang.org](https://proxy.golang.org) and requests [pkg.go.dev](https://pkg.go.dev/github.com/a3app/loft) so the module page follows the release. Asset names are `loft-<product>-<ver>[-<os>]-<arch>.<ext>` (`loft-macos-<ver>-arm64.dmg`, `loft-node_1.0.77_amd64.deb`). Re-running the workflow on the same tag replaces the files. Without a tag, Actions → Dist → Run workflow only uploads artifacts.
 
 For local builds, `make dist` builds the node and CLI packages, and `make dist-panel` builds the panel packages. To build a DMG without changing the macOS app version, run `make macos-dmg BUMP=0`. Developer ID signing and notarization run on a Mac with access to the keychain. The GitHub Actions workflow omits these steps.
