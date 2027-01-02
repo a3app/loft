@@ -143,12 +143,13 @@ func (s *plainDialer) Close() error {
 }
 
 func TestGETRebindKeepsSidAndEcho(t *testing.T) {
+	isolateTestMux(t)
 	const token = "test-token-please-change"
 	echo := echoTCP(t)
 	gs := NewGETServer(token, "/static/v3/build")
 	var hs atomic.Int32
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if cookieHandshake(r) {
+		if cookieHandshake(r, gs.Token) {
 			hs.Add(1)
 		}
 		gs.ServeHTTP(w, r)
@@ -213,13 +214,49 @@ func TestGETRebindKeepsSidAndEcho(t *testing.T) {
 	}
 }
 
+func superviseTestGET(t *testing.T, cfg *config.ClientConfig, path <-chan struct{}) (context.Context, <-chan *GET) {
+	t.Helper()
+	// A previous test may have advertised different fronts on this port.
+	addr, err := outboundAddr(cfg.Outbounds[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	views.Delete(addr)
+	t.Cleanup(func() { views.Delete(addr) })
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	ready := make(chan *GET, 4)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		_ = SuperviseOn(ctx, cfg, path, func(d Dialer, _ config.Outbound) {
+			g, ok := d.(*GET)
+			if !ok {
+				t.Error("want GET")
+				return
+			}
+			select {
+			case ready <- g:
+			default:
+			}
+		})
+	}()
+	// SuperviseOn clears the shared client hold on exit. Wait for it
+	// before the next test creates a new session.
+	t.Cleanup(func() {
+		cancel()
+		<-stopped
+	})
+	return ctx, ready
+}
+
 func TestSupervisePathRebindsGET(t *testing.T) {
+	isolateTestMux(t)
 	const token = "test-token-please-change"
 	echo := echoTCP(t)
 	gs := NewGETServer(token, "/static/v3/build")
 	var hs atomic.Int32
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if cookieHandshake(r) {
+		if cookieHandshake(r, gs.Token) {
 			hs.Add(1)
 		}
 		gs.ServeHTTP(w, r)
@@ -235,23 +272,8 @@ func TestSupervisePathRebindsGET(t *testing.T) {
 			Fingerprint: "go", HeaderBudget: 4096, Inflight: 2, Insecure: true,
 		}},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-	defer cancel()
 	path := make(chan struct{}, 2)
-	ready := make(chan *GET, 1)
-	go func() {
-		_ = SuperviseOn(ctx, cfg, path, func(d Dialer, _ config.Outbound) {
-			g, ok := d.(*GET)
-			if !ok {
-				t.Error("want GET")
-				return
-			}
-			select {
-			case ready <- g:
-			default:
-			}
-		})
-	}()
+	ctx, ready := superviseTestGET(t, cfg, path)
 	var g *GET
 	select {
 	case g = <-ready:
@@ -311,12 +333,12 @@ func TestSupervisePathRebindsGET(t *testing.T) {
 }
 
 func TestSuperviseGET404ResumesFreshHandshake(t *testing.T) {
-	t.Cleanup(clearClientHold)
+	isolateTestMux(t)
 	const token = "test-token-please-change"
 	gs := NewGETServer(token, "/static/v3/build")
 	var hs atomic.Int32
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if cookieHandshake(r) {
+		if cookieHandshake(r, gs.Token) {
 			hs.Add(1)
 		}
 		gs.ServeHTTP(w, r)
@@ -332,22 +354,7 @@ func TestSuperviseGET404ResumesFreshHandshake(t *testing.T) {
 			Fingerprint: "go", HeaderBudget: 4096, Inflight: 2, Insecure: true,
 		}},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-	defer cancel()
-	ready := make(chan *GET, 4)
-	go func() {
-		_ = SuperviseOn(ctx, cfg, nil, func(d Dialer, _ config.Outbound) {
-			g, ok := d.(*GET)
-			if !ok {
-				t.Error("want GET")
-				return
-			}
-			select {
-			case ready <- g:
-			default:
-			}
-		})
-	}()
+	ctx, ready := superviseTestGET(t, cfg, nil)
 	var g1 *GET
 	select {
 	case g1 = <-ready:

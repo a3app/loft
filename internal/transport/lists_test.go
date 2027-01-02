@@ -18,8 +18,19 @@ import (
 	"github.com/a3app/loft/internal/wire"
 )
 
+func isolateTestLists(t *testing.T) {
+	t.Helper()
+	reset := func() {
+		liveBook.Store(nil)
+		liveProfile.Store(listsProfile{})
+	}
+	reset()
+	t.Cleanup(reset)
+}
+
 // TestLookupPriority checks drop wins over direct on the same host, then default via.
 func TestLookupPriority(t *testing.T) {
+	isolateTestLists(t)
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)

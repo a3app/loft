@@ -19,6 +19,7 @@ import (
 
 func attachGET(t *testing.T, token string, caps wire.Cap) (*GET, *GETServer, *httptest.Server) {
 	t.Helper()
+	isolateTestMux(t)
 	gs := NewGETServer(token, "/static/v3/build")
 	gs.Info = NodeInfo{Token: []byte(token), Caps: caps}
 	ts := httptest.NewServer(http.HandlerFunc(gs.ServeHTTP))

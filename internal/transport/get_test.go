@@ -30,13 +30,40 @@ import (
 	"github.com/a3app/loft/internal/wire"
 )
 
-func cookieHandshake(r *http.Request) bool {
+// The nonce prefix of a data cookie can match the auth tag for the
+// entire session. Verify the proof without touching the server's replay cache.
+func cookieHandshake(r *http.Request, token []byte) bool {
 	c := r.Header.Get("Cookie")
 	if !strings.HasPrefix(c, "session=") {
 		return false
 	}
-	blob, _ := wire.DecodeUplink(strings.TrimPrefix(c, "session="))
-	return ecrypto.LooksLikeAuth(blob)
+	blob, err := wire.DecodeUplink(strings.TrimPrefix(c, "session="))
+	if err != nil {
+		return false
+	}
+	_, _, err = ecrypto.CheckAuth(token, blob, nil)
+	return err == nil
+}
+
+func TestCookieHandshakeRequiresValidProof(t *testing.T) {
+	token := []byte("test-token-please-change")
+	proof, _, _, err := ecrypto.MakeAuth(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set("Cookie", "session="+wire.EncodeUplink(proof, wire.UplinkBase64))
+	if !cookieHandshake(r, token) {
+		t.Fatal("valid handshake missed")
+	}
+	// Keep the tag and length, but invalidate the proof.
+	proof[len(proof)-1] ^= 1
+	for _, enc := range []byte{wire.UplinkBase64, wire.UplinkCookie85} {
+		r.Header.Set("Cookie", "session="+wire.EncodeUplink(proof, enc))
+		if cookieHandshake(r, token) {
+			t.Fatalf("accepted invalid proof with encoding %d", enc)
+		}
+	}
 }
 
 // TestGETEcho opens a mux TCP echo through the GET front.
@@ -135,6 +162,7 @@ func TestGETRejectsLegacyV1Handshake(t *testing.T) {
 // TestGETHandshakeClientSID: 0x02 Cookie, sid in the path, no X-Auth.
 // Handshake still works when the edge hides X-Session.
 func TestGETHandshakeClientSID(t *testing.T) {
+	isolateTestMux(t)
 	const token = "test-token-please-change"
 	gs := NewGETServer(token, "/static/v3/build")
 	var sawAuth, sawRID atomic.Bool
@@ -146,7 +174,7 @@ func TestGETHandshakeClientSID(t *testing.T) {
 		if r.Header.Get("X-Request-Id") != "" {
 			sawRID.Store(true)
 		}
-		if cookieHandshake(r) {
+		if cookieHandshake(r, gs.Token) {
 			sid, _ := parseGETPath("/static/v3/build", r.URL.Path)
 			pathSID.Store(sid)
 		}
@@ -453,6 +481,7 @@ func TestGETPushOrdered(t *testing.T) {
 
 // TestGETLeaveDropsSession forgets the GET session after Close sends CmdLeave.
 func TestGETLeaveDropsSession(t *testing.T) {
+	isolateTestMux(t)
 	const token = "test-token-please-change"
 	gs := NewGETServer(token, "/static/v3/build")
 	ts := httptest.NewServer(http.HandlerFunc(gs.ServeHTTP))
@@ -1741,7 +1770,7 @@ func TestGETUploadStalledH2(t *testing.T) {
 		if size > 16<<10 {
 			t.Errorf("Cookie length %d", size)
 		}
-		if size >= padBulkUp && !cookieHandshake(r) {
+		if size >= padBulkUp && !cookieHandshake(r, gs.Token) {
 			first.Do(func() { slow = r.RemoteAddr })
 			if slow == r.RemoteAddr {
 				select {
@@ -1877,7 +1906,9 @@ func testGETThroughput(t *testing.T, window int, rtt time.Duration) {
 func TestGETH2UploadNotPullerQueued(t *testing.T) {
 	isolateTestMux(t)
 	const token = "test-token-please-change"
-	const nbyte = 256 << 10
+	// Measure several full windows so a single scheduling delay during
+	// the forced gap does not dominate the throughput measurement.
+	const nbyte = 1 << 20
 	gs := NewGETServer(token, "/static/v3/build")
 	// Withhold one Data GET. A higher sequence must finish while that
 	// gap still prevents it from taking the exclusive Puller turn.
@@ -1887,7 +1918,7 @@ func TestGETH2UploadNotPullerQueued(t *testing.T) {
 	var bypassed atomic.Bool
 	ts := startH2GET(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(40 * time.Millisecond)
-		if len(r.Header.Get("Cookie")) < padBulkUp || cookieHandshake(r) {
+		if len(r.Header.Get("Cookie")) < padBulkUp || cookieHandshake(r, gs.Token) {
 			gs.ServeHTTP(w, r)
 			return
 		}
@@ -1928,10 +1959,10 @@ func TestGETH2UploadNotPullerQueued(t *testing.T) {
 		t.Errorf("HTTP/2 Data GETs did not bypass held seq %d", held.Load())
 	}
 	mbits := float64(nbyte) / dt.Seconds() * 8 / 1e6
-	t.Logf("h2 upload 256KiB + 40ms/GET: %.2f Mbit/s in %s ttfb_max=%.0fms %s",
-		mbits, dt, float64(g.trips.maxTTFBNs.Load())/1e6, g.TripSummary())
-	// Serialized Puller queue: ~32 GETs × 40ms ≈ 1.3s (~1.6 Mbit).
-	// Pipelined inflight 16: a few 40ms RTTs (>8 Mbit).
+	t.Logf("h2 upload %dKiB + 40ms/GET: %.2f Mbit/s in %s ttfb_max=%.0fms %s",
+		nbyte>>10, mbits, dt, float64(g.trips.maxTTFBNs.Load())/1e6, g.TripSummary())
+	// Even a full 12 KiB cookie every 40 ms is below 2.5 Mbit/s
+	// when serialized. Keep the same minimum for 16 concurrent GETs.
 	requireThroughput(t, "h2 upload", mbits, 8)
 }
 
@@ -2007,7 +2038,7 @@ func TestGETRadioGapKeepsSession(t *testing.T) {
 	const token = "test-token-please-change"
 	gs := NewGETServer(token, "/static/v3/build")
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if cookieHandshake(r) {
+		if cookieHandshake(r, gs.Token) {
 			gs.ServeHTTP(w, r)
 			return
 		}
@@ -2268,6 +2299,7 @@ func TestReplyCacheKeepsFirstBody(t *testing.T) {
 }
 
 func TestGETEchoSurvivesDroppedBody(t *testing.T) {
+	isolateTestMux(t)
 	echo, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -2292,7 +2324,7 @@ func TestGETEchoSurvivesDroppedBody(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := httptest.NewRecorder()
 		gs.ServeHTTP(rec, r)
-		if !cookieHandshake(r) && n.Add(1)%4 == 0 {
+		if !cookieHandshake(r, gs.Token) && n.Add(1)%4 == 0 {
 			if hj, ok := w.(http.Hijacker); ok {
 				c, _, err := hj.Hijack()
 				if err == nil {

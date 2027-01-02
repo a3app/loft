@@ -64,12 +64,11 @@ var (
 	visGapMS       atomic.Uint32
 	visKeepaliveMS atomic.Uint32
 	visCaps        atomic.Uint64
-	gapHoldFn      = defaultGapHold
 )
 
-// defaultGapHold is the park time: the node's gap_hold_ms from Status on a
+// gapHoldDuration is the park time: the node's gap_hold_ms from Status on a
 // client, the overlay session settings on a node, else the built-in default.
-func defaultGapHold() time.Duration {
+func gapHoldDuration() time.Duration {
 	if ms := visGapMS.Load(); ms > 0 {
 		return time.Duration(ms) * time.Millisecond
 	}
@@ -78,8 +77,6 @@ func defaultGapHold() time.Duration {
 	}
 	return netconf.DefaultSession().Gap()
 }
-
-func gapHoldDuration() time.Duration { return gapHoldFn() }
 
 // HoldParked is mux sessions currently parked for gap_hold.
 func HoldParked() int {

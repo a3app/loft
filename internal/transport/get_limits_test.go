@@ -149,7 +149,7 @@ func TestGETUploadObeysLiveTune(t *testing.T) {
 	var active, peak atomic.Int32
 	var oversize atomic.Bool
 	ts := startH2GET(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !cookieHandshake(r) {
+		if !cookieHandshake(r, gs.Token) {
 			if len(r.Header.Get("Cookie")) > 2048 {
 				oversize.Store(true)
 			}

@@ -5,6 +5,7 @@ import (
 	"log"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/a3app/loft/internal/identity"
@@ -65,8 +66,6 @@ func TestParkOrCloseLiveParks(t *testing.T) {
 }
 
 func TestParkTakeSameMux(t *testing.T) {
-	t.Cleanup(func() { gapHoldFn = defaultGapHold })
-	gapHoldFn = func() time.Duration { return time.Second }
 	ms := mux.NewServer()
 	ms.SetHold(true)
 	ms.SetInstance("phone")
@@ -87,19 +86,26 @@ func TestParkTakeSameMux(t *testing.T) {
 }
 
 func TestParkExpireCloses(t *testing.T) {
-	t.Cleanup(func() { gapHoldFn = defaultGapHold })
-	gapHoldFn = func() time.Duration { return 20 * time.Millisecond }
-	ms := mux.NewServer()
-	ms.SetHold(true)
-	ms.SetInstance("expire")
-	parkServer(ms)
-	time.Sleep(60 * time.Millisecond)
-	if takeParked("", "expire") != nil {
-		t.Fatal("expired park still live")
-	}
-	if !ms.Closed() {
-		t.Fatal("mux should close after gap_hold")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		ms := mux.NewServer()
+		ms.SetHold(true)
+		ms.SetInstance("expire")
+		parkServer(ms)
+		time.Sleep(gapHoldDuration() - time.Nanosecond)
+		synctest.Wait()
+		if ms.Closed() {
+			t.Fatal("mux closed before gap_hold elapsed")
+		}
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		// Check the timer before takeParked can close an expired mux itself.
+		if !ms.Closed() {
+			t.Fatal("mux should close after gap_hold")
+		}
+		if takeParked("", "expire") != nil {
+			t.Fatal("expired park still live")
+		}
+	})
 }
 
 func TestAdoptStealsLive(t *testing.T) {
@@ -116,8 +122,6 @@ func TestAdoptStealsLive(t *testing.T) {
 }
 
 func TestAdoptClearsPullOff(t *testing.T) {
-	t.Cleanup(func() { gapHoldFn = defaultGapHold })
-	gapHoldFn = func() time.Duration { return time.Second }
 	h := wire.Hello{Version: 1, InstanceID: "pulloff", Min: wire.ProtoMin, Max: wire.Proto, Caps: wire.CapHold}
 	ms, reused := adoptServerMux(h.Encode(), nil)
 	if reused {
@@ -142,8 +146,6 @@ func TestAdoptClearsPullOff(t *testing.T) {
 }
 
 func TestAdoptReusesHello(t *testing.T) {
-	t.Cleanup(func() { gapHoldFn = defaultGapHold })
-	gapHoldFn = func() time.Duration { return time.Second }
 	h := wire.Hello{Version: 1, InstanceID: "a", Min: wire.ProtoMin, Max: wire.Proto, Caps: wire.CapHold}
 	ms, reused := adoptServerMux(h.Encode(), nil)
 	if reused || !ms.Holding() || ms.Instance() != "a" {
@@ -227,8 +229,6 @@ func TestGETSpawnRejectsOtherMember(t *testing.T) {
 }
 
 func TestParkTakeSameMemberOnly(t *testing.T) {
-	t.Cleanup(func() { gapHoldFn = defaultGapHold })
-	gapHoldFn = func() time.Duration { return time.Second }
 	ms := mux.NewServer()
 	ms.SetHold(true)
 	ms.SetInstance("phone")
@@ -245,9 +245,10 @@ func TestParkTakeSameMemberOnly(t *testing.T) {
 }
 
 func TestTakeClientHoldSeparatesTokens(t *testing.T) {
-	t.Cleanup(clearClientHold)
+	isolateTestMux(t)
 	a, g1 := takeClientHold("lt_relay")
 	b, g2 := takeClientHold("lt_alice")
+	defer b.Close()
 	if a == b {
 		t.Fatal("relay and member shared a mux")
 	}
@@ -322,9 +323,8 @@ func TestForgetGETSidKeepsMux(t *testing.T) {
 }
 
 func TestHoldLogsOmitIdentity(t *testing.T) {
-	prev, gap := AuthKeys, gapHoldFn
-	defer func() { AuthKeys, gapHoldFn = prev, gap }()
-	gapHoldFn = func() time.Duration { return time.Second }
+	prev := AuthKeys
+	defer func() { AuthKeys = prev }()
 	const owner, instance, token = "private-member", "private-instance", "private-credential"
 	AuthKeys = identity.NewRing()
 	AuthKeys.Put(owner, token)
@@ -343,6 +343,7 @@ func TestHoldLogsOmitIdentity(t *testing.T) {
 	if next, reused := adoptServerMux(h.Encode(), []byte(token)); next != ms || !reused {
 		t.Fatal("failed to resume session")
 	}
+	log.SetOutput(old)
 	got := out.String()
 	if !strings.Contains(got, "park") || !strings.Contains(got, "adopt") {
 		t.Fatalf("missing lifecycle logs: %s", got)

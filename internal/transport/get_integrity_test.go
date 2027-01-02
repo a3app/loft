@@ -86,7 +86,7 @@ func TestGETRetryLostHello(t *testing.T) {
 	var attempts atomic.Int32
 	gs := NewGETServer("test-token-please-change", "/static/v3/build")
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if attempts.Load() < 2 && cookieHandshake(r) && attempts.Add(1) == 1 {
+		if attempts.Load() < 2 && cookieHandshake(r, gs.Token) && attempts.Add(1) == 1 {
 			gs.ServeHTTP(httptest.NewRecorder(), r)
 			w.Header().Set("Content-Length", "1000")
 			w.WriteHeader(http.StatusOK)

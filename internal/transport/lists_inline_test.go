@@ -165,8 +165,7 @@ func TestListsProfileJSON(t *testing.T) {
 	t.Cleanup(resetRosterForTest)
 	l := signProfileLists(t, priv, 20261027, 0)
 	PinControllerPub(l.Pub)
-	liveBook.Store(nil)
-	liveProfile.Store(listsProfile{})
+	isolateTestLists(t)
 	if err := RememberLists(l); err != nil {
 		t.Fatal(err)
 	}
