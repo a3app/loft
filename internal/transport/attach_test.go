@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -363,16 +364,28 @@ func TestWSTicketAttachesH2(t *testing.T) {
 	if w.lanes == nil || !validGETSID(string(w.lanes.ticket)) {
 		t.Fatalf("ws ticket %q", ticketOf(w))
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) && (w.lanes == nil || !w.lanes.attachLive.Load()) {
-		time.Sleep(20 * time.Millisecond)
+	// finishAttach sets attachLive before it publishes the front names.
+	// Wait for this session's complete set of fronts after each transition.
+	waitBulk := func(timeout time.Duration, want ...string) {
+		t.Helper()
+		slices.Sort(want)
+		deadline := time.Now().Add(timeout)
+		for {
+			active := w.lanes.attachLive.Load()
+			owner := liveOwner.Load() == w.lanes
+			bulk := LiveBulk()
+			got := strings.Split(bulk, "+")
+			slices.Sort(got)
+			if active && owner && slices.Equal(got, want) {
+				return
+			}
+			if !time.Now().Before(deadline) {
+				t.Fatalf("want fronts %v, got bulk %q (active=%t, owner=%t)", want, bulk, active, owner)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
 	}
-	if w.lanes == nil || !w.lanes.attachLive.Load() {
-		t.Fatal("h2 lane did not attach")
-	}
-	if !strings.Contains(LiveBulk(), "h2") || !strings.Contains(LiveBulk(), "ws") {
-		t.Fatalf("bulk %q", LiveBulk())
-	}
+	waitBulk(3*time.Second, wire.FrontWS, wire.FrontH2)
 	c, err := w.Open(echo.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -399,13 +412,7 @@ func TestWSTicketAttachesH2(t *testing.T) {
 		t.Fatal("no h2 lane")
 	}
 	_ = h2.Close()
-	deadline = time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && strings.Contains(LiveBulk(), "h2") {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if strings.Contains(LiveBulk(), "h2") || !strings.Contains(LiveBulk(), "ws") {
-		t.Fatalf("after h2 drop bulk %q", LiveBulk())
-	}
+	waitBulk(2*time.Second, wire.FrontWS)
 	if _, err := c.Write([]byte("ping-go")); err != nil {
 		t.Fatal(err)
 	}
