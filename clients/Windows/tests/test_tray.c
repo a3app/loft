@@ -811,6 +811,14 @@ static void check_edit_alignment(HWND ed) {
     assert(SendMessageW(ed, WM_NCHITTEST, 0, MAKELPARAM(pt.x, pt.y)) == HTCLIENT);
 }
 
+static void check_side_label(HWND field) {
+    HWND caption = GetWindow(field, GW_HWNDPREV);
+    RECT label, box;
+    assert(caption && GetWindowRect(caption, &label) && GetWindowRect(field, &box));
+    assert(label.right < box.left);
+    assert(abs((label.top + label.bottom) - (box.top + box.bottom)) <= 3);
+}
+
 /* Exercise both parents (settings dialog page and normal window) and
    both drawing states without requiring an interactive desktop. */
 static void check_combo_alignment(HWND combo, int index) {
@@ -870,11 +878,19 @@ static void check_native_pages(Win *w, RECT outer) {
         assert(EqualRect(&expected, &actual));
         assert(GetParent(child_class(h, first[i], WC_BUTTONW)) == page);
         if (i == 1) assert(settings_visible(w, ID_INSTALL));
-        if (i == 0) check_combo_alignment(child_class(h, ID_APPEARANCE, WC_COMBOBOXW), 0);
+        if (i == 0) {
+            HWND appearance = child_class(h, ID_APPEARANCE, WC_COMBOBOXW);
+            check_combo_alignment(appearance, 0);
+            if (w->compact_rows == 2) check_side_label(appearance);
+        }
         if (i == 2) {
             assert(IsWindowVisible(w->ed[0]) && IsWindowVisible(w->ed[1]));
             check_edit_alignment(w->ed[0]);
             check_edit_alignment(w->ed[1]);
+            if (w->compact_rows == 2) {
+                check_side_label(w->ed[0]);
+                check_side_label(w->ed[1]);
+            }
         }
         if (i) render_settings(w, i == 1 ? L"routing-1024x768" : L"client-1024x768");
         for (HWND field = GetWindow(page, GW_CHILD); field; field = GetWindow(field, GW_HWNDNEXT)) {
