@@ -210,7 +210,7 @@ int chrome_key(MSG *msg) {
     if (msg->message != WM_KEYDOWN) return 0;
     Win *w = chrome_win(msg->hwnd);
     int child = !w;
-    if (child) w = chrome_win(GetParent(msg->hwnd));
+    if (child) w = chrome_win(GetAncestor(msg->hwnd, GA_ROOT));
     if (!w) return 0;
     if (w->native) return native_key(w, msg);
     int key = (int)msg->wParam;

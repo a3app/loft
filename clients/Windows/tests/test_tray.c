@@ -98,6 +98,10 @@ static void test_icons(void) {
    of expecting any particular colours from the current Windows theme. */
 static HWND child_class(HWND parent, int id, const wchar_t *cls) {
     HWND h = GetDlgItem(parent, id);
+    if (!h) {
+        HWND page = GetDlgItem(parent, NATIVE_PAGE);
+        if (page) h = GetDlgItem(page, id);
+    }
     wchar_t actual[80];
     assert(h && GetClassNameW(h, actual, ARRAYSIZE(actual)));
     assert(!lstrcmpiW(actual, cls) && (GetWindowLongW(h, GWL_STYLE) & WS_VISIBLE));
@@ -108,7 +112,7 @@ static void select_combo(HWND parent, int id, int row) {
     HWND combo = child_class(parent, id, WC_COMBOBOXW);
     assert((GetWindowLongW(combo, GWL_STYLE) & 3) == CBS_DROPDOWNLIST);
     assert(ComboBox_SetCurSel(combo, row) == row);
-    SendMessageW(parent, WM_COMMAND, MAKEWPARAM(id, CBN_SELCHANGE), (LPARAM)combo);
+    SendMessageW(GetParent(combo), WM_COMMAND, MAKEWPARAM(id, CBN_SELCHANGE), (LPARAM)combo);
     MSG msg;
     if (id == ID_APPEARANCE) {
         assert(PeekMessageW(&msg, parent, WM_LOFT_CHOICE, WM_LOFT_CHOICE, PM_REMOVE));
@@ -282,6 +286,7 @@ static void test_profiles(void) {
     ui_command(choices->hwnd, choices, ID_OPTION + 1);
     UpdateWindow(original);
     assert(settings->hwnd == original && settings->ed[0] == port && !settings->switch_timer);
+    assert(GetParent(port) == GetDlgItem(original, NATIVE_PAGE));
     assert(g.prefs.simple == simple && g.prefs.native_ui);
     assert(!settings->buffer && settings->native && GetMenu(original) == NULL);
     assert((GetWindowLongW(original, GWL_STYLE) & WS_OVERLAPPEDWINDOW) == WS_OVERLAPPEDWINDOW);
@@ -291,6 +296,8 @@ static void test_profiles(void) {
     assert(!g.prefs.rate_bits && g.prefs.native_ui);
     select_combo(original, ID_APPEARANCE, 0);
     assert(!g.prefs.native_ui && !settings->native && !GetDlgItem(original, ID_RATE));
+    assert(!GetDlgItem(original, NATIVE_PAGE) && !GetDlgItem(original, NATIVE_TABS));
+    assert(settings->ed[0] == port && GetParent(port) == original);
     ui_command(original, settings, ID_APPEARANCE);
     ui_command(choices->hwnd, choices, ID_OPTION + 1);
     assert(settings->native && g.prefs.native_ui);
@@ -663,8 +670,11 @@ static int settings_visible(Win *w, int id) {
     RECT client, r;
     GetClientRect(w->hwnd, &client);
     if (w->native) {
-        GetWindowRect(child_class(w->hwnd, id, WC_BUTTONW), &r);
-        MapWindowPoints(NULL, w->hwnd, (POINT *)&r, 2);
+        HWND button = child_class(w->hwnd, id, WC_BUTTONW);
+        HWND parent = GetParent(button);
+        GetClientRect(parent, &client);
+        GetWindowRect(button, &r);
+        MapWindowPoints(NULL, parent, (POINT *)&r, 2);
         return r.left >= 0 && r.top >= 0 && r.right <= client.right && r.bottom <= client.bottom;
     }
     for (int i = 0; i < w->nitems; ++i) {
@@ -681,6 +691,92 @@ static int settings_visible(Win *w, int id) {
     return 0;
 }
 
+/* Keep the service state deterministic when entering Routing. Switching
+   from it to Client and back to General goes through the normal handlers. */
+static void settings_tab(Win *w, int tab) {
+    HWND h = w->hwnd;
+    if (tab == 1) {
+        w->tab = tab;
+        w->scroll = 0;
+        chrome_fit(w);
+    } else if (w->native) {
+        HWND tabs = child_class(h, NATIVE_TABS, WC_TABCONTROLW);
+        TabCtrl_SetCurSel(tabs, tab);
+        NMHDR note = {tabs, NATIVE_TABS, TCN_SELCHANGE};
+        SendMessageW(h, WM_NOTIFY, NATIVE_TABS, (LPARAM)&note);
+    } else {
+        assert(settings_visible(w, ID_TAB0 + tab));
+        ui_command(h, w, ID_TAB0 + tab);
+    }
+    RedrawWindow(h, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+    assert(w->tab == tab && !w->scroll);
+    RECT r;
+    GetWindowRect(h, &r);
+    assert(r.left >= 0 && r.top >= 0 && r.right <= test_work_area.right && r.bottom <= test_work_area.bottom);
+}
+
+static void check_loft_pages(Win *w) {
+    for (int i = 1; i <= 2; i++) {
+        settings_tab(w, i);
+        assert(settings_visible(w, i == 1 ? ID_DEFROUTE : ID_AUTO));
+        render_settings(w, i == 1 ? L"routing-1024x768" : L"client-1024x768");
+        int tab_y = item_y(w, ID_TAB0 + i);
+        while (w->scroll < w->limit) {
+            int before = w->scroll;
+            SendMessageW(w->hwnd, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
+            UpdateWindow(w->hwnd);
+            assert(w->scroll > before && w->scroll <= w->limit);
+            assert(item_y(w, ID_TAB0 + i) == tab_y && settings_visible(w, ID_DEFAULTS));
+        }
+        assert(settings_visible(w, ID_JOURNAL) && settings_visible(w, ID_ABOUT));
+        if (i == 1) assert(settings_visible(w, ID_INSTALL));
+        else assert(IsWindowVisible(w->ed[1]));
+        render_settings(w, i == 1 ? L"routing-1024x768-bottom" : L"client-1024x768-bottom");
+    }
+    settings_tab(w, 0);
+    assert(!IsWindowVisible(w->ed[0]) && !IsWindowVisible(w->ed[1]));
+}
+
+/* The display rectangle belongs to the common control, including its
+   theme-dependent borders. Every visible field must fit inside the page. */
+static void check_native_pages(Win *w, RECT outer) {
+    HWND h = w->hwnd, tabs = child_class(h, NATIVE_TABS, WC_TABCONTROLW);
+    HWND page = child_class(h, NATIVE_PAGE, L"#32770");
+    assert(GetWindowLongW(page, GWL_EXSTYLE) & WS_EX_CONTROLPARENT);
+    assert(GetWindowLongW(tabs, GWL_STYLE) & WS_CLIPSIBLINGS);
+    int first[] = {ID_LOGIN, ID_DEFROUTE, ID_AUTO};
+    for (int i = 0; i < 3; i++) {
+        if (i) settings_tab(w, i);
+        RECT r, expected, actual;
+        GetWindowRect(h, &r);
+        assert(EqualRect(&r, &outer) && TabCtrl_GetCurSel(tabs) == i);
+        assert(!w->limit && !w->scroll && !(GetWindowLongW(h, GWL_STYLE) & WS_VSCROLL));
+        GetClientRect(tabs, &expected);
+        TabCtrl_AdjustRect(tabs, FALSE, &expected);
+        MapWindowPoints(tabs, NULL, (POINT *)&expected, 2);
+        GetWindowRect(page, &actual);
+        assert(EqualRect(&expected, &actual));
+        assert(GetParent(child_class(h, first[i], WC_BUTTONW)) == page);
+        if (i == 1) assert(settings_visible(w, ID_INSTALL));
+        if (i == 2) assert(IsWindowVisible(w->ed[0]) && IsWindowVisible(w->ed[1]));
+        if (i) render_settings(w, i == 1 ? L"routing-1024x768" : L"client-1024x768");
+        for (HWND field = GetWindow(page, GW_CHILD); field; field = GetWindow(field, GW_HWNDNEXT)) {
+            if (!(GetWindowLongW(field, GWL_STYLE) & WS_VISIBLE)) continue;
+            GetWindowRect(field, &r);
+            assert(r.left >= actual.left && r.right <= actual.right && r.top >= actual.top && r.bottom <= actual.bottom);
+        }
+        GetWindowRect(tabs, &r);
+        int ids[] = {ID_DEFAULTS, ID_JOURNAL, ID_ABOUT};
+        for (unsigned j = 0; j < ARRAYSIZE(ids); j++) {
+            HWND button = child_class(h, ids[j], WC_BUTTONW);
+            GetWindowRect(button, &actual);
+            assert(GetParent(button) == h && actual.top > r.bottom && settings_visible(w, ids[j]));
+        }
+    }
+    settings_tab(w, 0);
+    assert(!IsWindowVisible(w->ed[0]) && !IsWindowVisible(w->ed[1]));
+}
+
 /* Give the real window a 1024x768 work area with a scaled taskbar. Only
    the monitor bounds are simulated here, the runner display is untouched. */
 static void check_settings_desktop(Win *w) {
@@ -694,8 +790,12 @@ static void check_settings_desktop(Win *w) {
     GetWindowRect(h, &r);
     assert(r.left >= 0 && r.top >= 0 && r.right <= test_work_area.right && r.bottom <= test_work_area.bottom);
     assert(!w->scroll && settings_visible(w, ID_DEFAULTS) && settings_visible(w, ID_LOGIN));
-    if (!w->native && g.dpi == 96) assert(!w->limit);
-    if (g.dpi >= 144) assert(w->limit > 0);
+    if (w->native) check_native_pages(w, r);
+    else {
+        if (g.dpi == 96) assert(!w->limit);
+        if (g.dpi >= 144) assert(w->limit > 0);
+        check_loft_pages(w);
+    }
     render_settings(w, L"settings-1024x768-top");
     for (;;) {
         if (!w->native) assert(settings_visible(w, ID_DEFAULTS) && settings_visible(w, ID_JOURNAL));
@@ -721,7 +821,7 @@ static void check_settings_desktop(Win *w) {
         }
     }
     assert(!w->scroll && settings_visible(w, ID_DEFAULTS) && settings_visible(w, ID_LOGIN));
-    printf("Settings 1024x768 %u-bit %s %d DPI, window %ldx%ld, scroll 0..%d..0, all toggles and reset OK\n",
+    printf("Settings 1024x768 %u-bit %s %d DPI, window %ldx%ld, scroll 0..%d..0, all toggles and reset OK, all three tabs OK\n",
            (unsigned)sizeof(void *) * 8, w->native ? "System" : "Loft", g.dpi,
            r.right - r.left, r.bottom - r.top, w->limit);
     if (!w->native) {
@@ -952,12 +1052,12 @@ static void check_bottom(Win *w, int id, const wchar_t *shot) {
 }
 
 /* WM_PRINT draws a fresh copy, hiding stale pixels left by a real scroll.
-   Check the damage on a checkbox and its description while both stay in
+   Check the damage on a checkbox and the next label while both stay in
    the viewport, so uncovering a previously hidden control cannot pass. */
 static void check_settings_repaint(Win *w) {
     HWND h = w->hwnd;
-    HWND login = child_class(h, ID_LOGIN, WC_BUTTONW);
-    HWND row[] = {login, GetWindow(login, GW_HWNDNEXT)};
+    HWND simple = child_class(h, ID_SIMPLE, WC_BUTTONW);
+    HWND row[] = {simple, GetWindow(simple, GW_HWNDNEXT)};
     assert(row[1] && child_class(h, GetDlgCtrlID(row[1]), WC_STATICW) == row[1]);
     RECT start[ARRAYSIZE(row)];
     for (unsigned i = 0; i < ARRAYSIZE(row); i++) GetWindowRect(row[i], &start[i]);
@@ -970,7 +1070,7 @@ static void check_settings_repaint(Win *w) {
     render_settings(w, L"settings-repaint-before");
     for (unsigned step = 0; step < ARRAYSIZE(positions); step++) {
         RedrawWindow(h, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
-        if (!step) SendMessageW(h, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
+        if (!step) SendMessageW(GetParent(simple), WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
         else if (!positions[step]) SendMessageW(h, WM_VSCROLL, SB_TOP, 0);
         else chrome_scroll(w, positions[step] - w->scroll);
         assert(w->scroll == positions[step] && GetScrollPos(h, SB_VERT) == w->scroll);
@@ -1052,7 +1152,7 @@ static void check_native_windows(int dpi) {
     RECT sizing;
     GetWindowRect(h, &sizing);
     SendMessageW(h, WM_SIZING, WMSZ_BOTTOM, (LPARAM)&sizing);
-    SetWindowPos(h, NULL, 0, 0, sc(480), sc(340), SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE);
+    SetWindowPos(h, NULL, 0, 0, sc(480), sc(250), SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE);
     assert(settings->limit > 0 && (GetWindowLongW(h, GWL_STYLE) & WS_VSCROLL));
     check_settings_repaint(settings);
     check_bottom(settings, ID_ABOUT, L"settings-bottom");
@@ -1060,7 +1160,7 @@ static void check_native_windows(int dpi) {
                  SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE);
     settings->tab = 1;
     chrome_fit(settings);
-    assert(!GetDlgItem(h, ID_LOGIN) && TabCtrl_GetCurSel(tabs) == 1);
+    assert(!GetDlgItem(GetDlgItem(h, NATIVE_PAGE), ID_LOGIN) && TabCtrl_GetCurSel(tabs) == 1);
     child_class(h, ID_DEFROUTE, WC_BUTTONW);
     render_native(settings, L"routing");
     check_bottom(settings, ID_JOURNAL, L"routing-bottom");

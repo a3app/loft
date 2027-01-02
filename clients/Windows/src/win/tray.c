@@ -375,7 +375,8 @@ void list_popup(HWND anchor) {
 }
 void choice_popup(HWND anchor, int id) {
     if (g.prefs.native_ui) {
-        HWND combo = GetDlgItem(anchor, id);
+        HWND page = GetDlgItem(anchor, NATIVE_PAGE);
+        HWND combo = GetDlgItem(page ? page : anchor, id);
         if (combo) ComboBox_ShowDropdown(combo, TRUE);
     } else popup(WK_LANG, id == ID_DOCK ? 220 : 190, anchor, id);
 }

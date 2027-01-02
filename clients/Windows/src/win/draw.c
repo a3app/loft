@@ -566,12 +566,14 @@ static void draw_choice(int id, int x, int y, int w, const char *value) {
    and hit-testing consume exactly the same measured height. */
 static int preference(int id, int x, int y, int w, const char *title, const char *sub, const char *value, int on) {
     if (g.prefs.native_ui) {
+        int compact = view && view->kind == WK_SET ? view->compact_rows : 0;
         int control = value ? min(sc(172), w / 2) : 0;
         int inset = value ? 0 : sc(22);
         int text = max(1, w - inset - (value ? control + sc(10) : 0));
-        int name = max(sc(22), ui_wrap_height(title, text, g.f_ui));
-        int note = sub && *sub ? ui_wrap_height(sub, text, g.f_small) : 0;
-        int h = max(sc(28), name + note) + sc(10);
+        int name = max(sc(compact ? 17 : 22), ui_wrap_height(title, text, g.f_ui));
+        int note = compact != 2 && sub && *sub ? ui_wrap_height(sub, text, g.f_small) : 0;
+        int h = compact ? max(value ? sc(24) : sc(17), name + note) + sc(compact == 2 ? 3 : 4)
+                        : max(sc(28), name + note) + sc(10);
         span(y, h);
         if (!mode) {
             if (value) {
@@ -579,6 +581,7 @@ static int preference(int id, int x, int y, int w, const char *title, const char
                 ui_combo(view, id, x + w - control, y, control);
             } else native_button(view, id, x, y, w, name, title, on);
             if (note) native_text(view, x + inset, y + name, text, note, sub, DT_WORDBREAK, g.f_small);
+            if (compact == 2) native_hint(view, id, sub);
         }
         return h;
     }
