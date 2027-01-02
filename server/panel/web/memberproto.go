@@ -15,14 +15,14 @@ import (
 )
 
 // memberproto.go keeps which extra protocols a network member may use
-// (VLESS / Trojan / Shadowsocks) besides the loft overlay. The flags live
+// (VLESS / Trojan / Shadowsocks / SSTP) besides the loft overlay. The flags live
 // in the panel's settings.json, not in network.conf: loft-node's parser
 // still rejects unknown config member keys.
 
 var (
 	memberProtoID  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-	memberProtoOK  = map[string]bool{"loft": true, "vless": true, "trojan": true, "ss": true}
-	memberProtoOrd = []string{"loft", "vless", "trojan", "ss"}
+	memberProtoOK  = map[string]bool{"loft": true, "vless": true, "trojan": true, "ss": true, "sstp": true}
+	memberProtoOrd = []string{"loft", "vless", "trojan", "ss", "sstp"}
 )
 
 type memberProtoOut struct {

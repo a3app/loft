@@ -64,6 +64,7 @@ func New(o *transport.Overlay, port int) *Engine {
 	e.dial = e.open
 	if o != nil {
 		o.GatewayReply = e.reply
+		o.DialPeer = e.DialPeer
 	}
 	return e
 }

@@ -22,8 +22,9 @@ const (
 
 // Methods.
 const (
-	MethodBase = "base" // installed with the panel; state only
-	MethodApt  = "apt"
+	MethodAccel = "accel"
+	MethodBase  = "base" // installed with the panel; state only
+	MethodApt   = "apt"
 	// MethodRelease downloads a project's GitHub release, checked against
 	// the digest file published next to it.
 	MethodRelease = "release"
@@ -153,6 +154,8 @@ var all = []Package{
 		Release: xrayRel, Ports: "4433",
 		Unit:  "loft-vless.service",
 		Files: map[string]string{"/etc/systemd/system/loft-vless.service": xrayInUnit("VLESS inbound", "/etc/loft-panel/vless.json")}},
+	{Key: "sstp-server", Group: GroupProto, Method: MethodAccel, SizeMB: 8, Ports: "4435 tcp", Unit: "loft-sstp.service",
+		Files: map[string]string{"/etc/systemd/system/loft-sstp.service": sstpUnit, "/etc/loft-panel/sstp.nft": sstpFilter, "/etc/modules-load.d/loft-sstp.conf": "ppp_async\n"}},
 	{Key: "trojan", Group: GroupProto, Method: MethodRelease, SizeMB: 0,
 		Release: xrayRel, Ports: "4434 · TLS",
 		Unit:  "loft-trojan.service",
@@ -381,3 +384,42 @@ PrivateTmp=yes
 WantedBy=multi-user.target
 `
 }
+
+const sstpUnit = `[Unit]
+Description=Loft SSTP (Accel-PPP)
+After=loft-node.service
+AssertPathExists=/dev/ppp
+
+[Service]
+Group=loft
+RuntimeDirectory=loft-sstp
+RuntimeDirectoryMode=0750
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_DAC_OVERRIDE
+ExecStartPre=/usr/sbin/nft -f /etc/loft-panel/sstp.nft
+ExecStart=/opt/loft-accel/sbin/accel-pppd -c /etc/loft-panel/sstp.conf
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+`
+
+// AF_PACKET receives the frames before netfilter. The kernel must never
+// answer on behalf of the overlay gateway or route around Loft policy.
+// Restrict the filter to PPP devices even inside the private namespace.
+const sstpFilter = `table inet loft_sstp {
+ chain input {
+  type filter hook input priority -100; policy accept;
+  iifname "ppp*" drop
+ }
+ chain forward {
+  type filter hook forward priority -100; policy accept;
+  iifname "ppp*" drop
+ }
+}
+`

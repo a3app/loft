@@ -898,6 +898,9 @@ type memberKeyOut struct {
 	TrojanQR string `json:"trojan_qr,omitempty"`
 	SS       string `json:"ss,omitempty"`
 	SSQR     string `json:"ss_qr,omitempty"`
+	SSTP     string `json:"sstp,omitempty"`
+	SSTPQR   string `json:"sstp_qr,omitempty"`
+	SSTPFile string `json:"sstp_file,omitempty"`
 }
 
 // Key display never grants new inbound access. Grants are applied after
@@ -965,6 +968,17 @@ func (s *Server) attachInbounds(ctx context.Context, a Adm, out *memberKeyOut, p
 			out.Trojan, out.TrojanQR = link, qr
 		case "ss":
 			out.SS, out.SSQR = link, qr
+		case "sstp":
+			u, err := url.Parse(link)
+			if err != nil || u.Scheme != "sstp" || u.User == nil || u.Host == "" {
+				continue
+			}
+			pass, ok := u.User.Password()
+			if !ok || pass == "" || u.User.Username() == "" {
+				continue
+			}
+			out.SSTP, out.SSTPQR = link, qr
+			out.SSTPFile = fmt.Sprintf("name: %q\nkind: sstp\nusername: %q\npassword: %q\noutbounds:\n  - name: %q\n    type: sstp\n    url: %q\n", out.ID+"-sstp", u.User.Username(), pass, out.ID+"-sstp", "https://"+u.Host)
 		}
 	}
 }

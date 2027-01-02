@@ -25,7 +25,6 @@ import (
 	"github.com/a3app/loft/internal/netconf"
 	"github.com/a3app/loft/internal/trojan"
 	"github.com/a3app/loft/server/panel/admproto"
-	"github.com/a3app/loft/server/panel/catalog"
 	"github.com/a3app/loft/server/proxyin"
 )
 
@@ -42,7 +41,7 @@ func issueInbound(proto string, clients map[string]string) (string, error) {
 	switch proto {
 	case "vless":
 		return newUUIDv4()
-	case "trojan":
+	case "trojan", "sstp":
 		return rand.Text(), nil
 	case "ss":
 		for _, p := range clients {
@@ -107,6 +106,8 @@ func inboundLink(proto, host, id, pass string, v vlessFile) string {
 	switch proto {
 	case "vless":
 		return vlessShare(v, host, pass, id)
+	case "sstp":
+		return sstpLink(host, id, pass)
 	case "trojan":
 		q := url.Values{"security": {"tls"}, "type": {"tcp"}, "sni": {host}}
 		return "trojan://" + url.User(pass).String() + "@" + net.JoinHostPort(host, "4434") + "?" + q.Encode() + "#" + url.PathEscape(id)
@@ -249,6 +250,9 @@ func (o *Ops) stageInbound(b *inboundBatch, proto string, v vlessFile, clients m
 			hashes[id] = hash
 		}
 	}
+	if proto == "sstp" {
+		return o.stageSSTP(b, clients, hashes)
+	}
 	conf, err := o.proxyConfig(proto, v, clients)
 	if err != nil {
 		return err
@@ -352,7 +356,7 @@ func (o *Ops) restartInbound(ctx context.Context, proto string) error {
 	if o.Root != "" {
 		return nil
 	}
-	p, _ := catalog.Find(proto)
+	p := inboundPackage(proto)
 	// A periodic certificate or credential refresh must respect an
 	// operator's explicit "disable --now".
 	active, enabled := o.unitStates(ctx, []string{p.Unit})
@@ -427,9 +431,9 @@ func (o *Ops) InboundSync(ctx context.Context, r admproto.InboundSync) (admproto
 	links := admproto.InboundLinks{}
 	var batch inboundBatch
 	var known map[string]bool
-	for _, proto := range inboundProtocols {
-		p, _ := catalog.Find(proto)
-		if !o.releaseInstalled(p) {
+	for _, proto := range append(slices.Clone(inboundProtocols), "sstp") {
+		p := inboundPackage(proto)
+		if !o.packageInstalled(ctx, p) {
 			if slices.Contains(r.Require, proto) {
 				return nil, fmt.Errorf("package %q is not installed", proto)
 			}
@@ -464,6 +468,9 @@ func (o *Ops) InboundSync(ctx context.Context, r admproto.InboundSync) (admproto
 				known = map[string]bool{}
 				for _, m := range n.Members {
 					known[m.ID] = true
+					if r.Select == m.ID && slices.Contains(r.Require, "sstp") && m.NoNative {
+						return nil, errors.New("SSTP requires an untagged segment")
+					}
 				}
 				if len(r.Require) > 0 && !known[r.Select] {
 					return nil, errors.New("unknown member")

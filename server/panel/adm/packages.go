@@ -178,6 +178,12 @@ func (o *Ops) Packages(ctx context.Context) ([]admproto.Package, error) {
 					s.DiskMB = 32
 				}
 			}
+		case p.Method == catalog.MethodAccel:
+			s.Installed = o.accelInstalled()
+			s.DiskMB = p.SizeMB
+			if s.Installed {
+				s.Version = accelVersion
+			}
 		case p.Method == catalog.MethodBin && p.Bin != nil:
 			s.DiskMB = p.SizeMB
 			if _, err := os.Stat(o.sys(p.Bin.Path)); err == nil {
@@ -255,6 +261,9 @@ func (o *Ops) PackageUnit(ctx context.Context, req admproto.PackageUnit) (admpro
 // packageInstalled reports whether p is on the system, by the same rules
 // as Packages (for apt, only the first package is checked).
 func (o *Ops) packageInstalled(ctx context.Context, p catalog.Package) bool {
+	if p.Method == catalog.MethodAccel {
+		return o.accelInstalled()
+	}
 	if p.Method == catalog.MethodBin && p.Bin != nil {
 		_, err := os.Stat(o.sys(p.Bin.Path))
 		return err == nil
@@ -324,6 +333,10 @@ func (o *Ops) installedKeys(ctx context.Context) map[string]bool {
 	dp := o.dpkgState(ctx, names)
 	out := map[string]bool{}
 	for _, p := range catalog.All() {
+		if p.Method == catalog.MethodAccel {
+			out[p.Key] = o.accelInstalled()
+			continue
+		}
 		if p.Method == catalog.MethodRelease {
 			out[p.Key] = o.releaseInstalled(p)
 			continue

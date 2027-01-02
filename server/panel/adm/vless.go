@@ -39,7 +39,7 @@ const (
 // nginx or the panel.
 var vlessTaken = map[int]string{
 	80:   "nginx (ACME)",
-	4434: "Trojan", 8388: "Shadowsocks", 18094: "Loft",
+	4434: "Trojan", sstpPort: "SSTP", 8388: "Shadowsocks", 18094: "Loft",
 	443:  "loft-node",
 	8091: "loft-panel",
 	8443: "nginx (panel)",

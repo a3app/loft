@@ -65,8 +65,8 @@ func TestMemberProtoEmptyList(t *testing.T) {
 }
 
 func TestNormMemberProto(t *testing.T) {
-	got, err := normMemberProto([]string{" SS ", "vless", "loft", "trojan", "vless"})
-	if err != nil || !slicesEqual(got, []string{"loft", "vless", "trojan", "ss"}) {
+	got, err := normMemberProto([]string{" SS ", "SSTP", "vless", "loft", "trojan", "vless"})
+	if err != nil || !slicesEqual(got, []string{"loft", "vless", "trojan", "ss", "sstp"}) {
 		t.Fatalf("%v %v", got, err)
 	}
 	if _, err := normMemberProto([]string{"wireguard"}); err == nil {

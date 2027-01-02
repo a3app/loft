@@ -143,6 +143,10 @@ func (o *Overlay) Peers() []Peer {
 		peer.Front = p.carrier
 		if p.l3 != nil {
 			peer.Front = wire.FrontL3
+			if link, ok := p.l3.(*SSTPPort); ok {
+				peer.Front = "sstp"
+				peer.Tx, peer.Rx = link.sent.Load(), link.received.Load()
+			}
 		}
 		if p.proxy != nil {
 			peer.Front = p.proxy.Protocol

@@ -139,6 +139,9 @@ func (o *Ops) ApplyForwards(ctx context.Context, in forward.Apply) error {
 		}) {
 			continue
 		}
+		if usesSSTPPort(r) && o.accelInstalled() {
+			return fmt.Errorf("%s: TCP port %d is reserved for SSTP", r.ID, sstpPort)
+		}
 		if _, _, err := forward.Target(n, r); err != nil {
 			return fmt.Errorf("%s: %w", r.ID, err)
 		}
@@ -276,4 +279,8 @@ func (o *Ops) forwardDevices(rules []forward.Rule) []forward.Device {
 		return out[i].Member < out[j].Member || out[i].Member == out[j].Member && out[i].ID < out[j].ID
 	})
 	return out
+}
+
+func usesSSTPPort(r forward.Rule) bool {
+	return r.On && r.Kind != "udp" && r.Kind != "ip" && r.From <= sstpPort && r.End() >= sstpPort
 }

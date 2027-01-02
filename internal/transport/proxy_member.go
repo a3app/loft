@@ -61,16 +61,23 @@ type PeerDial func(context.Context, ForwardPeer, string, string, int) (net.Conn,
 // OpenProxy returns a stream or a connected datagram flow. Unknown overlay
 // addresses are never passed to host routing, even when a peer disconnects.
 func (s *ProxySession) OpenProxy(network, target string, dial PeerDial) (net.Conn, error) {
+	if s.handle.Closed() {
+		return nil, errDenied
+	}
+	return s.o.openFlow(s.ctx, s.handle, nil, network, target, dial)
+}
+
+func (o *Overlay) openFlow(ctx context.Context, handle *mux.Session, sink l3Sink, network, target string, dial PeerDial) (net.Conn, error) {
 	host, pt, err := net.SplitHostPort(target)
 	port, perr := strconv.ParseUint(pt, 10, 16)
-	if err != nil || perr != nil || host == "" || port == 0 || strings.ContainsAny(host, "\x00\r\n%") || s.handle.Closed() || (network != "tcp" && network != "udp") {
+	if err != nil || perr != nil || host == "" || port == 0 || strings.ContainsAny(host, "\x00\r\n%") || (ctx.Err() != nil || handle != nil && handle.Closed()) || (network != "tcp" && network != "udp") {
 		return nil, errDenied
 	}
 	if ip := net.ParseIP(host); ip != nil {
 		host = ip.String()
 		target = net.JoinHostPort(host, pt)
 	}
-	o := s.o
+
 	n := o.N()
 	direct := o.Contains(host)
 	via := host
@@ -79,7 +86,11 @@ func (s *ProxySession) OpenProxy(network, target string, dial PeerDial) (net.Con
 	}
 	o.mu.Lock()
 	dst := o.tab[via]
-	src := o.sourceFor(o.byS[s.handle], dst, host)
+	src := o.byS[handle]
+	if sink != nil {
+		src = o.byL3[sink]
+	}
+	src = o.sourceFor(src, dst, host)
 	o.mu.Unlock()
 	if src == nil || o.N() != n || !n.Enabled {
 		return nil, errDenied
@@ -110,14 +121,14 @@ func (s *ProxySession) OpenProxy(network, target string, dial PeerDial) (net.Con
 			}
 			return a, nil
 		}
-		if dst == nil || dst.proxy != nil || dial == nil || s.handle.Closed() {
+		if dst == nil || dst.proxy != nil || dial == nil || (ctx.Err() != nil || handle != nil && handle.Closed()) {
 			return nil, errDenied
 		}
 		lan := ""
 		if !direct {
 			lan = host
 		}
-		ctx, cancel := context.WithTimeout(s.ctx, 12*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 		defer cancel()
 		return dial(ctx, ForwardPeer{dst, o}, network, lan, int(port))
 	}
@@ -151,7 +162,7 @@ func (s *ProxySession) OpenProxy(network, target string, dial PeerDial) (net.Con
 		}()
 		return a, nil
 	}
-	return (&net.Dialer{Control: dialGuard, Timeout: 10 * time.Second}).DialContext(s.ctx, "udp", target)
+	return (&net.Dialer{Control: dialGuard, Timeout: 10 * time.Second}).DialContext(ctx, "udp", target)
 }
 
 func (s *ProxySession) Relay(a, b net.Conn) {

@@ -175,7 +175,7 @@ func (r *runner) packages(ctx context.Context, plan catalog.Plan) error {
 	}
 	aptWork := false
 	for _, k := range append(append([]string(nil), plan.Install...), plan.Upgrade...) {
-		aptWork = aptWork || find(k).Method == catalog.MethodApt
+		aptWork = aptWork || find(k).Method == catalog.MethodApt || find(k).Method == catalog.MethodAccel
 	}
 	if aptWork {
 		for _, k := range plan.Install {
@@ -213,7 +213,7 @@ func (r *runner) packages(ctx context.Context, plan catalog.Plan) error {
 			}
 			continue
 		}
-		if p.Method == catalog.MethodBin {
+		if p.Method == catalog.MethodBin || p.Method == catalog.MethodAccel {
 			if err := r.install(ctx, p); err != nil {
 				return fmt.Errorf("upgrade %s: %w", k, err)
 			}
@@ -252,7 +252,11 @@ func mailTouched(plan catalog.Plan) bool {
 // service that fails to start fails the job with the tail of its journal in
 // the log.
 func (r *runner) install(ctx context.Context, p catalog.Package) error {
-	if p.Method == catalog.MethodBin {
+	if p.Method == catalog.MethodAccel {
+		if err := r.installAccel(ctx); err != nil {
+			return err
+		}
+	} else if p.Method == catalog.MethodBin {
 		if err := r.installBin(ctx, p); err != nil {
 			return err
 		}
@@ -298,7 +302,7 @@ func (r *runner) install(ctx context.Context, p catalog.Package) error {
 	if p.Unit == "" {
 		return nil
 	}
-	if p.Method == catalog.MethodBin {
+	if p.Method == catalog.MethodBin || p.Method == catalog.MethodAccel {
 		r.cmd(ctx, "systemctl", "daemon-reload")
 	}
 	r.cmd(ctx, "systemctl", "enable", p.Unit)
@@ -332,7 +336,12 @@ func (r *runner) remove(ctx context.Context, p catalog.Package, purge bool) erro
 	if p.Unit != "" {
 		r.cmd(ctx, "systemctl", "disable", "--now", p.Unit)
 	}
-	if p.Method == catalog.MethodBin {
+	if p.Method == catalog.MethodBin || p.Method == catalog.MethodAccel {
+		if p.Method == catalog.MethodAccel {
+			if err := r.removeAccel(ctx, purge); err != nil {
+				return err
+			}
+		}
 		if p.Bin != nil {
 			os.Remove(r.path(p.Bin.Path))
 			os.Remove(filepath.Dir(r.path(p.Bin.Path)))
