@@ -191,7 +191,9 @@ test('live panel against the real helper with simulated services', { timeout: 12
   mkdirSync(bin, {recursive:true});
   mkdirSync(units, {recursive:true});
   writeFileSync(join(bin, 'xray'), '');
-  for (const proto of ['vless','trojan','ss']) writeFileSync(join(units, 'loft-' + proto + '.service'), '');
+  mkdirSync(join(fixture, 'opt/loft-accel/sbin'), {recursive:true});
+  writeFileSync(join(fixture, 'opt/loft-accel/sbin/accel-pppd'), '');
+  for (const proto of ['vless','trojan','ss','sstp']) writeFileSync(join(units, 'loft-' + proto + '.service'), '');
   execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=vpn.example.net',
     '-keyout',join(tls,'privkey.pem'),'-out',join(tls,'fullchain.pem')], {stdio:'ignore'});
   const p = await tab('');
@@ -215,9 +217,9 @@ test('live panel against the real helper with simulated services', { timeout: 12
   assert.match(await p.$eval('#foot .foot-about', el => el.textContent), /1\.0\.52-test/);
 
   await route(p, 'members', 'tr[onclick*=bob]');
-  await p.waitForFunction(() => pkgOn('Сервер VLESS') && pkgOn('Сервер Trojan') && pkgOn('Сервер Shadowsocks'));
+  await p.waitForFunction(() => pkgOn('Сервер VLESS') && pkgOn('Сервер Trojan') && pkgOn('Сервер Shadowsocks') && pkgOn('Сервер SSTP'));
   await click(p, 'tr[onclick*=bob]');
-  for (const proto of ['vless','trojan','ss']) await click(p, '[data-mp='+proto+']');
+  for (const proto of ['vless','trojan','ss','sstp']) await click(p, '[data-mp='+proto+']');
   await click(p, '#dlgRoot button[onclick*=saveMember]');
   await p.waitForSelector('#dlgRoot [data-kind=ss]', { visible: true });
   const links = await get(p, 'members/key?id=bob');
@@ -248,13 +250,32 @@ test('live panel against the real helper with simulated services', { timeout: 12
     await click(p, '#memberModes [data-mode=member]');
     assert(await p.$eval('#klink', (el, link) => el.textContent.includes(link), k.link));
   }
+  await click(p, '#dlgRoot [data-kind=sstp]');
+  const vpn = new URL(links.sstp);
+  assert(await p.evaluate(file => {
+    const download = LIVE.download;
+    try {
+      let valid = false;
+      LIVE.download = (name, data) => { valid = name === 'bob-sstp.loft' && file === data && data.includes('kind: sstp'); };
+      document.querySelector('#memberProfile [data-profile-download]').click();
+      return valid;
+    } finally { LIVE.download = download; }
+  }, links.sstp_file));
+  assert.equal(vpn.protocol, 'sstp:');
+  assert.equal(vpn.port, '4435');
+  assert(await p.$eval('#memberModes', el => el.hidden));
+  assert(await p.$eval('#memberProfile .qr svg', el => !!el.viewBox.baseVal.width));
+  assert(await p.$eval('#memberProfile', (el, key) => !el.textContent.includes(key), links.key));
+  for (const [i, v] of [vpn.host, vpn.username, vpn.password].entries()) {
+    assert(await p.$eval('#sstp-' + i, (el, value) => !!value && el.textContent === value, v));
+  }
   await click(p, '.dlg-top button');
   await click(p, 'tr[onclick*=bob]');
-  for (const proto of ['vless','trojan','ss']) await click(p, '[data-mp='+proto+']');
+  for (const proto of ['vless','trojan','ss','sstp']) await click(p, '[data-mp='+proto+']');
   await click(p, '#dlgRoot button[onclick*=saveMember]');
   await p.waitForFunction(() => LIVE.mp?.bob?.join() === 'loft');
   const revoked = await get(p, 'members/key?id=bob');
-  assert(!revoked.vless && !revoked.trojan && !revoked.ss && !revoked.member_profiles);
+  assert(!revoked.vless && !revoked.trojan && !revoked.ss && !revoked.sstp && !revoked.member_profiles);
 
   // Test on the disposable helper. The stand has no live node and never opens WAN ports.
   await route(p, 'forward', 'button[onclick*="forwardEdit(-1)"]');

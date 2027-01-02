@@ -11,6 +11,7 @@ import (
 	"github.com/a3app/loft/internal/forward"
 	"github.com/a3app/loft/server/ingress"
 	"github.com/a3app/loft/server/proxyin"
+	"github.com/a3app/loft/server/sstpin"
 	"log"
 	"net"
 	"os"
@@ -315,11 +316,12 @@ func main() {
 		log.Printf("%v: members leave directly until it is fixed", err)
 	}
 	if overlay := transport.NetSwitch(); overlay != nil && !cfg.IsRelay() && *cfgPath != "" {
-		_, port, _ := net.SplitHostPort(cfg.Listen)
+		bind, port, _ := net.SplitHostPort(cfg.Listen)
 		nport, _ := strconv.Atoi(port)
 		publications := ingress.New(overlay, nport)
 		transport.ForwardTLS = publications.TLS
 		go proxyin.New(overlay, publications.DialPeer).Watch(context.Background(), filepath.Dir(*cfgPath))
+		go (&sstpin.Bridge{Overlay: overlay, Dir: *dir, Etc: filepath.Dir(*cfgPath), Address: net.JoinHostPort(bind, sstpin.Port)}).Watch(context.Background())
 		go publications.Watch(context.Background(), filepath.Join(filepath.Dir(*cfgPath), forward.File), filepath.Join(*dir, "forward-status.json"))
 	}
 	go writeEgressStatus(*dir)

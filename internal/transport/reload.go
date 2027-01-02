@@ -47,7 +47,8 @@ func (o *Overlay) Reload(n *netconf.Network) int {
 		}
 	}
 	for _, p := range o.tab {
-		if p.root == nil && (all || (p.proxy != nil && resetProxies) || memberChanged(old, n, p.member)) {
+		_, sstp := p.l3.(*SSTPPort)
+		if p.root == nil && (all || ((sstp || p.proxy != nil) && resetProxies) || memberChanged(old, n, p.member)) {
 			if o.removeLocked(p) {
 				drop = append(drop, p)
 			}
@@ -68,6 +69,9 @@ func (o *Overlay) Reload(n *netconf.Network) int {
 	for _, p := range drop {
 		if p.sess != nil {
 			p.sess.Close()
+		}
+		if link, ok := p.l3.(*SSTPPort); ok {
+			link.Close()
 		}
 		if link, ok := p.l3.(*l3Sess); ok {
 			link.mu.Lock()

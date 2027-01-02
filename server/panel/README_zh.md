@@ -90,9 +90,18 @@ go test ./server/panel/...
 :80   nginx（ACME HTTP-01）
 :4433 VLESS + REALITY / Vision (TCP)
 :4434 Trojan + TLS (TCP)
+:4435 SSTP + TLS (TCP, Accel-PPP)
 :8388 Shadowsocks 2022 (TCP, UDP)
 :8448 Telegram MTProto 代理（安装该软件包后）
 ```
+
+### SSTP 服务器
+
+在软件包中安装 **SSTP 服务器**。需要支持 PPP 和 nftables 的 Linux 系统、与节点域名匹配的 TLS 证书，以及访问软件源和 GitHub 的权限。安装程序会校验 Accel-PPP 1.15.0 源码的 SHA-256 摘要，然后编译服务器和 Loft 模块。请允许 TCP 4435 端口入站。出站 SSTP 客户端是独立的组件。
+
+在成员设置中启用 SSTP。打开“显示密钥”中的 SSTP 标签页，即可获取二维码、链接、`.loft` 文件及手动配置所需的凭据。客户端需要支持端口 4435、TLS 和 MS-CHAPv2。每个账号仅支持一个并发 SSTP 连接。交换机按账号标识设备，请为不同的设备分配不同的账号。
+
+Loft 从主网段分配 IPv4 地址和 DNS。仅有带标签 VLAN 的端口无法使用 SSTP。网段间双向流量都受 ACL 控制。经节点转发的 TCP 连接在客户端显示的来源是网段网关。设备防火墙需要放行目标端口。重新签发密钥后，凭据和设备标识都会更改，请更新针对该设备的端口转发规则。修改 ACL 将断开 SSTP 会话以应用新规则。
 
 ### 通过 VLESS、Trojan 和 Shadowsocks 接入
 

@@ -90,9 +90,18 @@ go test ./server/panel/...
 :80   nginx (ACME HTTP-01)
 :4433 VLESS + REALITY / Vision (TCP)
 :4434 Trojan + TLS (TCP)
+:4435 SSTP + TLS (TCP, Accel-PPP)
 :8388 Shadowsocks 2022 (TCP, UDP)
 :8448 Telegram MTProto proxy (when the package is installed)
 ```
+
+### SSTP server
+
+Install **SSTP server** in Packages. Installation requires Linux with PPP and nftables, a TLS certificate for the node name, package repositories and access to GitHub. The installer verifies the SHA-256 digest of Accel-PPP 1.15.0 before building the server and Loft module together. Allow inbound TCP on 4435. The outbound SSTP client is a separate component.
+
+Enable SSTP on a member card. **Show key → SSTP** provides a QR code, URI, `.loft` file and manual credentials. Clients must support port 4435, TLS and MS-CHAPv2. Each account permits one concurrent SSTP connection. The switch identifies the account, so issue separate accounts for separate devices.
+
+Loft assigns IPv4 and DNS from the primary untagged segment. Tagged-only ports cannot use SSTP. Segment ACLs apply in both directions. TCP streams relayed by Loft arrive from the segment gateway. The device firewall must allow the destination port. Reissuing the key changes the SSTP credentials and device selector. Update any device-specific mappings. ACL changes terminate SSTP sessions to apply the new rules.
 
 ### VLESS, Trojan and Shadowsocks members
 

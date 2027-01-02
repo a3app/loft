@@ -13,6 +13,7 @@ package transport
 // example a lab LAN); traffic to that subnet goes through that member.
 
 import (
+	"context"
 	"io"
 	"net"
 	"strings"
@@ -51,6 +52,7 @@ type Overlay struct {
 	byS  map[*mux.Session]*ovPeer
 	byL3 map[l3Sink]*ovPeer
 	// Set once at node startup before accepting connections.
+	DialPeer     PeerDial
 	GatewayReply func(*ForwardPeer, []byte) bool
 }
 
@@ -550,6 +552,9 @@ func (o *Overlay) attachTo(ip string, vlan int, sess *mux.Session, sink l3Sink, 
 		}
 	}
 	p := &ovPeer{proxy: proxy, platform: platform, rawUDP: rawUDP, tagged: tagged, ip: ip, member: member, inst: inst, vlan: vlan, sess: sess, l3: sink, seen: host, at: time.Now()}
+	if _, ok := sink.(*SSTPPort); ok {
+		p.platform = "SSTP"
+	}
 	if len(extra) > 0 {
 		p.aliases = make(map[int]*ovPeer, len(extra))
 	}
@@ -736,7 +741,11 @@ func (o *Overlay) forwardMember(st *mux.Stream, host, port string) {
 	src := o.byS[st.Sess()]
 	dst := o.tab[host]
 	o.mu.Unlock()
-	if src == nil || dst == nil || dst.proxy != nil || dst.sess == nil {
+	if src == nil || dst == nil || dst.proxy != nil {
+		st.Reset(wire.StreamRefused)
+		return
+	}
+	if _, sstp := dst.l3.(*SSTPPort); dst.sess == nil && (!sstp || o.DialPeer == nil) {
 		st.Reset(wire.StreamRefused)
 		return
 	}
@@ -748,6 +757,19 @@ func (o *Overlay) forwardMember(st *mux.Stream, host, port string) {
 			return
 		}
 		st.Reset(wire.PolicyDrop)
+		return
+	}
+	if dst.l3 != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		peer, err := o.DialPeer(ctx, ForwardPeer{dst, o}, "tcp", "", p.Dport)
+		cancel()
+		if err != nil {
+			st.Reset(wire.StreamRefused)
+			return
+		}
+		defer peer.Close()
+		go func() { _, _ = io.Copy(peer, st); peer.Close() }()
+		_, _ = io.Copy(st, peer)
 		return
 	}
 	o.splice(st, dst.sess, net.JoinHostPort("127.0.0.1", port))

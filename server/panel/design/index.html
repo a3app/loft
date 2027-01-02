@@ -306,6 +306,8 @@ button.m-chip{color:inherit;font-family:inherit;max-width:100%;overflow-wrap:any
 .key-copy{flex:1 1 210px;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .key-grid .qr{max-width:100%}
 .key-grid .acts{flex-wrap:wrap}
+.sstp-account dd{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.sstp-account code{overflow-wrap:anywhere;user-select:all;min-width:0}
 
 .note{display:flex;align-items:center;gap:12px 24px;flex-wrap:wrap;padding:12px 16px;margin:0 0 24px;background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--lamp);border-radius:4px}
 .note-acts{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap}
@@ -1178,7 +1180,7 @@ V.login=()=>`<div class="fs"><div class="fs-card" style="max-width:420px">${full
 </div></div>`;
 S.wz={step:1,prov:'cloudflare',pk:{}};
 const WZ=['Администратор','Домен и DNS','Сертификат','Первый участник сети','Пакеты'];
-const WPK=[['Протоколы для клиентов',[['mtp','Прокси Telegram MTProto','Прокси MTProto: клиенты добавляют его в Telegram → Настройки → Данные и память → Прокси.'],['vless','Сервер VLESS','VLESS + Reality/Vision на порту 4433.'],['trojan','Сервер Trojan','Trojan через TLS на порту 4434.'],['ss','Сервер Shadowsocks','Shadowsocks 2022 на порту 8388.']]],
+const WPK=[['Протоколы для клиентов',[['mtp','Прокси Telegram MTProto','Прокси MTProto: клиенты добавляют его в Telegram → Настройки → Данные и память → Прокси.'],['vless','Сервер VLESS','VLESS + Reality/Vision на порту 4433.'],['sstpin','Сервер SSTP','Accel-PPP через TLS на порту 4435.'],['trojan','Сервер Trojan','Trojan через TLS на порту 4434.'],['ss','Сервер Shadowsocks','Shadowsocks 2022 на порту 8388.']]],
  ['VPN-клиенты · внешние каналы',[['wg','WireGuard-клиент','Канал к провайдеру или своему серверу по .conf.'],['awg','AmneziaWG-клиент','WireGuard с обфускацией.'],['ovpn','OpenVPN-клиент','Канал по .ovpn.'],['zt','ZeroTier-клиент','Сеть ZeroTier по ID.'],['loftc','loft-клиент','Другая нода loft как канал.'],['xrayc','Xray-клиент','Ссылка vless:// trojan:// ss://.']]],
  ['Почта',[['mail','Почтовый сервер','Postfix, Dovecot, OpenDKIM. Домен, ящики и записи DNS — в разделе «Почта».'],['antispam','Антиспам','Rspamd проверяет входящие.','mail'],['webmail','Веб-почта','Roundcube: почта в браузере.','mail']]],
  ['Защита',[['guard','Защитник','Блокирует сканеры и перебор паролей брандмауэром.'],['f2b','fail2ban','Банит подбор паролей ssh и почты.']]]];
@@ -1263,6 +1265,7 @@ const PKG=[
  ['Серверы протоколов'],
  ['Прокси Telegram MTProto','Прокси MTProto для клиентов Telegram этого сервера. Ссылка tg://proxy — в настройках пакета.','run','2.2.8','8448 tcp','6 MB',{gear:1}],
  ['Сервер VLESS','VLESS + Reality/Vision на Xray-core. TCP, отдельный порт (по умолчанию 4433).','run','25.9.11','4433','32 MB',{gear:1,upd:'25.10.2'}],
+ ['Сервер SSTP','Accel-PPP через TLS на порту 4435. Адрес и правила доступа задаются сегментом участника.','none','—','4435 · TLS','—'],
  ['Сервер Trojan','Trojan через TLS на порту 4434. Используется сертификат ноды.','none','—','4434 · TLS','—'],
  ['Сервер Shadowsocks','Shadowsocks 2022 на том же Xray-core, на своём порту.','none','—','8388','—'],
  ['VPN-клиенты · вышестоящие каналы'],
@@ -1321,7 +1324,7 @@ V.users=()=>pageHead('Пользователи панели','Кто входи�
   usersTab(S.tab.users));
 
 /* ── окно выбора пакетов: наборы, поиск, группы; галочка справа, состояние словом ── */
-const PSIZE={'Прокси Telegram MTProto':6,'Сервер VLESS':32,'Сервер Trojan':0,'Сервер Shadowsocks':0,'WireGuard-клиент':1,'AmneziaWG-клиент':3,'OpenVPN-клиент':2,'ZeroTier-клиент':9,'loft-клиент':0,'Xray-клиент':0,'Почтовый сервер':23,'Антиспам':39,'Веб-почта':70,'Защитник':1,'fail2ban':6};
+const PSIZE={'Прокси Telegram MTProto':6,'Сервер VLESS':32,'Сервер SSTP':8,'Сервер Trojan':0,'Сервер Shadowsocks':0,'WireGuard-клиент':1,'AmneziaWG-клиент':3,'OpenVPN-клиент':2,'ZeroTier-клиент':9,'loft-клиент':0,'Xray-клиент':0,'Почтовый сервер':23,'Антиспам':39,'Веб-почта':70,'Защитник':1,'fail2ban':6};
 const PDEP={'Антиспам':'Почтовый сервер','Веб-почта':'Почтовый сервер'};
 const PSETS=[['Всё',Object.keys(PSIZE)]];
 S.pick=null;S.pq='';S.wipe=false;
@@ -1520,7 +1523,7 @@ const CONNS={
  'office-kn':[{prog:'loft-ndms',ver:'1.0.74',inst:'a19c…04bb',ov:'10.20.0.2',front:'ws',relay:'',addr:'198.51.100.7',since:'6 дн',seen:'сейчас',rx:'10 ГБ',tx:'9.1 ГБ'}],
  'bob':[{prog:'loft',ver:'1.0.74',inst:'5e20…9ad1',ov:'10.20.0.21',front:'h2',relay:'de-1',addr:'198.51.100.31',since:'12 мин',seen:'5 мин назад',rx:'443 МБ',tx:'209 МБ'}],
  'nas':[{prog:'loft',ver:'1.0.59',inst:'b7c4…1f08',ov:'10.10.0.5',front:'get',relay:'',addr:'198.51.100.5',since:'3 дн',seen:'сейчас',rx:'356 МБ',tx:'2.6 ГБ'}]};
-const MEMBER_FRONTS={'loft-vless':'Loft · VLESS','loft-trojan':'Loft · Trojan','loft-ss':'Loft · Shadowsocks'};
+const MEMBER_FRONTS={sstp:'SSTP','loft-vless':'Loft · VLESS','loft-trojan':'Loft · Trojan','loft-ss':'Loft · Shadowsocks'};
 const FRONTLABEL={...MEMBER_FRONTS,vless:'VLESS',trojan:'Trojan',ss:'Shadowsocks',get:'GET',ws:'WebSocket',h2:'HTTP/2',quic:'QUIC',h3:'HTTP/3',l3:'L3'};
 // The live layer sets window.liveConns to read real connections from the node;
 // without it (the plain mock) this falls back to the sample data above.
@@ -2307,12 +2310,13 @@ function saveRule(i){const x=readRule();if(x.err){toast(x.err);return}const n=cu
 
 /* участник сети = порт: одно окно из «Участников сети» и со свитча */
 function findMember(id){for(const n of NETS){const m=n.members.find(x=>x.id===id);if(m)return[n,m]}return[curNet(),null]}
-const PROTO_L={loft:'loft',vless:'VLESS',trojan:'Trojan',ss:'Shadowsocks'},PROTO_O=['loft','vless','trojan','ss'];
+const PROTO_L={loft:'loft',vless:'VLESS',trojan:'Trojan',ss:'Shadowsocks',sstp:'SSTP'},PROTO_O=['loft','vless','trojan','ss','sstp'];
 function protoList(m){
  if(m&&Array.isArray(m.proto)) return m.proto.filter(k=>PROTO_L[k]);
  const x=String((EXTRA[m&&m.id]||[])[0]||'loft'),out=[];
  if(/\bloft\b/i.test(x)) out.push('loft');
  if(/VLESS/i.test(x)) out.push('vless');
+ if(/SSTP/i.test(x)) out.push('sstp');
  if(/Trojan/i.test(x)) out.push('trojan');
  if(/Shadowsocks/i.test(x)) out.push('ss');
  return out.length?out:['loft'];
@@ -2336,6 +2340,7 @@ function openMember(id){
  if(pkgOn('Сервер VLESS')) protoMore.push(`<label class="chk"><input type="checkbox" data-mp="vless" ${pl.includes('vless')?'checked':''}>VLESS</label>`);
  if(pkgOn('Сервер Trojan')) protoMore.push(`<label class="chk"><input type="checkbox" data-mp="trojan" ${pl.includes('trojan')?'checked':''}>Trojan</label>`);
  if(pkgOn('Сервер Shadowsocks')) protoMore.push(`<label class="chk"><input type="checkbox" data-mp="ss" ${pl.includes('ss')?'checked':''}>Shadowsocks</label>`);
+ if(pkgOn('Сервер SSTP')) protoMore.push(`<label class="chk"><input type="checkbox" data-mp="sstp" ${pl.includes('sstp')?'checked':''}>SSTP</label>`);
  const protoBlock=protoMore.length?`<div><div class="dlg-sec" style="margin:0 0 6px">Протоколы</div><div class="chk-row">
    <label class="chk"><input type="checkbox" data-mp="loft" ${pl.includes('loft')?'checked':''}>loft</label>
    ${protoMore.join('')}</div></div>`:'';
@@ -2723,7 +2728,7 @@ const HEART='<svg viewBox="0 0 7 6" width="12" height="10" shape-rendering="cris
 function renderFoot(){
   $('#foot').innerHTML=`<div class="foot-copy"><button class="foot-about" type="button" title="О loft panel" onclick="go('about')">Работает на loft-panel ${S.ver||'dev'}</button><div class="madeby" translate="no">Made with love ${HEART} by A<sup>3</sup></div></div>`;
 }
-const OSS=[['Go','язык и среда выполнения'],['nginx','веб-сервер за нодой'],['Xray-core','серверы и клиенты VLESS, Trojan, Shadowsocks'],['WireGuard · AmneziaWG','каналы WireGuard'],['OpenVPN','каналы по файлу .ovpn'],['ZeroTier','подключение к сетям ZeroTier'],['quic-go','QUIC и HTTP/3'],['uTLS','отпечаток TLS как у браузера'],['gVisor','сетевой стек в пространстве пользователя'],['Postfix · Dovecot · OpenDKIM','почта: отправка, приём, подпись'],['Rspamd','фильтр спама'],['Roundcube','веб-почта в браузере'],['nftables · fail2ban','защита от сканеров и перебора паролей'],['Let’s Encrypt','бесплатные сертификаты TLS']];
+const OSS=[['Accel-PPP','Сервер SSTP'],['Go','язык и среда выполнения'],['nginx','веб-сервер за нодой'],['Xray-core','серверы и клиенты VLESS, Trojan, Shadowsocks'],['WireGuard · AmneziaWG','каналы WireGuard'],['OpenVPN','каналы по файлу .ovpn'],['ZeroTier','подключение к сетям ZeroTier'],['quic-go','QUIC и HTTP/3'],['uTLS','отпечаток TLS как у браузера'],['gVisor','сетевой стек в пространстве пользователя'],['Postfix · Dovecot · OpenDKIM','почта: отправка, приём, подпись'],['Rspamd','фильтр спама'],['Roundcube','веб-почта в браузере'],['nftables · fail2ban','защита от сканеров и перебора паролей'],['Let’s Encrypt','бесплатные сертификаты TLS']];
 /* ── справка по разделу ── */
 const HELP={
  main:['Сводка сервера: нода, участники сети, адреса, домены, нагрузка и последние события. Карточки ведут в свои разделы.',['Проверить, что нода работает и сертификат не истекает','Добавить участника сети прямо с обзора','Открыть журнал последних изменений'],['«нет данных» у ноды — служба loft-panel-adm не отвечает: перезапустите её на сервере','Сертификат помечен — продлите его в «Доменах»']],

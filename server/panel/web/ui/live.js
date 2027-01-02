@@ -299,6 +299,7 @@
     [/^peer (\d+): (.*)$/, m => `Пир ${m[1]}: ${ru(m[2])}`],
     [/^"(.*)" is not host:port$/, m => `«${m[1]}» — не адрес:порт`],
     [/^(.*) overlaps the loft network (.*): pick another subnet$/, m => `${m[1]} пересекается с сетью loft ${m[2]} — выберите другую подсеть`],
+    [/^SSTP requires an untagged segment$/, () => 'Для SSTP выберите основной сегмент без тега VLAN'],
     [/^SSTP needs a user name and a password$/, () => 'Для SSTP нужны имя пользователя и пароль'],
     [/^the \.ovpn line "(.*)" is set by the panel or not allowed: remove it$/, m => `Строку .ovpn «${m[1]}» задаёт панель или она запрещена — уберите её`],
     [/^OpenVPN configuration: /, () => 'Вставьте файл .ovpn (в нём должна быть строка remote)'],
@@ -794,8 +795,8 @@
   };
   // Only render one secret at a time. Keep download data scoped to this dialog.
   function showKey(id, k, note) {
-    const kinds = ['loft', 'vless', 'trojan', 'ss'].filter(p => p === 'loft' || k[p]);
-    const labels = { loft: 'Loft', vless: 'VLESS', trojan: 'Trojan', ss: 'Shadowsocks' };
+    const kinds = ['loft', 'vless', 'trojan', 'ss', 'sstp'].filter(p => p === 'loft' || k[p]);
+    const labels = { loft: 'Loft', vless: 'VLESS', trojan: 'Trojan', ss: 'Shadowsocks', sstp: 'SSTP' };
     const tabs = kinds.length < 2 ? '' : '<div class="seg key-tabs" role="group" aria-label="Протокол">' +
       kinds.map(p => `<button type="button" data-kind="${p}">${labels[p]}</button>`).join('') + '</div>';
     dialog('Ключ участника ' + esc(id), note, `${tabs}<div id="memberModes" class="seg key-tabs" role="group" aria-label="Режим подключения" hidden>
@@ -810,13 +811,15 @@
       const native = kind === 'loft', available = k.member_profiles?.[kind];
       modes.hidden = native || !available;
       const member = native || (available && mode === 'member');
-      const current = native ? k : member ? available : { link: k[kind], qr: k[kind + '_qr'] };
+      const current = native ? k : member ? available : { link: k[kind], qr: k[kind + '_qr'], file: k[kind + '_file'] };
       for (const b of body.querySelectorAll('[data-kind],[data-mode]')) {
         const on = b.dataset.kind ? b.dataset.kind === kind : b.dataset.mode === mode;
         b.classList.toggle('on', on);
         b.setAttribute('aria-pressed', String(on));
       }
-      const hint = native ? 'Откройте приложение loft на устройстве и отсканируйте код или вставьте ссылку.'
+      const vpn = kind === 'sstp' ? new URL(current.link) : null;
+      const hint = vpn ? 'Импортируйте ссылку в Loft или введите данные в SSTP-клиенте. Один логин поддерживает одно подключение. Входящие соединения регулируются правилами сети.'
+        : native ? 'Откройте приложение loft на устройстве и отсканируйте код или вставьте ссылку.'
         : member ? 'Импортируйте профиль в обновлённый Loft. Устройство принимает входящие подключения по правилам сети.'
         : 'Для стороннего приложения. Устройство может открывать соединения, но не принимает новые входящие подключения.';
       const title = native ? 'Ссылка для приложения loft' : (member ? 'Loft · ' : '') + labels[kind];
@@ -826,6 +829,11 @@
         <div class="acts" style="margin:0"><button class="btn sm pri" type="button" onclick="LIVE.copy('#klink')">Копировать ссылку</button>
         ${current.file ? `<button class="btn sm" type="button" data-profile-download>${ic('i-down', 16)}Скачать .loft</button>` : ''}</div></div></div>` : '') +
         (native ? `<div class="dlg-sec">Ключ</div>${uriBox(esc(k.key), 'kkey')}<div class="acts" style="margin:0"><button class="btn sm" type="button" onclick="LIVE.copy('#kkey')">Копировать ключ</button></div>` : '');
+      if (vpn) {
+        const credentials = [['Сервер', vpn.host], ['Логин', decodeURIComponent(vpn.username)], ['Пароль', decodeURIComponent(vpn.password)]];
+        box.insertAdjacentHTML('beforeend', '<dl class="kv sstp-account">' + credentials.map(([label, value], i) =>
+          `<div><dt>${label}</dt><dd><code id="sstp-${i}">${esc(value)}</code> <button type="button" class="btn sm" onclick="LIVE.copy('#sstp-${i}')">Копировать</button></dd></div>`).join('') + '</dl>');
+      }
       const download = box.querySelector('[data-profile-download]');
       if (download) download.onclick = () => L.download(id + (native ? '' : '-' + kind) + '.loft', current.file);
     }
@@ -878,7 +886,7 @@
   /* ── packages: the catalog lives in loft-panel-adm; titles and notes come
      from the mock's PKG table. The job runs in its own unit on the server,
      so it goes on when this page or the panel restarts. ── */
-  const PT = { node: 'Нода loft', nginx: 'Веб-сервер', sstp: 'SSTP-клиент', mtproto: 'Прокси Telegram MTProto', vless: 'Сервер VLESS', trojan: 'Сервер Trojan', ss: 'Сервер Shadowsocks', wireguard: 'WireGuard-клиент', openvpn: 'OpenVPN-клиент', zerotier: 'ZeroTier-клиент', fail2ban: 'fail2ban', proxy: 'Прокси-клиент', xray: 'Xray-клиент', mail: 'Почтовый сервер', antispam: 'Антиспам', webmail: 'Веб-почта' };
+  const PT = { node: 'Нода loft', nginx: 'Веб-сервер', sstp: 'SSTP-клиент', 'sstp-server': 'Сервер SSTP', mtproto: 'Прокси Telegram MTProto', vless: 'Сервер VLESS', trojan: 'Сервер Trojan', ss: 'Сервер Shadowsocks', wireguard: 'WireGuard-клиент', openvpn: 'OpenVPN-клиент', zerotier: 'ZeroTier-клиент', fail2ban: 'fail2ban', proxy: 'Прокси-клиент', xray: 'Xray-клиент', mail: 'Почтовый сервер', antispam: 'Антиспам', webmail: 'Веб-почта' };
   // what needs what (the catalog's Requires)
   const PREQ = { antispam: 'mail', webmail: 'mail' };
   const deps = k => Object.keys(PREQ).filter(d => PREQ[d] === k);
@@ -3568,7 +3576,7 @@
     });
   };
   // wizard package ids (the mock's) → catalog keys
-  const WK = { mtp: 'mtproto', vless: 'vless', trojan: 'trojan', ss: 'ss', wg: 'wireguard', ovpn: 'openvpn', zt: 'zerotier', xrayc: 'xray', f2b: 'fail2ban', mail: 'mail', antispam: 'antispam', webmail: 'webmail' };
+  const WK = { mtp: 'mtproto', sstpin: 'sstp-server', vless: 'vless', trojan: 'trojan', ss: 'ss', wg: 'wireguard', ovpn: 'openvpn', zt: 'zerotier', xrayc: 'xray', f2b: 'fail2ban', mail: 'mail', antispam: 'antispam', webmail: 'webmail' };
   const step = () => S.wz.step;
   const wzHead = () => `<ol class="wz-steps" aria-label="Шаги">${WZ.map((t, i) => `<li class="${i + 1 < step() ? 'done' : i + 1 === step() ? 'cur' : ''}" ${i + 1 === step() ? 'aria-current="step"' : ''}><span>${i + 1 < step() ? '✓' : i + 1}</span>${i === 1 && L.wz?.install_ip ? 'Адрес сервера' : t}</li>`).join('')}</ol>`;
   const busy = () => W.busy ? `<div class="steps-log"><div><span class="sl run">…</span>${esc(W.busy)}</div></div>` : '';
