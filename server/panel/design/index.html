@@ -1172,7 +1172,7 @@ V.login=()=>`<div class="fs"><div class="fs-card" style="max-width:420px">${full
 </div></div>`;
 S.wz={step:1,prov:'cloudflare',pk:{}};
 const WZ=['Администратор','Домен и DNS','Сертификат','Первый участник сети','Пакеты'];
-const WPK=[['Протоколы для клиентов',[['mtp','Прокси Telegram MTProto','Прокси MTProto: клиенты добавляют его в Telegram → Настройки → Данные и память → Прокси.'],['vless','Сервер VLESS','VLESS + Reality/Vision на 443 рядом с нодой.'],['trojan','Сервер Trojan','Trojan поверх TLS по своему имени.'],['ss','Сервер Shadowsocks','Shadowsocks 2022 на порту 8388.']]],
+const WPK=[['Протоколы для клиентов',[['mtp','Прокси Telegram MTProto','Прокси MTProto: клиенты добавляют его в Telegram → Настройки → Данные и память → Прокси.'],['vless','Сервер VLESS','VLESS + Reality/Vision на порту 4433.'],['trojan','Сервер Trojan','Trojan через TLS на порту 4434.'],['ss','Сервер Shadowsocks','Shadowsocks 2022 на порту 8388.']]],
  ['VPN-клиенты · внешние каналы',[['wg','WireGuard-клиент','Канал к провайдеру или своему серверу по .conf.'],['awg','AmneziaWG-клиент','WireGuard с обфускацией.'],['ovpn','OpenVPN-клиент','Канал по .ovpn.'],['zt','ZeroTier-клиент','Сеть ZeroTier по ID.'],['loftc','loft-клиент','Другая нода loft как канал.'],['xrayc','Xray-клиент','Ссылка vless:// trojan:// ss://.']]],
  ['Почта',[['mail','Почтовый сервер','Postfix, Dovecot, OpenDKIM. Домен, ящики и записи DNS — в разделе «Почта».'],['antispam','Антиспам','Rspamd проверяет входящие.','mail'],['webmail','Веб-почта','Roundcube: почта в браузере.','mail']]],
  ['Защита',[['guard','Защитник','Блокирует сканеры и перебор паролей брандмауэром.'],['f2b','fail2ban','Банит подбор паролей ssh и почты.']]]];
@@ -1257,7 +1257,7 @@ const PKG=[
  ['Серверы протоколов'],
  ['Прокси Telegram MTProto','Прокси MTProto для клиентов Telegram этого сервера. Ссылка tg://proxy — в настройках пакета.','run','2.2.8','8448 tcp','6 MB',{gear:1}],
  ['Сервер VLESS','VLESS + Reality/Vision на Xray-core. TCP, отдельный порт (по умолчанию 4433).','run','25.9.11','4433','32 MB',{gear:1,upd:'25.10.2'}],
- ['Сервер Trojan','Trojan поверх TLS на том же Xray-core, свой вход trojan.example.net.','none','—','443 · SNI','—'],
+ ['Сервер Trojan','Trojan через TLS на порту 4434. Используется сертификат ноды.','none','—','4434 · TLS','—'],
  ['Сервер Shadowsocks','Shadowsocks 2022 на том же Xray-core, на своём порту.','none','—','8388','—'],
  ['VPN-клиенты · вышестоящие каналы'],
  ['WireGuard-клиент','Канал WireGuard по .conf. Сами каналы — во «Внешних каналах».','run','1.0.20210914','—','1 MB',{tool:1}],

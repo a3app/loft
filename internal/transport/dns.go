@@ -313,7 +313,7 @@ func (o *Overlay) DeliverDNS(from *mux.Session, addr string, q []byte) {
 }
 
 // serveDNSTCP answers length-prefixed DNS on an overlay TCP Open to gateway:53.
-func (o *Overlay) serveDNSTCP(st *mux.Stream) {
+func (o *Overlay) serveDNSTCP(st net.Conn) {
 	defer st.Close()
 	for {
 		var hdr [2]byte

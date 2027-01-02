@@ -70,8 +70,9 @@ type Server struct {
 	Slow *auth.Slow
 	Adm  func(by string) Adm
 	// Hosts the panel answers to besides loopback; empty answers to any.
-	Hosts   []string
-	hostsMu sync.RWMutex
+	Hosts      []string
+	protocolMu sync.Mutex
+	hostsMu    sync.RWMutex
 	// Settings is the wizard's state; ACME issues certificates.
 	Settings     *store.SettingsFile
 	ACME         *ACME
@@ -861,6 +862,9 @@ func (s *Server) networkApply(w http.ResponseWriter, r *http.Request) {
 		if err := s.Adm(by).Call(ctx, admproto.OpNetworkApply, in, &n); err != nil {
 			return nil, admErr(err)
 		}
+		if err := s.reconcileInbounds(ctx, by, n.Text); err != nil {
+			s.logf("inbound assignments after network change: %v", err)
+		}
 		s.logf("network.conf applied by %s", by)
 		return n, nil
 	})
@@ -871,16 +875,19 @@ func (s *Server) networkApply(w http.ResponseWriter, r *http.Request) {
 // are set when the member's proto includes vless and the inbound has a UUID.
 type memberKeyOut struct {
 	admproto.IssuedKey
-	Link    string `json:"link,omitempty"`
-	File    string `json:"file,omitempty"`
-	QR      string `json:"qr,omitempty"`
-	VLESS   string `json:"vless,omitempty"`
-	VLESSQR string `json:"vless_qr,omitempty"`
+	Link     string `json:"link,omitempty"`
+	File     string `json:"file,omitempty"`
+	QR       string `json:"qr,omitempty"`
+	VLESS    string `json:"vless,omitempty"`
+	VLESSQR  string `json:"vless_qr,omitempty"`
+	Trojan   string `json:"trojan,omitempty"`
+	TrojanQR string `json:"trojan_qr,omitempty"`
+	SS       string `json:"ss,omitempty"`
+	SSQR     string `json:"ss_qr,omitempty"`
 }
 
-// memberKeyIn is POST /api/members/key. Proto, when sent, is used to decide
-// whether to mint a VLESS UUID on first create (the proto flags are saved
-// separately by POST /api/members/proto, which runs after this on new members).
+// Key display never grants new inbound access. Grants are applied after
+// the network member is saved.
 type memberKeyIn struct {
 	ID    string    `json:"id"`
 	Proto *[]string `json:"proto,omitempty"`
@@ -897,7 +904,7 @@ func (s *Server) wrapIssued(ctx context.Context, a Adm, k admproto.IssuedKey, pr
 		out.Link, out.File = s.memberLink(info, k.Key, k.ID, k.ID)
 		out.QR, _ = s.profileQR(out.Link)
 	}
-	s.attachVLESS(ctx, a, &out, proto)
+	s.attachInbounds(ctx, a, &out, proto)
 	return out
 }
 
@@ -912,26 +919,30 @@ func (s *Server) storedMemberProto(id string) []string {
 	return st.MemberProto[id]
 }
 
-func (s *Server) attachVLESS(ctx context.Context, a Adm, out *memberKeyOut, proto []string) {
-	if !slices.Contains(proto, "vless") {
+func (s *Server) attachInbounds(ctx context.Context, a Adm, out *memberKeyOut, proto []string) {
+	if !slices.ContainsFunc(proto, func(p string) bool { return p != "loft" }) {
 		return
 	}
-	var vc admproto.VLESSShare
-	if err := a.Call(ctx, admproto.OpVLESSClient, admproto.VLESSClient{ID: out.ID, Mint: true}, &vc); err != nil || vc.Link == "" {
+	var links admproto.InboundLinks
+	if err := a.Call(ctx, admproto.OpInboundSync, admproto.InboundSync{Select: out.ID}, &links); err != nil {
+		s.logf("protocol links for %s: %v", out.ID, err)
 		return
 	}
-	out.VLESS = vc.Link
-	out.VLESSQR, _ = qrSVG(vc.Link)
-}
-
-func (s *Server) syncVLESS(ctx context.Context, by, id string, proto []string, del bool) {
-	req := admproto.VLESSClient{ID: id}
-	if del || !slices.Contains(proto, "vless") {
-		req.Drop = true
-	} else {
-		req.Mint = true
+	for _, p := range proto {
+		link := links[p]
+		if link == "" {
+			continue
+		}
+		qr, _ := qrSVG(link)
+		switch p {
+		case "vless":
+			out.VLESS, out.VLESSQR = link, qr
+		case "trojan":
+			out.Trojan, out.TrojanQR = link, qr
+		case "ss":
+			out.SS, out.SSQR = link, qr
+		}
 	}
-	_ = s.Adm(by).Call(ctx, admproto.OpVLESSClient, req, nil)
 }
 
 // memberKey issues a new key for a member through panel-adm.

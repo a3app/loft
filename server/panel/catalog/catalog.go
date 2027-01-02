@@ -154,7 +154,7 @@ var all = []Package{
 		Unit:  "loft-vless.service",
 		Files: map[string]string{"/etc/systemd/system/loft-vless.service": xrayInUnit("VLESS inbound", "/etc/loft-panel/vless.json")}},
 	{Key: "trojan", Group: GroupProto, Method: MethodRelease, SizeMB: 0,
-		Release: xrayRel, Ports: "443 · SNI",
+		Release: xrayRel, Ports: "4434 · TLS",
 		Unit:  "loft-trojan.service",
 		Files: map[string]string{"/etc/systemd/system/loft-trojan.service": xrayInUnit("Trojan inbound", "/etc/loft-panel/trojan.json")}},
 	{Key: "ss", Group: GroupProto, Method: MethodRelease, SizeMB: 0,

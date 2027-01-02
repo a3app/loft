@@ -134,6 +134,9 @@ func readUDPPacket(r io.Reader) (net.Addr, []byte, error) {
 	if _, err := io.ReadFull(r, cr[:]); err != nil {
 		return nil, nil, err
 	}
+	if cr != [2]byte{'\r', '\n'} {
+		return nil, nil, fmt.Errorf("invalid trojan UDP header")
+	}
 	payload := make([]byte, n)
 	if _, err := io.ReadFull(r, payload); err != nil {
 		return nil, nil, err
@@ -194,3 +197,37 @@ func readSocksAddr(r io.Reader) (host string, port int, err error) {
 	}
 	return host, int(binary.BigEndian.Uint16(pb[:])), nil
 }
+
+// LocalAuth is the identifier on the private Xray-to-node stream. Its
+// password is independent of the subscriber's public proxy credentials.
+func LocalAuth(password string) string { return string(hexSHA224(password)) }
+
+// ReadLocalRequest accepts the standard TCP or UDP frame from the local
+// Xray service. The caller checks the identifier before admitting any flow.
+func ReadLocalRequest(r io.Reader) (id, target string, udp bool, err error) {
+	var head [59]byte
+	if _, err = io.ReadFull(r, head[:]); err != nil {
+		return
+	}
+	if head[56] != '\r' || head[57] != '\n' || (head[58] != cmdTCP && head[58] != cmdUDP) {
+		err = fmt.Errorf("invalid local header")
+		return
+	}
+	h, p, e := readSocksAddr(r)
+	if e != nil {
+		err = e
+		return
+	}
+	var end [2]byte
+	if _, err = io.ReadFull(r, end[:]); err != nil {
+		return
+	}
+	if end != [2]byte{'\r', '\n'} {
+		err = fmt.Errorf("invalid local address")
+		return
+	}
+	return string(head[:56]), net.JoinHostPort(h, strconv.Itoa(p)), head[58] == cmdUDP, nil
+}
+
+func ReadPacket(r io.Reader) (net.Addr, []byte, error)    { return readUDPPacket(r) }
+func WritePacket(w io.Writer, a net.Addr, b []byte) error { return writeUDPPacket(w, a, b) }

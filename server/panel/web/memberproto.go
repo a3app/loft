@@ -1,11 +1,15 @@
 package web
 
 import (
+	"context"
 	"fmt"
+	"github.com/a3app/loft/internal/netconf"
+	"github.com/a3app/loft/server/panel/admproto"
 	"net/http"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/a3app/loft/server/panel/store"
 )
@@ -56,25 +60,73 @@ func (s *Server) memberProtoSet(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	st, err := s.Settings.Update(func(st *store.Settings) {
-		if st.MemberProto == nil {
-			st.MemberProto = map[string][]string{}
-		}
-		if in.Delete {
-			delete(st.MemberProto, id)
-			if len(st.MemberProto) == 0 {
-				st.MemberProto = nil
-			}
-			return
-		}
-		st.MemberProto[id] = proto
-	})
+	s.protocolMu.Lock()
+	defer s.protocolMu.Unlock()
+	st, err := s.Settings.Get()
 	if err != nil {
-		fail(w, http.StatusInternalServerError, err.Error())
+		fail(w, 500, err.Error())
 		return
 	}
-	s.syncVLESS(r.Context(), userOf(r).Login, id, proto, in.Delete)
-	ok(w, memberProtoOut{Members: copyMemberProto(st.MemberProto)})
+	next := copyMemberProto(st.MemberProto)
+	var require []string
+	if in.Delete {
+		delete(next, id)
+	} else {
+		for _, p := range proto {
+			if p != "loft" && !slices.Contains(next[id], p) {
+				require = append(require, p)
+			}
+		}
+		next[id] = proto
+	}
+	a := s.Adm(userOf(r).Login)
+	if err = a.Call(r.Context(), admproto.OpInboundSync, admproto.InboundSync{Members: next, Select: id, Require: require}, nil); err != nil {
+		admFail(w, err)
+		return
+	}
+	if _, err = s.Settings.Update(func(v *store.Settings) { v.MemberProto = next }); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if e := a.Call(ctx, admproto.OpInboundSync, admproto.InboundSync{Members: copyMemberProto(st.MemberProto)}, nil); e != nil {
+			s.logf("rollback inbound assignments: %v", e)
+		}
+		fail(w, 500, err.Error())
+		return
+	}
+	ok(w, memberProtoOut{Members: next})
+}
+
+// Repair pre-upgrade assignments and pick up package installs and renewed TLS
+// certificates. Concurrent requests must not reinstate a withdrawn credential.
+func (s *Server) reconcileInbounds(ctx context.Context, by, network string) error {
+	s.protocolMu.Lock()
+	defer s.protocolMu.Unlock()
+	st, err := s.Settings.Get()
+	if err != nil {
+		return err
+	}
+	members := copyMemberProto(st.MemberProto)
+	if network != "" {
+		n, e := netconf.Parse([]byte(network))
+		if e != nil {
+			return e
+		}
+		kept := map[string]bool{}
+		for _, m := range n.Members {
+			kept[m.ID] = true
+		}
+		for id := range members {
+			if !kept[id] {
+				delete(members, id)
+			}
+		}
+		if len(members) != len(st.MemberProto) {
+			if _, e = s.Settings.Update(func(v *store.Settings) { v.MemberProto = members }); e != nil {
+				return e
+			}
+		}
+	}
+	return s.Adm(by).Call(ctx, admproto.OpInboundSync, admproto.InboundSync{Members: members}, nil)
 }
 
 func normMemberProto(in []string) ([]string, error) {

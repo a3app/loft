@@ -7,13 +7,13 @@ package adm
 // dedicated high port (default 4433). 443 stays loft-node.
 
 import (
-	"bytes"
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -39,6 +39,7 @@ const (
 // nginx or the panel.
 var vlessTaken = map[int]string{
 	80:   "nginx (ACME)",
+	4434: "Trojan", 8388: "Shadowsocks", 18094: "Loft",
 	443:  "loft-node",
 	8091: "loft-panel",
 	8443: "nginx (panel)",
@@ -70,9 +71,8 @@ func (o *Ops) vlessDir() string {
 	return firstNonEmpty(o.PanelEtc, "/etc/loft-panel")
 }
 
-func (o *Ops) vlessConfFile() string    { return filepath.Join(o.vlessDir(), "vless.json") }
-func (o *Ops) vlessSetFile() string     { return filepath.Join(o.vlessDir(), "vless-settings.json") }
-func (o *Ops) vlessClientsFile() string { return filepath.Join(o.vlessDir(), "vless-clients.json") }
+func (o *Ops) vlessConfFile() string { return filepath.Join(o.vlessDir(), "vless.json") }
+func (o *Ops) vlessSetFile() string  { return filepath.Join(o.vlessDir(), "vless-settings.json") }
 
 func (o *Ops) vlessInstalled() bool {
 	p, ok := catalog.Find("vless")
@@ -88,14 +88,7 @@ func (r *runner) ensureVLESS() error {
 func (o *Ops) ensureVLESS() error {
 	o.vlessMu.Lock()
 	defer o.vlessMu.Unlock()
-	s, err := o.readVLESS()
-	if err != nil {
-		s, err = newVLESS(vlessPort, vlessDest)
-		if err != nil {
-			return err
-		}
-	}
-	return o.writeVLESSLocked(s, o.readVLESSClients())
+	return o.ensureVLESSLocked()
 }
 
 func newVLESS(port int, dest string) (vlessFile, error) {
@@ -152,67 +145,19 @@ func (o *Ops) readVLESS() (vlessFile, error) {
 	return s, nil
 }
 
-func (o *Ops) readVLESSClients() map[string]string {
-	out := map[string]string{}
-	b, err := os.ReadFile(o.vlessClientsFile())
-	if err != nil {
-		return out
-	}
-	var doc vlessClientsDoc
-	if json.Unmarshal(b, &doc) != nil {
-		return out
-	}
-	for _, c := range doc.Clients {
-		if memberID.MatchString(c.ID) && vlessUUID.MatchString(c.UUID) {
-			out[c.ID] = strings.ToLower(c.UUID)
-		}
-	}
-	return out
-}
-
-// writeVLESSLocked saves settings, the UUID map and vless.json. Caller holds
-// vlessMu. It does not restart the unit.
+// Caller holds vlessMu. No service restart during installation.
 func (o *Ops) writeVLESSLocked(s vlessFile, clients map[string]string) error {
-	if err := os.MkdirAll(o.vlessDir(), 0o755); err != nil {
-		return err
-	}
-	body, err := json.MarshalIndent(s, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := storeWrite(o.vlessSetFile(), append(body, '\n'), 0o600); err != nil {
-		return err
-	}
-	doc := vlessClientsDoc{}
-	for _, id := range sortedKeys(clients) {
-		doc.Clients = append(doc.Clients, vlessClientRow{ID: id, UUID: clients[id]})
-	}
-	cb, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := storeWrite(o.vlessClientsFile(), append(cb, '\n'), 0o600); err != nil {
-		return err
-	}
-	conf, err := vlessConfig(s, clients)
-	if err != nil {
-		return err
-	}
-	old, _ := os.ReadFile(o.vlessConfFile())
-	if bytes.Equal(old, conf) {
-		return nil
-	}
-	return storeWrite(o.vlessConfFile(), conf, 0o600)
+	return o.applyInbound(context.Background(), "vless", s, clients, false)
 }
 
 // vlessConfig is the Xray inbound: TCP + REALITY + Vision. Transport is
 // tcp only; ws/grpc/kcp/quic are not written.
-func vlessConfig(s vlessFile, clients map[string]string) ([]byte, error) {
+func vlessConfig(s vlessFile, clients map[string]string) map[string]any {
 	sni := destHost(s.Dest)
 	users := make([]any, 0, len(clients))
 	for _, id := range sortedKeys(clients) {
 		users = append(users, map[string]any{
-			"id": clients[id], "flow": vlessFlow, "email": id,
+			"id": clients[id], "flow": vlessFlow, "email": inboundUser(id),
 		})
 	}
 	conf := map[string]any{
@@ -238,18 +183,9 @@ func vlessConfig(s vlessFile, clients map[string]string) ([]byte, error) {
 					"shortIds":    []any{s.ShortID},
 				},
 			},
-			"sniffing": map[string]any{
-				"enabled":      true,
-				"destOverride": []any{"http", "tls"},
-			},
 		}},
-		"outbounds": []any{map[string]any{"protocol": "freedom", "tag": "direct"}},
 	}
-	b, err := json.MarshalIndent(conf, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	return append(b, '\n'), nil
+	return conf
 }
 
 func destHost(dest string) string {
@@ -339,18 +275,29 @@ func (o *Ops) VLESSGet() (admproto.VLESS, error) {
 			return admproto.VLESS{}, err
 		}
 	}
-	return o.vlessView(s, o.readVLESSClients()), nil
+	clients, err := o.inboundClients("vless")
+	if err != nil {
+		return admproto.VLESS{}, err
+	}
+	return o.vlessView(s, clients), nil
 }
 
 func (o *Ops) ensureVLESSLocked() error {
 	s, err := o.readVLESS()
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 		s, err = newVLESS(vlessPort, vlessDest)
 		if err != nil {
 			return err
 		}
 	}
-	return o.writeVLESSLocked(s, o.readVLESSClients())
+	clients, err := o.inboundClients("vless")
+	if err != nil {
+		return err
+	}
+	return o.writeVLESSLocked(s, clients)
 }
 
 // VLESSSet writes port/dest/keys and restarts the unit.
@@ -399,14 +346,14 @@ func (o *Ops) VLESSSet(ctx context.Context, req admproto.VLESSSet) (admproto.VLE
 		}
 		s.PrivateKey, s.PublicKey, s.ShortID = priv, pub, sid
 	}
-	clients := o.readVLESSClients()
+	clients, err := o.inboundClients("vless")
+	if err != nil {
+		return admproto.VLESS{}, err
+	}
 	if !changed {
 		return o.vlessView(s, clients), nil
 	}
-	if err := o.writeVLESSLocked(s, clients); err != nil {
-		return admproto.VLESS{}, err
-	}
-	if err := o.restartVLESS(ctx); err != nil {
+	if err := o.applyInbound(ctx, "vless", s, clients, true); err != nil {
 		return admproto.VLESS{}, err
 	}
 	return o.vlessView(s, clients), nil
@@ -432,7 +379,10 @@ func (o *Ops) VLESSClient(ctx context.Context, req admproto.VLESSClient) (admpro
 			return admproto.VLESSShare{}, err
 		}
 	}
-	clients := o.readVLESSClients()
+	clients, err := o.inboundClients("vless")
+	if err != nil {
+		return admproto.VLESSShare{}, err
+	}
 	changed := false
 	if req.Drop {
 		if _, ok := clients[req.ID]; ok {
@@ -450,10 +400,7 @@ func (o *Ops) VLESSClient(ctx context.Context, req admproto.VLESSClient) (admpro
 		}
 	}
 	if changed {
-		if err := o.writeVLESSLocked(s, clients); err != nil {
-			return admproto.VLESSShare{}, err
-		}
-		if err := o.restartVLESS(ctx); err != nil {
+		if err := o.applyInbound(ctx, "vless", s, clients, true); err != nil {
 			return admproto.VLESSShare{}, err
 		}
 	}
@@ -468,21 +415,4 @@ func checkVLESSPort(port int) error {
 		return fmt.Errorf("port %d is used by %s", port, n)
 	}
 	return nil
-}
-
-func (o *Ops) restartVLESS(ctx context.Context) error {
-	p, _ := catalog.Find("vless")
-	if o.Root != "" {
-		return nil
-	}
-	if out, err := o.exec(ctx, "systemd-run", "--wait", "--pipe", "--collect", "--quiet", "systemctl", "restart", p.Unit); err != nil {
-		return fmt.Errorf("systemctl restart %s: %v %s", p.Unit, err, strings.TrimSpace(out))
-	}
-	return nil
-}
-
-func (r *runner) purgeVLESS() {
-	for _, f := range []string{r.o.vlessConfFile(), r.o.vlessSetFile(), r.o.vlessClientsFile()} {
-		os.Remove(f)
-	}
 }

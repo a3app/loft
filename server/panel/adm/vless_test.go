@@ -105,11 +105,11 @@ func TestVLESSDestParse(t *testing.T) {
 func TestVLESSConfigStable(t *testing.T) {
 	s := vlessFile{Port: 4433, Dest: vlessDest, PrivateKey: "priv", PublicKey: "pub", ShortID: "abcd"}
 	clients := map[string]string{"bob": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "alice": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}
-	a, err := vlessConfig(s, clients)
+	a, err := json.Marshal(vlessConfig(s, clients))
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := vlessConfig(s, clients)
+	b, err := json.Marshal(vlessConfig(s, clients))
 	if err != nil {
 		t.Fatal(err)
 	}

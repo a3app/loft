@@ -130,7 +130,7 @@ func l3ProtoPort(pkt []byte, ihl int) (proto, dport string) {
 // A mux peer can take ICMP and negotiated overlay UDP. Other packets to a
 // mux peer are dropped here.
 func l3Emit(p *ovPeer, pkt []byte) {
-	if p == nil {
+	if p == nil || p.proxy != nil {
 		return
 	}
 	if p.l3 != nil {

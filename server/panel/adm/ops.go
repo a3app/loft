@@ -110,7 +110,7 @@ type Ops struct {
 	mEnvAt  time.Time
 	mSnap   mailViewSnap // du / service state, a few seconds
 	sysMu   sync.Mutex   // Linux accounts
-	vlessMu sync.Mutex   // vless-settings.json, vless-clients.json, vless.json
+	vlessMu sync.Mutex   // inbound credentials, Xray configs and node tables
 	recMu   sync.Mutex   // one Reconcile at a time
 	extMu   sync.Mutex
 	ext     map[string]extIP

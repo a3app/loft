@@ -66,10 +66,21 @@ go test ./server/panel/...
 
 ```
 :443  loft-node ── loft client ──▶ overlay
-          └─ everything else ──▶ nginx 127.0.0.1:8443 ──▶ panel 127.0.0.1:8091, webmail, Xray by SNI
+          └─ everything else ──▶ nginx 127.0.0.1:8443 ──▶ panel 127.0.0.1:8091, webmail
 :80   nginx (ACME HTTP-01)
+:4433 VLESS + REALITY / Vision (TCP)
+:4434 Trojan + TLS (TCP)
+:8388 Shadowsocks 2022 (TCP, UDP)
 :8448 Telegram MTProto proxy (when the package is installed)
 ```
+
+### VLESS, Trojan and Shadowsocks members
+
+Install the server component and enable its protocol on the member card. Use **Show key** for the link and QR code. Allow only the required public ports in the firewall. Trojan uses the node TLS certificate. Shadowsocks clients must support two-key SS-2022 profiles.
+
+Xray sends authenticated flows to the node on loopback at `127.0.0.1:18094`. On the first request the node checks admission, leases an IP and applies the member’s VLANs, ACL and egress policy. A new connection follows a segment change. Reissuing the member key also rotates the protocol links.
+
+Each member and protocol pair occupies one session until 30 seconds after the last flow closes. These proxies carry TCP and UDP and cannot distinguish devices sharing one link. Use a Loft client for incoming port forwarding and ICMP.
 
 ## Safety
 

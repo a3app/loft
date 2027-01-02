@@ -74,6 +74,11 @@ func (f fakeAdm) Call(_ context.Context, op string, body, out any) error {
 			pbk = "pbk2"
 		}
 		set(admproto.VLESS{Installed: true, Host: *f.host, Port: port, Dest: dest, SNI: "www.microsoft.com", PublicKey: pbk, ShortID: "abcd"})
+	case admproto.OpInboundSync:
+		in := body.(admproto.InboundSync)
+		if in.Select != "" && out != nil {
+			set(admproto.InboundLinks{"vless": "vless://550e8400-e29b-41d4-a716-446655440000@" + *f.host + ":4433?security=reality#" + in.Select, "trojan": "trojan://lab@" + *f.host + ":4434?security=tls", "ss": "ss://lab@" + *f.host + ":8388"})
+		}
 	case admproto.OpVLESSClient:
 		in := body.(admproto.VLESSClient)
 		if in.Drop {

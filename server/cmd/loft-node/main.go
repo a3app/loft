@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/a3app/loft/internal/forward"
 	"github.com/a3app/loft/server/ingress"
+	"github.com/a3app/loft/server/proxyin"
 	"log"
 	"net"
 	"os"
@@ -318,6 +319,7 @@ func main() {
 		nport, _ := strconv.Atoi(port)
 		publications := ingress.New(overlay, nport)
 		transport.ForwardTLS = publications.TLS
+		go proxyin.New(overlay, publications.DialPeer).Watch(context.Background(), filepath.Dir(*cfgPath))
 		go publications.Watch(context.Background(), filepath.Join(filepath.Dir(*cfgPath), forward.File), filepath.Join(*dir, "forward-status.json"))
 	}
 	go writeEgressStatus(*dir)

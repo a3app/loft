@@ -1,6 +1,9 @@
 package web
 
 import (
+	"context"
+	"errors"
+	"github.com/a3app/loft/server/panel/admproto"
 	"testing"
 )
 
@@ -89,5 +92,28 @@ func TestMemberProtoCopyIsolatesStore(t *testing.T) {
 	out["a"][0] = "vless"
 	if in["a"][0] != "loft" {
 		t.Fatal("alias")
+	}
+}
+
+type failingProtocolHelper struct{ Adm }
+
+func (f failingProtocolHelper) Call(ctx context.Context, op string, in, out any) error {
+	if op == admproto.OpInboundSync {
+		return errors.New("unit could not start")
+	}
+	return f.Adm.Call(ctx, op, in, out)
+}
+func TestMemberProtocolApplyFailure(t *testing.T) {
+	e := newEnv(t)
+	c, csrf := e.owner()
+	create := e.srv.Adm
+	e.srv.Adm = func(by string) Adm { return failingProtocolHelper{create(by)} }
+	r := e.do("POST", "/api/members/proto", map[string]any{"id": "alice", "proto": []string{"trojan", "ss"}}, c, csrf)
+	if r.code < 400 {
+		t.Fatalf("incorrect success: %d", r.code)
+	}
+	st, err := e.srv.Settings.Get()
+	if err != nil || len(st.MemberProto) != 0 {
+		t.Fatal("saved unapplied protocols", err)
 	}
 }

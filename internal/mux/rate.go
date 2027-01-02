@@ -175,3 +175,7 @@ func (b *bucket) waitChunk(need float64, die <-chan struct{}) error {
 		}
 	}
 }
+
+// WaitPayload applies the same per-session byte budget to payloads delivered
+// outside CmdData (e.g. proxy ingress), without enqueuing a mux frame.
+func (s *Session) WaitPayload(n int) error { return s.waitRate(n) }

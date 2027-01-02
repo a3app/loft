@@ -143,6 +143,13 @@ func (o *Overlay) Peers() []Peer {
 		if p.l3 != nil {
 			peer.Front = wire.FrontL3
 		}
+		if p.proxy != nil {
+			peer.Front = p.proxy.Protocol
+			peer.Tx, peer.Rx = p.proxy.sent.Load(), p.proxy.received.Load()
+			out = append(out, peer)
+			sessions = append(sessions, nil)
+			continue
+		}
 		out = append(out, peer)
 		sessions = append(sessions, p.sess)
 	}

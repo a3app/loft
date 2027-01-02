@@ -15,6 +15,7 @@ package transport
 import (
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -63,6 +64,7 @@ type l3Sink interface {
 // seen is the client's public address as the node saw it; together with
 // listen and p2pPub it lets other members try a direct P2P connection.
 type ovPeer struct {
+	proxy    *ProxySession
 	rawUDP   bool
 	tagged   []wire.VLANAddress
 	root     *ovPeer         // non-nil on additional addresses
@@ -151,15 +153,15 @@ func (o *Overlay) stampL3(st *wire.Status, vlan int) {
 
 // Bind admits one mux session. All VLANs share the device limit and timers.
 func (o *Overlay) Bind(st *wire.Status, hello wire.Hello, sess *mux.Session, remote net.Addr) {
-	o.bind(st, hello, sess, nil, remote)
+	o.bind(st, hello, sess, nil, remote, nil)
 }
 
 // BindL3 admits an IP pump with the same address set as a mux session.
 func (o *Overlay) BindL3(st *wire.Status, hello wire.Hello, sink l3Sink, remote net.Addr) {
-	o.bind(st, hello, nil, sink, remote)
+	o.bind(st, hello, nil, sink, remote, nil)
 }
 
-func (o *Overlay) bind(st *wire.Status, h wire.Hello, sess *mux.Session, sink l3Sink, remote net.Addr) {
+func (o *Overlay) bind(st *wire.Status, h wire.Hello, sess *mux.Session, sink l3Sink, remote net.Addr, proxy *ProxySession) {
 	if o == nil {
 		return
 	}
@@ -168,6 +170,10 @@ func (o *Overlay) bind(st *wire.Status, h wire.Hello, sess *mux.Session, sink l3
 	n := o.N()
 	member := h.MemberID
 	m := n.MemberByID(member)
+	if proxy == nil && strings.HasPrefix(h.InstanceID, proxyPrefix) || proxy != nil && (m == nil || !m.Authorized || proxy.keyHash != m.KeySHA256) {
+		st.Code = wire.AuthNotAuthorized
+		return
+	}
 	multiVLAN := h.Caps.Has(wire.CapMultiVLAN) && st.Caps.Has(wire.CapMultiVLAN)
 	var legacy string
 	if len(h.DeviceProof) != 0 {
@@ -213,7 +219,7 @@ func (o *Overlay) bind(st *wire.Status, h wire.Hello, sess *mux.Session, sink l3
 		bits, _ := subnet.Mask.Size()
 		st.ExtraVLANs = append(st.ExtraVLANs, wire.VLANAddress{VLAN: wire.U16(a.VLAN), IP: a.IP, Prefix: uint8(bits), Gateway: seg.Gateway})
 	}
-	o.attachTo(st.IP, vlan, sess, sink, remote, member, lease.InstanceID, platform(h), multiVLAN, portView(*st).Tagged(), st.ExtraVLANs)
+	o.attachTo(st.IP, vlan, sess, sink, remote, member, lease.InstanceID, platform(h), multiVLAN, portView(*st).Tagged(), st.ExtraVLANs, proxy)
 	// The direct path only knows one source VLAN. Route multi-VLAN traffic
 	// through the switch so the ACL always sees the selected binding.
 	st.P2P = 0
@@ -431,7 +437,7 @@ func (o *Overlay) liveMember(id string) string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	for ip, p := range o.tab {
-		if p != nil && p.root == nil && p.member == id {
+		if p != nil && p.proxy == nil && p.root == nil && p.member == id {
 			return ip
 		}
 	}
@@ -446,7 +452,7 @@ func (o *Overlay) liveTag(tag string) string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	for ip, p := range o.tab {
-		if p == nil || p.root != nil || p.member == "" {
+		if p == nil || p.proxy != nil || p.root != nil || p.member == "" {
 			continue
 		}
 		if m := o.N().MemberByID(p.member); m != nil && m.HasTag(tag) {
@@ -488,7 +494,7 @@ func (o *Overlay) Routed(host string) string {
 
 // attach records sess under overlay ip (replacing any previous row for this session).
 func (o *Overlay) attach(ip string, vlan int, sess *mux.Session, remote net.Addr, member, inst string) {
-	o.attachTo(ip, vlan, sess, nil, remote, member, inst, "", false, nil, nil)
+	o.attachTo(ip, vlan, sess, nil, remote, member, inst, "", false, nil, nil, nil)
 }
 
 // removeLocked removes the whole port, including aliases, once. A stale
@@ -522,7 +528,7 @@ func (o *Overlay) removeLocked(p *ovPeer) bool {
 	return true
 }
 
-func (o *Overlay) attachTo(ip string, vlan int, sess *mux.Session, sink l3Sink, remote net.Addr, member, inst, platform string, rawUDP bool, tagged, extra []wire.VLANAddress) {
+func (o *Overlay) attachTo(ip string, vlan int, sess *mux.Session, sink l3Sink, remote net.Addr, member, inst, platform string, rawUDP bool, tagged, extra []wire.VLANAddress, proxy *ProxySession) {
 	if ip == "" || sess == nil && sink == nil {
 		return
 	}
@@ -534,7 +540,7 @@ func (o *Overlay) attachTo(ip string, vlan int, sess *mux.Session, sink l3Sink, 
 			host = remote.String()
 		}
 	}
-	p := &ovPeer{platform: platform, rawUDP: rawUDP, tagged: tagged, ip: ip, member: member, inst: inst, vlan: vlan, sess: sess, l3: sink, seen: host, at: time.Now()}
+	p := &ovPeer{proxy: proxy, platform: platform, rawUDP: rawUDP, tagged: tagged, ip: ip, member: member, inst: inst, vlan: vlan, sess: sess, l3: sink, seen: host, at: time.Now()}
 	if len(extra) > 0 {
 		p.aliases = make(map[int]*ovPeer, len(extra))
 	}
@@ -545,7 +551,7 @@ func (o *Overlay) attachTo(ip string, vlan int, sess *mux.Session, sink l3Sink, 
 	o.removeLocked(o.tab[ip])
 	for _, a := range extra {
 		o.removeLocked(o.tab[a.IP])
-		alias := &ovPeer{rawUDP: rawUDP, root: p, ip: a.IP, member: member, inst: inst, vlan: int(a.VLAN), sess: sess, l3: sink, seen: host, at: p.at}
+		alias := &ovPeer{proxy: proxy, rawUDP: rawUDP, root: p, ip: a.IP, member: member, inst: inst, vlan: int(a.VLAN), sess: sess, l3: sink, seen: host, at: p.at}
 		p.aliases[alias.vlan] = alias
 		o.tab[a.IP] = alias
 	}
@@ -721,7 +727,7 @@ func (o *Overlay) forwardMember(st *mux.Stream, host, port string) {
 	src := o.byS[st.Sess()]
 	dst := o.tab[host]
 	o.mu.Unlock()
-	if src == nil || dst == nil || dst.sess == nil {
+	if src == nil || dst == nil || dst.proxy != nil || dst.sess == nil {
 		st.Reset(wire.StreamRefused)
 		return
 	}
@@ -748,7 +754,7 @@ func (o *Overlay) forwardRouted(st *mux.Stream, via, host, port string) {
 	src := o.byS[st.Sess()]
 	dst := o.tab[via]
 	o.mu.Unlock()
-	if src == nil || dst == nil || dst.sess == nil {
+	if src == nil || dst == nil || dst.proxy != nil || dst.sess == nil {
 		st.Reset(wire.StreamRefused)
 		return
 	}
@@ -852,7 +858,7 @@ func (o *Overlay) DeliverICMP(from *mux.Session, pkt []byte) {
 			viaP := o.tab[via]
 			o.mu.Unlock()
 			p = o.packet(srcP, net.ParseIP(dst), viaP, "icmp", overlayICMPPort, true)
-			if !o.N().Allow(p) || viaP == nil || viaP.sess == nil {
+			if !o.N().Allow(p) || viaP == nil || viaP.proxy != nil || viaP.sess == nil {
 				return
 			}
 			_ = viaP.sess.WriteDgram(net.JoinHostPort(dst, overlayICMPPort), pkt)

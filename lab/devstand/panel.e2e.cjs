@@ -5,7 +5,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { execFileSync, spawn } = require('node:child_process');
-const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const puppeteer = require('puppeteer-core');
@@ -182,6 +182,18 @@ test('live panel against the real helper with simulated services', { timeout: 12
     await page.goto(url + hash);
     return page;
   }
+  // Package presence is simulated in this stand's private filesystem. The
+  // real helper generates the configs, profile links and QR codes.
+  const fixture = join(nodeDir, '..', 'fs');
+  const bin = join(fixture, 'usr/local/lib/loft-panel/xray');
+  const units = join(fixture, 'etc/systemd/system');
+  const tls = join(nodeDir, '..', 'etc/tls');
+  mkdirSync(bin, {recursive:true});
+  mkdirSync(units, {recursive:true});
+  writeFileSync(join(bin, 'xray'), '');
+  for (const proto of ['vless','trojan','ss']) writeFileSync(join(units, 'loft-' + proto + '.service'), '');
+  execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=vpn.example.net',
+    '-keyout',join(tls,'privkey.pem'),'-out',join(tls,'fullchain.pem')], {stdio:'ignore'});
   const p = await tab('');
   await p.waitForSelector('#w1a', { visible: true });
   const fields = { '#w1code': '000000-000000', '#w1b': 'Temp-loft.12-local', '#w1c': 'Temp-loft.12-local' };
@@ -201,6 +213,26 @@ test('live panel against the real helper with simulated services', { timeout: 12
   await click(p, '.wz-foot .pri');
   await p.waitForSelector('#page .cards', { visible: true });
   assert.match(await p.$eval('#foot .foot-about', el => el.textContent), /1\.0\.52-test/);
+
+  await route(p, 'members', 'tr[onclick*=bob]');
+  await p.waitForFunction(() => pkgOn('Сервер VLESS') && pkgOn('Сервер Trojan') && pkgOn('Сервер Shadowsocks'));
+  await click(p, 'tr[onclick*=bob]');
+  for (const proto of ['vless','trojan','ss']) await click(p, '[data-mp='+proto+']');
+  await click(p, '#dlgRoot button[onclick*=saveMember]');
+  await p.waitForSelector('#sslink', { visible: true });
+  const links = await get(p, 'members/key?id=bob');
+  for (const [proto,field] of [['vless','#vlink'],['trojan','#tlink'],['ss','#sslink']]) {
+    assert(links[proto].startsWith(proto + '://'));
+    assert(links[proto+'_qr'].includes('<svg'));
+    assert(await p.$eval(field, (el,link) => el.textContent.includes(link), links[proto]));
+  }
+  await click(p, '.dlg-top button');
+  await click(p, 'tr[onclick*=bob]');
+  for (const proto of ['vless','trojan','ss']) await click(p, '[data-mp='+proto+']');
+  await click(p, '#dlgRoot button[onclick*=saveMember]');
+  await p.waitForFunction(() => LIVE.mp?.bob?.join() === 'loft');
+  const revoked = await get(p, 'members/key?id=bob');
+  assert(!revoked.vless && !revoked.trojan && !revoked.ss);
 
   // Test on the disposable helper. The stand has no live node and never opens WAN ports.
   await route(p, 'forward', 'button[onclick*="forwardEdit(-1)"]');
@@ -612,13 +644,17 @@ async function checkDeviceTarget(p, nodeDir) {
       at:new Date(), members:devices.slice(0,n), devices
     }));
   }
-  report(2);
+  const proxy = {member:'guest-01',inst:'proxy:ss',ip:'10.77.30.42',front:'ss',rx:1200,tx:1100};
+  writeFileSync(join(nodeDir,'node-status.json'), JSON.stringify({at:new Date(), members:[...devices, proxy], devices}));
   await route(p,'segments/30','#sgName');
   const port = '.port[data-mid="guest-01"]';
   const count = port+' .port-count';
   await p.evaluate(()=>LIVE.loadPresence(true));
-  assert.equal(await p.$eval(count,el=>el.innerText),'2');
+  assert.equal(await p.$eval(count,el=>el.innerText),'3');
   await click(p,port);
+  assert(await p.$$eval('.conn-h',cards=>cards.some(el=>el.textContent.includes('Shadowsocks') && el.textContent.includes('10.77.30.42'))));
+  // The proxy has a switch session but cannot receive a port forward.
+  report(2);
   assert.equal(await p.$$eval('.conn-foot [data-device]',els=>els.length),2);
   await click(p,'.conn-foot [data-device="'+devices[1].device+'"]');
   await p.waitForSelector('#fwDevices input:checked');

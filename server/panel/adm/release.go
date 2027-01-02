@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,8 +60,8 @@ func (r *runner) latestTag(ctx context.Context, repo string) (string, error) {
 //     binary is there, then swap it in with a rename, so a failed unpack
 //     never leaves a half-written install behind;
 //  4. write the package's extra files from the catalog and enable the
-//     service, restarting it only if it already runs (it starts on its
-//     own once it has a config).
+//     service. Protocol servers must have a valid config and start
+//     successfully before the job can report completion.
 func (r *runner) installRelease(ctx context.Context, p catalog.Package) error {
 	rel := p.Release
 	asset := rel.Assets[runtime.GOARCH]
@@ -132,21 +133,32 @@ func (r *runner) installRelease(ctx context.Context, p catalog.Package) error {
 			return err
 		}
 	}
-	if p.Key == "vless" {
-		if err := r.ensureVLESS(); err != nil {
-			return err
+	if slices.Contains(inboundProtocols, p.Key) {
+		if p.Key == "vless" {
+			if err := r.ensureVLESS(); err != nil {
+				return err
+			}
+		} else {
+			clients, err := r.o.inboundClients(p.Key)
+			if err != nil {
+				return err
+			}
+			if err = r.o.applyInbound(ctx, p.Key, vlessFile{}, clients, false); err != nil {
+				return err
+			}
 		}
-	}
-	if p.Unit != "" {
+		for _, args := range [][]string{{"daemon-reload"}, {"enable", p.Unit}, {"restart", p.Unit}, {"is-active", "--quiet", p.Unit}} {
+			if args[0] == "is-active" && r.o.Root == "" {
+				time.Sleep(time.Second)
+			}
+			if err := r.cmd(ctx, "systemctl", args...); err != nil {
+				return fmt.Errorf("%s %s: %w", p.Unit, args[0], err)
+			}
+		}
+	} else if p.Unit != "" {
 		r.cmd(ctx, "systemctl", "daemon-reload")
 		r.cmd(ctx, "systemctl", "enable", p.Unit)
-		// VLESS inbound has a config after ensureVLESS; start it. Other
-		// release units wait for their own file (ConditionPathExists).
-		if p.Key == "vless" {
-			r.cmd(ctx, "systemctl", "restart", p.Unit)
-		} else {
-			r.cmd(ctx, "systemctl", "try-restart", p.Unit)
-		}
+		r.cmd(ctx, "systemctl", "try-restart", p.Unit)
 	}
 	return nil
 }
@@ -155,13 +167,22 @@ func (r *runner) installRelease(ctx context.Context, p catalog.Package) error {
 // files and the unpacked release directory.
 func (r *runner) removeRelease(ctx context.Context, p catalog.Package) error {
 	if p.Unit != "" {
-		r.cmd(ctx, "systemctl", "disable", "--now", p.Unit)
+		if err := r.cmd(ctx, "systemctl", "disable", "--now", p.Unit); err != nil {
+			return err
+		}
 	}
 	for _, f := range sortedKeys(p.Files) {
 		os.Remove(r.path(f))
 	}
 	if p.Unit != "" {
 		r.cmd(ctx, "systemctl", "daemon-reload")
+	}
+	if slices.Contains(inboundProtocols, p.Key) {
+		for _, f := range []string{r.o.accountFile(p.Key), r.o.inboundFile(p.Key, ".json")} {
+			if err := os.Remove(f); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
 	}
 	for _, q := range catalog.All() {
 		if q.Key != p.Key && q.Release != nil && p.Release != nil && q.Release.Dir == p.Release.Dir && r.o.releaseInstalled(q) {

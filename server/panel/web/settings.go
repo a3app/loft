@@ -346,8 +346,7 @@ func eventOn(st store.Settings, e string) bool {
 	return st.Notify.To != "" && st.Notify.Host != "" && !slices.Contains(st.Notify.Off, e)
 }
 
-// Watch sends event letters: a certificate ending in 14 days, an update
-// installed or rolled back, loft-node down for two checks in a row.
+// Watch reconciles services and credentials and checks scheduled tasks and alerts.
 func (s *Server) Watch(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
@@ -355,6 +354,9 @@ func (s *Server) Watch(ctx context.Context) {
 	for {
 		st, err := s.Settings.Get()
 		if err == nil {
+			if e := s.reconcileInbounds(ctx, "panel", ""); e != nil {
+				s.logf("inbound assignments: %v", e)
+			}
 			s.watchCerts(ctx, st)
 			s.watchDomains(ctx)
 			s.syncMailCerts(ctx, "renewal", nil)

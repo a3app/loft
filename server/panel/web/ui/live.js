@@ -741,13 +741,19 @@
   /* a new member from the Members screen: real key, then apply so the node
      and the next page load both keep the row (draft-only vanished on sign-in). */
   const saveMember0 = window.saveMember;
-  async function saveMemberProto(id) {
+  async function saveMemberProto(id, proto) {
     const [, m] = findMember(id);
-    if (!m || !Array.isArray(m.proto)) return;
     try {
-      const r = await api('POST', '/api/members/proto', { id: m.id, proto: m.proto });
-      L.mp = r.members || L.mp || {};
-    } catch (e) { toast(e.message); }
+      const r = await api('POST', '/api/members/proto', { id, proto });
+      L.mp = r.members || {};
+      if (m) m.proto = L.mp[id] || ['loft'];
+      return true;
+    } catch (e) {
+      if (m) m.proto = L.mp?.[id] || ['loft'];
+      render();
+      toast(e.message);
+      return false;
+    }
   }
   window.saveMember = async (id) => {
     if (!canEditNetwork() || !validMemberIP()) return;
@@ -755,9 +761,10 @@
       const before = (L.mp && L.mp[id]) || [];
       const proto = typeof readProto === 'function' ? readProto(findMember(id)[1] || { id }) : [];
       saveMember0(id);
-      if (!await commitNet('Сохранено')) return;
-      await saveMemberProto(id);
-      if (proto.includes('vless') && !before.includes('vless')) {
+      if (!await applyNow() || !await saveMemberProto(id, proto)) return;
+      render();
+      toast('Сохранено');
+      if (proto.some(p => p !== 'loft' && !before.includes(p))) {
         await L.viewKey(id);
       }
       return;
@@ -776,26 +783,35 @@
     m.key_sha256 = k.key_sha256;
     toast('Применяю…');
     const ok = await applyNow();
-    if (ok) await saveMemberProto(nid);
+    if (ok && !await saveMemberProto(nid, proto)) return;
+    if (ok && proto.some(p => p !== 'loft')) { render(); await L.viewKey(nid); return; }
     render();
     showKey(nid, k, ok ? 'Нода уже пускает этот ключ.' : 'После «Применить» нода начнёт пускать этот ключ.');
   };
   // The key with its link, QR code (drawn by the panel) and .loft file.
-  // vless:// is a second block when the member's proto includes vless.
+  // Separate links and QR codes for configured inbound protocols.
   function showKey(id, k, note) {
     L.kf = { id, file: k.file };
     const loft = k.link ? `<div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr))">${qrButton(k.qr)}
         <div style="display:flex;flex-direction:column;gap:12px;min-width:0"><div class="dlg-sec" style="margin:0">Ссылка для приложения loft</div>${uriBox(esc(k.link), 'klink')}
         <p class="hint" style="margin:0">Откройте приложение loft на устройстве и отсканируйте код или вставьте ссылку.</p></div></div>` : '';
-    const vless = k.vless ? `<div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr));margin-top:16px">${k.vless_qr ? `<div class="qr" style="align-self:start">${k.vless_qr}</div>` : ''}
-        <div style="display:flex;flex-direction:column;gap:12px;min-width:0"><div class="dlg-sec" style="margin:0">Ссылка для клиента VLESS</div>${uriBox(esc(k.vless), 'vlink')}
-        <p class="hint" style="margin:0">Откройте клиент VLESS на устройстве и отсканируйте код или вставьте ссылку.</p></div></div>
-        <div class="acts" style="margin:0"><button class="btn sm pri" type="button" onclick="LIVE.copy('#vlink')">Копировать ссылку</button></div>` : '';
+    const extra = [
+      ['vless', 'vlink', 'Ссылка для клиента VLESS', 'Откройте клиент VLESS на устройстве и отсканируйте код или вставьте ссылку.'],
+      ['trojan', 'tlink', 'Ссылка для клиента Trojan', 'Откройте клиент Trojan на устройстве и отсканируйте код или вставьте ссылку.'],
+      ['ss', 'sslink', 'Ссылка для клиента Shadowsocks', 'Откройте клиент Shadowsocks на устройстве и отсканируйте код или вставьте ссылку.']
+    ].map(([p, field, title, hint]) => {
+      if (!k[p]) return '';
+      const qr = k[p + '_qr'];
+      return `<div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr));margin-top:16px">${qr ? `<div class="qr" style="align-self:start">${qr}</div>` : ''}
+        <div style="display:flex;flex-direction:column;gap:12px;min-width:0"><div class="dlg-sec" style="margin:0">${title}</div>${uriBox(esc(k[p]), field)}
+        <p class="hint" style="margin:0">${hint}</p></div></div>
+        <div class="acts" style="margin:0"><button class="btn sm pri" type="button" onclick="LIVE.copy('#${field}')">Копировать ссылку</button></div>`;
+    }).join('');
     dialog('Ключ участника ' + esc(id), note, `
       ${loft}
       <div class="dlg-sec" style="margin:0">Ключ</div>${uriBox(esc(k.key), 'kkey')}
       <div class="acts" style="margin:0">${k.link ? `<button class="btn sm pri" type="button" onclick="LIVE.copy('#klink')">Копировать ссылку</button>` : ''}${k.file ? `<button class="btn sm" type="button" onclick="LIVE.download(LIVE.kf.id + '.loft', LIVE.kf.file)">${ic('i-down', 16)}Скачать .loft</button>` : ''}<button class="btn sm" type="button" onclick="LIVE.copy('#kkey')">Копировать ключ</button></div>
-      ${vless}`,
+      ${extra}`,
       `<button class="btn pri" type="button" onclick="closeDlg()">Готово</button>`);
   }
   // Show an existing member's key again: the panel reads it from the node's
@@ -823,6 +839,7 @@
     toast('Применяю…');
     const ok = await applyNow();
     render();
+    if (ok && m?.proto?.some(p => p !== 'loft')) { await L.viewKey(id); return; }
     showKey(id, k, ok ? 'Нода уже пускает новый ключ, старый больше не действует.' : 'После «Применить» нода начнёт пускать новый ключ, старый перестанет действовать.');
   };
   // The page is served by the panel itself, so a blob link downloads normally.
@@ -2666,7 +2683,7 @@
       const stuck = x.online && L.portUp[id] && (now - L.portUp[id] >= STUCK_MS) && !(L.portAct[id] && now - L.portAct[id] < STUCK_MS);
       const via = x.online && viaRelay(x.from, relays);
       const why = oldKey ? 'старый ключ' : stuck ? 'нет трафика' : via ? 'через релей' : '';
-      EXTRA[id] = [x.front ? 'loft · ' + x.front : 'loft', `${x.online} / ${Math.max(x.devices, x.online)}`, x.online ? 'сейчас' : agoT(x.last), extra, !!why, why, x.online];
+      EXTRA[id] = [PROTO_L[x.front] || (x.front ? 'loft · ' + x.front : 'loft'), `${x.online} / ${Math.max(x.devices, x.online)}`, x.online ? 'сейчас' : agoT(x.last), extra, !!why, why, x.online];
     }
   }
   function paintPortLeds() {
@@ -2711,7 +2728,7 @@
     if (!m || !m.conns || !m.conns.length) return [];
     const relays = (L.pres.relays || []);
     return m.conns.map(c => ({
-      prog: c.platform || '', ver: '', member: id, device: c.device || '',
+      prog: c.platform || PROTO_L[c.front] || '', ver: '', member: id, device: c.device || '',
       forward: !!c.device && L.can('forward'),
       inst: c.device ? c.device.slice(-10) : shortInst(c.inst), ov: c.ip || '—', tagged: c.tagged || [],
       front: c.front || '', relay: relayIdFor(c.from, relays),
@@ -3740,7 +3757,8 @@
     }
     try { await api('POST', '/api/wizard/done', {}); } catch (e) { if (e.status !== 401) toast(e.message); return; }
     if (L.wz) L.wz.done = true;
-    L.pk = null;
+    if (install.length) L.pk = null;
+    else if (!L.pk) await loadPackages();
     go(install.length ? 'packages' : 'main');
   };
 

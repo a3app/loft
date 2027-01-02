@@ -933,3 +933,14 @@ type BackupJob struct {
 type BackupDir struct {
 	Dir string `json:"dir"`
 }
+
+// InboundSync reconciles all member assignments. With nil Members it is a
+// read-only lookup. Only the requested member's public client links return.
+const OpInboundSync = "inbound.sync"
+
+type InboundSync struct {
+	Members map[string][]string `json:"members"`
+	Require []string            `json:"require,omitempty"`
+	Select  string              `json:"select,omitempty"`
+}
+type InboundLinks map[string]string

@@ -53,7 +53,7 @@ func (o *Overlay) ForwardDevice(member, device string) (*ForwardPeer, error) {
 	}
 	var found *ovPeer
 	for _, p := range o.tab {
-		if p.root != nil || p.member == "" || p.member != member || (p.sess != nil && p.sess.Closed()) {
+		if p.proxy != nil || p.root != nil || p.member == "" || p.member != member || (p.sess != nil && p.sess.Closed()) {
 			continue
 		}
 		if device != "" && (p.platform == "" || p.inst != device) {

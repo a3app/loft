@@ -30,13 +30,20 @@ func (e *Engine) open(ctx context.Context, r forward.Rule, proto string, port in
 	if err != nil {
 		return nil, err
 	}
+	return e.DialPeer(ctx, *p, proto, lan, port)
+}
+
+func (e *Engine) DialPeer(ctx context.Context, p transport.ForwardPeer, proto, lan string, port int) (net.Conn, error) {
+	if !p.Live() {
+		return nil, net.ErrClosed
+	}
 	if !p.L3() {
 		return p.Open(proto, lan, port)
 	}
 	if lan == "" {
 		lan = p.IP()
 	}
-	return e.l3.dial(ctx, *p, lan, proto, port)
+	return e.l3.dial(ctx, p, lan, proto, port)
 }
 
 // One bounded userspace stack per active L3 session. Its only link goes to

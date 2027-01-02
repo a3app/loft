@@ -23,6 +23,9 @@ func (o *Overlay) Reload(n *netconf.Network) int {
 	o.gate.Lock()
 	old := o.N()
 	all := old == nil || networkWide(old, n)
+	// Proxy associations can carry many datagrams on an already open flow.
+	// Re-evaluate them after a policy change even with P2P disabled.
+	resetProxies := all || old.ACLDefault != n.ACLDefault || !reflect.DeepEqual(old.Rules, n.Rules)
 	// A newly reserved static IP can also belong to a previously
 	// unrelated port's dynamic lease (including a secondary VLAN).
 	reserved := make(map[string]string)
@@ -44,7 +47,7 @@ func (o *Overlay) Reload(n *netconf.Network) int {
 		}
 	}
 	for _, p := range o.tab {
-		if p.root == nil && (all || memberChanged(old, n, p.member)) {
+		if p.root == nil && (all || (p.proxy != nil && resetProxies) || memberChanged(old, n, p.member)) {
 			if o.removeLocked(p) {
 				drop = append(drop, p)
 			}

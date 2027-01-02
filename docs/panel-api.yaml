@@ -214,7 +214,7 @@ components:
         proto:
           type: array
           items: {type: string}
-          description: optional on POST /api/members/key so first-create can mint VLESS
+          description: "Optional list of configured links to display. POST /api/members/proto grants access after applying network.conf."
     IssuedKey:
       type: object
       additionalProperties: false
@@ -232,10 +232,22 @@ components:
           description: SVG
         vless:
           type: string
-          description: vless:// share when member proto includes vless
+          description: "Sharing link with the vless:// scheme. Present when the member’s proto list includes vless."
         vless_qr:
           type: string
-          description: SVG of vless
+          description: "QR code for the VLESS link in SVG format."
+        trojan:
+          type: string
+          description: "Trojan TLS sharing link for this member."
+        trojan_qr:
+          type: string
+          description: "SVG QR code for the Trojan link."
+        ss:
+          type: string
+          description: "Shadowsocks 2022 sharing link for this member."
+        ss_qr:
+          type: string
+          description: "SVG QR code for the Shadowsocks link."
     MemberProtoIn:
       type: object
       additionalProperties: false
@@ -996,7 +1008,7 @@ paths:
     post:
       operationId: memberKeyIssue
       tags: [overlay]
-      summary: "Issue a new lt_ key into members.keys. Body proto may include vless to mint a UUID. Put key_sha256 into network.conf and apply."
+      summary: "Issue and store a Loft key. Apply key_sha256 to network.conf before granting additional protocols."
       x-loft-perm: "members:change"
       security:
         - bearerAuth: []
@@ -1054,7 +1066,7 @@ paths:
     post:
       operationId: memberProtoSet
       tags: [overlay]
-      summary: "Set or delete extra protocols for one member id."
+      summary: "Apply server credentials and save the member’s protocol selection. Removing a protocol revokes its credential."
       x-loft-perm: "members:change"
       security:
         - bearerAuth: []

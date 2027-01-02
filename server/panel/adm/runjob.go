@@ -159,8 +159,12 @@ func (r *runner) packages(ctx context.Context, plan catalog.Plan) error {
 				if err := r.removeRelease(ctx, p); err != nil {
 					return err
 				}
-				if purge && p.Key == "vless" {
-					r.purgeVLESS()
+				if purge && (p.Key == "vless" || p.Key == "ss" || p.Key == "trojan") {
+					for _, suffix := range []string{"-clients.json", "-settings.json", "-bindings.json", "-local.key"} {
+						if err := os.Remove(r.o.inboundFile(p.Key, suffix)); err != nil && !os.IsNotExist(err) {
+							return err
+						}
+					}
 				}
 				return nil
 			}
