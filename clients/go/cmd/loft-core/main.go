@@ -54,13 +54,17 @@ var statusFront string
 // frontH2MaxAgeMS is -h2-max-age in milliseconds (0 = keep HTTP/2 until error).
 var frontH2MaxAgeMS int
 
+// Matches LOFT_KEY in the Windows GUI, including space for its terminator.
+// The GUI writes the complete key into a 4096-byte pipe before launch.
+const desktopTokenBuffer = 2048
+
 // Older GUIs close stdin after the key. A framed key leaves the same
 // private pipe available to the existing SOCKS control reader.
 func desktopHandshake(r io.Reader, size int) (string, error) {
 	if size == 0 {
 		return readDesktopToken(r)
 	}
-	if size < 1 || size >= 512 {
+	if size < 1 || size >= desktopTokenBuffer {
 		return "", errors.New("invalid desktop key size")
 	}
 	key, err := readDesktopToken(io.LimitReader(r, int64(size)))
@@ -71,9 +75,9 @@ func desktopHandshake(r io.Reader, size int) (string, error) {
 }
 
 func readDesktopToken(r io.Reader) (string, error) {
-	b, err := io.ReadAll(io.LimitReader(r, 512))
+	b, err := io.ReadAll(io.LimitReader(r, desktopTokenBuffer))
 	defer clear(b)
-	if err != nil || len(b) == 0 || len(b) >= 512 || strings.ContainsAny(string(b), "\x00\r\n") {
+	if err != nil || len(b) == 0 || len(b) >= desktopTokenBuffer || strings.ContainsAny(string(b), "\x00\r\n") {
 		return "", errors.New("invalid desktop key")
 	}
 	return string(b), nil

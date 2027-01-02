@@ -9,12 +9,12 @@ import (
 )
 
 func TestDesktopToken(t *testing.T) {
-	for _, raw := range []string{"", "first\nsecond", "a\x00b", "a\r", strings.Repeat("x", 512)} {
+	for _, raw := range []string{"", "first\nsecond", "a\x00b", "a\r", strings.Repeat("x", desktopTokenBuffer)} {
 		if _, err := readDesktopToken(strings.NewReader(raw)); err == nil {
 			t.Error("accepted invalid input")
 		}
 	}
-	for _, raw := range []string{"a+b %", strings.Repeat("x", 511)} {
+	for _, raw := range []string{"a+b %", strings.Repeat("x", 511), strings.Repeat("x", desktopTokenBuffer-1)} {
 		if got, err := readDesktopToken(strings.NewReader(raw)); err != nil || got != raw {
 			t.Error("desktop key did not round-trip")
 		}
@@ -64,7 +64,12 @@ func TestDesktopTokenFraming(t *testing.T) {
 	if got, err := desktopHandshake(r, 6); err != nil || got != "secret" || r.Len() != len(cmd) {
 		t.Fatalf("framed handshake failed or consumed a command: %v", err)
 	}
-	for _, n := range []int{-1, 7, 512} {
+	long := "lm1.lt_" + strings.Repeat("a", 48) + "." + strings.Repeat("b", 1143)
+	r = strings.NewReader(long + cmd)
+	if got, err := desktopHandshake(r, len(long)); err != nil || got != long || r.Len() != len(cmd) {
+		t.Fatal("long member token truncated or consumed control data")
+	}
+	for _, n := range []int{-1, 7, desktopTokenBuffer} {
 		if _, err := desktopHandshake(strings.NewReader("secret"), n); err == nil {
 			t.Fatalf("accepted invalid length %d", n)
 		}

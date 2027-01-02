@@ -259,13 +259,21 @@ static void test_share(void) {
 
 static void test_import_regressions(void) {
     const char *member_kinds[] = {"loft-vless", "loft-trojan", "loft-ss"};
+    /* A member token includes the outer link, which can carry two long
+       hostnames. Exercise import, protected storage and export past 511 bytes. */
+    char member_token[1200] = "lm1.lt_";
+    memset(member_token + 7, 'a', 48);
+    member_token[55] = '.';
+    memset(member_token + 56, 'b', sizeof member_token - 57);
     for (int i = 0; i < 3; i++) {
-        char link[512], file[4096];
-        LoftParsed profile, parsed;
-        snprintf(link, sizeof link, "loft://lm1.example@loft.test:4433/?type=%s#Member", member_kinds[i]);
+        char link[1536], file[4096];
+        LoftParsed profile = {0}, parsed = {0};
+        snprintf(link, sizeof link, "loft://%s@loft.test:4433/?type=%s#Member", member_token, member_kinds[i]);
         expect(loft_parse_share(link, NULL, &profile, 1) == 1 &&
-               !strcmp(profile.p.kind, member_kinds[i]) && !strcmp(profile.key, "lm1.example") &&
+               !strcmp(profile.p.kind, member_kinds[i]) && !strcmp(profile.key, member_token) &&
                !strstr(profile.p.url, "lm1."), "member link protected");
+        expect(loft_profile_yaml(&profile.p, NULL, file, sizeof file) &&
+               !strstr(file, "lm1."), "stored member profile has no secret");
         expect(loft_profile_yaml(&profile.p, profile.key, file, sizeof file) &&
                loft_parse_share(file, NULL, &parsed, 1) == 1 && !strcmp(parsed.p.kind, member_kinds[i]) &&
                !strcmp(parsed.key, profile.key), "member file roundtrip");
@@ -322,7 +330,10 @@ static void test_import_regressions(void) {
     };
     for (unsigned i = 0; i < sizeof invalid / sizeof invalid[0]; i++)
         expect(!loft_parse_share(invalid[i], NULL, p, 4), "reject malformed input with no partial result");
-    snprintf(yaml, sizeof yaml, "url: https://host\ntoken: %0600d\n", 1);
+    snprintf(yaml, sizeof yaml, "url: https://host\ntoken: %0*d\n", LOFT_KEY-1, 1);
+    expect(loft_parse_share(yaml, NULL, p, 1) == 1 && strlen(p->key) == LOFT_KEY-1 &&
+           p->key[LOFT_KEY-2] == '1', "maximum length key roundtrip");
+    snprintf(yaml, sizeof yaml, "url: https://host\ntoken: %0*d\n", LOFT_KEY, 1);
     expect(!loft_parse_share(yaml, NULL, p, 1), "oversized key must never be truncated");
 }
 

@@ -246,9 +246,9 @@ static int append(char *dst, size_t n, const char *s) {
    DPAPI. The layout is a flat head plus an outbounds list, so the same
    text also reads as a loft CLI config. Returns 0 if dst is too small. */
 int loft_profile_yaml(const LoftProfile *p, const char *key, char *dst, size_t n) {
-    char q[LOFT_URL * 2 + 3];
+    char q[LOFT_KEY * 2 + 3];
     const char *kind;
-    if (!p || !dst || n == 0 || !loft_known_kind(p->kind)) return 0;
+    if (!p || !dst || n == 0 || !loft_known_kind(p->kind) || (key && strlen(key) >= LOFT_KEY)) return 0;
     LoftParsed clean = {.p = *p};
     int valid = loft_normalize(&clean) && !clean.key[0];
     loft_wipe(&clean, sizeof clean);

@@ -9,7 +9,9 @@
 #define LOFT_NAME 128
 #define LOFT_URL 512
 #define LOFT_PATH 256
-#define LOFT_KEY 512
+/* Keep in sync with desktopTokenBuffer in loft-core. The complete token
+   and two protocol credentials must fit in the 4096-byte startup pipe. */
+#define LOFT_KEY 2048
 #define LOFT_PROFILES 32
 #define LOFT_ARGS 40
 #define LOFT_ARGN 700
