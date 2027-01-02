@@ -101,6 +101,8 @@ In **Settings → General → Appearance**, choose **Loft** (default) or **Syste
 
 Both styles share commands and keep the same edit controls when switching. System uses Common Controls v6, the Windows message font and standard Tab navigation. Right-clicking the tray icon opens an `HMENU` with language and profile submenus via `TrackPopupMenuEx`. The preference is stored as `native_ui` in `prefs.yaml`. Loft uses 36 × 22 switches and 56-pixel minimum row height at 96 DPI. Labels wrap as needed. Switches move for 180 ms unless Windows animations are off or the session is remote.
 
+In System mode, Settings uses the height of the tallest of its three pages. Switching tabs keeps the window the same size. On smaller screens the layout reduces spacing first, then moves descriptions into tooltips. If more space is needed, only the page scrolls. Reset, Journal and About stay below the tab frame.
+
 The following options depend on the platform.
 
 | macOS | Windows | Caption |

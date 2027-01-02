@@ -2,11 +2,14 @@
    values. Windows owns the controls, painting, input, menus and scrollbars. */
 #include "native.h"
 #include <math.h>
+#include <uxtheme.h>
 
 typedef struct NativeView {
     int busy, manual, label, line, moved;
     HWND last;
     HWND pressed;
+    HWND tabs, page, tips;
+    int in_page, tab_width, tab_height;
     HICON mark, heart;
     int mark_size, mark_light, heart_unit;
     int count;
@@ -14,6 +17,7 @@ typedef struct NativeView {
         HWND hwnd;
         RECT rect;
         HFONT font;
+        wchar_t *hint;
         int used;
     } children[96]; /* Variable-length data goes into list views. */
 } NativeView;
@@ -43,9 +47,48 @@ static void edit_style(Win *w, int enable) {
     }
 }
 
+/* A modeless child dialog supplies clipping, tab traversal and the native
+   tab background. Keep commands and preference changes in the owner. */
+static INT_PTR CALLBACK page_proc(HWND page, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_INITDIALOG) EnableThemeDialogTexture(page, ETDT_ENABLETAB);
+    if (msg == WM_COMMAND || msg == WM_MOUSEWHEEL) {
+        SendMessageW(GetParent(page), msg, wp, lp);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static int create_settings(Win *w) {
+    NativeView *v = w->native;
+    _Alignas(DWORD) static const struct {
+        DLGTEMPLATE form;
+        WORD menu, cls, title;
+    } page = {.form = {.style = WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | DS_CONTROL,
+                       .dwExtendedStyle = WS_EX_CONTROLPARENT}};
+    v->tabs = CreateWindowExW(0, WC_TABCONTROLW, L"",
+                              WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | TCS_FIXEDWIDTH,
+                              0, 0, sc(520), sc(400), w->hwnd, (HMENU)(INT_PTR)NATIVE_TABS, g.inst, NULL);
+    v->page = CreateDialogIndirectParamW(g.inst, &page.form, w->hwnd, page_proc, 0);
+    if (!v->tabs || !v->page) return 0;
+    SetWindowLongPtrW(v->page, GWLP_ID, NATIVE_PAGE);
+    /* The page sits above the tab's display area in the sibling Z order.
+       Keep the tab last so Tab from the strip wraps into the first field. */
+    SetWindowPos(v->tabs, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    for (int i = 0; i < 2; i++) {
+        ShowWindow(w->ed[i], SW_HIDE);
+        SetParent(w->ed[i], v->page);
+    }
+    return 1;
+}
+
 void native_attach(Win *w) {
     if (w->native) return;
     w->native = calloc(1, sizeof *w->native);
+    if (!w->native) return;
+    if (w->kind == WK_SET && !create_settings(w)) {
+        native_detach(w);
+        return;
+    }
     edit_style(w, 1);
     w->nitems = w->nchoices = w->hot = w->pressed = w->dragging = 0;
 }
@@ -54,14 +97,25 @@ void native_detach(Win *w) {
     NativeView *v = w->native;
     if (!v) return;
     w->native = NULL;
+    if (v->tips) DestroyWindow(v->tips);
+    if (v->page) {
+        for (int i = 0; i < 2; i++) {
+            if (GetParent(w->ed[i]) != v->page) continue;
+            ShowWindow(w->ed[i], SW_HIDE);
+            SetParent(w->ed[i], w->hwnd);
+        }
+    }
     for (int i = 0; i < v->count; i++) {
         HWND h = v->children[i].hwnd;
+        free(v->children[i].hint);
         if (!IsWindow(h)) continue;
         int id = GetDlgCtrlID(h);
         if (id < 710 || id >= 718) DestroyWindow(h);
     }
     if (v->mark) DestroyIcon(v->mark);
     if (v->heart) DestroyIcon(v->heart);
+    if (v->page) DestroyWindow(v->page);
+    if (v->tabs) DestroyWindow(v->tabs);
     free(v);
     if (IsWindow(w->ed[0])) edit_style(w, 0);
 }
@@ -72,17 +126,19 @@ static HWND control(Win *w, int id, const wchar_t *cls, DWORD style, DWORD ex,
                     int x, int y, int width, int height, HFONT font) {
     NativeView *v = w->native;
     if (!v || !v->busy) return NULL;
-    HWND h = GetDlgItem(w->hwnd, id);
+    HWND parent = v->in_page ? v->page : w->hwnd;
+    HWND h = GetDlgItem(parent, id);
     int i = 0;
     while (i < v->count && v->children[i].hwnd != h) i++;
     if (i == v->count) {
         if (i == (int)ARRAYSIZE(v->children)) return NULL;
         if (!h && cls)
-            h = CreateWindowExW(ex, cls, L"", WS_CHILD | style, 0, 0, 0, 0, w->hwnd,
+            h = CreateWindowExW(ex, cls, L"", WS_CHILD | style, 0, 0, 0, 0, parent,
                                 (HMENU)(INT_PTR)id, g.inst, NULL);
         if (!h) return NULL;
         v->children[i].hwnd = h;
         v->children[i].font = NULL;
+        v->children[i].hint = NULL;
         SetRectEmpty(&v->children[i].rect);
         v->count++;
     }
@@ -307,10 +363,19 @@ void native_button(Win *w, int id, int x, int y, int width, int height, const ch
         SendMessageW(h, BM_SETCHECK, check ? BST_CHECKED : BST_UNCHECKED, 0);
 }
 
-void native_tabs(Win *w, int x, int y, int width, const char **tabs) {
-    HWND h = control(w, NATIVE_TABS, WC_TABCONTROLW, WS_TABSTOP | TCS_FIXEDWIDTH, 0, x, y, width, sc(32), NULL);
-    if (!h) return;
-    TabCtrl_SetItemSize(h, (width - sc(8)) / 3, sc(26));
+static void prepare_tabs(Win *w, int width) {
+    static const char *tabs[] = {"set_gen", "route", "set_client"};
+    NativeView *v = w->native;
+    HWND h = v->tabs;
+    HFONT font = native_font(NULL);
+    if ((HFONT)SendMessageW(h, WM_GETFONT, 0, 0) != font)
+        SendMessageW(h, WM_SETFONT, (WPARAM)font, TRUE);
+    int tw = max(1, (width - sc(28)) / 3), th = sc(24);
+    if (v->tab_width != tw || v->tab_height != th) {
+        TabCtrl_SetItemSize(h, tw, th);
+        v->tab_width = tw;
+        v->tab_height = th;
+    }
     for (int i = 0; i < 3; i++) {
         wchar_t label[128], old[128];
         TCITEMW item = {0};
@@ -325,6 +390,83 @@ void native_tabs(Win *w, int x, int y, int width, const char **tabs) {
         else TabCtrl_InsertItem(h, i, &item);
     }
     if (TabCtrl_GetCurSel(h) != w->tab) TabCtrl_SetCurSel(h, w->tab);
+}
+
+static void position_settings(Win *w, HWND h, RECT r) {
+    RECT prev;
+    GetWindowRect(h, &prev);
+    MapWindowPoints(NULL, w->hwnd, (POINT *)&prev, 2);
+    if (EqualRect(&prev, &r) && (GetWindowLongW(h, GWL_STYLE) & WS_VISIBLE)) return;
+    SetWindowPos(h, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOCOPYBITS | SWP_NOREDRAW);
+    w->native->moved = 1;
+}
+
+/* Use the actual common control's metrics for Classic, visual styles and
+   each DPI. Only the dialog inside the frame scrolls on very small screens. */
+RECT native_settings_page(Win *w, int width, int height) {
+    NativeView *v = w->native;
+    int margin = sc(w->compact_rows == 2 ? 4 : w->compact_rows ? 6 : 10);
+    int footer = margin * 2 + sc(w->compact_rows ? 24 : 28);
+    RECT frame = {margin, margin, width - margin, height - footer};
+    RECT page = {0, 0, frame.right - frame.left, frame.bottom - frame.top};
+    if (v && v->tabs) {
+        if (!draw_mode()) position_settings(w, v->tabs, frame);
+        TabCtrl_AdjustRect(v->tabs, FALSE, &page);
+    } else {
+        page.top += sc(30);
+    }
+    OffsetRect(&page, frame.left, frame.top);
+    if (!draw_mode()) {
+        position_settings(w, v->page, page);
+        v->in_page = 1;
+        w->top = page.top;
+        w->bottom = page.bottom;
+    }
+    return page;
+}
+
+void native_settings_footer(Win *w, int width, int height, RECT page, int content) {
+    if (draw_mode()) {
+        draw_footer(content, page.top + height - page.bottom);
+        return;
+    }
+    NativeView *v = w->native;
+    v->in_page = 0;
+    v->last = v->page;
+    int gap = sc(w->compact_rows == 2 ? 4 : w->compact_rows ? 6 : 10);
+    int bh = sc(w->compact_rows ? 24 : 28), bw = (width - 4 * gap) / 3;
+    int y = height - gap - bh;
+    native_button(w, ID_DEFAULTS, gap, y, bw, bh, loft_t("defaults"), -1);
+    native_button(w, ID_JOURNAL, (width - bw) / 2, y, bw, bh, loft_t("journal"), -1);
+    native_button(w, ID_ABOUT, width - gap - bw, y, bw, bh, loft_t("about"), -1);
+}
+
+/* At the shortest usable height keep every setting visible and expose the
+   secondary descriptions through the system tooltip control. */
+void native_hint(Win *w, int id, const char *text) {
+    NativeView *v = w->native;
+    HWND h = GetDlgItem(v->page, id);
+    if (!h || !text || !*text) return;
+    int i = 0;
+    while (i < v->count && v->children[i].hwnd != h) i++;
+    if (i == v->count) return;
+    if (!v->tips) {
+        v->tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL,
+                                  WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, 0, 0, 0, 0,
+                                  w->hwnd, NULL, g.inst, NULL);
+        if (!v->tips) return;
+    }
+    SendMessageW(v->tips, TTM_SETMAXTIPWIDTH, 0, sc(360));
+    wchar_t label[768];
+    widen(text, label, ARRAYSIZE(label));
+    if (v->children[i].hint && !wcscmp(label, v->children[i].hint)) return;
+    TOOLINFOW tool = {.cbSize = sizeof tool, .uFlags = TTF_IDISHWND | TTF_SUBCLASS,
+                      .hwnd = v->page, .uId = (UINT_PTR)h, .lpszText = _wcsdup(label)};
+    if (!tool.lpszText) return;
+    SendMessageW(v->tips, v->children[i].hint ? TTM_UPDATETIPTEXTW : TTM_ADDTOOLW, 0, (LPARAM)&tool);
+    free(v->children[i].hint);
+    v->children[i].hint = tool.lpszText;
 }
 
 HWND native_combo(Win *w, int id, int x, int y, int width) {
@@ -440,6 +582,14 @@ void native_sync(Win *w) {
     int previous = g.dpi;
     dpi_select(w->dpi);
     window_caption(w);
+    if (v->tips && w->compact_rows != 2) {
+        DestroyWindow(v->tips);
+        v->tips = NULL;
+        for (int i = 0; i < v->count; i++) {
+            free(v->children[i].hint);
+            v->children[i].hint = NULL;
+        }
+    }
     v->last = NULL;
     v->label = v->line = v->moved = 0;
     for (int i = 0; i < v->count; i++) v->children[i].used = 0;
@@ -448,6 +598,12 @@ void native_sync(Win *w) {
         if (v->children[i].used) continue;
         HWND h = v->children[i].hwnd;
         int id = GetDlgCtrlID(h);
+        if (v->children[i].hint) {
+            TOOLINFOW tool = {.cbSize = sizeof tool, .uFlags = TTF_IDISHWND,
+                              .hwnd = v->page, .uId = (UINT_PTR)h};
+            SendMessageW(v->tips, TTM_DELTOOLW, 0, (LPARAM)&tool);
+            free(v->children[i].hint);
+        }
         if (v->pressed == h) v->pressed = NULL;
         if (GetFocus() == h) SetFocus(w->hwnd);
         if (id >= 710 && id < 718) ShowWindow(h, SW_HIDE);
@@ -462,6 +618,26 @@ void native_sync(Win *w) {
     v->busy = 0;
 }
 
+/* Keep the frame still across tab changes. Try all pages at the same
+   density, retaining the active page's own range for manual resizing. */
+static int form_height(Win *w, int width, int available, int all_pages) {
+    if (w->kind != WK_SET) return ui_measure(w, width);
+    prepare_tabs(w, width);
+    int active = w->tab, full, selected = 0;
+    for (w->compact_rows = 0; ; w->compact_rows++) {
+        full = 0;
+        for (int tab = 0; tab < 3; tab++) {
+            w->tab = tab;
+            int height = ui_measure(w, width);
+            if (tab == active) selected = height;
+            full = max(full, height);
+        }
+        w->tab = active;
+        if (full <= available || w->compact_rows == 2) break;
+    }
+    return all_pages ? full : selected;
+}
+
 /* The client can grow a non-client scrollbar. Measure its narrower layout
    once more, keeping the outer size stable and the whole form reachable. */
 void native_resize(Win *w) {
@@ -472,11 +648,12 @@ void native_resize(Win *w) {
     GetClientRect(w->hwnd, &rc);
     int width = rc.right;
     if (GetWindowLongW(w->hwnd, GWL_STYLE) & WS_VSCROLL) width += GetSystemMetrics(SM_CXVSCROLL);
-    int full = w->kind == WK_JOURNAL ? rc.bottom : ui_measure(w, width);
-    if (full > rc.bottom) full = ui_measure(w, max(1, width - GetSystemMetrics(SM_CXVSCROLL)));
+    int full = w->kind == WK_JOURNAL ? rc.bottom : form_height(w, width, rc.bottom, 0);
+    if (full > rc.bottom) full = form_height(w, max(1, width - GetSystemMetrics(SM_CXVSCROLL)), rc.bottom, 0);
     w->limit = max(0, full - rc.bottom);
     w->scroll = min(w->scroll, w->limit);
-    SCROLLINFO si = {sizeof si, SIF_RANGE | SIF_PAGE | SIF_POS, 0, max(0, full - 1), rc.bottom, w->scroll, 0};
+    int page = w->kind == WK_SET ? max(1, rc.bottom - w->footer) : rc.bottom;
+    SCROLLINFO si = {sizeof si, SIF_RANGE | SIF_PAGE | SIF_POS, 0, max(0, page + w->limit - 1), page, w->scroll, 0};
     SetScrollInfo(w->hwnd, SB_VERT, &si, TRUE);
     native_sync(w);
     w->fitting = fitting;
@@ -496,9 +673,10 @@ void native_fit(Win *w, RECT work) {
         AdjustForDpi adjust = (AdjustForDpi)(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "AdjustWindowRectExForDpi");
         if (!adjust || !adjust(&frame, style, FALSE, ex, w->dpi)) AdjustWindowRectEx(&frame, style, FALSE, ex);
         int dx = frame.right - frame.left, dy = frame.bottom - frame.top;
-        int width = min(sc(w->width), work.right - work.left - dx - 8);
-        int full = w->kind == WK_JOURNAL ? sc(w->height) : ui_measure(w, width);
-        int height = min(full + dy, work.bottom - work.top - 8);
+        int width = min(sc(w->kind == WK_SET ? 540 : w->width), work.right - work.left - dx - 8);
+        int available = work.bottom - work.top - dy - 8;
+        int full = w->kind == WK_JOURNAL ? sc(w->height) : form_height(w, width, available, 1);
+        int height = min(full, available) + dy;
         width += dx;
         GetWindowRect(w->hwnd, &r);
         if (pop_kind(w->kind)) popup_place(w, width, height);
@@ -548,9 +726,10 @@ int native_key(Win *w, MSG *msg) {
         HWND next = GetNextDlgTabItem(w->hwnd, h == w->hwnd ? NULL : h, GetKeyState(VK_SHIFT) < 0);
         if (!next) return 0;
         RECT r, rc;
-        GetClientRect(w->hwnd, &rc);
+        HWND parent = GetParent(next);
+        GetClientRect(parent, &rc);
         GetWindowRect(next, &r);
-        MapWindowPoints(NULL, w->hwnd, (POINT *)&r, 2);
+        MapWindowPoints(NULL, parent, (POINT *)&r, 2);
         int previous = g.dpi;
         dpi_select(w->dpi);
         if (r.top < 0) chrome_scroll(w, r.top - sc(4));
@@ -584,7 +763,8 @@ void native_select(Win *w, int id, int value) {
 
 void native_command(Win *w, HWND child, int code) {
     NativeView *v = w->native;
-    if (!v || v->busy || !child || GetParent(child) != w->hwnd) return;
+    if (!v || v->busy || !child ||
+        (GetParent(child) != w->hwnd && (!v->page || GetParent(child) != v->page))) return;
     int id = GetDlgCtrlID(child);
     if (code == CBN_SELCHANGE || code == CBN_SELENDOK) {
         if (code == CBN_SELCHANGE && ComboBox_GetDroppedState(child)) return;

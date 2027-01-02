@@ -5,7 +5,8 @@
 #include <commctrl.h>
 
 /* Child IDs are separate from logical commands and the shared edit IDs. */
-enum { NATIVE_TABS = 1100, NATIVE_ZONES, NATIVE_SETS, NATIVE_PROFILES, NATIVE_PROGRESS, NATIVE_ICON, NATIVE_HEART };
+enum { NATIVE_TABS = 1100, NATIVE_ZONES, NATIVE_SETS, NATIVE_PROFILES, NATIVE_PROGRESS, NATIVE_ICON, NATIVE_HEART,
+       NATIVE_PAGE };
 #define WM_LOFT_CHOICE (WM_APP + 18)
 
 DWORD native_style(int kind);
@@ -30,7 +31,9 @@ void ui_heart(int x, int y, int unit);
 void native_progress(Win *w, int x, int y, int width, int percent);
 void native_edit(Win *w, HWND ed, int x, int y, int width, int height);
 void native_button(Win *w, int id, int x, int y, int width, int height, const char *label, int check);
-void native_tabs(Win *w, int x, int y, int width, const char **tabs);
+RECT native_settings_page(Win *w, int width, int height);
+void native_settings_footer(Win *w, int width, int height, RECT page, int content);
+void native_hint(Win *w, int id, const char *text);
 HWND native_combo(Win *w, int id, int x, int y, int width);
 void native_option(HWND combo, int row, int value, const char *label);
 void native_options_end(HWND combo, int count, int selected);

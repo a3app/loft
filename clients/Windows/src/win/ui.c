@@ -91,7 +91,7 @@ static HWND make_edit(HWND parent, int id, int secret) {
 static void move_ed(HWND ed, int x, int y, int w, int h, int show) {
     RECT r;
     if (!ed || draw_mode() != 0) return;
-    Win *owner = chrome_win(GetParent(ed));
+    Win *owner = chrome_win(GetAncestor(ed, GA_ROOT));
     if (owner && owner->native) {
         if (show) native_edit(owner, ed, x, y, w, h);
         return;
@@ -602,34 +602,23 @@ static int service_settings(int x, int y, int width) {
 }
 #endif
 
-/* layout_settings draws the settings window with three tabs: general
+static void settings_field(Win *w, int i, int x, int *y, int width, const char *label) {
+    if (g.prefs.native_ui && w->compact_rows == 2) {
+        int caption = min(width / 2, sc(168));
+        int h = max(sc(26), ui_wrap_height(label, caption, g.f_small));
+        ui_text(x, *y, caption, h, label, C_MUTE, g.f_small, DT_LEFT | DT_WORDBREAK);
+        move_ed(w->ed[i], x + caption + sc(8), *y, width - caption - sc(8), sc(26), 1);
+        *y += h + sc(6);
+    } else field(w->ed[i], x, y, width, label);
+}
+
+/* settings_rows lays out the three settings pages: general
    (start with Windows, taskbar, simple mode, units, language, updates,
    file associations), route (default route, failover, hold, split routing)
    and client (auto-connect, reconnect, multi mode, shared SOCKS and its
    port, external IP lookup). The two edit boxes belong to the client tab
    and are hidden on the others. */
-static void layout_settings(HWND hwnd, Win *w, int ww, int hh) {
-    int x = sc(22);
-    int y = ui_bar(ww, 1) + sc(14);
-    int bw = ww - 2 * x;
-    int reset = min(bw / 2, sc(128));
-    (void)hwnd;
-    (void)hh;
-    ui_text(x, y, bw - reset - sc(8), sc(30), loft_t("settings"), C_SNOW, g.f_title,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    ui_button(ID_DEFAULTS, x + bw - reset, y, reset, sc(30), loft_t("defaults"), 0);
-    y += sc(44);
-    const char *tabs[] = {"set_gen", "route", "set_client"};
-    int gap = sc(6);
-    if (g.prefs.native_ui) {
-        if (!draw_mode()) native_tabs(w, x, y, bw, tabs);
-    } else for (int i = 0; i < 3; i++) {
-        int left = (bw + gap) * i / 3;
-        int right = (bw + gap) * (i + 1) / 3 - gap;
-        ui_button(ID_TAB0 + i, x + left, y, right - left, sc(32), loft_t(tabs[i]), w->tab == i);
-    }
-    y += sc(42);
-    y = draw_body(ww, y);
+static int settings_rows(Win *w, int x, int y, int bw) {
     if (w->tab == 0) {
 #ifndef LOFT_STORE
         toggle_row(ID_LOGIN, x, &y, bw, g.prefs.login, loft_t("login"), loft_t("login_d"));
@@ -657,27 +646,53 @@ static void layout_settings(HWND hwnd, Win *w, int ww, int hh) {
         toggle_row(ID_FAILOVER, x, &y, bw, g.prefs.failover, loft_t("failover"), loft_t("failover_d"));
         toggle_row(ID_HOLD, x, &y, bw, g.prefs.hold, loft_t("hold"), loft_t("hold_d"));
         toggle_row(ID_SPLIT_GO, x, &y, bw, g.prefs.split, loft_t("split"), loft_t("split_d"));
-        y += sc(10);
-        ui_button(ID_ROUTES, x, y, bw, sc(32), loft_t("nav.split"), 0);
-        y += sc(42);
+        int tight = g.prefs.native_ui && w->compact_rows == 2;
+        y += sc(tight ? 4 : 10);
+        ui_button(ID_ROUTES, x, y, bw, sc(tight ? 26 : 32), loft_t("nav.split"), 0);
+        y += sc(tight ? 30 : 42);
 #ifndef LOFT_STORE
         y = service_settings(x, y, bw);
 #endif
         move_ed(w->ed[0], 0, 0, 1, 1, 0);
         move_ed(w->ed[1], 0, 0, 1, 1, 0);
     } else {
-        char portlab[64];
         toggle_row(ID_AUTO, x, &y, bw, g.prefs.auto_connect, loft_t("auto"), loft_t("auto_d"));
         toggle_row(ID_RECONN, x, &y, bw, g.prefs.reconnect, loft_t("reconnect"), loft_t("reconnect_d"));
         toggle_row(ID_MULTI, x, &y, bw, g.prefs.multi, loft_t("multi"), loft_t("multi_d"));
         toggle_row(ID_SOCKSHR, x, &y, bw, g.prefs.socks_share, loft_t("socks_share"), loft_t("socks_share_d"));
-        snprintf(portlab, sizeof portlab, "%s", loft_t("socks_port"));
         y += sc(8);
-        field(w->ed[0], x, &y, bw, portlab);
+        settings_field(w, 0, x, &y, bw, loft_t("socks_port"));
         toggle_row(ID_EXTIP, x, &y, bw, g.prefs.ext_ip, loft_t("ext_ip"), loft_t("ext_ip_d"));
         y += sc(8);
-        field(w->ed[1], x, &y, bw, loft_t("ext_ip_url"));
+        settings_field(w, 1, x, &y, bw, loft_t("ext_ip_url"));
     }
+    return y;
+}
+
+static void layout_settings(Win *w, int ww, int hh) {
+    if (g.prefs.native_ui) {
+        RECT page = native_settings_page(w, ww, hh);
+        int pad = sc(w->compact_rows ? 6 : 12);
+        int y = settings_rows(w, pad, pad - draw_offset(), max(1, page.right - page.left - 2 * pad));
+        native_settings_footer(w, ww, hh, page, y + pad);
+        return;
+    }
+    int x = sc(22);
+    int y = ui_bar(ww, 1) + sc(14);
+    int bw = ww - 2 * x;
+    int reset = min(bw / 2, sc(128));
+    ui_text(x, y, bw - reset - sc(8), sc(30), loft_t("settings"), C_SNOW, g.f_title,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    ui_button(ID_DEFAULTS, x + bw - reset, y, reset, sc(30), loft_t("defaults"), 0);
+    y += sc(44);
+    const char *tabs[] = {"set_gen", "route", "set_client"};
+    int gap = sc(6);
+    for (int i = 0; i < 3; i++) {
+        int left = (bw + gap) * i / 3;
+        int right = (bw + gap) * (i + 1) / 3 - gap;
+        ui_button(ID_TAB0 + i, x + left, y, right - left, sc(32), loft_t(tabs[i]), w->tab == i);
+    }
+    y = settings_rows(w, x, draw_body(ww, y + sc(42)), bw);
     y = draw_footer(y, sc(50)) + sc(8);
     ui_button(ID_JOURNAL, x, y, bw / 2, sc(32), loft_t("journal"), 2);
     ui_button(ID_ABOUT, x + bw / 2, y, bw / 2, sc(32), loft_t("about"), 2);
@@ -1020,7 +1035,7 @@ void ui_layout(HWND hwnd, Win *w, int ww, int hh) {
         else layout_menu(ww, NULL);
         break;
     case WK_LANG: layout_choices(w, ww); break;
-    case WK_SET: layout_settings(hwnd, w, ww, hh); break;
+    case WK_SET: layout_settings(w, ww, hh); break;
     case WK_EDIT: layout_edit(hwnd, w, ww, hh); break;
     case WK_ABOUT: layout_about(w, ww); break;
     case WK_JOURNAL: layout_journal(w, ww, hh); break;
